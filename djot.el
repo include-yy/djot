@@ -58,7 +58,7 @@
        (not (and (>= ch ?A) (<= ch ?Z)))
        (not (and (>= ch ?0) (<= ch ?9)))))
 
-(defun djot--insert-escaped-html (str)
+(defsubst djot--insert-escaped-html (str)
   "Insert HTML-escaped STR directly into the current buffer."
   (let ((len (length str))
         (i 0)
@@ -258,18 +258,20 @@ Return (ATTRS . END-POS) on success, or nil if invalid."
       (when (and ok done)
         (cons attrs i)))))
 
-(defun djot--parse-consecutive-attrs (str pos)
+(defsubst djot--parse-consecutive-attrs (str pos)
   "Parse one or more consecutive `{...}' attribute blocks starting at POS.
 Return (ATTRS . END-POS) or nil."
-  (let ((first (djot--parse-attrs-at str pos)))
-    (when first
-      (let ((attrs (car first))
-            (end (cdr first))
-            (next nil))
-        (while (setq next (djot--parse-attrs-at str end))
-          (setq attrs (djot--attrs-merge attrs (car next))
-                end (cdr next)))
-        (cons attrs end)))))
+  (when (and (< pos (length str)) (= (aref str pos) ?\{))
+    (let ((first (djot--parse-attrs-at str pos)))
+      (when first
+        (let ((attrs (car first))
+              (end (cdr first))
+              (next nil))
+          (while (and (< end (length str)) (= (aref str end) ?\{)
+                      (setq next (djot--parse-attrs-at str end)))
+            (setq attrs (djot--attrs-merge attrs (car next))
+                  end (cdr next)))
+          (cons attrs end))))))
 
 (defun djot--insert-attrs (attrs)
   "Insert attribute alist ATTRS as HTML attributes into the current buffer."
@@ -660,19 +662,35 @@ Return (LABEL . FIRST-LINE) or nil."
     (cons (djot--normalize-ref (match-string 1 line))
           (or (match-string 2 line) ""))))
 
-(defun djot--strip-indent (line n)
-  "Strip up to N leading spaces from LINE."
+(defsubst djot--strip-indent (line n)
+  "Strip up to N leading spaces from LINE without allocating when unindented."
   (let ((i 0) (len (length line)))
     (while (and (< i len) (< i n) (= (aref line i) ?\s))
       (setq i (1+ i)))
-    (substring line i)))
+    (if (= i 0) line (substring line i))))
+
+(defsubst djot--code-fence-close-p (line ch cnt)
+  "Return non-nil if LINE closes a code fence of at least CNT copies of CH."
+  (let ((len (length line))
+        (i 0))
+    (while (and (< i len) (let ((c (aref line i))) (or (= c ?\s) (= c ?\t))))
+      (setq i (1+ i)))
+    (when (and (< i len) (= (aref line i) ch))
+      (let ((start i))
+        (while (and (< i len) (= (aref line i) ch))
+          (setq i (1+ i)))
+        (when (>= (- i start) cnt)
+          (while (and (< i len) (let ((c (aref line i))) (or (= c ?\s) (= c ?\t))))
+            (setq i (1+ i)))
+          (= i len))))))
 
 ;;;; Pre-pass: Reference Definitions, Footnotes, and Heading IDs
 
 (defun djot--prescan (lines)
   "Pre-scan LINES for link defs, footnotes, and explicit/heading IDs.
 Return plist (:links HASH :footnotes HASH :used-ids HASH :heading-ids HASH)."
-  (let ((links (make-hash-table :test #'equal :size 16))
+  (let ((case-fold-search nil)
+        (links (make-hash-table :test #'equal :size 16))
         (footnotes (make-hash-table :test #'equal :size 8))
         (used-ids (make-hash-table :test #'equal :size 16))
         (heading-ids (make-hash-table :test #'eql :size 16))
@@ -695,9 +713,7 @@ Return plist (:links HASH :footnotes HASH :used-ids HASH :heading-ids HASH)."
                          (cnt (nth 1 fence)))
                      (setq i (1+ i) pending-attrs nil)
                      (while (and (< i n)
-                                 (not (string-match-p
-                                       (format "\\`[ \t]*%c\\{%d,\\}[ \t]*\\'" ch cnt)
-                                       (aref lines i))))
+                                 (not (djot--code-fence-close-p (aref lines i) ch cnt)))
                        (setq i (1+ i)))
                      (setq i (1+ i)))
                    t))))
@@ -945,9 +961,7 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
                          (code-lines nil))
                      (setq i (1+ i) pending-attrs nil done t)
                      (while (and (< i n)
-                                 (not (string-match-p
-                                       (format "\\`[ \t]*%c\\{%d,\\}[ \t]*\\'" ch cnt)
-                                       (aref lines i))))
+                                 (not (djot--code-fence-close-p (aref lines i) ch cnt)))
                        (push (djot--strip-indent (aref lines i) indent) code-lines)
                        (setq i (1+ i)))
                      (when (< i n) (setq i (1+ i)))
@@ -977,10 +991,7 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
                          (cond
                           (in-code
                            (push cur inner-lines)
-                           (when (string-match-p
-                                  (format "\\`[ \t]*%c\\{%d,\\}[ \t]*\\'"
-                                          (car in-code) (cdr in-code))
-                                  cur)
+                           (when (djot--code-fence-close-p cur (car in-code) (cdr in-code))
                              (setq in-code nil))
                            (setq i (1+ i)))
                           ((let ((cf (djot--code-fence-match cur)))
@@ -2092,57 +2103,58 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
 
 (defun djot--parser-refill (parser)
   "Lazily parse the next block or footnote item into PARSER's event queue."
-  (while (and (null (aref parser 1))
-              (not (eq (aref parser 6) 'done)))
-    (pcase (aref parser 6)
-      ('blocks
-       (let ((lines (aref parser 2))
-             (idx (aref parser 3)))
-         (if (< idx (length lines))
-             (let ((step (djot--parse-next-block
-                          lines idx (aref parser 4) (aref parser 5) nil)))
-               (aset parser 1 (nth 0 step))
-               (aset parser 3 (nth 1 step))
-               (aset parser 5 (nth 2 step)))
-           ;; End of blocks: close any remaining open sections
-           (let ((stack (aref parser 5))
-                 (closers nil))
-             (while stack
-               (push '(end section) closers)
-               (pop stack))
-             (aset parser 5 nil)
-             (aset parser 1 (nreverse closers))
-             (aset parser 6 'footnotes)))))
-      ('footnotes
-       (let* ((fn-state (aref parser 7))
-              (fn-queue (aref fn-state 0))
-              (started (aref fn-state 3)))
-         (cond
-          (fn-queue
-           (let* ((label (car fn-queue))
-                  (num (aref fn-state 2))
-                  (ctx (aref parser 4))
-                  (body-lines (gethash label (plist-get ctx :footnotes)))
-                  (body-evs (and body-lines (djot--parse-blocks body-lines ctx)))
-                  (chunk nil))
-             (aset fn-state 0 (cdr fn-queue))
-             (aset fn-state 2 (1+ num))
-             (unless started
-               (aset fn-state 3 t)
-               (push '(start footnote-section nil) chunk))
-             (push (list 'start 'footnote-item (list :label label :num num)) chunk)
-             (if body-evs
-                 (setq chunk (nconc (nreverse body-evs) chunk))
-               (push '(start paragraph nil) chunk)
-               (push '(end paragraph) chunk))
-             (push '(end footnote-item) chunk)
-             (aset parser 1 (nreverse chunk))))
-          (started
-           (aset fn-state 3 nil)
-           (aset parser 1 '((end footnote-section)))
-           (aset parser 6 'done))
-          (t
-           (aset parser 6 'done))))))))
+  (let ((case-fold-search nil))
+    (while (and (null (aref parser 1))
+                (not (eq (aref parser 6) 'done)))
+      (pcase (aref parser 6)
+        ('blocks
+         (let ((lines (aref parser 2))
+               (idx (aref parser 3)))
+           (if (< idx (length lines))
+               (let ((step (djot--parse-next-block
+                            lines idx (aref parser 4) (aref parser 5) nil)))
+                 (aset parser 1 (nth 0 step))
+                 (aset parser 3 (nth 1 step))
+                 (aset parser 5 (nth 2 step)))
+             ;; End of blocks: close any remaining open sections
+             (let ((stack (aref parser 5))
+                   (closers nil))
+               (while stack
+                 (push '(end section) closers)
+                 (pop stack))
+               (aset parser 5 nil)
+               (aset parser 1 (nreverse closers))
+               (aset parser 6 'footnotes)))))
+        ('footnotes
+         (let* ((fn-state (aref parser 7))
+                (fn-queue (aref fn-state 0))
+                (started (aref fn-state 3)))
+           (cond
+            (fn-queue
+             (let* ((label (car fn-queue))
+                    (num (aref fn-state 2))
+                    (ctx (aref parser 4))
+                    (body-lines (gethash label (plist-get ctx :footnotes)))
+                    (body-evs (and body-lines (djot--parse-blocks body-lines ctx)))
+                    (chunk nil))
+               (aset fn-state 0 (cdr fn-queue))
+               (aset fn-state 2 (1+ num))
+               (unless started
+                 (aset fn-state 3 t)
+                 (push '(start footnote-section nil) chunk))
+               (push (list 'start 'footnote-item (list :label label :num num)) chunk)
+               (if body-evs
+                   (setq chunk (nconc (nreverse body-evs) chunk))
+                 (push '(start paragraph nil) chunk)
+                 (push '(end paragraph) chunk))
+               (push '(end footnote-item) chunk)
+               (aset parser 1 (nreverse chunk))))
+            (started
+             (aset fn-state 3 nil)
+             (aset parser 1 '((end footnote-section)))
+             (aset parser 6 'done))
+            (t
+             (aset parser 6 'done)))))))))
 
 (defun djot-parser-next (parser)
   "Pull the next event from PARSER lazily, or return nil at end of stream."
@@ -2182,11 +2194,18 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
   ["" "</h1>\n" "</h2>\n" "</h3>\n" "</h4>\n" "</h5>\n" "</h6>\n"]
   "Pre-built closing heading tags indexed by level.")
 
+(defmacro djot--emit-html (str in-image image-alt-buf)
+  "Emit STR into current buffer, or push onto IMAGE-ALT-BUF when IN-IMAGE > 0."
+  `(if (> ,in-image 0)
+       (push ,str ,image-alt-buf)
+     (insert ,str)))
+
 ;;;###autoload
 (defun djot-events-to-html (events)
   "Render Djot EVENTS (an event list or `djot-parser') into an HTML5 string."
   (with-temp-buffer
-    (let ((list-stack nil)
+    (let ((case-fold-search nil)
+          (list-stack nil)
           (tight-item-depth 0)
           (in-image 0)
           (image-alt-buf nil)
@@ -2198,62 +2217,59 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
                           (eq (aref events 0) 'djot-parser)))
           (cursor events)
           (ev nil))
-      (let ((emit (lambda (s)
-                    (if (> in-image 0)
-                        (push s image-alt-buf)
-                      (insert s)))))
-        (while (setq ev (if is-parser
-                            (djot-parser-next events)
-                          (prog1 (car cursor) (setq cursor (cdr cursor)))))
-          (pcase ev
-            (`(str ,s)
-             (if (> in-image 0)
-                 (push s image-alt-buf)
-               (djot--insert-escaped-html s)))
-            (`(softbreak)
-             (funcall emit "\n"))
-            (`(hardbreak)
-             (funcall emit (if (> in-image 0) " " "<br>\n")))
-            (`(non-breaking-space)
-             (funcall emit (if (> in-image 0) "\u00a0" "&nbsp;")))
-            (`(left-single-quote) (funcall emit "\u2018"))
-            (`(right-single-quote) (funcall emit "\u2019"))
-            (`(left-double-quote) (funcall emit "\u201c"))
-            (`(right-double-quote) (funcall emit "\u201d"))
-            (`(ellipses) (funcall emit "\u2026"))
-            (`(en-dash) (funcall emit "\u2013"))
-            (`(em-dash) (funcall emit "\u2014"))
-            (`(symbol ,name)
-             (if (> in-image 0)
-                 (push (concat ":" name ":") image-alt-buf)
-               (insert ":")
-               (djot--insert-escaped-html name)
-               (insert ":")))
-            (`(raw-inline ,fmt ,raw)
-             (when (string= fmt "html")
-               (funcall emit raw)))
-            (`(raw-block ,fmt ,raw)
-             (when (string= fmt "html")
-               (insert raw)))
-            (`(thematic-break ,attrs)
-             (insert "<hr")
-             (when attrs (djot--insert-attrs attrs))
-             (insert ">\n"))
-            (`(footnote-ref ,label)
-             (unless fn-nums
-               (setq fn-nums (make-hash-table :test #'equal :size 8)))
-             (let* ((existing (gethash label fn-nums))
-                    (num (or existing
-                             (progn
-                               (setq fn-counter (1+ fn-counter))
-                               (puthash label fn-counter fn-nums)
-                               fn-counter))))
-               (funcall emit
-                        (if existing
-                            (format "<a href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
-                                    num num)
-                          (format "<a id=\"fnref%d\" href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
-                                  num num num)))))
+      (while (setq ev (if is-parser
+                          (djot-parser-next events)
+                        (prog1 (car cursor) (setq cursor (cdr cursor)))))
+        (pcase ev
+          (`(str ,s)
+           (if (> in-image 0)
+               (push s image-alt-buf)
+             (djot--insert-escaped-html s)))
+          (`(softbreak)
+           (djot--emit-html "\n" in-image image-alt-buf))
+          (`(hardbreak)
+           (djot--emit-html (if (> in-image 0) " " "<br>\n") in-image image-alt-buf))
+          (`(non-breaking-space)
+           (djot--emit-html (if (> in-image 0) "\u00a0" "&nbsp;") in-image image-alt-buf))
+          (`(left-single-quote) (djot--emit-html "\u2018" in-image image-alt-buf))
+          (`(right-single-quote) (djot--emit-html "\u2019" in-image image-alt-buf))
+          (`(left-double-quote) (djot--emit-html "\u201c" in-image image-alt-buf))
+          (`(right-double-quote) (djot--emit-html "\u201d" in-image image-alt-buf))
+          (`(ellipses) (djot--emit-html "\u2026" in-image image-alt-buf))
+          (`(en-dash) (djot--emit-html "\u2013" in-image image-alt-buf))
+          (`(em-dash) (djot--emit-html "\u2014" in-image image-alt-buf))
+          (`(symbol ,name)
+           (if (> in-image 0)
+               (push (concat ":" name ":") image-alt-buf)
+             (insert ":")
+             (djot--insert-escaped-html name)
+             (insert ":")))
+          (`(raw-inline ,fmt ,raw)
+           (when (string= fmt "html")
+             (djot--emit-html raw in-image image-alt-buf)))
+          (`(raw-block ,fmt ,raw)
+           (when (string= fmt "html")
+             (insert raw)))
+          (`(thematic-break ,attrs)
+           (insert "<hr")
+           (when attrs (djot--insert-attrs attrs))
+           (insert ">\n"))
+          (`(footnote-ref ,label)
+           (unless fn-nums
+             (setq fn-nums (make-hash-table :test #'equal :size 8)))
+           (let* ((existing (gethash label fn-nums))
+                  (num (or existing
+                           (progn
+                             (setq fn-counter (1+ fn-counter))
+                             (puthash label fn-counter fn-nums)
+                             fn-counter))))
+             (djot--emit-html
+              (if existing
+                  (format "<a href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
+                          num num)
+                (format "<a id=\"fnref%d\" href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
+                        num num num))
+              in-image image-alt-buf)))
 
             ;; Containers: start/end
             (`(start section ,attrs)
@@ -2484,7 +2500,7 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
                       (full (djot--attrs-merge
                              (list (cons "alt" alt) (cons "src" src))
                              attrs)))
-                 (insert "<img") (djot--insert-attrs full) (insert ">")))))))
+                 (insert "<img") (djot--insert-attrs full) (insert ">"))))))
       (buffer-string))))
 
 ;;;###autoload
