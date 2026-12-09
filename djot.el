@@ -288,10 +288,11 @@ Return (ATTRS . END-POS) or nil."
                          (replace-regexp-in-string "\r\n" "\n" str t t)
                        str))
          (lines (split-string normalized "\n")))
-    ;; Drop single trailing empty line if input ended with newline
-    (when (and (> (length lines) 1)
-               (string-empty-p (car (last lines))))
-      (setq lines (butlast lines)))
+    ;; Drop single trailing empty line in place if input ended with newline
+    (when (cdr lines)
+      (let ((prev (last lines 2)))
+        (when (string-empty-p (cadr prev))
+          (setcdr prev nil))))
     (vconcat lines)))
 
 (defsubst djot--first-nonblank-char (line)
@@ -1523,11 +1524,24 @@ Respects nested same-delimiter openers and unbalanced brackets."
                  ;; Leading run of identical delimiters (e.g. `*****a*****` or `__em_ em_`)
                  ((and can-open in-leading-run)
                   (setq delim-depth (1+ delim-depth) i (1+ i)))
-                 ;; Pure opener after whitespace (e.g. `*not strong *strong*`): abort outer if inner closes
+                 ;; Pure opener after whitespace (e.g. `*not strong *strong*`):
+                 ;; at bracket-depth 0, a real inner opener (run followed by non-ws)
+                 ;; either steals the closer or both fail, so abort without recursion.
                  ((and can-open (not can-close))
-                  (if (djot--find-simple-delim-close str (1+ i) delim-ch)
-                      (setq i len)
-                    (setq i (1+ i))))
+                  (let ((abort nil))
+                    (if (= bracket-depth 0)
+                        (let ((j (1+ i)))
+                          (while (and (< j len) (= (aref str j) delim-ch))
+                            (setq j (1+ j)))
+                          (if (and (< j len)
+                                   (not (djot--ws-char-p (aref str j)))
+                                   (not (= (aref str j) ?\})))
+                              (setq abort t)
+                            (setq abort (djot--find-simple-delim-close str (1+ i) delim-ch))))
+                      (setq abort (djot--find-simple-delim-close str (1+ i) delim-ch)))
+                    (if abort
+                        (setq i len)
+                      (setq i (1+ i)))))
                  (can-close
                   (if (> delim-depth 0)
                       (setq delim-depth (1- delim-depth) i (1+ i))
@@ -1603,7 +1617,11 @@ Respects nested same-delimiter openers and unbalanced brackets."
         (i 0)
         (events nil)
         (chunks nil)
-        (has-quotes nil))
+        (has-quotes nil)
+        ;; Lazy failure frontiers to keep unclosed delimiters O(n)
+        (fail-bracket nil)
+        (fail-comment nil)
+        (fail-braced nil))
     (while (< i len)
       (let ((c (aref str i)))
         (cond
@@ -1717,7 +1735,11 @@ Respects nested same-delimiter openers and unbalanced brackets."
 
          ;; Image: ![alt](url) or ![alt][ref]
          ((and (= c ?!) (< (1+ i) len) (= (aref str (1+ i)) ?\[)
+               (not (and fail-bracket (>= (+ i 2) fail-bracket)))
                (let ((close-b (djot--find-balanced str (+ i 2) ?\[ ?\])))
+                 (unless close-b
+                   (unless (string-search "]" str (+ i 2))
+                     (setq fail-bracket (+ i 2))))
                  (when close-b
                    (let* ((alt-raw (substring str (+ i 2) close-b))
                           (after (1+ close-b))
@@ -1757,7 +1779,11 @@ Respects nested same-delimiter openers and unbalanced brackets."
 
          ;; Footnote ref: [^label]
          ((and (= c ?\[) (< (1+ i) len) (= (aref str (1+ i)) ?^)
+               (not (and fail-bracket (>= (+ i 2) fail-bracket)))
                (let ((close-b (djot--find-balanced str (+ i 2) ?\[ ?\])))
+                 (unless close-b
+                   (unless (string-search "]" str (+ i 2))
+                     (setq fail-bracket (+ i 2))))
                  (when close-b
                    (let ((label (djot--normalize-ref (substring str (+ i 2) close-b))))
                      (djot--flush-chunks chunks events)
@@ -1767,7 +1793,11 @@ Respects nested same-delimiter openers and unbalanced brackets."
 
          ;; Link [text](url) / [text][ref] OR Span [text]{attrs}
          ((and (= c ?\[)
+               (not (and fail-bracket (>= (1+ i) fail-bracket)))
                (let ((close-b (djot--find-balanced str (1+ i) ?\[ ?\])))
+                 (unless close-b
+                   (unless (string-search "]" str (1+ i))
+                     (setq fail-bracket (1+ i))))
                  (when close-b
                    (let* ((inner (substring str (1+ i) close-b))
                           (after (1+ close-b)))
@@ -1831,7 +1861,9 @@ Respects nested same-delimiter openers and unbalanced brackets."
           (cond
            ;; Inline comment {% ... %} (reject unindented block-like `{%` at start of paragraph)
            ((and (< (1+ i) len) (= (aref str (1+ i)) ?%))
-            (let ((close (string-search "%}" str (+ i 2))))
+            (let ((close (unless (and fail-comment (>= (+ i 2) fail-comment))
+                           (or (string-search "%}" str (+ i 2))
+                               (progn (setq fail-comment (+ i 2)) nil)))))
               (if (and close
                        (not (and (= i 0)
                                  (= (+ close 2) len)
@@ -1844,7 +1876,10 @@ Respects nested same-delimiter openers and unbalanced brackets."
            ((and (< (1+ i) len)
                  (memq (aref str (1+ i)) '(?_ ?* ?= ?+ ?- ?^ ?~))
                  (let* ((dch (aref str (1+ i)))
-                        (close (djot--find-braced-delim-close str (+ i 2) dch)))
+                        (fpos (cdr (assq dch fail-braced)))
+                        (close (unless (and fpos (>= (+ i 2) fpos))
+                                 (or (djot--find-braced-delim-close str (+ i 2) dch)
+                                     (progn (push (cons dch (+ i 2)) fail-braced) nil)))))
                    (when close
                      (djot--flush-chunks chunks events)
                      (let* ((tag (pcase dch

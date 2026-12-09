@@ -94,5 +94,15 @@
             (should (equal (buffer-string) "<p>Hello <strong>world</strong>!</p>\n")))
         (kill-buffer out-buf)))))
 
+(ert-deftest djot-test-adversarial-unclosed ()
+  "Verify unclosed delimiters scale linearly without stack overflow."
+  (dolist (pat '("*a " "**a " "[ " "{* " "{% "))
+    (let* ((doc (apply #'concat (make-list 2000 pat)))
+           (t0 (float-time))
+           (html (djot-render-html doc))
+           (dt (- (float-time) t0)))
+      (should (string-prefix-p "<p>" html))
+      (should (< dt 1.0)))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
