@@ -17,7 +17,9 @@
       (push ev evs))
     (setq evs (nreverse evs))
     (should (equal evs (djot-parse "Hi *there*")))
-    (should (equal (djot-events-to-html evs) "<p>Hi <strong>there</strong></p>\n"))))
+    (should (equal (djot-events-to-html evs) "<p>Hi <strong>there</strong></p>\n"))
+    (should (equal (djot-events-to-html (djot-parser-create "Hi *there*"))
+                   "<p>Hi <strong>there</strong></p>\n"))))
 
 (ert-deftest djot-test-headings-and-forward-refs ()
   "Verify heading sections, deduplicated IDs, and forward implicit links."
@@ -28,6 +30,10 @@
   "Verify class concatenation, last-wins IDs, and inline word wrapping."
   (should (equal (djot-render-html "word{.a #a class=b #b .c}\n")
                  "<p><span class=\"a b c\" id=\"b\">word</span></p>\n"))
+  (should (equal (djot-render-html "hello world{.hi}\n")
+                 "<p>hello <span class=\"hi\">world</span></p>\n"))
+  (should (equal (djot-render-html "你好 世界{.hi}\n")
+                 "<p>你好 <span class=\"hi\">世界</span></p>\n"))
   (should (equal (djot-render-html "{.a}\n::: b\nhi\n:::\n")
                  "<div class=\"a b\">\n<p>hi</p>\n</div>\n")))
 
