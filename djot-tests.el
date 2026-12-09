@@ -1,0 +1,63 @@
+;;; djot-tests.el --- ERT tests for djot.el -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
+;; SPDX-License-Identifier: MIT
+
+;;; Code:
+
+(require 'ert)
+(require 'djot)
+
+(ert-deftest djot-test-pull-api ()
+  "Verify incremental pull iteration via `djot-parser-create' and `djot-parser-next'."
+  (let ((p (djot-parser-create "Hi *there*"))
+        (evs nil)
+        ev)
+    (while (setq ev (djot-parser-next p))
+      (push ev evs))
+    (setq evs (nreverse evs))
+    (should (equal evs (djot-parse "Hi *there*")))
+    (should (equal (djot-events-to-html evs) "<p>Hi <strong>there</strong></p>\n"))))
+
+(ert-deftest djot-test-headings-and-forward-refs ()
+  "Verify heading sections, deduplicated IDs, and forward implicit links."
+  (should (equal (djot-render-html "See [Intro][].\n\n# Intro\n\n## Intro\n")
+                 "<p>See <a href=\"#Intro\">Intro</a>.</p>\n<section id=\"Intro\">\n<h1>Intro</h1>\n<section id=\"Intro-1\">\n<h2>Intro</h2>\n</section>\n</section>\n")))
+
+(ert-deftest djot-test-attributes ()
+  "Verify class concatenation, last-wins IDs, and inline word wrapping."
+  (should (equal (djot-render-html "word{.a #a class=b #b .c}\n")
+                 "<p><span class=\"a b c\" id=\"b\">word</span></p>\n"))
+  (should (equal (djot-render-html "{.a}\n::: b\nhi\n:::\n")
+                 "<div class=\"a b\">\n<p>hi</p>\n</div>\n")))
+
+(ert-deftest djot-test-lists ()
+  "Verify bullet, ordered (alpha/Roman), task, and definition lists."
+  (should (equal (djot-render-html "- [ ] todo\n- [x] done\n")
+                 "<ul class=\"task-list\">\n<li>\n<input disabled=\"\" type=\"checkbox\"/>\ntodo\n</li>\n<li>\n<input disabled=\"\" type=\"checkbox\" checked=\"\"/>\ndone\n</li>\n</ul>\n"))
+  (should (equal (djot-render-html "i. one\nii. two\n")
+                 "<ol type=\"i\">\n<li>\none\n</li>\n<li>\ntwo\n</li>\n</ol>\n"))
+  (should (equal (djot-render-html ": term\n\n  desc\n")
+                 "<dl>\n<dt>term</dt>\n<dd>\n<p>desc</p>\n</dd>\n</dl>\n")))
+
+(ert-deftest djot-test-tables ()
+  "Verify pipe tables with headers, alignment, and caption."
+  (should (equal (djot-render-html "| a | b |\n|:---|---:|\n| 1 | 2 |\n\n^ Cap\n")
+                 "<table>\n<caption>Cap</caption>\n<tr>\n<th style=\"text-align: left;\">a</th>\n<th style=\"text-align: right;\">b</th>\n</tr>\n<tr>\n<td style=\"text-align: left;\">1</td>\n<td style=\"text-align: right;\">2</td>\n</tr>\n</table>\n")))
+
+(ert-deftest djot-test-inlines-and-math ()
+  "Verify braced delimiters, math, raw HTML, and smart punctuation."
+  (should (equal (djot-render-html "{*bold*} {_em_} {=mark=} {+ins+} {-del-} ^2^ ~i~\n")
+                 "<p><strong>bold</strong> <em>em</em> <mark>mark</mark> <ins>ins</ins> <del>del</del> <sup>2</sup> <sub>i</sub></p>\n"))
+  (should (equal (djot-render-html "$`x^2` and $$`y^2`\n")
+                 "<p><span class=\"math inline\">\\(x^2\\)</span> and <span class=\"math display\">\\[y^2\\]</span></p>\n"))
+  (should (equal (djot-render-html "`<b>ok</b>`{=html} -- --- ...\n")
+                 "<p><b>ok</b> \u2013 \u2014 \u2026</p>\n")))
+
+(ert-deftest djot-test-footnotes ()
+  "Verify footnote numbering, backlinks, and nested footnotes."
+  (should (equal (djot-render-html "a[^1] b[^1]\n\n[^1]: note\n")
+                 "<p>a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> b<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
+
+(provide 'djot-tests)
+;;; djot-tests.el ends here
