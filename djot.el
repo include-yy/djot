@@ -47,6 +47,10 @@
 
 ;;;; Utilities & HTML Escaping
 
+(defsubst djot--hspace-p (ch)
+  "Return non-nil if CH is horizontal ASCII whitespace (space or tab)."
+  (or (= ch ?\s) (= ch ?\t)))
+
 (defsubst djot--ws-char-p (ch)
   "Return non-nil if CH is ASCII whitespace."
   (or (= ch ?\s) (= ch ?\t) (= ch ?\n) (= ch ?\r)))
@@ -58,52 +62,80 @@
        (not (and (>= ch ?A) (<= ch ?Z)))
        (not (and (>= ch ?0) (<= ch ?9)))))
 
+(defsubst djot--attr-ident-char-p (ch)
+  "Return non-nil if CH is valid in a Djot attribute identifier or bare value."
+  (or (and (>= ch ?a) (<= ch ?z))
+      (and (>= ch ?A) (<= ch ?Z))
+      (and (>= ch ?0) (<= ch ?9))
+      (= ch ?-) (= ch ?_) (= ch ?:)))
+
+(defsubst djot--trim-ws (str)
+  "Trim leading and trailing ASCII whitespace from STR."
+  (let ((len (length str)))
+    (if (= len 0)
+        str
+      (let ((s 0)
+            (e len))
+        (while (and (< s len) (djot--ws-char-p (aref str s)))
+          (setq s (1+ s)))
+        (while (and (> e s) (djot--ws-char-p (aref str (1- e))))
+          (setq e (1- e)))
+        (if (and (= s 0) (= e len))
+            str
+          (substring str s e))))))
+
 (defsubst djot--insert-escaped-html (str)
-  "Insert HTML-escaped STR directly into the current buffer."
-  (let ((len (length str))
-        (i 0)
-        hit)
-    (while (and (< i len) (setq hit (string-match "[&<>]" str i)))
-      (when (> hit i)
-        (insert (substring str i hit)))
-      (let ((c (aref str hit)))
-        (insert (cond ((= c ?&) "&amp;")
-                      ((= c ?<) "&lt;")
-                      (t "&gt;"))))
-      (setq i (1+ hit)))
-    (when (< i len)
-      (insert (if (= i 0) str (substring str i len))))))
+  "Insert HTML-escaped STR at point (end of output buffer)."
+  (if (not (string-match-p "[&<>]" str))
+      (insert str)
+    (let ((beg (point)))
+      (insert str)
+      (goto-char beg)
+      (while (re-search-forward "[&<>]" nil t)
+        (let ((c (char-before)))
+          (delete-char -1)
+          (insert (cond ((= c ?&) "&amp;")
+                        ((= c ?<) "&lt;")
+                        (t "&gt;")))))
+      (goto-char (point-max)))))
 
 (defun djot--insert-escaped-attr (str)
-  "Insert HTML-attribute-escaped STR directly into the current buffer."
-  (let ((len (length str))
-        (i 0)
-        hit)
-    (while (and (< i len) (setq hit (string-match "[&<>\"\n]" str i)))
-      (when (> hit i)
-        (insert (substring str i hit)))
-      (let ((c (aref str hit)))
-        (insert (cond ((= c ?&) "&amp;")
-                      ((= c ?<) "&lt;")
-                      ((= c ?>) "&gt;")
-                      ((= c ?\") "&quot;")
-                      (t "&#10;"))))
-      (setq i (1+ hit)))
-    (when (< i len)
-      (insert (if (= i 0) str (substring str i len))))))
+  "Insert HTML-attribute-escaped STR at point (end of output buffer)."
+  (if (not (string-match-p "[&<>\"\n]" str))
+      (insert str)
+    (let ((beg (point)))
+      (insert str)
+      (goto-char beg)
+      (while (re-search-forward "[&<>\"\n]" nil t)
+        (let ((c (char-before)))
+          (delete-char -1)
+          (insert (cond ((= c ?&) "&amp;")
+                        ((= c ?<) "&lt;")
+                        ((= c ?>) "&gt;")
+                        ((= c ?\") "&quot;")
+                        (t "&#10;")))))
+      (goto-char (point-max)))))
 
 (defun djot--normalize-ref (str)
-  "Normalize reference label STR (collapse whitespace)."
-  (let ((trimmed (string-trim str)))
+  "Normalize reference label STR (trim and collapse internal whitespace)."
+  (let ((trimmed (djot--trim-ws str)))
     (if (string-match-p "[ \t\r\n][ \t\r\n]\\|[\t\r\n]" trimmed)
         (replace-regexp-in-string "[ \t\r\n]+" " " trimmed)
       trimmed)))
 
 (defun djot--slugify (text used-ids)
   "Generate a unique Djot heading ID from plain TEXT, recording in USED-IDS."
-  (let* ((cleaned (string-trim
-                   (replace-regexp-in-string "[^[:alnum:]_ \t-]" "" text)))
-         (collapsed (replace-regexp-in-string "[ \t\r\n]+" "-" cleaned))
+  (let* ((stripped (if (string-match-p "[^[:alnum:]_ \t-]" text)
+                       (replace-regexp-in-string "[^[:alnum:]_ \t-]" "" text)
+                     text))
+         (cleaned (djot--trim-ws stripped))
+         (collapsed (cond
+                     ((not (string-match-p "[ \t\r\n]" cleaned))
+                      cleaned)
+                     ((not (string-match-p "  \\|[\t\r\n]" cleaned))
+                      (string-replace " " "-" cleaned))
+                     (t
+                      (replace-regexp-in-string "[ \t\r\n]+" "-" cleaned))))
          (empty (string-empty-p collapsed))
          (base (if empty "s" collapsed))
          (n 1)
@@ -121,25 +153,32 @@
 ;; Multiple `class' values are space-concatenated; duplicate `id' or
 ;; other keys take the last value, preserving first-seen key order.
 
+(defun djot--attrs-add (attrs key val)
+  "Destructively add or merge (KEY . VAL) into fresh alist ATTRS."
+  (let ((existing (assoc key attrs)))
+    (cond
+     ((and existing (string= key "class"))
+      (unless (string-empty-p val)
+        (setcdr existing
+                (if (string-empty-p (cdr existing))
+                    val
+                  (concat (cdr existing) " " val))))
+      attrs)
+     (existing
+      (setcdr existing val)
+      attrs)
+     (t
+      (nconc attrs (list (cons key val)))))))
+
 (defun djot--attrs-merge (a b)
   "Merge attribute alists A and B according to Djot rules."
-  (let ((result (mapcar (lambda (kv) (cons (car kv) (cdr kv))) a)))
-    (dolist (kv b)
-      (let* ((k (car kv))
-             (v (cdr kv))
-             (existing (assoc k result)))
-        (cond
-         ((and (string= k "class") existing)
-          (unless (string-empty-p v)
-            (setcdr existing
-                    (if (string-empty-p (cdr existing))
-                        v
-                      (concat (cdr existing) " " v)))))
-         (existing
-          (setcdr existing v))
-         (t
-          (setq result (nconc result (list (cons k v))))))))
-    result))
+  (cond
+   ((null b) a)
+   ((null a) b)
+   (t
+    (let ((result (mapcar (lambda (kv) (cons (car kv) (cdr kv))) a)))
+      (dolist (kv b result)
+        (setq result (djot--attrs-add result (car kv) (cdr kv))))))))
 
 (defun djot--parse-attrs-at (str pos)
   "Parse a Djot `{...}' attribute block in STR starting at POS.
@@ -152,7 +191,7 @@ Return (ATTRS . END-POS) on success, or nil if invalid."
           (done nil))
       (while (and ok (not done) (< i len))
         ;; Skip whitespace
-        (while (and (< i len) (memq (aref str i) '(?\s ?\t ?\n ?\r)))
+        (while (and (< i len) (djot--ws-char-p (aref str i)))
           (setq i (1+ i)))
         (if (>= i len)
             (setq ok nil)
@@ -163,7 +202,7 @@ Return (ATTRS . END-POS) on success, or nil if invalid."
              ;; Comment inside attributes: % ... %
              ((= ch ?%)
               (setq i (1+ i))
-              (while (and (< i len) (not (memq (aref str i) '(?% ?\}))))
+              (while (and (< i len) (let ((c (aref str i))) (and (/= c ?%) (/= c ?\}))))
                 (setq i (1+ i)))
               (when (and (< i len) (= (aref str i) ?%))
                 (setq i (1+ i))))
@@ -171,45 +210,24 @@ Return (ATTRS . END-POS) on success, or nil if invalid."
              ((= ch ?#)
               (setq i (1+ i))
               (let ((start i))
-                (while (and (< i len)
-                            (let ((c (aref str i)))
-                              (or (and (>= c ?a) (<= c ?z))
-                                  (and (>= c ?A) (<= c ?Z))
-                                  (and (>= c ?0) (<= c ?9))
-                                  (memq c '(?- ?_ ?:)))))
+                (while (and (< i len) (djot--attr-ident-char-p (aref str i)))
                   (setq i (1+ i)))
                 (if (= i start)
                     (setq ok nil)
-                  (setq attrs (djot--attrs-merge
-                               attrs (list (cons "id" (substring str start i))))))))
+                  (setq attrs (djot--attrs-add attrs "id" (substring str start i))))))
              ;; Class: .ident
              ((= ch ?.)
               (setq i (1+ i))
               (let ((start i))
-                (while (and (< i len)
-                            (let ((c (aref str i)))
-                              (or (and (>= c ?a) (<= c ?z))
-                                  (and (>= c ?A) (<= c ?Z))
-                                  (and (>= c ?0) (<= c ?9))
-                                  (memq c '(?- ?_ ?:)))))
+                (while (and (< i len) (djot--attr-ident-char-p (aref str i)))
                   (setq i (1+ i)))
                 (if (= i start)
                     (setq ok nil)
-                  (setq attrs (djot--attrs-merge
-                               attrs (list (cons "class" (substring str start i))))))))
+                  (setq attrs (djot--attrs-add attrs "class" (substring str start i))))))
              ;; Key=Value
-             ((let ((c ch))
-                (or (and (>= c ?a) (<= c ?z))
-                    (and (>= c ?A) (<= c ?Z))
-                    (and (>= c ?0) (<= c ?9))
-                    (memq c '(?- ?_ ?:))))
+             ((djot--attr-ident-char-p ch)
               (let ((kstart i))
-                (while (and (< i len)
-                            (let ((c (aref str i)))
-                              (or (and (>= c ?a) (<= c ?z))
-                                  (and (>= c ?A) (<= c ?Z))
-                                  (and (>= c ?0) (<= c ?9))
-                                  (memq c '(?- ?_ ?:)))))
+                (while (and (< i len) (djot--attr-ident-char-p (aref str i)))
                   (setq i (1+ i)))
                 (let ((key (substring str kstart i)))
                   (if (or (>= i len) (/= (aref str i) ?=))
@@ -218,42 +236,49 @@ Return (ATTRS . END-POS) on success, or nil if invalid."
                     (if (>= i len)
                         (setq ok nil)
                       (if (= (aref str i) ?\")
-                          ;; Quoted value
-                          (let ((buf nil) (closed nil))
+                          ;; Quoted value (fast-path when unescaped)
+                          (let ((vstart (1+ i))
+                                (has-esc nil)
+                                (closed nil))
                             (setq i (1+ i))
                             (while (and (< i len) (not closed))
                               (let ((c (aref str i)))
                                 (cond
-                                 ((and (= c ?\\) (< (1+ i) len))
-                                  (let ((nxt (aref str (1+ i))))
-                                    (if (or (= nxt ?\n) (djot--ascii-punct-p nxt))
-                                        (progn
-                                          (unless (= nxt ?\n) (push nxt buf))
-                                          (setq i (+ i 2)))
-                                      (push c buf)
-                                      (setq i (1+ i)))))
+                                 ((= c ?\\)
+                                  (setq has-esc t
+                                        i (min len (+ i 2))))
                                  ((= c ?\")
                                   (setq closed t i (1+ i)))
                                  (t
-                                  (push c buf)
                                   (setq i (1+ i))))))
                             (if (not closed)
                                 (setq ok nil)
-                              (setq attrs (djot--attrs-merge
-                                           attrs (list (cons key (apply #'string (nreverse buf))))))))
+                              (let ((val (if (not has-esc)
+                                             (substring str vstart (1- i))
+                                           (let ((j vstart)
+                                                 (vend (1- i))
+                                                 (buf nil))
+                                             (while (< j vend)
+                                               (let ((c (aref str j)))
+                                                 (if (and (= c ?\\) (< (1+ j) vend))
+                                                     (let ((nxt (aref str (1+ j))))
+                                                       (if (or (= nxt ?\n) (djot--ascii-punct-p nxt))
+                                                           (progn
+                                                             (unless (= nxt ?\n) (push nxt buf))
+                                                             (setq j (+ j 2)))
+                                                         (push c buf)
+                                                         (setq j (1+ j))))
+                                                   (push c buf)
+                                                   (setq j (1+ j)))))
+                                             (apply #'string (nreverse buf))))))
+                                (setq attrs (djot--attrs-add attrs key val)))))
                         ;; Bare value
                         (let ((vstart i))
-                          (while (and (< i len)
-                                      (let ((c (aref str i)))
-                                        (or (and (>= c ?a) (<= c ?z))
-                                            (and (>= c ?A) (<= c ?Z))
-                                            (and (>= c ?0) (<= c ?9))
-                                            (memq c '(?- ?_ ?:)))))
+                          (while (and (< i len) (djot--attr-ident-char-p (aref str i)))
                             (setq i (1+ i)))
                           (if (= i vstart)
                               (setq ok nil)
-                            (setq attrs (djot--attrs-merge
-                                         attrs (list (cons key (substring str vstart i)))))))))))))
+                            (setq attrs (djot--attrs-add attrs key (substring str vstart i)))))))))))
              (t (setq ok nil))))))
       (when (and ok done)
         (cons attrs i)))))
@@ -276,38 +301,51 @@ Return (ATTRS . END-POS) or nil."
 (defun djot--insert-attrs (attrs)
   "Insert attribute alist ATTRS as HTML attributes into the current buffer."
   (while attrs
-    (let ((kv (car attrs)))
-      (insert " " (car kv) "=\"")
-      (djot--insert-escaped-attr (cdr kv))
-      (insert "\""))
+    (let* ((kv (car attrs))
+           (val (cdr kv)))
+      (if (not (string-match-p "[&<>\"\n]" val))
+          (insert " " (car kv) "=\"" val "\"")
+        (insert " " (car kv) "=\"")
+        (djot--insert-escaped-attr val)
+        (insert "\"")))
     (setq attrs (cdr attrs))))
 
 ;;;; Line & Block Helpers
 
 (defun djot--split-lines (str)
-  "Split STR into a vector of lines (stripping trailing CR if CRLF)."
+  "Split STR into a vector of lines (normalizing CRLF to LF)."
   (let* ((normalized (if (string-search "\r\n" str)
-                         (replace-regexp-in-string "\r\n" "\n" str t t)
+                         (string-replace "\r\n" "\n" str)
                        str))
-         (len (length normalized))
-         (pos 0)
-         (lines nil)
-         nl)
+         (len (length normalized)))
     (if (= len 0)
         (vector "")
-      (while (setq nl (string-search "\n" normalized pos))
-        (push (substring normalized pos nl) lines)
-        (setq pos (1+ nl)))
-      ;; Omit single trailing empty line if input ended with newline
-      (when (< pos len)
-        (push (substring normalized pos len) lines))
-      (vconcat (nreverse lines)))))
+      ;; Count lines first so we fill the result vector directly without consing
+      (let ((count 0)
+            (pos 0)
+            nl)
+        (while (setq nl (string-search "\n" normalized pos))
+          (setq count (1+ count)
+                pos (1+ nl)))
+        (when (< pos len)
+          (setq count (1+ count)))
+        (let ((vec (make-vector count ""))
+              (idx 0))
+          (setq pos 0)
+          (while (setq nl (string-search "\n" normalized pos))
+            (when (> nl pos)
+              (aset vec idx (substring normalized pos nl)))
+            (setq idx (1+ idx)
+                  pos (1+ nl)))
+          (when (< pos len)
+            (aset vec idx (substring normalized pos len)))
+          vec)))))
 
 (defsubst djot--first-nonblank-char (line)
   "Return the first non-space/tab character in LINE, or nil if blank."
   (let ((len (length line))
         (i 0))
-    (while (and (< i len) (let ((c (aref line i))) (or (= c ?\s) (= c ?\t))))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
       (setq i (1+ i)))
     (and (< i len) (aref line i))))
 
@@ -326,9 +364,9 @@ Return (ATTRS . END-POS) or nil."
 (defsubst djot--trim-left-hws (str)
   "Strip leading spaces and tabs from STR without allocating when unindented."
   (let ((len (length str)))
-    (if (and (> len 0) (let ((c (aref str 0))) (or (= c ?\s) (= c ?\t))))
+    (if (and (> len 0) (djot--hspace-p (aref str 0)))
         (let ((i 1))
-          (while (and (< i len) (let ((c (aref str i))) (or (= c ?\s) (= c ?\t))))
+          (while (and (< i len) (djot--hspace-p (aref str i)))
             (setq i (1+ i)))
           (substring str i))
       str)))
@@ -336,50 +374,145 @@ Return (ATTRS . END-POS) or nil."
 (defsubst djot--trim-right-hws (str)
   "Strip trailing spaces and tabs from STR without allocating when clean."
   (let ((len (length str)))
-    (if (and (> len 0) (let ((c (aref str (1- len)))) (or (= c ?\s) (= c ?\t))))
+    (if (and (> len 0) (djot--hspace-p (aref str (1- len))))
         (let ((e (1- len)))
-          (while (and (> e 0) (let ((c (aref str (1- e)))) (or (= c ?\s) (= c ?\t))))
+          (while (and (> e 0) (djot--hspace-p (aref str (1- e))))
             (setq e (1- e)))
           (substring str 0 e))
       str)))
 
 (defun djot--thematic-break-p (line)
   "Return non-nil if LINE is a Djot thematic break (3+ `-' or `*')."
-  (let ((fc (djot--first-nonblank-char line)))
-    (and fc (or (= fc ?-) (= fc ?*))
-         (string-match-p "\\`[ \t]*\\(?:[-*][ \t]*\\)\\{3,\\}\\'" line))))
+  (let ((len (length line))
+        (i 0)
+        (cnt 0)
+        (ok t))
+    (while (and ok (< i len))
+      (let ((c (aref line i)))
+        (cond
+         ((or (= c ?-) (= c ?*))
+          (setq cnt (1+ cnt) i (1+ i)))
+         ((djot--hspace-p c)
+          (setq i (1+ i)))
+         (t
+          (setq ok nil)))))
+    (and ok (>= cnt 3))))
 
 (defun djot--heading-match (line)
   "Match a Djot heading on LINE.  Return (LEVEL . TEXT) or nil."
-  (when (eq (djot--first-nonblank-char line) ?#)
-    (when (string-match "\\`[ \t]*\\(#+\\)\\(?:[ \t]+\\(.*\\)\\|[ \t]*\\)\\'" line)
-      (let ((hashes (match-string 1 line))
-            (rest (or (match-string 2 line) "")))
-        (cons (length hashes) (string-trim-right rest))))))
+  (let ((len (length line))
+        (i 0))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
+      (setq i (1+ i)))
+    (when (and (< i len) (= (aref line i) ?#))
+      (let ((hstart i))
+        (while (and (< i len) (= (aref line i) ?#))
+          (setq i (1+ i)))
+        (let ((level (- i hstart)))
+          (when (or (= i len) (djot--hspace-p (aref line i)))
+            (while (and (< i len) (djot--hspace-p (aref line i)))
+              (setq i (1+ i)))
+            (let ((end len))
+              (while (and (> end i) (djot--hspace-p (aref line (1- end))))
+                (setq end (1- end)))
+              (cons level (if (= i end) "" (substring line i end))))))))))
 
 (defun djot--code-fence-match (line)
   "Match a Djot code fence opener on LINE.
 Return (CHAR COUNT INFO-STR INDENT) or nil."
-  (let ((fc (djot--first-nonblank-char line)))
-    (when (and fc (or (= fc ?`) (= fc ?~))
-               (string-match "\\`\\([ \t]*\\)\\(`\\{3,\\}\\|~\\{3,\\}\\)[ \t]*\\(.*\\)\\'" line))
-      (let* ((indent (length (match-string 1 line)))
-             (fence (match-string 2 line))
-             (ch (aref fence 0))
-             (info (string-trim (match-string 3 line))))
-        ;; Djot code fence info is a single token (no whitespace) and backtick fences cannot contain backticks
-        (unless (or (string-match-p "[ \t]" info)
-                    (and (= ch ?`) (string-match-p "`" info)))
-          (list ch (length fence) info indent))))))
+  (let ((len (length line))
+        (i 0))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
+      (setq i (1+ i)))
+    (when (< (+ i 2) len)
+      (let ((ch (aref line i)))
+        (when (and (or (= ch ?`) (= ch ?~))
+                   (= (aref line (1+ i)) ch)
+                   (= (aref line (+ i 2)) ch))
+          (let ((indent i)
+                (fstart i))
+            (setq i (+ i 3))
+            (while (and (< i len) (= (aref line i) ch))
+              (setq i (1+ i)))
+            (let ((cnt (- i fstart)))
+              (while (and (< i len) (djot--hspace-p (aref line i)))
+                (setq i (1+ i)))
+              (let ((end len))
+                (while (and (> end i) (djot--hspace-p (aref line (1- end))))
+                  (setq end (1- end)))
+                ;; Info string must be a single token and lack ` when fence uses `
+                (let ((k i) (ok t))
+                  (while (and ok (< k end))
+                    (let ((c (aref line k)))
+                      (if (or (djot--hspace-p c) (and (= ch ?`) (= c ?`)))
+                          (setq ok nil)
+                        (setq k (1+ k)))))
+                  (when ok
+                    (list ch cnt (if (= i end) "" (substring line i end)) indent)))))))))))
 
 (defun djot--div-fence-match (line)
   "Match a Djot fenced div opener on LINE.
 Return (COUNT CLASS INDENT) or nil."
-  (when (and (eq (djot--first-nonblank-char line) ?:)
-             (string-match "\\`\\([ \t]*\\)\\(:\\{3,\\}\\)[ \t]*\\([a-zA-Z0-9_:-]*\\)[ \t]*\\'" line))
-    (list (length (match-string 2 line))
-          (match-string 3 line)
-          (length (match-string 1 line)))))
+  (let ((len (length line))
+        (i 0))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
+      (setq i (1+ i)))
+    (when (and (< (+ i 2) len)
+               (= (aref line i) ?:)
+               (= (aref line (1+ i)) ?:)
+               (= (aref line (+ i 2)) ?:))
+      (let ((indent i)
+            (fstart i))
+        (setq i (+ i 3))
+        (while (and (< i len) (= (aref line i) ?:))
+          (setq i (1+ i)))
+        (let ((cnt (- i fstart)))
+          (while (and (< i len) (djot--hspace-p (aref line i)))
+            (setq i (1+ i)))
+          (let ((cstart i))
+            (while (and (< i len) (djot--attr-ident-char-p (aref line i)))
+              (setq i (1+ i)))
+            (let ((cend i))
+              (while (and (< i len) (djot--hspace-p (aref line i)))
+                (setq i (1+ i)))
+              (when (= i len)
+                (list cnt (if (= cstart cend) "" (substring line cstart cend)) indent)))))))))
+
+(defun djot--blockquote-line-p (line)
+  "Return non-nil if LINE starts a Djot block quote (`>' + space/tab/EOL)."
+  (let ((len (length line))
+        (i 0))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
+      (setq i (1+ i)))
+    (and (< i len)
+         (= (aref line i) ?>)
+         (or (= (1+ i) len) (djot--hspace-p (aref line (1+ i)))))))
+
+(defun djot--strip-blockquote-marker (line)
+  "Match a Djot `>' prefix on LINE and return stripped content string, or nil."
+  (let ((len (length line))
+        (i 0))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
+      (setq i (1+ i)))
+    (when (and (< i len) (= (aref line i) ?>))
+      (let ((p (1+ i)))
+        (cond
+         ((= p len) "")
+         ((= (aref line p) ?\s)
+          (if (< (1+ p) len) (substring line (1+ p)) ""))
+         (t
+          (let ((k p))
+            (while (and (< k len) (djot--hspace-p (aref line k)))
+              (setq k (1+ k)))
+            (when (= k len) ""))))))))
+
+(defsubst djot--lower-roman-char-p (ch)
+  "Return non-nil if CH is a lowercase Roman numeral character."
+  (or (= ch ?i) (= ch ?v) (= ch ?x) (= ch ?l) (= ch ?c) (= ch ?d) (= ch ?m)))
+
+(defsubst djot--upper-roman-char-p (ch)
+  "Return non-nil if CH is an uppercase Roman numeral character."
+  (or (= ch ?I) (= ch ?V) (= ch ?X) (= ch ?L) (= ch ?C) (= ch ?D) (= ch ?M)))
 
 (defun djot--roman-to-int (str)
   "Convert Roman numeral STR to integer, or nil if invalid."
@@ -399,127 +532,120 @@ Return (COUNT CLASS INDENT) or nil."
             (setq total (+ total cur) i (1+ i))))))
     (when ok total)))
 
-(defun djot--list-marker-plausible-p (line pos)
-  "Return non-nil if LINE at non-blank index POS may start a list marker."
-  (let* ((len (length line))
-         (fc (aref line pos))
-         (p1 (1+ pos)))
-    (cond
-     ((memq fc '(?- ?* ?+ ?:))
-      (or (= p1 len) (= (aref line p1) ?\s)))
-     ((= fc ?\()
-      (and (< p1 len) (string-match-p ")" line p1)))
-     ((and (>= fc ?0) (<= fc ?9))
-      (let ((k p1))
-        (while (and (< k len) (>= (aref line k) ?0) (<= (aref line k) ?9))
-          (setq k (1+ k)))
-        (and (< k len)
-             (memq (aref line k) '(?. ?\)))
-             (or (= (1+ k) len) (= (aref line (1+ k)) ?\s)))))
-     ((or (and (>= fc ?a) (<= fc ?z))
-          (and (>= fc ?A) (<= fc ?Z)))
-      (or (and (< p1 len)
-               (memq (aref line p1) '(?. ?\)))
-               (or (= (1+ p1) len) (= (aref line (1+ p1)) ?\s)))
-          (and (memq fc '(?i ?v ?x ?l ?c ?d ?m ?I ?V ?X ?L ?C ?D ?M))
-               (let ((k p1))
-                 (while (and (< k len)
-                             (memq (aref line k)
-                                   '(?i ?v ?x ?l ?c ?d ?m ?I ?V ?X ?L ?C ?D ?M)))
-                   (setq k (1+ k)))
-                 (and (< k len)
-                      (memq (aref line k) '(?. ?\)))
-                      (or (= (1+ k) len) (= (aref line (1+ k)) ?\s)))))))
-     (t nil))))
-
 (defun djot--list-marker-match (line)
   "Match a Djot list item marker on LINE.
 Return plist with :kind, :marker, :start, :style, :indent, :content-col, :task."
   (let ((len (length line))
-        (pos 0))
-    (while (and (< pos len) (let ((c (aref line pos))) (or (= c ?\s) (= c ?\t))))
+        (pos 0)
+        (indent 0))
+    (while (and (< pos len) (= (aref line pos) ?\s))
       (setq pos (1+ pos)))
-    (when (and (< pos len) (djot--list-marker-plausible-p line pos))
+    (setq indent pos)
+    (while (and (< pos len) (djot--hspace-p (aref line pos)))
+      (setq pos (1+ pos)))
+    (when (< pos len)
       (let ((fc (aref line pos))
-            (indent (djot--leading-spaces line)))
+            (p1 (1+ pos)))
         (cond
          ;; Bullet or task list: - / * / +
          ((or (= fc ?-) (= fc ?*) (= fc ?+))
-          (let ((marker (cond ((= fc ?-) "-") ((= fc ?*) "*") (t "+")))
-                (p1 (1+ pos)))
-            (if (and (<= (+ pos 5) len)
-                     (= (aref line p1) ?\s)
-                     (= (aref line (+ pos 2)) ?\[)
-                     (let ((tc (aref line (+ pos 3))))
-                       (or (= tc ?\s) (= tc ?x) (= tc ?X)))
-                     (= (aref line (+ pos 4)) ?\])
-                     (or (= (+ pos 5) len) (= (aref line (+ pos 5)) ?\s)))
-                (list :kind 'task
+          (when (or (= p1 len) (= (aref line p1) ?\s))
+            (let ((marker (cond ((= fc ?-) "-") ((= fc ?*) "*") (t "+"))))
+              (if (and (<= (+ pos 5) len)
+                       (= (aref line p1) ?\s)
+                       (= (aref line (+ pos 2)) ?\[)
+                       (let ((tc (aref line (+ pos 3))))
+                         (or (= tc ?\s) (= tc ?x) (= tc ?X)))
+                       (= (aref line (+ pos 4)) ?\])
+                       (or (= (+ pos 5) len) (= (aref line (+ pos 5)) ?\s)))
+                  (list :kind 'task
+                        :marker marker
+                        :task (if (= (aref line (+ pos 3)) ?\s) 'unchecked 'checked)
+                        :indent indent
+                        :content-col (+ indent 2)
+                        :first-text (if (< (+ pos 6) len)
+                                        (substring line (+ pos 6))
+                                      ""))
+                (list :kind 'bullet
                       :marker marker
-                      :task (if (= (aref line (+ pos 3)) ?\s) 'unchecked 'checked)
                       :indent indent
                       :content-col (+ indent 2)
-                      :first-text (if (< (+ pos 6) len)
-                                      (substring line (+ pos 6))
-                                    ""))
-              (list :kind 'bullet
-                    :marker marker
-                    :indent indent
-                    :content-col (+ indent 2)
-                    :first-text (if (< (1+ p1) len)
-                                    (substring line (1+ p1))
-                                  "")))))
+                      :first-text (if (< (1+ p1) len)
+                                      (substring line (1+ p1))
+                                    ""))))))
          ;; Definition list: :
          ((= fc ?:)
-          (list :kind 'definition
-                :marker ":"
-                :indent indent
-                :content-col (+ indent 2)
-                :first-text (if (< (+ pos 2) len)
-                                (substring line (+ pos 2))
-                              "")))
+          (when (or (= p1 len) (= (aref line p1) ?\s))
+            (list :kind 'definition
+                  :marker ":"
+                  :indent indent
+                  :content-col (+ indent 2)
+                  :first-text (if (< (+ pos 2) len)
+                                  (substring line (+ pos 2))
+                                ""))))
          ;; Ordered list: 1. / 1) / (1) / a. / A. / roman numerals
          (t
-          (let ((case-fold-search nil)
-                (rest (if (= pos 0) line (substring line pos))))
-            (when (string-match "\\`\\(([0-9]+)\\|([a-z])\\|([A-Z])\\|([ivxlcdm]+)\\|([IVXLCDM]+)\\|[0-9]+[.)]\\|[a-z][.)]\\|[A-Z][.)]\\|[ivxlcdm]+[.)]\\|[IVXLCDM]+[.)]\\)\\(?: \\(.*\\)\\|\\'\\)" rest)
-              (let* ((raw (match-string 1 rest))
-                     (delim (cond
-                             ((string-prefix-p "(" raw) "()")
-                             ((string-suffix-p "." raw) ".")
-                             (t ")")))
-                     (inner (replace-regexp-in-string "[().]" "" raw))
-                     (style (cond
-                             ((string-match-p "\\`[0-9]+\\'" inner) 'decimal)
-                             ((string-match-p "\\`[ivxlcdm]+\\'" inner) 'lower-roman)
-                             ((string-match-p "\\`[IVXLCDM]+\\'" inner) 'upper-roman)
-                             ((string-match-p "\\`[a-z]\\'" inner) 'lower-alpha)
-                             (t 'upper-alpha)))
-                     (start (pcase style
-                              ('decimal (string-to-number inner))
-                              ('lower-roman (djot--roman-to-int inner))
-                              ('upper-roman (djot--roman-to-int inner))
-                              ('lower-alpha (1+ (- (aref inner 0) ?a)))
-                              ('upper-alpha (1+ (- (aref inner 0) ?A))))))
-                (list :kind 'ordered
-                      :marker (format "%s:%s" style delim)
-                      :delim delim
-                      :inner inner
-                      :style style
-                      :start start
-                      :indent indent
-                      :content-col (+ indent (length raw) 1)
-                      :first-text (or (match-string 2 rest) "")))))))))))
+          (let* ((paren (= fc ?\())
+                 (istart (if paren p1 pos)))
+            (when (< istart len)
+              (let ((c0 (aref line istart))
+                    (iend istart)
+                    (style nil))
+                (cond
+                 ((and (>= c0 ?0) (<= c0 ?9))
+                  (setq iend (1+ istart) style 'decimal)
+                  (while (and (< iend len)
+                              (let ((c (aref line iend))) (and (>= c ?0) (<= c ?9))))
+                    (setq iend (1+ iend))))
+                 ((djot--lower-roman-char-p c0)
+                  (setq iend (1+ istart) style 'lower-roman)
+                  (while (and (< iend len) (djot--lower-roman-char-p (aref line iend)))
+                    (setq iend (1+ iend))))
+                 ((djot--upper-roman-char-p c0)
+                  (setq iend (1+ istart) style 'upper-roman)
+                  (while (and (< iend len) (djot--upper-roman-char-p (aref line iend)))
+                    (setq iend (1+ iend))))
+                 ((and (>= c0 ?a) (<= c0 ?z))
+                  (setq iend (1+ istart) style 'lower-alpha))
+                 ((and (>= c0 ?A) (<= c0 ?Z))
+                  (setq iend (1+ istart) style 'upper-alpha)))
+                (when (and style (< iend len))
+                  (let* ((dc (aref line iend))
+                         (delim (if paren
+                                    (and (= dc ?\)) "()")
+                                  (cond ((= dc ?.) ".")
+                                        ((= dc ?\)) ")")
+                                        (t nil))))
+                         (mend (1+ iend)))
+                    (when (and delim (or (= mend len) (= (aref line mend) ?\s)))
+                      (let* ((inner (substring line istart iend))
+                             (start (pcase style
+                                      ('decimal (string-to-number inner))
+                                      ('lower-roman (djot--roman-to-int inner))
+                                      ('upper-roman (djot--roman-to-int inner))
+                                      ('lower-alpha (1+ (- c0 ?a)))
+                                      ('upper-alpha (1+ (- c0 ?A))))))
+                        (list :kind 'ordered
+                              :marker (concat (symbol-name style) ":" delim)
+                              :delim delim
+                              :inner inner
+                              :style style
+                              :start start
+                              :indent indent
+                              :content-col (+ indent (- mend pos) 1)
+                              :first-text (if (< (1+ mend) len)
+                                              (substring line (1+ mend))
+                                            "")))))))))))))))
 
 (defun djot--table-row-p (line)
   "Return non-nil if LINE looks like a Djot pipe table row."
   (let ((len (length line))
         (s 0))
-    (while (and (< s len) (let ((c (aref line s))) (or (= c ?\s) (= c ?\t))))
+    (while (and (< s len) (djot--hspace-p (aref line s)))
       (setq s (1+ s)))
     (when (and (< s len) (= (aref line s) ?|))
       (let ((e len))
-        (while (and (> e s) (let ((c (aref line (1- e)))) (or (= c ?\s) (= c ?\t))))
+        (while (and (> e s) (djot--hspace-p (aref line (1- e))))
           (setq e (1- e)))
         (and (>= (- e s) 2)
              (= (aref line (1- e)) ?|)
@@ -534,7 +660,7 @@ Return plist with :kind, :marker, :start, :style, :indent, :content-col, :task."
                    (ok t)
                    hit)
                (while (and ok (< i lim)
-                           (setq hit (string-match "[\\`]" line i))
+                           (setq hit (string-match-p "[\\`]" line i))
                            (< hit lim))
                  (if (= (aref line hit) ?\\)
                      (setq i (+ hit 2))
@@ -553,11 +679,11 @@ Return plist with :kind, :marker, :start, :style, :indent, :content-col, :task."
 Return list of alignments (`default', `left', `center', `right') or nil."
   (let ((len (length line))
         (s 0))
-    (while (and (< s len) (let ((c (aref line s))) (or (= c ?\s) (= c ?\t))))
+    (while (and (< s len) (djot--hspace-p (aref line s)))
       (setq s (1+ s)))
     (when (and (< s len) (= (aref line s) ?|))
       (let ((e len))
-        (while (and (> e s) (let ((c (aref line (1- e)))) (or (= c ?\s) (= c ?\t))))
+        (while (and (> e s) (djot--hspace-p (aref line (1- e))))
           (setq e (1- e)))
         (when (and (>= (- e s) 3) (= (aref line (1- e)) ?|))
           (let ((i (1+ s))
@@ -591,32 +717,32 @@ Return list of alignments (`default', `left', `center', `right') or nil."
             (when (and ok aligns)
               (nreverse aligns))))))))
 
-(defun djot--trim-table-cell (s)
-  "Trim leading/trailing whitespace from table cell S, preserving `\\ '."
-  (let* ((len (length s))
-         (start 0)
-         (end len))
-    (while (and (< start len) (let ((c (aref s start))) (or (= c ?\s) (= c ?\t))))
+(defsubst djot--slice-table-cell (s seg lim)
+  "Extract trimmed table cell slice S[SEG..LIM), preserving trailing `\\ '."
+  (let ((start seg)
+        (end lim))
+    (while (and (< start lim) (djot--hspace-p (aref s start)))
       (setq start (1+ start)))
-    (while (and (> end start) (let ((c (aref s (1- end)))) (or (= c ?\s) (= c ?\t))))
+    (while (and (> end start) (djot--hspace-p (aref s (1- end))))
       (setq end (1- end)))
     ;; Preserve a single trailing space when preceded by `\'
-    (when (and (< end len) (> end start)
+    (when (and (< end lim) (> end start)
                (= (aref s (1- end)) ?\\)
                (= (aref s end) ?\s))
       (setq end (1+ end)))
-    (if (and (= start 0) (= end len))
-        s
-      (substring s start end))))
+    (cond
+     ((= start end) "")
+     ((and (= start 0) (= end (length s))) s)
+     (t (substring s start end)))))
 
 (defun djot--split-table-cells (line)
   "Split pipe table row LINE into cell strings (respecting `\\|' and backticks)."
   (let ((len (length line))
         (s 0))
-    (while (and (< s len) (let ((c (aref line s))) (or (= c ?\s) (= c ?\t))))
+    (while (and (< s len) (djot--hspace-p (aref line s)))
       (setq s (1+ s)))
     (let ((e len))
-      (while (and (> e s) (let ((c (aref line (1- e)))) (or (= c ?\s) (= c ?\t))))
+      (while (and (> e s) (djot--hspace-p (aref line (1- e))))
         (setq e (1- e)))
       (let ((i (1+ s))
             (lim (1- e))
@@ -625,7 +751,7 @@ Return list of alignments (`default', `left', `center', `right') or nil."
             (parts nil)
             hit)
         (while (< i lim)
-          (setq hit (string-match "[\\`|]" line i))
+          (setq hit (string-match-p "[\\`|]" line i))
           (if (or (null hit) (>= hit lim))
               (setq i lim)
             (let ((c (aref line hit)))
@@ -645,42 +771,80 @@ Return list of alignments (`default', `left', `center', `right') or nil."
                          (close (djot--find-matching-backticks line j cnt)))
                     (setq i (if (and close (< close lim)) (+ close cnt) j)))))
                (t
-                (let ((raw (if parts
-                               (progn
-                                 (when (> hit seg)
-                                   (push (substring line seg hit) parts))
-                                 (prog1 (apply #'concat (nreverse parts))
-                                   (setq parts nil)))
-                             (substring line seg hit))))
-                  (push (djot--trim-table-cell raw) cells))
+                (push (if parts
+                          (let ((joined (progn
+                                          (when (> hit seg)
+                                            (push (substring line seg hit) parts))
+                                          (prog1 (apply #'concat (nreverse parts))
+                                            (setq parts nil)))))
+                            (djot--slice-table-cell joined 0 (length joined)))
+                        (djot--slice-table-cell line seg hit))
+                      cells)
                 (setq i (1+ hit) seg i))))))
-        (let ((raw (if parts
-                       (progn
-                         (when (> lim seg)
-                           (push (substring line seg lim) parts))
-                         (apply #'concat (nreverse parts)))
-                     (substring line seg lim))))
-          (push (djot--trim-table-cell raw) cells))
+        (push (if parts
+                  (let ((joined (progn
+                                  (when (> lim seg)
+                                    (push (substring line seg lim) parts))
+                                  (apply #'concat (nreverse parts)))))
+                    (djot--slice-table-cell joined 0 (length joined)))
+                (djot--slice-table-cell line seg lim))
+              cells)
         (nreverse cells)))))
 
 (defun djot--link-def-match (line)
   "Match a Djot link reference definition `[label]: url' on LINE.
 Return (LABEL . URL) or nil."
-  (when (and (eq (djot--first-nonblank-char line) ?\[)
-             (string-match "\\`[ \t]*\\[\\([^]\n]+\\)\\]:[ \t]*\\([^ \t\n]*\\)[ \t]*\\'" line))
-    (let ((label (match-string 1 line))
-          (url (match-string 2 line)))
-      ;; Exclude footnote definitions [^label]:
-      (unless (string-prefix-p "^" label)
-        (cons (djot--normalize-ref label) url)))))
+  (let ((len (length line))
+        (i 0))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
+      (setq i (1+ i)))
+    ;; Must start with `[', not `[^' (footnote definition)
+    (when (and (< (+ i 2) len)
+               (= (aref line i) ?\[)
+               (/= (aref line (1+ i)) ?^))
+      (let ((close (string-search "]" line (1+ i))))
+        (when (and close
+                   (> close (1+ i))
+                   (< (1+ close) len)
+                   (= (aref line (1+ close)) ?:))
+          (let ((ustart (+ close 2)))
+            (while (and (< ustart len) (djot--hspace-p (aref line ustart)))
+              (setq ustart (1+ ustart)))
+            (let ((uend ustart))
+              (while (and (< uend len) (not (djot--hspace-p (aref line uend))))
+                (setq uend (1+ uend)))
+              (let ((k uend))
+                (while (and (< k len) (djot--hspace-p (aref line k)))
+                  (setq k (1+ k)))
+                (when (= k len)
+                  (cons (djot--normalize-ref (substring line (1+ i) close))
+                        (if (= ustart uend) "" (substring line ustart uend))))))))))))
 
 (defun djot--footnote-def-match (line)
   "Match a Djot footnote definition `[^label]: ...' on LINE.
 Return (LABEL . FIRST-LINE) or nil."
-  (when (and (eq (djot--first-nonblank-char line) ?\[)
-             (string-match "\\`[ \t]*\\[\\^\\([^]\n]+\\)\\]:\\(?:[ \t]+\\(.*\\)\\|[ \t]*\\)\\'" line))
-    (cons (djot--normalize-ref (match-string 1 line))
-          (or (match-string 2 line) ""))))
+  (let ((len (length line))
+        (i 0))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
+      (setq i (1+ i)))
+    (when (and (< (+ i 3) len)
+               (= (aref line i) ?\[)
+               (= (aref line (1+ i)) ?^))
+      (let ((close (string-search "]" line (+ i 2))))
+        (when (and close
+                   (> close (+ i 2))
+                   (< (1+ close) len)
+                   (= (aref line (1+ close)) ?:))
+          (let ((after (+ close 2)))
+            (cond
+             ((= after len)
+              (cons (djot--normalize-ref (substring line (+ i 2) close)) ""))
+             ((djot--hspace-p (aref line after))
+              (let ((tstart (1+ after)))
+                (while (and (< tstart len) (djot--hspace-p (aref line tstart)))
+                  (setq tstart (1+ tstart)))
+                (cons (djot--normalize-ref (substring line (+ i 2) close))
+                      (if (< tstart len) (substring line tstart) "")))))))))))
 
 (defsubst djot--strip-indent (line n)
   "Strip up to N leading spaces from LINE without allocating when unindented."
@@ -693,14 +857,14 @@ Return (LABEL . FIRST-LINE) or nil."
   "Return non-nil if LINE closes a code fence of at least CNT copies of CH."
   (let ((len (length line))
         (i 0))
-    (while (and (< i len) (let ((c (aref line i))) (or (= c ?\s) (= c ?\t))))
+    (while (and (< i len) (djot--hspace-p (aref line i)))
       (setq i (1+ i)))
     (when (and (< i len) (= (aref line i) ch))
       (let ((start i))
         (while (and (< i len) (= (aref line i) ch))
           (setq i (1+ i)))
         (when (>= (- i start) cnt)
-          (while (and (< i len) (let ((c (aref line i))) (or (= c ?\s) (= c ?\t))))
+          (while (and (< i len) (djot--hspace-p (aref line i)))
             (setq i (1+ i)))
           (= i len))))))
 
@@ -760,11 +924,11 @@ Return plist (:links HASH :footnotes HASH :used-ids HASH :heading-ids HASH)."
                                  (not (djot--thematic-break-p (aref lines i)))
                                  (not (djot--code-fence-match (aref lines i)))
                                  (not (djot--div-fence-match (aref lines i)))
-                                 (not (string-match-p "\\`[ \t]*>\\(?:[ \t]\\|\\'\\)" (aref lines i)))
+                                 (not (djot--blockquote-line-p (aref lines i)))
                                  (let ((nhd (djot--heading-match (aref lines i))))
                                    (or (null nhd) (= (car nhd) level))))
                        (let ((nhd (djot--heading-match (aref lines i))))
-                         (push (if nhd (cdr nhd) (string-trim (aref lines i))) text-lines))
+                         (push (if nhd (cdr nhd) (djot--trim-ws (aref lines i))) text-lines))
                        (setq i (1+ i)))
                      (let* ((joined (if (cdr text-lines)
                                         (let ((cleaned (delq nil (mapcar (lambda (s) (unless (string-empty-p s) s))
@@ -790,7 +954,7 @@ Return plist (:links HASH :footnotes HASH :used-ids HASH :heading-ids HASH)."
                      (while (and (< i n)
                                  (not (djot--blank-line-p (aref lines i)))
                                  (> (djot--leading-spaces (aref lines i)) 0))
-                       (setq url (concat url (string-trim (aref lines i)))
+                       (setq url (concat url (djot--trim-ws (aref lines i)))
                              i (1+ i)))
                      (unless (gethash label links)
                        (puthash label (cons url pending-attrs) links))
@@ -815,13 +979,19 @@ Return plist (:links HASH :footnotes HASH :used-ids HASH :heading-ids HASH)."
                                (setq i j)))
                          (push (djot--strip-indent (aref lines i) 2) body-lines)
                          (setq i (1+ i))))
-                     ;; Register nested footnote defs if present inside footnote body
-                     (let ((sub-ctx (djot--prescan (vconcat (reverse body-lines)))))
-                       (maphash (lambda (k v)
-                                  (unless (gethash k footnotes)
-                                    (puthash k v footnotes)))
-                                (plist-get sub-ctx :footnotes)))
-                     (puthash label (vconcat (nreverse body-lines)) footnotes)
+                     ;; Register nested footnote defs only if `[` starts any line in body
+                     (let ((body-vec (vconcat (nreverse body-lines)))
+                           (has-bracket nil))
+                       (dotimes (bi (length body-vec))
+                         (when (eq (djot--first-nonblank-char (aref body-vec bi)) ?\[)
+                           (setq has-bracket t)))
+                       (when has-bracket
+                         (let ((sub-ctx (djot--prescan body-vec)))
+                           (maphash (lambda (k v)
+                                      (unless (gethash k footnotes)
+                                        (puthash k v footnotes)))
+                                    (plist-get sub-ctx :footnotes))))
+                       (puthash label body-vec footnotes))
                      (setq pending-attrs nil))
                    t))))
          (t
@@ -844,7 +1014,7 @@ Continuation lines must be indented.  Return (ATTRS . NEXT-IDX) or nil."
   (let ((line (aref lines idx)))
     (when (eq (djot--first-nonblank-char line) ?\{)
       (let ((n (length lines))
-            (acc (string-trim line))
+            (acc (djot--trim-ws line))
             (j (1+ idx))
             (res nil))
         (setq res (djot--parse-consecutive-attrs acc 0))
@@ -929,11 +1099,11 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
                                  (not (djot--thematic-break-p (aref lines i)))
                                  (not (djot--code-fence-match (aref lines i)))
                                  (not (djot--div-fence-match (aref lines i)))
-                                 (not (string-match-p "\\`[ \t]*>\\(?:[ \t]\\|\\'\\)" (aref lines i)))
+                                 (not (djot--blockquote-line-p (aref lines i)))
                                  (let ((nhd (djot--heading-match (aref lines i))))
                                    (or (null nhd) (= (car nhd) level))))
                        (let ((nhd (djot--heading-match (aref lines i))))
-                         (push (if nhd (cdr nhd) (string-trim (aref lines i))) text-lines))
+                         (push (if nhd (cdr nhd) (djot--trim-ws (aref lines i))) text-lines))
                        (setq i (1+ i)))
                      (let* ((full-text (if (cdr text-lines)
                                            (mapconcat #'identity
@@ -991,7 +1161,9 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
                        (setq i (1+ i)))
                      (when (< i n) (setq i (1+ i)))
                      (let ((body (if code-lines
-                                     (concat (mapconcat #'identity (nreverse code-lines) "\n") "\n")
+                                     (progn
+                                       (push "" code-lines)
+                                       (mapconcat #'identity (nreverse code-lines) "\n"))
                                    "")))
                        (if (string-prefix-p "=" info)
                            (push (list 'raw-block (substring info 1) body) events)
@@ -1026,18 +1198,19 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
                                (setq i (1+ i))
                                t)))
                           ((let ((sub (djot--div-fence-match cur)))
-                             (when (and sub (string-empty-p (nth 1 sub))
-                                        (>= (nth 0 sub) (car div-stack)))
-                               (pop div-stack)
-                               (when div-stack (push cur inner-lines))
-                               (setq i (1+ i))
-                               t)))
-                          ((let ((sub (djot--div-fence-match cur)))
-                             (when (and sub (not (string-empty-p (nth 1 sub))))
-                               (push (nth 0 sub) div-stack)
-                               (push cur inner-lines)
-                               (setq i (1+ i))
-                               t)))
+                             (when sub
+                               (cond
+                                ((and (string-empty-p (nth 1 sub))
+                                      (>= (nth 0 sub) (car div-stack)))
+                                 (pop div-stack)
+                                 (when div-stack (push cur inner-lines))
+                                 (setq i (1+ i))
+                                 t)
+                                ((not (string-empty-p (nth 1 sub)))
+                                 (push (nth 0 sub) div-stack)
+                                 (push cur inner-lines)
+                                 (setq i (1+ i))
+                                 t)))))
                           (t
                            (push cur inner-lines)
                            (setq i (1+ i))))))
@@ -1050,7 +1223,7 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
                    t))))
 
          ;; Block quote > (must be followed by space/tab or EOL)
-         ((and (eq fc ?>) (string-match-p "\\`[ \t]*>\\(?:[ \t]\\|\\'\\)" line))
+         ((and (eq fc ?>) (djot--blockquote-line-p line))
           (let ((attrs pending-attrs)
                 (bq-lines nil)
                 (cont t))
@@ -1058,9 +1231,11 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
             (while (and cont (< i n))
               (let ((cur (aref lines i)))
                 (cond
-                 ((string-match "\\`[ \t]*>\\(?: \\(.*\\)\\|\\([ \t]*\\)\\)\\'" cur)
-                  (push (or (match-string 1 cur) "") bq-lines)
-                  (setq i (1+ i)))
+                 ((let ((stripped (djot--strip-blockquote-marker cur)))
+                    (when stripped
+                      (push stripped bq-lines)
+                      (setq i (1+ i))
+                      t)))
                  ((and bq-lines
                        (not (djot--blank-line-p (car bq-lines)))
                        (not (djot--blank-line-p cur))
@@ -1070,7 +1245,7 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
                        (not (djot--div-fence-match cur))
                        (not (djot--list-marker-match cur))
                        (not (djot--table-row-p cur)))
-                  (push (string-trim-left cur) bq-lines)
+                  (push (djot--trim-left-hws cur) bq-lines)
                   (setq i (1+ i)))
                  (t (setq cont nil)))))
             (push (list 'start 'blockquote attrs) events)
@@ -1109,7 +1284,7 @@ Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
               (let* ((last-l (car para-lines))
                      (llen (length last-l))
                      (e llen))
-                (while (and (> e 0) (let ((c (aref last-l (1- e)))) (or (= c ?\s) (= c ?\t))))
+                (while (and (> e 0) (djot--hspace-p (aref last-l (1- e))))
                   (setq e (1- e)))
                 (when (< e llen)
                   ;; Keep trailing `\ ' intact
@@ -1165,7 +1340,7 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
                      (copy (copy-sequence first-lm)))
                 (plist-put copy :style new-style)
                 (plist-put copy :start new-start)
-                (plist-put copy :marker (format "%s:%s" new-style delim))
+                (plist-put copy :marker (concat (symbol-name new-style) ":" delim))
                 copy)
             first-lm))
       first-lm)))
@@ -1232,15 +1407,13 @@ Return (EVENTS . NEXT-IDX)."
                        (not (djot--thematic-break-p cur))
                        (not (djot--code-fence-match cur))
                        (not (djot--div-fence-match cur))
-                       (not (string-match-p "\\`[ \t]*>\\(?:[ \t]\\|\\'\\)" cur)))
+                       (not (djot--blockquote-line-p cur)))
                   (push (djot--trim-left-hws cur) item-lines)
                   (setq i (1+ i)))
                  (t (setq cont nil))))))
           (when item-saw-internal-blank (setq tight nil))
           (setq prev-ended-with-sublist ended-with-sublist)
-          (push (list :task item-task
-                      :lines (vconcat (nreverse item-lines)))
-                items)
+          (push (cons item-task (vconcat (nreverse item-lines))) items)
           (setq cur-lm (and (< i n) (djot--list-marker-match (aref lines i)))))))
     (setq items (nreverse items))
     (let ((events nil)
@@ -1251,7 +1424,8 @@ Return (EVENTS . NEXT-IDX)."
                            :attrs attrs)))
       (push (list 'start 'list list-meta) events)
       (dolist (item items)
-        (let ((item-lines (plist-get item :lines)))
+        (let ((item-task (car item))
+              (item-lines (cdr item)))
           (if (eq kind 'definition)
               (let* ((raw-list (append item-lines nil))
                      (first-line (or (car raw-list) ""))
@@ -1264,7 +1438,7 @@ Return (EVENTS . NEXT-IDX)."
                                 (mapcar (lambda (l) (djot--strip-indent l 1))
                                         (cdr raw-list))))
                   (while (and raw-list (not (djot--blank-line-p (car raw-list))))
-                    (push (string-trim (pop raw-list)) term-lines))
+                    (push (djot--trim-ws (pop raw-list)) term-lines))
                   (while (and raw-list (djot--blank-line-p (car raw-list)))
                     (pop raw-list))
                   (setq def-lines raw-list))
@@ -1277,7 +1451,7 @@ Return (EVENTS . NEXT-IDX)."
                 (setq events (nconc (nreverse (djot--parse-blocks (vconcat def-lines) ctx t)) events))
                 (push '(end definition) events))
             (let ((item-evs (djot--parse-blocks item-lines ctx t)))
-              (push (list 'start 'list-item (list :task (plist-get item :task) :tight tight)) events)
+              (push (list 'start 'list-item (list :task item-task :tight tight)) events)
               (setq events (nconc (nreverse item-evs) events))
               (push '(end list-item) events)))))
       (push '(end list) events)
@@ -1301,11 +1475,13 @@ Return (EVENTS . NEXT-IDX)."
     (let ((j i))
       (while (and (< j n) (djot--blank-line-p (aref lines j)))
         (setq j (1+ j)))
-      (when (and (< j n) (string-match "\\`[ \t]*\\^[ \t]+\\(.*\\)\\'" (aref lines j)))
+      (when (and (< j n)
+                 (eq (djot--first-nonblank-char (aref lines j)) ?^)
+                 (string-match "\\`[ \t]*\\^[ \t]+\\(.*\\)\\'" (aref lines j)))
         (let ((cap-lines (list (match-string 1 (aref lines j)))))
           (setq j (1+ j))
           (while (and (< j n) (not (djot--blank-line-p (aref lines j))))
-            (push (string-trim (aref lines j)) cap-lines)
+            (push (djot--trim-ws (aref lines j)) cap-lines)
             (setq j (1+ j)))
           (setq caption (mapconcat #'identity (nreverse cap-lines) "\n")
                 i j))))
@@ -1354,22 +1530,24 @@ Return (EVENTS . NEXT-IDX)."
 
 (defun djot--events-plain-text (events)
   "Extract plain text from EVENTS (used for heading IDs and image alt)."
-  (mapconcat
-   (lambda (ev)
-     (pcase ev
-       (`(str ,s) s)
-       (`(softbreak) " ")
-       (`(hardbreak) " ")
-       (`(non-breaking-space) "\u00a0")
-       (`(left-single-quote) "\u2018")
-       (`(right-single-quote) "\u2019")
-       (`(left-double-quote) "\u201c")
-       (`(right-double-quote) "\u201d")
-       (`(ellipses) "\u2026")
-       (`(en-dash) "\u2013")
-       (`(em-dash) "\u2014")
-       (_ "")))
-   events ""))
+  (if (and events (null (cdr events)) (eq (caar events) 'str))
+      (cadar events)
+    (mapconcat
+     (lambda (ev)
+       (pcase ev
+         (`(str ,s) s)
+         (`(softbreak) " ")
+         (`(hardbreak) " ")
+         (`(non-breaking-space) "\u00a0")
+         (`(left-single-quote) "\u2018")
+         (`(right-single-quote) "\u2019")
+         (`(left-double-quote) "\u201c")
+         (`(right-double-quote) "\u201d")
+         (`(ellipses) "\u2026")
+         (`(en-dash) "\u2013")
+         (`(em-dash) "\u2014")
+         (_ "")))
+     events "")))
 
 (defun djot--find-matching-backticks (str pos count)
   "Find matching run of exactly COUNT backticks in STR after POS.
@@ -1418,7 +1596,7 @@ Respects backslash escapes and backtick spans.  Return index of CLOSE-CH or nil.
         (depth 1)
         (found nil)
         hit)
-    (while (and (< i len) (not found) (setq hit (string-match re str i)))
+    (while (and (< i len) (not found) (setq hit (string-match-p re str i)))
       (let ((c (aref str hit)))
         (cond
          ((and (= c ?\\) (< (1+ hit) len))
@@ -1454,7 +1632,7 @@ Respects backslash escapes and backtick spans.  Return index of CLOSE-CH or nil.
         (found nil)
         hit)
     (while (and (< i lim) (not found)
-                (setq hit (string-match re str i))
+                (setq hit (string-match-p re str i))
                 (< hit lim))
       (let ((c (aref str hit)))
         (cond
@@ -1480,6 +1658,15 @@ Respects backslash escapes and backtick spans.  Return index of CLOSE-CH or nil.
         (setq k (1+ k))))
     found))
 
+(defsubst djot--autolink-start-p (str pos)
+  "Return non-nil if STR at POS may start an autolink scheme or email."
+  (and (< pos (length str))
+       (let ((c (aref str pos)))
+         (or (and (>= c ?a) (<= c ?z))
+             (and (>= c ?A) (<= c ?Z))
+             (and (>= c ?0) (<= c ?9))
+             (= c ?.) (= c ?_) (= c ?%) (= c ?+) (= c ?-)))))
+
 (defconst djot--delim-scan-res
   '((?_ . "[]\\`<{[_]")
     (?* . "[]\\`<{[*]")
@@ -1499,7 +1686,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
         (delim-depth 0)
         (found nil))
     (while (and (< i len) (not found))
-      (let ((hit (string-match re str i)))
+      (let ((hit (string-match-p re str i)))
         (if (null hit)
             (setq i len)
           (setq i hit)
@@ -1516,6 +1703,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                   (setq i (if close (+ close cnt) len)))))
              ;; Skip autolinks `<https://...>'
              ((and (= c ?<)
+                   (djot--autolink-start-p str (1+ i))
                    (string-match "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
                                  str i)
                    (= (match-beginning 0) i))
@@ -1638,22 +1826,32 @@ Respects nested same-delimiter openers and unbalanced brackets."
 (defconst djot--inline-special-re "[\n\\$`<!\\[{_*^~:.'\"-]"
   "Regexp matching any character that may start a Djot inline construct.")
 
-(defmacro djot--flush-chunks (chunks events)
-  "Flush accumulated text CHUNKS into reversed EVENTS list and reset CHUNKS."
-  `(when ,chunks
-     (push (list 'str (if (cdr ,chunks)
-                          (apply #'concat (nreverse ,chunks))
-                        (car ,chunks)))
-           ,events)
-     (setq ,chunks nil)))
+(defmacro djot--flush-text (run-start end-pos str len chunks events)
+  "Flush pending literal slice RUN-START..END-POS and CHUNKS into EVENTS."
+  `(progn
+     (when ,run-start
+       (when (< ,run-start ,end-pos)
+         (push (if (and (null ,chunks) (= ,run-start 0) (= ,end-pos ,len))
+                   ,str
+                 (substring ,str ,run-start ,end-pos))
+               ,chunks))
+       (setq ,run-start nil))
+     (when ,chunks
+       (push (list 'str (if (cdr ,chunks)
+                            (apply #'concat (nreverse ,chunks))
+                          (car ,chunks)))
+             ,events)
+       (setq ,chunks nil))))
 
 (defun djot--parse-inlines (str ctx)
   "Parse inline Djot markup in STR using context CTX.  Return list of events."
   (let ((len (length str))
         (i 0)
+        (run-start nil)
         (events nil)
         (chunks nil)
         (has-quotes nil)
+        (has-open-quote nil)
         ;; Lazy failure frontiers to keep unclosed delimiters O(n)
         (fail-bracket nil)
         (fail-comment nil)
@@ -1663,37 +1861,47 @@ Respects nested same-delimiter openers and unbalanced brackets."
         (cond
          ;; Newline -> softbreak
          ((= c ?\n)
-          (djot--flush-chunks chunks events)
+          (djot--flush-text run-start i str len chunks events)
           (push '(softbreak) events)
           (setq i (1+ i)))
 
          ;; Backslash escapes, hardbreak (\ + optional spaces/tabs + newline, or bare \ at EOL), nbsp
          ((= c ?\\)
           (let ((j (1+ i)))
-            (while (and (< j len) (memq (aref str j) '(?\s ?\t)))
+            (while (and (< j len) (djot--hspace-p (aref str j)))
               (setq j (1+ j)))
             (cond
              ((or (and (< j len) (= (aref str j) ?\n))
                   (= (1+ i) len))
               ;; Strip trailing spaces/tabs before backslash
-              (while (and chunks
-                          (let ((trimmed (djot--trim-right-hws (car chunks))))
-                            (if (string-empty-p trimmed)
-                                (progn (pop chunks) t)
-                              (setcar chunks trimmed)
-                              nil))))
-              (djot--flush-chunks chunks events)
+              (let ((end i))
+                (while (and run-start (> end run-start)
+                            (djot--hspace-p (aref str (1- end))))
+                  (setq end (1- end)))
+                (when (and run-start (< run-start end))
+                  (push (substring str run-start end) chunks))
+                (when (or (null run-start) (= end run-start))
+                  (while (and chunks
+                              (let ((trimmed (djot--trim-right-hws (car chunks))))
+                                (if (string-empty-p trimmed)
+                                    (progn (pop chunks) t)
+                                  (setcar chunks trimmed)
+                                  nil)))))
+                (setq run-start nil))
+              (djot--flush-text run-start i str len chunks events)
               (push '(hardbreak) events)
               (setq i (if (< j len) (1+ j) j)))
              ((= (aref str (1+ i)) ?\s)
-              (djot--flush-chunks chunks events)
+              (djot--flush-text run-start i str len chunks events)
               (push '(non-breaking-space) events)
               (setq i (+ i 2)))
              ((djot--ascii-punct-p (aref str (1+ i)))
-              (push (char-to-string (aref str (1+ i))) chunks)
-              (setq i (+ i 2)))
+              (when (and run-start (< run-start i))
+                (push (substring str run-start i) chunks))
+              (setq run-start (1+ i)
+                    i (+ i 2)))
              (t
-              (push "\\" chunks)
+              (unless run-start (setq run-start i))
               (setq i (1+ i))))))
 
          ;; Math: $`...` or $$`...`
@@ -1709,7 +1917,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                      (let* ((cnt (- j tstart))
                             (close (djot--find-matching-backticks str j cnt)))
                        (when close
-                         (djot--flush-chunks chunks events)
+                         (djot--flush-text run-start i str len chunks events)
                          (let* ((raw (djot--trim-verbatim (substring str j close)))
                                 (end-pos (+ close cnt))
                                 (attr-res (djot--parse-consecutive-attrs str end-pos))
@@ -1724,11 +1932,11 @@ Respects nested same-delimiter openers and unbalanced brackets."
          ;; Verbatim / Raw inline: `...` or `...`{=fmt} (unclosed runs to end of block)
          ((= c ?`)
           (let ((start i))
+            (djot--flush-text run-start start str len chunks events)
             (while (and (< i len) (= (aref str i) ?`))
               (setq i (1+ i)))
             (let* ((cnt (- i start))
                    (close (djot--find-matching-backticks str i cnt)))
-              (djot--flush-chunks chunks events)
               (if (not close)
                   (let ((raw (djot--trim-verbatim (substring str i len))))
                     (push (list 'start 'code nil) events)
@@ -1736,16 +1944,26 @@ Respects nested same-delimiter openers and unbalanced brackets."
                     (push '(end code) events)
                     (setq i len))
                 (let* ((raw (djot--trim-verbatim (substring str i close)))
-                       (end-pos (+ close cnt)))
-                  (if (and (< (+ end-pos 3) len)
-                           (= (aref str end-pos) ?\{)
-                           (= (aref str (1+ end-pos)) ?=)
-                           (string-match "{=\\([a-zA-Z0-9_-]+\\)}" str end-pos)
-                           (= (match-beginning 0) end-pos))
-                      (let ((fmt (match-string 1 str))
-                            (next-i (match-end 0)))
-                        (push (list 'raw-inline fmt raw) events)
-                        (setq i next-i))
+                       (end-pos (+ close cnt))
+                       (fstart (+ end-pos 2))
+                       (fend nil))
+                  (when (and (< (+ end-pos 3) len)
+                             (= (aref str end-pos) ?\{)
+                             (= (aref str (1+ end-pos)) ?=))
+                    (let ((k fstart))
+                      (while (and (< k len)
+                                  (let ((fc (aref str k)))
+                                    (or (and (>= fc ?a) (<= fc ?z))
+                                        (and (>= fc ?A) (<= fc ?Z))
+                                        (and (>= fc ?0) (<= fc ?9))
+                                        (= fc ?_) (= fc ?-))))
+                        (setq k (1+ k)))
+                      (when (and (> k fstart) (< k len) (= (aref str k) ?\}))
+                        (setq fend k))))
+                  (if fend
+                      (progn
+                        (push (list 'raw-inline (substring str fstart fend) raw) events)
+                        (setq i (1+ fend)))
                     (let* ((attr-res (djot--parse-consecutive-attrs str end-pos))
                            (attrs (car attr-res))
                            (next-i (if attr-res (cdr attr-res) end-pos)))
@@ -1756,6 +1974,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
 
          ;; Autolink: <https://...> or <a@b.c>
          ((and (= c ?<)
+               (djot--autolink-start-p str (1+ i))
                (string-match "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
                              str i)
                (= (match-beginning 0) i))
@@ -1763,7 +1982,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                  (next-i (match-end 0))
                  (is-email (not (string-search ":" target)))
                  (href (if is-email (concat "mailto:" target) target)))
-            (djot--flush-chunks chunks events)
+            (djot--flush-text run-start i str len chunks events)
             (push (list 'start 'link (list :href href :attrs nil)) events)
             (push (list 'str target) events)
             (push '(end link) events)
@@ -1787,7 +2006,8 @@ Respects nested same-delimiter openers and unbalanced brackets."
                        (let ((close-p (djot--find-balanced str (1+ after) ?\( ?\))))
                          (when close-p
                            (let ((raw-u (substring str (1+ after) close-p)))
-                             (setq url (if (string-match-p "[\r\n]" raw-u)
+                             (setq url (if (or (string-search "\n" raw-u)
+                                               (string-search "\r" raw-u))
                                            (replace-regexp-in-string "[\r\n]" "" raw-u)
                                          raw-u)
                                    end-pos (1+ close-p))))))
@@ -1802,7 +2022,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                                      ref-attrs (cdr entry)
                                      end-pos (1+ close-r))))))))
                      (when end-pos
-                       (djot--flush-chunks chunks events)
+                       (djot--flush-text run-start i str len chunks events)
                        (let* ((attr-res (djot--parse-consecutive-attrs str end-pos))
                               (attrs (djot--attrs-merge ref-attrs (car attr-res)))
                               (next-i (if attr-res (cdr attr-res) end-pos))
@@ -1822,7 +2042,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                      (setq fail-bracket (+ i 2))))
                  (when close-b
                    (let ((label (djot--normalize-ref (substring str (+ i 2) close-b))))
-                     (djot--flush-chunks chunks events)
+                     (djot--flush-text run-start i str len chunks events)
                      (push (list 'footnote-ref label) events)
                      (setq i (1+ close-b))
                      t)))))
@@ -1842,9 +2062,10 @@ Respects nested same-delimiter openers and unbalanced brackets."
                       ((and (< after len) (= (aref str after) ?\())
                        (let ((close-p (djot--find-balanced str (1+ after) ?\( ?\))))
                          (when close-p
-                           (djot--flush-chunks chunks events)
+                           (djot--flush-text run-start i str len chunks events)
                            (let* ((raw-u (substring str (1+ after) close-p))
-                                  (no-nl (if (string-match-p "[\r\n]" raw-u)
+                                  (no-nl (if (or (string-search "\n" raw-u)
+                                                 (string-search "\r" raw-u))
                                              (replace-regexp-in-string "[\r\n]" "" raw-u)
                                            raw-u))
                                   (url (if (string-search "\\" no-nl)
@@ -1863,7 +2084,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                       ((and (< after len) (= (aref str after) ?\[))
                        (let ((close-r (djot--find-balanced str (1+ after) ?\[ ?\])))
                          (when close-r
-                           (djot--flush-chunks chunks events)
+                           (djot--flush-text run-start i str len chunks events)
                            (let* ((inner-evs (djot--parse-inlines inner ctx))
                                   (rlab (substring str (1+ after) close-r))
                                   (key (djot--normalize-ref
@@ -1884,7 +2105,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                       ((and (< after len) (= (aref str after) ?\{))
                        (let ((attr-res (djot--parse-consecutive-attrs str after)))
                          (when attr-res
-                           (djot--flush-chunks chunks events)
+                           (djot--flush-text run-start i str len chunks events)
                            (push (list 'start 'span (car attr-res)) events)
                            (setq events (nconc (nreverse (djot--parse-inlines inner ctx)) events))
                            (push '(end span) events)
@@ -1905,8 +2126,13 @@ Respects nested same-delimiter openers and unbalanced brackets."
                                  (= (+ close 2) len)
                                  (let ((nl (string-search "\n" str (+ i 2))))
                                    (and nl (< nl close))))))
-                  (setq i (+ close 2))
-                (push "{" chunks)
+                  (progn
+                    ;; Comment deletes itself from text flow, so flush any active run before it
+                    (when (and run-start (< run-start i))
+                      (push (substring str run-start i) chunks))
+                    (setq run-start nil
+                          i (+ close 2)))
+                (unless run-start (setq run-start i))
                 (setq i (1+ i)))))
            ;; Braced delimiters: {_ _} {* *} {= =} {+ +} {- -} {^ ^} {~ ~}
            ((and (< (1+ i) len)
@@ -1917,7 +2143,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                                  (or (djot--find-braced-delim-close str (+ i 2) dch)
                                      (progn (push (cons dch (+ i 2)) fail-braced) nil)))))
                    (when close
-                     (djot--flush-chunks chunks events)
+                     (djot--flush-text run-start i str len chunks events)
                      (let* ((tag (pcase dch
                                    (?_ 'emphasis)
                                    (?* 'strong)
@@ -1946,20 +2172,20 @@ Respects nested same-delimiter openers and unbalanced brackets."
                      t))))
            ;; Braced smart quote opener: {' or {"
            ((and (< (1+ i) len)
-                 (memq (aref str (1+ i)) '(?\" ?')))
-            (djot--flush-chunks chunks events)
+                 (let ((q (aref str (1+ i)))) (or (= q ?\") (= q ?'))))
+            (djot--flush-text run-start i str len chunks events)
             (push (if (= (aref str (1+ i)) ?\") '(left-double-quote) '(left-single-quote)) events)
             (setq i (+ i 2)))
            ;; Inline attributes attached to preceding word/element
            ((let ((attr-res (djot--parse-consecutive-attrs str i)))
               (when attr-res
-                (djot--flush-chunks chunks events)
+                (djot--flush-text run-start i str len chunks events)
                 (setq events (djot--attach-trailing-attrs events (car attr-res))
                       i (cdr attr-res))
                 t)))
            (t
-            (push "{" chunks)
-            (setq i (1+ i)))))
+            (unless run-start (setq run-start i))
+            (setq i (or (string-match-p djot--inline-special-re str (1+ i)) len)))))
 
          ;; Standard delimiters: _em_, *strong*, ^sup^, ~sub~
          ((and (or (= c ?_) (= c ?*) (= c ?^) (= c ?~))
@@ -1968,7 +2194,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                (not (= (aref str (1+ i)) ?\}))
                (let ((close (djot--find-simple-delim-close str (1+ i) c)))
                  (when close
-                   (djot--flush-chunks chunks events)
+                   (djot--flush-text run-start i str len chunks events)
                    (let* ((tag (cond ((= c ?_) 'emphasis)
                                      ((= c ?*) 'strong)
                                      ((= c ?^) 'superscript)
@@ -1990,20 +2216,27 @@ Respects nested same-delimiter openers and unbalanced brackets."
 
          ;; Symbol: :name:
          ((and (= c ?:)
-               (string-match ":\\([a-zA-Z0-9_+-]+\\):" str i)
-               (= (match-beginning 0) i))
-          (let ((sym (match-string 1 str))
-                (next-i (match-end 0)))
-            (djot--flush-chunks chunks events)
-            (push (list 'symbol sym) events)
-            (setq i next-i)))
+               (< (+ i 2) len)
+               (let ((k (1+ i)))
+                 (while (and (< k len)
+                             (let ((sc (aref str k)))
+                               (or (and (>= sc ?a) (<= sc ?z))
+                                   (and (>= sc ?A) (<= sc ?Z))
+                                   (and (>= sc ?0) (<= sc ?9))
+                                   (= sc ?_) (= sc ?+) (= sc ?-))))
+                   (setq k (1+ k)))
+                 (when (and (> k (1+ i)) (< k len) (= (aref str k) ?:))
+                   (djot--flush-text run-start i str len chunks events)
+                   (push (list 'symbol (substring str (1+ i) k)) events)
+                   (setq i (1+ k))
+                   t))))
 
          ;; Smart punctuation: ... --- -- ' "
          ((and (= c ?.)
                (< (+ i 2) len)
                (= (aref str (1+ i)) ?.)
                (= (aref str (+ i 2)) ?.))
-          (djot--flush-chunks chunks events)
+          (djot--flush-text run-start i str len chunks events)
           (push '(ellipses) events)
           (setq i (+ i 3)))
 
@@ -2019,8 +2252,8 @@ Respects nested same-delimiter openers and unbalanced brackets."
               (when trailing-brace
                 (setq cnt (1- cnt) i (1- i)))
               (if (< cnt 2)
-                  (push (make-string cnt ?-) chunks)
-                (djot--flush-chunks chunks events)
+                  (unless run-start (setq run-start start))
+                (djot--flush-text run-start start str len chunks events)
                 (cond
                  ((= cnt 2) (push '(en-dash) events))
                  ((= cnt 3) (push '(em-dash) events))
@@ -2037,7 +2270,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                     (dotimes (_ (/ rem 2)) (push '(en-dash) events)))))))))
 
          ((or (= c ?') (= c ?\"))
-          (djot--flush-chunks chunks events)
+          (djot--flush-text run-start i str len chunks events)
           (if (and (< (1+ i) len) (= (aref str (1+ i)) ?\}))
               ;; Braced closing smart quote: '} or "}
               (progn
@@ -2050,60 +2283,65 @@ Respects nested same-delimiter openers and unbalanced brackets."
                                       (null prev)
                                       (djot--ws-char-p prev)
                                       (and (djot--ascii-punct-p prev)
-                                           (not (memq prev '(?\] ?\) ?\})))))))
+                                           (not (or (= prev ?\]) (= prev ?\)) (= prev ?\})))))))
                    (can-close (and prev (not (djot--ws-char-p prev)))))
-              (setq has-quotes t)
-              (push (list 'quote-raw c can-open can-close) events)
+              (if (and (not can-open) (not has-open-quote))
+                  (push (if (= c ?\") '(left-double-quote) '(right-single-quote)) events)
+                (when can-open (setq has-open-quote t))
+                (setq has-quotes t)
+                (push (list 'quote-raw c can-open can-close) events))
               (setq i (1+ i)))))
 
          (t
-          ;; Fast-skip plain text run in C via `string-match'
-          (let ((next (or (string-match djot--inline-special-re str (1+ i)) len)))
-            (push (if (and (= i 0) (= next len)) str (substring str i next)) chunks)
-            (setq i next))))))
-    (djot--flush-chunks chunks events)
+          ;; Fast-skip plain text run in C via `string-match-p'
+          (unless run-start (setq run-start i))
+          (setq i (or (string-match-p djot--inline-special-re str (1+ i)) len))))))
+    (djot--flush-text run-start len str len chunks events)
     (let ((ordered (nreverse events)))
       (if has-quotes (djot--resolve-quotes ordered) ordered))))
 
 (defun djot--resolve-quotes (events)
-  "Resolve `(quote-raw CH CAN-OPEN CAN-CLOSE)' in EVENTS using Djot's stack."
-  (let* ((vec (vconcat events))
-         (len (length vec))
-         (stack nil))
-    (dotimes (idx len)
-      (let ((ev (aref vec idx)))
+  "Resolve `(quote-raw CH CAN-OPEN CAN-CLOSE)' cells in EVENTS in place."
+  (let ((cell events)
+        (idx 0)
+        (stack nil))
+    (while cell
+      (let ((ev (car cell)))
         (when (and (consp ev) (eq (car ev) 'quote-raw))
           (let ((ch (nth 1 ev))
                 (can-open (nth 2 ev))
-                (can-close (nth 3 ev)))
+                (can-close (nth 3 ev))
+                (match nil)
+                (cur stack))
             ;; Try to match most recent open quote of same type with non-empty content between
-            (let ((match nil)
-                  (cur stack))
-              (when can-close
-                (while (and cur (not match))
-                  (let ((entry (car cur)))
-                    (if (and (= (car entry) ch)
-                             (> (- idx (cdr entry)) 1))
-                        (setq match cur)
-                      (setq cur (cdr cur))))))
-              (if match
-                  (let ((open-idx (cdar match)))
-                    (aset vec open-idx
+            (when can-close
+              (while (and cur (not match))
+                (let ((entry (car cur)))
+                  (if (and (= (nth 0 entry) ch)
+                           (> (- idx (nth 1 entry)) 1))
+                      (setq match cur)
+                    (setq cur (cdr cur))))))
+            (if match
+                (let ((open-cell (nth 2 (car match))))
+                  (setcar open-cell
                           (if (= ch ?\") '(left-double-quote) '(left-single-quote)))
-                    (aset vec idx
+                  (setcar cell
                           (if (= ch ?\") '(right-double-quote) '(right-single-quote)))
-                    ;; Pop matched opener (and any unclosed inner quotes)
-                    (setq stack (cdr match)))
-                (when can-open
-                  (push (cons ch idx) stack))))))))
+                  ;; Pop matched opener (and any unclosed inner quotes)
+                  (setq stack (cdr match)))
+              (when can-open
+                (push (list ch idx cell) stack))))))
+      (setq cell (cdr cell)
+            idx (1+ idx)))
     ;; Resolve any remaining unmatched quotes: " -> left, ' -> right (apostrophe)
-    (dotimes (idx len)
-      (let ((ev (aref vec idx)))
+    (setq cell events)
+    (while cell
+      (let ((ev (car cell)))
         (when (and (consp ev) (eq (car ev) 'quote-raw))
-          (let ((ch (nth 1 ev)))
-            (aset vec idx
-                  (if (= ch ?\") '(left-double-quote) '(right-single-quote)))))))
-    (append vec nil)))
+          (setcar cell
+                  (if (= (nth 1 ev) ?\") '(left-double-quote) '(right-single-quote)))))
+      (setq cell (cdr cell)))
+    events))
 
 ;;;; Pull Parser API (Lazy Block-by-Block)
 
@@ -2211,6 +2449,30 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
 
 ;;;; HTML Renderer
 
+(defvar djot--html-work-buffer nil
+  "Reusable hidden scratch buffer for `djot-events-to-html'.")
+
+(defvar djot--html-work-buffer-busy nil
+  "Non-nil while `djot--html-work-buffer' is actively rendering.")
+
+(defmacro djot--with-html-buffer (&rest body)
+  "Execute BODY in a clean output buffer, reusing `djot--html-work-buffer'."
+  (declare (indent 0) (debug t))
+  `(if djot--html-work-buffer-busy
+       (with-temp-buffer ,@body)
+     (let ((buf (if (buffer-live-p djot--html-work-buffer)
+                    djot--html-work-buffer
+                  (setq djot--html-work-buffer
+                        (generate-new-buffer " *djot-html-work*" t))))
+           (djot--html-work-buffer-busy t))
+       (with-current-buffer buf
+         (erase-buffer)
+         ,@body))))
+
+(defconst djot--heading-bare-open-tags
+  ["" "<h1>" "<h2>" "<h3>" "<h4>" "<h5>" "<h6>"]
+  "Pre-built bare opening heading tags indexed by level.")
+
 (defconst djot--heading-open-tags
   ["" "<h1" "<h2" "<h3" "<h4" "<h5" "<h6"]
   "Pre-built opening heading tag prefixes indexed by level.")
@@ -2225,10 +2487,19 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
        (push ,str ,image-alt-buf)
      (insert ,str)))
 
+(defmacro djot--insert-open-tag (bare-tag prefix attrs &optional suffix)
+  "Insert BARE-TAG when ATTRS is nil, otherwise PREFIX + ATTRS + SUFFIX."
+  `(if ,attrs
+       (progn
+         (insert ,prefix)
+         (djot--insert-attrs ,attrs)
+         (insert ,(or suffix ">")))
+     (insert ,bare-tag)))
+
 ;;;###autoload
 (defun djot-events-to-html (events)
   "Render Djot EVENTS (an event list or `djot-parser') into an HTML5 string."
-  (with-temp-buffer
+  (djot--with-html-buffer
     (let ((case-fold-search nil)
           (list-stack nil)
           (tight-item-depth 0)
@@ -2268,9 +2539,11 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
            (let ((name (cadr ev)))
              (if (> in-image 0)
                  (push (concat ":" name ":") image-alt-buf)
-               (insert ":")
-               (djot--insert-escaped-html name)
-               (insert ":"))))
+               (if (not (string-match-p "[&<>]" name))
+                   (insert ":" name ":")
+                 (insert ":")
+                 (djot--insert-escaped-html name)
+                 (insert ":")))))
           ('raw-inline
            (when (string= (cadr ev) "html")
              (djot--emit-html (nth 2 ev) in-image image-alt-buf)))
@@ -2278,10 +2551,7 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
            (when (string= (cadr ev) "html")
              (insert (nth 2 ev))))
           ('thematic-break
-           (let ((attrs (cadr ev)))
-             (insert "<hr")
-             (when attrs (djot--insert-attrs attrs))
-             (insert ">\n")))
+           (djot--insert-open-tag "<hr>\n" "<hr" (cadr ev) ">\n"))
           ('footnote-ref
            (let ((label (cadr ev)))
              (unless fn-nums
@@ -2306,61 +2576,60 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
              (pcase (cadr ev)
                ('paragraph
                 (unless (and (> tight-item-depth 0) (null meta))
-                  (insert "<p")
-                  (when meta (djot--insert-attrs meta))
-                  (insert ">")))
-               ('emphasis
-                (when (= in-image 0)
-                  (insert "<em") (when meta (djot--insert-attrs meta)) (insert ">")))
-               ('strong
-                (when (= in-image 0)
-                  (insert "<strong") (when meta (djot--insert-attrs meta)) (insert ">")))
-               ('code
-                (when (= in-image 0)
-                  (insert "<code") (when meta (djot--insert-attrs meta)) (insert ">")))
-               ('span
-                (when (= in-image 0)
-                  (insert "<span") (when meta (djot--insert-attrs meta)) (insert ">")))
+                  (djot--insert-open-tag "<p>" "<p" meta)))
+               ('emphasis (when (= in-image 0) (djot--insert-open-tag "<em>" "<em" meta)))
+               ('strong   (when (= in-image 0) (djot--insert-open-tag "<strong>" "<strong" meta)))
+               ('code     (when (= in-image 0) (djot--insert-open-tag "<code>" "<code" meta)))
+               ('span     (when (= in-image 0) (djot--insert-open-tag "<span>" "<span" meta)))
                ('link
                 (when (= in-image 0)
-                  (let* ((href (plist-get meta :href))
-                         (attrs (plist-get meta :attrs))
-                         (full (if href
-                                   (djot--attrs-merge (list (cons "href" href)) attrs)
-                                 attrs)))
-                    (insert "<a") (when full (djot--insert-attrs full)) (insert ">"))))
+                  (let ((href (plist-get meta :href))
+                        (attrs (plist-get meta :attrs)))
+                    (if attrs
+                        (let ((full (if href
+                                        (djot--attrs-merge (list (cons "href" href)) attrs)
+                                      attrs)))
+                          (djot--insert-open-tag "<a>" "<a" full))
+                      (if (not href)
+                          (insert "<a>")
+                        (if (not (string-match-p "[&<>\"\n]" href))
+                            (insert "<a href=\"" href "\">")
+                          (insert "<a href=\"")
+                          (djot--insert-escaped-attr href)
+                          (insert "\">")))))))
                ('section
-                (insert "<section")
-                (when meta (djot--insert-attrs meta))
-                (insert ">\n"))
+                (if (and meta (null (cdr meta)) (string= (caar meta) "id")
+                         (not (string-match-p "[&<>\"\n]" (cdar meta))))
+                    (insert "<section id=\"" (cdar meta) "\">\n")
+                  (djot--insert-open-tag "<section>\n" "<section" meta ">\n")))
                ('heading
                 (let ((lvl (plist-get meta :level))
                       (attrs (plist-get meta :attrs)))
-                  (insert (if (<= lvl 6)
-                              (aref djot--heading-open-tags lvl)
-                            (format "<h%d" lvl)))
-                  (when attrs (djot--insert-attrs attrs))
-                  (insert ">")
+                  (if (and (null attrs) (<= lvl 6))
+                      (insert (aref djot--heading-bare-open-tags lvl))
+                    (insert (if (<= lvl 6)
+                                (aref djot--heading-open-tags lvl)
+                              (format "<h%d" lvl)))
+                    (when attrs (djot--insert-attrs attrs))
+                    (insert ">"))
                   (push lvl list-stack)))
                ('blockquote
-                (insert "<blockquote")
-                (when meta (djot--insert-attrs meta))
-                (insert ">\n"))
+                (djot--insert-open-tag "<blockquote>\n" "<blockquote" meta ">\n"))
                ('div
-                (insert "<div")
-                (when meta (djot--insert-attrs meta))
-                (insert ">\n"))
+                (djot--insert-open-tag "<div>\n" "<div" meta ">\n"))
                ('code-block
                 (let ((lang (plist-get meta :lang))
                       (attrs (plist-get meta :attrs)))
-                  (insert "<pre")
-                  (when attrs (djot--insert-attrs attrs))
-                  (insert "><code")
-                  (when (and lang (not (string-empty-p lang)))
-                    (insert " class=\"language-")
-                    (djot--insert-escaped-attr lang)
-                    (insert "\""))
-                  (insert ">")))
+                  (if (and (null attrs) (or (null lang) (string-empty-p lang)))
+                      (insert "<pre><code>")
+                    (djot--insert-open-tag "<pre>" "<pre" attrs)
+                    (if (and lang (not (string-empty-p lang)))
+                        (if (not (string-match-p "[&<>\"\n]" lang))
+                            (insert "<code class=\"language-" lang "\">")
+                          (insert "<code class=\"language-")
+                          (djot--insert-escaped-attr lang)
+                          (insert "\">"))
+                      (insert "<code>")))))
                ('list
                 (let* ((kind (plist-get meta :kind))
                        (attrs (plist-get meta :attrs))
@@ -2368,37 +2637,33 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
                        (start (plist-get meta :start)))
                   (pcase kind
                     ('definition
-                     (insert "<dl")
-                     (when attrs (djot--insert-attrs attrs))
-                     (insert ">\n")
-                     (push "dl" list-stack))
+                     (djot--insert-open-tag "<dl>\n" "<dl" attrs ">\n")
+                     (push 'dl list-stack))
                     ('ordered
                      (let ((ol-attrs attrs))
                        (when (and start (/= start 1))
                          (setq ol-attrs (djot--attrs-merge ol-attrs (list (cons "start" (number-to-string start))))))
                        (when (eq style 'lower-alpha)
-                         (setq ol-attrs (djot--attrs-merge ol-attrs (list (cons "type" "a")))))
+                         (setq ol-attrs (djot--attrs-merge ol-attrs '(("type" . "a")))))
                        (when (eq style 'upper-alpha)
-                         (setq ol-attrs (djot--attrs-merge ol-attrs (list (cons "type" "A")))))
+                         (setq ol-attrs (djot--attrs-merge ol-attrs '(("type" . "A")))))
                        (when (eq style 'lower-roman)
-                         (setq ol-attrs (djot--attrs-merge ol-attrs (list (cons "type" "i")))))
+                         (setq ol-attrs (djot--attrs-merge ol-attrs '(("type" . "i")))))
                        (when (eq style 'upper-roman)
-                         (setq ol-attrs (djot--attrs-merge ol-attrs (list (cons "type" "I")))))
-                       (insert "<ol")
-                       (when ol-attrs (djot--insert-attrs ol-attrs))
-                       (insert ">\n")
-                       (push "ol" list-stack)))
+                         (setq ol-attrs (djot--attrs-merge ol-attrs '(("type" . "I")))))
+                       (djot--insert-open-tag "<ol>\n" "<ol" ol-attrs ">\n")
+                       (push 'ol list-stack)))
                     ('task
-                     (let ((ul-attrs (djot--attrs-merge (list (cons "class" "task-list")) attrs)))
-                       (insert "<ul")
-                       (djot--insert-attrs ul-attrs)
-                       (insert ">\n")
-                       (push "ul" list-stack)))
+                     (if attrs
+                         (let ((ul-attrs (djot--attrs-merge (list (cons "class" "task-list")) attrs)))
+                           (insert "<ul")
+                           (djot--insert-attrs ul-attrs)
+                           (insert ">\n"))
+                       (insert "<ul class=\"task-list\">\n"))
+                     (push 'ul list-stack))
                     (_
-                     (insert "<ul")
-                     (when attrs (djot--insert-attrs attrs))
-                     (insert ">\n")
-                     (push "ul" list-stack)))))
+                     (djot--insert-open-tag "<ul>\n" "<ul" attrs ">\n")
+                     (push 'ul list-stack)))))
                ('list-item
                 (let ((task (plist-get meta :task))
                       (tight (plist-get meta :tight)))
@@ -2410,51 +2675,47 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
                ('term (insert "<dt>"))
                ('definition (insert "<dd>\n"))
                ('table
-                (insert "<table")
-                (when meta (djot--insert-attrs meta))
-                (insert ">\n"))
+                (djot--insert-open-tag "<table>\n" "<table" meta ">\n"))
                ('caption (insert "<caption>"))
                ('table-row (insert "<tr>\n"))
                ('table-cell
-                (let* ((head (plist-get meta :head))
-                       (align (plist-get meta :align))
-                       (tag (if head "th" "td"))
-                       (style (pcase align
-                                ('left " style=\"text-align: left;\"")
-                                ('center " style=\"text-align: center;\"")
-                                ('right " style=\"text-align: right;\"")
-                                (_ ""))))
-                  (insert "<" tag style ">")
-                  (push tag list-stack)))
+                (let ((head (plist-get meta :head))
+                      (align (plist-get meta :align)))
+                  (push (if head 'th 'td) list-stack)
+                  (insert (if head
+                              (pcase align
+                                ('left "<th style=\"text-align: left;\">")
+                                ('center "<th style=\"text-align: center;\">")
+                                ('right "<th style=\"text-align: right;\">")
+                                (_ "<th>"))
+                            (pcase align
+                              ('left "<td style=\"text-align: left;\">")
+                              ('center "<td style=\"text-align: center;\">")
+                              ('right "<td style=\"text-align: right;\">")
+                              (_ "<td>"))))))
                ('footnote-section
                 (insert "<section role=\"doc-endnotes\">\n<hr>\n<ol>\n"))
                ('footnote-item
                 (let ((num (plist-get meta :num)))
                   (insert (format "<li id=\"fn%d\">\n" num))
                   (push num list-stack)))
-               ('mark
-                (when (= in-image 0)
-                  (insert "<mark") (when meta (djot--insert-attrs meta)) (insert ">")))
-               ('insert
-                (when (= in-image 0)
-                  (insert "<ins") (when meta (djot--insert-attrs meta)) (insert ">")))
-               ('delete
-                (when (= in-image 0)
-                  (insert "<del") (when meta (djot--insert-attrs meta)) (insert ">")))
-               ('superscript
-                (when (= in-image 0)
-                  (insert "<sup") (when meta (djot--insert-attrs meta)) (insert ">")))
-               ('subscript
-                (when (= in-image 0)
-                  (insert "<sub") (when meta (djot--insert-attrs meta)) (insert ">")))
+               ('mark        (when (= in-image 0) (djot--insert-open-tag "<mark>" "<mark" meta)))
+               ('insert      (when (= in-image 0) (djot--insert-open-tag "<ins>" "<ins" meta)))
+               ('delete      (when (= in-image 0) (djot--insert-open-tag "<del>" "<del" meta)))
+               ('superscript (when (= in-image 0) (djot--insert-open-tag "<sup>" "<sup" meta)))
+               ('subscript   (when (= in-image 0) (djot--insert-open-tag "<sub>" "<sub" meta)))
                ('inline-math
                 (when (= in-image 0)
-                  (let ((a (djot--attrs-merge (list (cons "class" "math inline")) meta)))
-                    (insert "<span") (djot--insert-attrs a) (insert ">\\("))))
+                  (if meta
+                      (let ((a (djot--attrs-merge (list (cons "class" "math inline")) meta)))
+                        (insert "<span") (djot--insert-attrs a) (insert ">\\("))
+                    (insert "<span class=\"math inline\">\\("))))
                ('display-math
                 (when (= in-image 0)
-                  (let ((a (djot--attrs-merge (list (cons "class" "math display")) meta)))
-                    (insert "<span") (djot--insert-attrs a) (insert ">\\["))))
+                  (if meta
+                      (let ((a (djot--attrs-merge (list (cons "class" "math display")) meta)))
+                        (insert "<span") (djot--insert-attrs a) (insert ">\\["))
+                    (insert "<span class=\"math display\">\\["))))
                ('image
                 (setq in-image (1+ in-image))
                 (when (= in-image 1)
@@ -2479,7 +2740,11 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
              ('blockquote (insert "</blockquote>\n"))
              ('div (insert "</div>\n"))
              ('code-block (insert "</code></pre>\n"))
-             ('list (insert "</" (pop list-stack) ">\n"))
+             ('list
+              (insert (pcase (pop list-stack)
+                        ('ul "</ul>\n")
+                        ('ol "</ol>\n")
+                        (_ "</dl>\n"))))
              ('list-item
               (when (> tight-item-depth 0)
                 (setq tight-item-depth (1- tight-item-depth)))
@@ -2489,7 +2754,8 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
              ('table (insert "</table>\n"))
              ('caption (insert "</caption>\n"))
              ('table-row (insert "</tr>\n"))
-             ('table-cell (insert "</" (pop list-stack) ">\n"))
+             ('table-cell
+              (insert (if (eq (pop list-stack) 'th) "</th>\n" "</td>\n")))
              ('footnote-section (insert "</ol>\n</section>\n"))
              ('footnote-item
               (let* ((num (pop list-stack))
