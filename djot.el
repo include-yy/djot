@@ -49,27 +49,31 @@
 
 (defun djot--escape-html (str)
   "Escape HTML special characters in STR."
-  (replace-regexp-in-string
-   "[&<>]"
-   (lambda (m)
-     (pcase m
-       ("&" "&amp;")
-       ("<" "&lt;")
-       (">" "&gt;")))
-   str t t))
+  (if (not (string-match-p "[&<>]" str))
+      str
+    (replace-regexp-in-string
+     "[&<>]"
+     (lambda (m)
+       (pcase m
+         ("&" "&amp;")
+         ("<" "&lt;")
+         (">" "&gt;")))
+     str t t)))
 
 (defun djot--escape-attr (str)
   "Escape HTML attribute value STR."
-  (replace-regexp-in-string
-   "[&<>\"\n]"
-   (lambda (m)
-     (pcase m
-       ("&" "&amp;")
-       ("<" "&lt;")
-       (">" "&gt;")
-       ("\"" "&quot;")
-       ("\n" "&#10;")))
-   str t t))
+  (if (not (string-match-p "[&<>\"\n]" str))
+      str
+    (replace-regexp-in-string
+     "[&<>\"\n]"
+     (lambda (m)
+       (pcase m
+         ("&" "&amp;")
+         ("<" "&lt;")
+         (">" "&gt;")
+         ("\"" "&quot;")
+         ("\n" "&#10;")))
+     str t t)))
 
 (defun djot--normalize-ref (str)
   "Normalize reference label STR (collapse whitespace)."
@@ -1259,9 +1263,10 @@ Respects nested same-delimiter openers and unbalanced brackets."
               (setq i (if close (+ close cnt) len)))))
          ;; Skip autolinks `<https://...>'
          ((and (= c ?<)
-               (string-match "\\`<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
-                             (substring str i)))
-          (setq i (+ i (match-end 0))))
+               (string-match "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
+                             str i)
+               (= (match-beginning 0) i))
+          (setq i (match-end 0)))
          ;; Skip braced delimiters `{_ ... _}'
          ((and (= c ?\{) (< (1+ i) len)
                (memq (aref str (1+ i)) '(?_ ?* ?= ?+ ?- ?^ ?~))
@@ -1363,17 +1368,24 @@ Respects nested same-delimiter openers and unbalanced brackets."
             events)))
        (t events)))))
 
+(defconst djot--inline-special-re "[\n\\$`<!\\[{_*^~:.'\"-]"
+  "Regexp matching any character that may start a Djot inline construct.")
+
 (defun djot--parse-inlines (str ctx)
   "Parse inline Djot markup in STR using context CTX.  Return list of events."
   (let ((len (length str))
         (i 0)
         (events nil)
-        (buf nil))
+        (chunks nil)
+        (has-quotes nil))
     (let ((flush
            (lambda ()
-             (when buf
-               (push (list 'str (apply #'string (nreverse buf))) events)
-               (setq buf nil)))))
+             (when chunks
+               (push (list 'str (if (cdr chunks)
+                                    (apply #'concat (nreverse chunks))
+                                  (car chunks)))
+                     events)
+               (setq chunks nil)))))
       (while (< i len)
         (let ((c (aref str i)))
           (cond
@@ -1392,8 +1404,12 @@ Respects nested same-delimiter openers and unbalanced brackets."
                ((or (and (< j len) (= (aref str j) ?\n))
                     (= (1+ i) len))
                 ;; Strip trailing spaces/tabs before backslash
-                (while (and buf (memq (car buf) '(?\s ?\t)))
-                  (pop buf))
+                (while (and chunks
+                            (let ((trimmed (string-trim-right (car chunks) "[ \t]+")))
+                              (if (string-empty-p trimmed)
+                                  (progn (pop chunks) t)
+                                (setcar chunks trimmed)
+                                nil))))
                 (funcall flush)
                 (push (list 'hardbreak) events)
                 (setq i (if (< j len) (1+ j) j)))
@@ -1402,10 +1418,10 @@ Respects nested same-delimiter openers and unbalanced brackets."
                 (push (list 'non-breaking-space) events)
                 (setq i (+ i 2)))
                ((djot--ascii-punct-p (aref str (1+ i)))
-                (push (aref str (1+ i)) buf)
+                (push (char-to-string (aref str (1+ i))) chunks)
                 (setq i (+ i 2)))
                (t
-                (push ?\\ buf)
+                (push "\\" chunks)
                 (setq i (1+ i))))))
 
            ;; Math: $`...` or $$`...`
@@ -1452,11 +1468,12 @@ Respects nested same-delimiter openers and unbalanced brackets."
                     (if (and (< (+ end-pos 3) len)
                              (= (aref str end-pos) ?\{)
                              (= (aref str (1+ end-pos)) ?=)
-                             (string-match "\\`{=\\([a-zA-Z0-9_-]+\\)}" (substring str end-pos)))
-                        (let ((fmt (match-string 1 (substring str end-pos)))
-                              (mlen (match-end 0)))
+                             (string-match "{=\\([a-zA-Z0-9_-]+\\)}" str end-pos)
+                             (= (match-beginning 0) end-pos))
+                        (let ((fmt (match-string 1 str))
+                              (next-i (match-end 0)))
                           (push (list 'raw-inline fmt raw) events)
-                          (setq i (+ end-pos mlen)))
+                          (setq i next-i))
                       (let* ((attr-res (djot--parse-consecutive-attrs str end-pos))
                              (attrs (car attr-res))
                              (next-i (if attr-res (cdr attr-res) end-pos)))
@@ -1467,17 +1484,18 @@ Respects nested same-delimiter openers and unbalanced brackets."
 
            ;; Autolink: <https://...> or <a@b.c>
            ((and (= c ?<)
-                 (string-match "\\`<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
-                               (substring str i)))
-            (let* ((target (match-string 1 (substring str i)))
-                   (mlen (match-end 0))
+                 (string-match "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
+                               str i)
+                 (= (match-beginning 0) i))
+            (let* ((target (match-string 1 str))
+                   (next-i (match-end 0))
                    (is-email (not (string-match-p ":" target)))
                    (href (if is-email (concat "mailto:" target) target)))
               (funcall flush)
               (push (list 'start 'link (list :href href :attrs nil)) events)
               (push (list 'str target) events)
               (push (list 'end 'link) events)
-              (setq i (+ i mlen))))
+              (setq i next-i)))
 
            ;; Image: ![alt](url) or ![alt][ref]
            ((and (= c ?!) (< (1+ i) len) (= (aref str (1+ i)) ?\[)
@@ -1593,7 +1611,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                                    (= (+ close 2) len)
                                    (string-match-p "\n" (substring str (+ i 2) close)))))
                     (setq i (+ close 2))
-                  (push c buf)
+                  (push "{" chunks)
                   (setq i (1+ i)))))
              ;; Braced delimiters: {_ _} {* *} {= =} {+ +} {- -} {^ ^} {~ ~}
              ((and (< (1+ i) len)
@@ -1634,7 +1652,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                         i (cdr attr-res))
                   t)))
              (t
-              (push c buf)
+              (push "{" chunks)
               (setq i (1+ i)))))
 
            ;; Standard delimiters: _em_, *strong*, ^sup^, ~sub~
@@ -1663,12 +1681,13 @@ Respects nested same-delimiter openers and unbalanced brackets."
 
            ;; Symbol: :name:
            ((and (= c ?:)
-                 (string-match "\\`:\\([a-zA-Z0-9_+-]+\\):" (substring str i)))
-            (let ((sym (match-string 1 (substring str i)))
-                  (mlen (match-end 0)))
+                 (string-match ":\\([a-zA-Z0-9_+-]+\\):" str i)
+                 (= (match-beginning 0) i))
+            (let ((sym (match-string 1 str))
+                  (next-i (match-end 0)))
               (funcall flush)
               (push (list 'symbol sym) events)
-              (setq i (+ i mlen))))
+              (setq i next-i)))
 
            ;; Smart punctuation: ... --- -- ' "
            ((and (= c ?.)
@@ -1691,7 +1710,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                 (when trailing-brace
                   (setq cnt (1- cnt) i (1- i)))
                 (if (< cnt 2)
-                    (dotimes (_ cnt) (push ?- buf))
+                    (push (make-string cnt ?-) chunks)
                   (funcall flush)
                   (cond
                    ((= cnt 2) (push (list 'en-dash) events))
@@ -1724,14 +1743,18 @@ Respects nested same-delimiter openers and unbalanced brackets."
                                         (and (djot--ascii-punct-p prev)
                                              (not (memq prev '(?\] ?\) ?\})))))))
                      (can-close (and prev (not (djot--ws-char-p prev)))))
+                (setq has-quotes t)
                 (push (list 'quote-raw c can-open can-close) events)
                 (setq i (1+ i)))))
 
            (t
-            (push c buf)
-            (setq i (1+ i))))))
+            ;; Fast-skip plain text run in C via `string-match'
+            (let ((next (or (string-match djot--inline-special-re str (1+ i)) len)))
+              (push (substring str i next) chunks)
+              (setq i next))))))
       (funcall flush))
-    (djot--resolve-quotes (nreverse events))))
+    (let ((ordered (nreverse events)))
+      (if has-quotes (djot--resolve-quotes ordered) ordered))))
 
 (defun djot--resolve-quotes (events)
   "Resolve `(quote-raw CH CAN-OPEN CAN-CLOSE)' in EVENTS using Djot's stack."
