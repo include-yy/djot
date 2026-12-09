@@ -5,7 +5,8 @@ A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser 
 ## Features
 
 - **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
-- **Pull-style event stream API** — consume events incrementally via `djot-parser-create` / `djot-parser-next`, or collect all events with `djot-parse`.
+- **True lazy pull-style event stream** — blocks and footnotes are parsed on demand as you pull events via `djot-parser-create` / `djot-parser-next`, or collect all events with `djot-parse`.
+- **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
 - **Full Djot syntax** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
 - **Spec-verified** — passes **311 / 311 (100%)** of the pure Djot-to-HTML test cases in the official [jgm/djot.js](https://github.com/jgm/djot.js) specification test suite.
 

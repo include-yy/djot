@@ -681,15 +681,16 @@ Continuation lines must be indented.  Return (ATTRS . NEXT-IDX) or nil."
 
 ;;;; Block Parser -> Event List
 
-(defun djot--parse-blocks (lines ctx &optional in-container)
-  "Parse LINES vector into a list of Djot events using context CTX.
-When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
+(defun djot--parse-next-block (lines start-idx ctx section-stack in-container)
+  "Parse the next single block from LINES starting at START-IDX.
+Return (EVENTS NEXT-IDX NEW-SECTION-STACK), where EVENTS is in forward order
+(or nil if EOF was reached after skipping blanks/definitions)."
   (let ((n (length lines))
-        (i 0)
+        (i start-idx)
         (events nil)
         (pending-attrs nil)
-        (section-stack nil))
-    (while (< i n)
+        (done nil))
+    (while (and (< i n) (not done))
       (let ((line (aref lines i)))
         (cond
          ;; Blank line
@@ -731,7 +732,7 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
          ;; Thematic break
          ((djot--thematic-break-p line)
           (push (list 'thematic-break pending-attrs) events)
-          (setq pending-attrs nil i (1+ i)))
+          (setq pending-attrs nil i (1+ i) done t))
 
          ;; Heading
          ((let ((hd (djot--heading-match line)))
@@ -740,7 +741,7 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
                     (level (car hd))
                     (text-lines (list (cdr hd)))
                     (attrs pending-attrs))
-                (setq i (1+ i) pending-attrs nil)
+                (setq i (1+ i) pending-attrs nil done t)
                 ;; Multi-line heading continuation (including repeated same-level #)
                 (while (and (< i n)
                             (not (djot--blank-line-p (aref lines i)))
@@ -798,7 +799,7 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
                     (indent (nth 3 fence))
                     (attrs pending-attrs)
                     (code-lines nil))
-                (setq i (1+ i) pending-attrs nil)
+                (setq i (1+ i) pending-attrs nil done t)
                 (while (and (< i n)
                             (not (string-match-p
                                   (format "\\`[ \t]*%c\\{%d,\\}[ \t]*\\'" ch cnt)
@@ -825,11 +826,10 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
                     (inner-lines nil)
                     (div-stack (list (nth 0 div)))
                     (in-code nil))
-                (setq i (1+ i) pending-attrs nil)
+                (setq i (1+ i) pending-attrs nil done t)
                 (while (and (< i n) div-stack)
                   (let ((cur (aref lines i)))
                     (cond
-                     ;; Track code fences inside div so `:::` inside code doesn't close div
                      (in-code
                       (push cur inner-lines)
                       (when (string-match-p
@@ -844,7 +844,6 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
                           (push cur inner-lines)
                           (setq i (1+ i))
                           t)))
-                     ;; Closing fence: no class and >= top-of-stack colons
                      ((let ((sub (djot--div-fence-match cur)))
                         (when (and sub (string-empty-p (nth 1 sub))
                                    (>= (nth 0 sub) (car div-stack)))
@@ -852,7 +851,6 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
                           (when div-stack (push cur inner-lines))
                           (setq i (1+ i))
                           t)))
-                     ;; Nested opener with class
                      ((let ((sub (djot--div-fence-match cur)))
                         (when (and sub (not (string-empty-p (nth 1 sub))))
                           (push (nth 0 sub) div-stack)
@@ -876,14 +874,13 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
           (let ((attrs pending-attrs)
                 (bq-lines nil)
                 (cont t))
-            (setq pending-attrs nil)
+            (setq pending-attrs nil done t)
             (while (and cont (< i n))
               (let ((cur (aref lines i)))
                 (cond
                  ((string-match "\\`[ \t]*>\\(?: \\(.*\\)\\|\\([ \t]*\\)\\)\\'" cur)
                   (push (or (match-string 1 cur) "") bq-lines)
                   (setq i (1+ i)))
-                 ;; Lazy continuation if previous line wasn't blank and cur isn't a block opener
                  ((and bq-lines
                        (not (djot--blank-line-p (car bq-lines)))
                        (not (djot--blank-line-p cur))
@@ -906,20 +903,20 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
             (when lm
               (let ((res (djot--parse-list lines i lm pending-attrs ctx)))
                 (dolist (ev (car res)) (push ev events))
-                (setq i (cdr res) pending-attrs nil))
+                (setq i (cdr res) pending-attrs nil done t))
               t)))
 
          ;; Pipe table
          ((djot--table-row-p line)
           (let ((res (djot--parse-table lines i pending-attrs ctx)))
             (dolist (ev (car res)) (push ev events))
-            (setq i (cdr res) pending-attrs nil)))
+            (setq i (cdr res) pending-attrs nil done t)))
 
          ;; Paragraph (in Djot, blank line terminates a paragraph)
          (t
           (let ((attrs pending-attrs)
                 (para-lines (list (string-trim-left line))))
-            (setq i (1+ i) pending-attrs nil)
+            (setq i (1+ i) pending-attrs nil done t)
             (while (and (< i n)
                         (let ((cur (aref lines i)))
                           (and (not (djot--blank-line-p cur))
@@ -927,7 +924,6 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
                                (not (djot--footnote-def-match cur)))))
               (push (string-trim-left (aref lines i)) para-lines)
               (setq i (1+ i)))
-            ;; Strip trailing spaces/tabs from the last line of paragraph (preserve `\ ')
             (when para-lines
               (let ((last-l (car para-lines)))
                 (unless (string-match-p "\\\\ [ \t]*\\'" last-l)
@@ -937,7 +933,20 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
               (dolist (ev (djot--parse-inlines text ctx))
                 (push ev events))
               (push (list 'end 'paragraph) events)))))))
-    ;; Close any open heading sections
+    (list (nreverse events) i section-stack)))
+
+(defun djot--parse-blocks (lines ctx &optional in-container)
+  "Parse LINES vector into a list of Djot events using context CTX.
+When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
+  (let ((n (length lines))
+        (i 0)
+        (events nil)
+        (section-stack nil))
+    (while (< i n)
+      (let ((step (djot--parse-next-block lines i ctx section-stack in-container)))
+        (dolist (ev (nth 0 step)) (push ev events))
+        (setq i (nth 1 step)
+              section-stack (nth 2 step))))
     (while section-stack
       (push (list 'end 'section) events)
       (pop section-stack))
@@ -1842,56 +1851,98 @@ Respects nested same-delimiter openers and unbalanced brackets."
                   (list (if (= ch ?\") 'left-double-quote 'right-single-quote)))))))
     (append vec nil)))
 
-;;;; Pull Parser API
+;;;; Pull Parser API (Lazy Block-by-Block)
+
+;; Parser state vector:
+;;   [0] tag 'djot-parser
+;;   [1] queue of ready events
+;;   [2] lines vector
+;;   [3] current line index
+;;   [4] prescan ctx plist
+;;   [5] open heading section-stack
+;;   [6] phase: 'blocks | 'footnotes | 'done
+;;   [7] fn-state vector: [fn-queue fn-seen fn-num section-started-p]
 
 ;;;###autoload
 (defun djot-parser-create (str)
-  "Create a pull-style Djot parser over STR.
-Use `djot-parser-next' to pull events one by one."
+  "Create a lazy pull-style Djot parser over STR.
+Blocks are parsed on demand as events are pulled via `djot-parser-next'."
   (let* ((lines (djot--split-lines str))
          (ctx (djot--prescan lines))
-         (events (djot--parse-blocks lines ctx))
-         (fn-defs (plist-get ctx :footnotes))
-         (fn-seen (make-hash-table :test #'equal)))
-    ;; Collect referenced footnotes recursively in order of first appearance
-    (let ((queue nil))
-      (dolist (ev events)
-        (when (and (consp ev) (eq (car ev) 'footnote-ref))
-          (let ((label (cadr ev)))
-            (unless (gethash label fn-seen)
-              (puthash label t fn-seen)
-              (setq queue (nconc queue (list label)))))))
-      (when queue
-        (let ((fn-events (list (list 'start 'footnote-section nil)))
-              (num 1))
-          (while queue
-            (let* ((label (pop queue))
-                   (body-lines (gethash label fn-defs))
-                   (body-evs (and body-lines (djot--parse-blocks body-lines ctx))))
-              ;; Discover nested footnote refs inside this footnote body
-              (dolist (ev body-evs)
-                (when (and (consp ev) (eq (car ev) 'footnote-ref))
-                  (let ((sub (cadr ev)))
-                    (unless (gethash sub fn-seen)
-                      (puthash sub t fn-seen)
-                      (setq queue (nconc queue (list sub)))))))
-              (push (list 'start 'footnote-item (list :label label :num num)) fn-events)
-              (if body-evs
-                  (dolist (ev body-evs) (push ev fn-events))
-                (push (list 'start 'paragraph nil) fn-events)
-                (push (list 'end 'paragraph) fn-events))
-              (push (list 'end 'footnote-item) fn-events)
-              (setq num (1+ num))))
-          (push (list 'end 'footnote-section) fn-events)
-          (setq events (nconc events (nreverse fn-events))))))
-    (vector 'djot-parser events)))
+         (fn-state (vector nil (make-hash-table :test #'equal) 1 nil)))
+    (vector 'djot-parser nil lines 0 ctx nil 'blocks fn-state)))
+
+(defun djot--parser-refill (parser)
+  "Lazily parse the next block or footnote item into PARSER's event queue."
+  (while (and (null (aref parser 1))
+              (not (eq (aref parser 6) 'done)))
+    (pcase (aref parser 6)
+      ('blocks
+       (let ((lines (aref parser 2))
+             (idx (aref parser 3)))
+         (if (< idx (length lines))
+             (let ((step (djot--parse-next-block
+                          lines idx (aref parser 4) (aref parser 5) nil)))
+               (aset parser 1 (nth 0 step))
+               (aset parser 3 (nth 1 step))
+               (aset parser 5 (nth 2 step)))
+           ;; End of blocks: close any remaining open sections
+           (let ((stack (aref parser 5))
+                 (closers nil))
+             (while stack
+               (push (list 'end 'section) closers)
+               (pop stack))
+             (aset parser 5 nil)
+             (aset parser 1 (nreverse closers))
+             (aset parser 6 'footnotes)))))
+      ('footnotes
+       (let* ((fn-state (aref parser 7))
+              (fn-queue (aref fn-state 0))
+              (started (aref fn-state 3)))
+         (cond
+          (fn-queue
+           (let* ((label (car fn-queue))
+                  (num (aref fn-state 2))
+                  (ctx (aref parser 4))
+                  (body-lines (gethash label (plist-get ctx :footnotes)))
+                  (body-evs (and body-lines (djot--parse-blocks body-lines ctx)))
+                  (chunk nil))
+             (aset fn-state 0 (cdr fn-queue))
+             (aset fn-state 2 (1+ num))
+             (unless started
+               (aset fn-state 3 t)
+               (push (list 'start 'footnote-section nil) chunk))
+             (push (list 'start 'footnote-item (list :label label :num num)) chunk)
+             (if body-evs
+                 (dolist (ev body-evs) (push ev chunk))
+               (push (list 'start 'paragraph nil) chunk)
+               (push (list 'end 'paragraph) chunk))
+             (push (list 'end 'footnote-item) chunk)
+             (aset parser 1 (nreverse chunk))))
+          (started
+           (aset fn-state 3 nil)
+           (aset parser 1 (list (list 'end 'footnote-section)))
+           (aset parser 6 'done))
+          (t
+           (aset parser 6 'done))))))))
 
 (defun djot-parser-next (parser)
-  "Pull the next event from PARSER, or nil at end of stream."
+  "Pull the next event from PARSER lazily, or return nil at end of stream."
+  (unless (aref parser 1)
+    (djot--parser-refill parser))
   (let ((queue (aref parser 1)))
     (when queue
-      (aset parser 1 (cdr queue))
-      (car queue))))
+      (let ((ev (car queue)))
+        (aset parser 1 (cdr queue))
+        ;; Record footnote references lazily as they are yielded
+        (when (and (consp ev) (eq (car ev) 'footnote-ref))
+          (let* ((label (cadr ev))
+                 (fn-state (aref parser 7))
+                 (seen (aref fn-state 1)))
+            (unless (gethash label seen)
+              (puthash label t seen)
+              (aset fn-state 0 (nconc (aref fn-state 0) (list label))))))
+        ev))))
 
 ;;;###autoload
 (defun djot-parse (str)
@@ -2168,6 +2219,47 @@ Use `djot-parser-next' to pull events one by one."
 (defun djot-render-html (str)
   "Parse Djot STR and render it to HTML5."
   (djot-events-to-html (djot-parse str)))
+
+;;;; Interactive Commands
+
+;;;###autoload
+(defun djot-render-region (beg end)
+  "Render Djot markup in region BEG..END to HTML in `*djot-html*'."
+  (interactive "r")
+  (let ((html (djot-render-html (buffer-substring-no-properties beg end)))
+        (buf (get-buffer-create "*djot-html*")))
+    (with-current-buffer buf
+      (erase-buffer)
+      (insert html)
+      (goto-char (point-min))
+      (when (fboundp 'html-mode) (html-mode)))
+    (display-buffer buf)
+    buf))
+
+;;;###autoload
+(defun djot-render-buffer ()
+  "Render the current buffer's Djot markup to HTML in `*djot-html*'."
+  (interactive)
+  (djot-render-region (point-min) (point-max)))
+
+;;;###autoload
+(defun djot-render-file (input-file &optional output-file)
+  "Render Djot INPUT-FILE to HTML and write to OUTPUT-FILE.
+When OUTPUT-FILE is nil, default to INPUT-FILE with an `.html' extension."
+  (interactive "fDjot file: ")
+  (let* ((out (or output-file
+                  (concat (file-name-sans-extension input-file) ".html")))
+         (src (with-temp-buffer
+                (let ((coding-system-for-read 'utf-8))
+                  (insert-file-contents input-file))
+                (buffer-string)))
+         (html (djot-render-html src)))
+    (let ((coding-system-for-write 'utf-8-unix))
+      (with-temp-file out
+        (insert html)))
+    (when (called-interactively-p 'interactive)
+      (message "Wrote %s" out))
+    out))
 
 (provide 'djot)
 ;;; djot.el ends here

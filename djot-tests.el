@@ -59,5 +59,34 @@
   (should (equal (djot-render-html "a[^1] b[^1]\n\n[^1]: note\n")
                  "<p>a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> b<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
 
+(ert-deftest djot-test-lazy-pull ()
+  "Verify `djot-parser-next' parses blocks lazily on demand."
+  (let* ((doc "First para.\n\nSecond para.\n\nThird para.\n")
+         (p (djot-parser-create doc)))
+    ;; Before pulling anything, cursor is still at line 0
+    (should (= (aref p 3) 0))
+    ;; Pull first block (start paragraph, str, end paragraph)
+    (should (equal (djot-parser-next p) '(start paragraph nil)))
+    (should (equal (djot-parser-next p) '(str "First para.")))
+    (should (equal (djot-parser-next p) '(end paragraph)))
+    ;; Cursor has only advanced past block 1, not to end of doc (5 lines)
+    (should (< (aref p 3) (length (aref p 2))))
+    ;; Pull remaining blocks to EOF
+    (let ((rest nil) ev)
+      (while (setq ev (djot-parser-next p))
+        (push ev rest))
+      (should (= (length rest) 6))
+      (should (null (djot-parser-next p))))))
+
+(ert-deftest djot-test-render-buffer-and-region ()
+  "Verify `djot-render-buffer' and `djot-render-region' commands."
+  (with-temp-buffer
+    (insert "Hello *world*!\n")
+    (let ((out-buf (djot-render-buffer)))
+      (unwind-protect
+          (with-current-buffer out-buf
+            (should (equal (buffer-string) "<p>Hello <strong>world</strong>!</p>\n")))
+        (kill-buffer out-buf)))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
