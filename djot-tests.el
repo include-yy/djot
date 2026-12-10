@@ -35,7 +35,10 @@
   (should (equal (djot-render-html "你好 世界{.hi}\n")
                  "<p>你好 <span class=\"hi\">世界</span></p>\n"))
   (should (equal (djot-render-html "{.a}\n::: b\nhi\n:::\n")
-                 "<div class=\"a b\">\n<p>hi</p>\n</div>\n")))
+                 "<div class=\"a b\">\n<p>hi</p>\n</div>\n"))
+  ;; Trailing attrs across inline comments must not mutate shared constant events
+  (should (equal (djot-render-html "`a`{% c %}{.x} `b` *c*{% c %}{.y} *d*\n")
+                 "<p><code class=\"x\">a</code> <code>b</code> <strong class=\"y\">c</strong> <strong>d</strong></p>\n")))
 
 (ert-deftest djot-test-lists ()
   "Verify bullet, ordered (alpha/Roman), task, and definition lists."
