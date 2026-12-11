@@ -126,6 +126,33 @@
   (should (equal (djot-render-html ": term\n\n  desc\n")
                  "<dl>\n<dt>term</dt>\n<dd>\n<p>desc</p>\n</dd>\n</dl>\n")))
 
+(ert-deftest djot-test-mixed-container-prefixes ()
+  "Keep marker metadata, thematic breaks and list-item whitespace intact."
+  (should (equal (djot-render-html "- > 3. - [x] done")
+                 (concat "<ul>\n<li>\n<blockquote>\n<ol start=\"3\">\n<li>\n"
+                         "<ul class=\"task-list\">\n<li>\n"
+                         "<input disabled=\"\" type=\"checkbox\" checked=\"\"/>\n"
+                         "done\n</li>\n</ul>\n</li>\n</ol>\n</blockquote>\n</li>\n</ul>\n")))
+  (should (equal (djot-render-html "- > - - -")
+                 "<ul>\n<li>\n<blockquote>\n<hr>\n</blockquote>\n</li>\n</ul>\n"))
+  (should (equal (djot-render-html "- - 2. end\\   ")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n<ol start=\"2\">\n<li>\n"
+                         "end&nbsp;\n</li>\n</ol>\n</li>\n</ul>\n</li>\n</ul>\n")))
+  ;; Keep siblings at the depth determined by the indentation rules.
+  (should (equal (djot-render-html "- - - a\n  - next")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\na\n</li>\n"
+                         "<li>\nnext\n</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"))))
+
+(ert-deftest djot-test-deep-list-prefixes ()
+  "Parse deep list prefixes with and without an ordinary lazy continuation."
+  (let* ((n 1500)
+         (prefix (apply #'concat (make-list n "- ")))
+         (open (apply #'concat (make-list n "<ul>\n<li>\n")))
+         (close (apply #'concat (make-list n "</li>\n</ul>\n"))))
+    (dolist (body '("text" "text\ncontinued"))
+      (should (equal (djot-render-html (concat prefix body))
+                     (concat open body "\n" close))))))
+
 (ert-deftest djot-test-quote-prefixes ()
   "Respect lazy continuations and consume the separator after a quote marker."
   (should (equal (djot-render-html "> > a\n> > b\n> c\n>\n> d\n")

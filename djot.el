@@ -715,7 +715,7 @@ or lazy continuation goes through normal block parsing."
 ;;   [2] style (`decimal' | `lower-roman' | `upper-roman' | `lower-alpha' | `upper-alpha' | nil)
 ;;   [3] start (integer or nil)
 ;;   [4] indent (leading space count)
-;;   [5] first-text (string after marker + space)
+;;   [5] body start in the original line, after the marker and space
 ;;   [6] task (`checked' | `unchecked' | nil)
 ;;   [7] inner (ordered marker digits/letters or nil)
 
@@ -724,7 +724,7 @@ or lazy continuation goes through normal block parsing."
 (defsubst djot--lm-style (lm)      (aref lm 2))
 (defsubst djot--lm-start (lm)      (aref lm 3))
 (defsubst djot--lm-indent (lm)     (aref lm 4))
-(defsubst djot--lm-first-text (lm) (aref lm 5))
+(defsubst djot--lm-body-start (lm) (aref lm 5))
 (defsubst djot--lm-task (lm)       (aref lm 6))
 (defsubst djot--lm-inner (lm)      (aref lm 7))
 
@@ -744,16 +744,16 @@ or lazy continuation goes through normal block parsing."
                  (or (= c1 ?.) (= c1 ?\))))))
          (t t))))))
 
-(defun djot--list-marker-match (line &optional pred-only)
-  "Match a Djot list item marker on LINE.
+(defun djot--list-marker-match (line &optional pred-only offset)
+  "Match a Djot list item marker on LINE starting at OFFSET.
 When PRED-ONLY is non-nil, return t on match without allocating a tuple.
 Otherwise return an 8-slot list-marker vector."
   (let ((len (length line))
-        (pos 0)
+        (pos (or offset 0))
         (indent 0))
     (while (and (< pos len) (= (aref line pos) ?\s))
       (setq pos (1+ pos)))
-    (setq indent pos)
+    (setq indent (- pos (or offset 0)))
     (while (and (< pos len) (djot--hspace-p (aref line pos)))
       (setq pos (1+ pos)))
     (when (< pos len)
@@ -774,11 +774,11 @@ Otherwise return an 8-slot list-marker vector."
                          (= (aref line (+ pos 4)) ?\])
                          (or (= (+ pos 5) len) (= (aref line (+ pos 5)) ?\s)))
                     (vector 'task marker nil nil indent
-                            (if (< (+ pos 6) len) (substring line (+ pos 6)) "")
+                            (min len (+ pos 6))
                             (if (= (aref line (+ pos 3)) ?\s) 'unchecked 'checked)
                             nil)
                   (vector 'bullet marker nil nil indent
-                          (if (< (1+ p1) len) (substring line (1+ p1)) "")
+                          (min len (1+ p1))
                           nil nil))))))
          ;; Definition list: :
          ((= fc ?:)
@@ -786,7 +786,7 @@ Otherwise return an 8-slot list-marker vector."
             (if pred-only
                 t
               (vector 'definition ":" nil nil indent
-                      (if (< (+ pos 2) len) (substring line (+ pos 2)) "")
+                      (min len (+ pos 2))
                       nil nil))))
          ;; Ordered list: 1. / 1) / (1) / a. / A. / roman numerals
          (t
@@ -833,7 +833,7 @@ Otherwise return an 8-slot list-marker vector."
                                         ('lower-alpha (1+ (- c0 ?a)))
                                         ('upper-alpha (1+ (- c0 ?A))))))
                           (vector 'ordered delim style start indent
-                                  (if (< (1+ mend) len) (substring line (1+ mend)) "")
+                                  (min len (1+ mend))
                                   nil inner)))))))))))))))
 
 (defun djot--table-row-p (line)
@@ -1758,9 +1758,79 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
       (djot--parse-next-block parser in-container))
     (djot--close-sections parser)))
 
+(defun djot--list-start-event (lm tight attrs)
+  "Return a list opener for marker LM, tightness TIGHT and ATTRS."
+  (let ((kind (djot--lm-kind lm)))
+    (if (and (eq kind 'bullet) (null attrs))
+        (if tight
+            '(start list (:kind bullet :tight t :style nil :start nil :attrs nil))
+          '(start list (:kind bullet :tight nil :style nil :start nil :attrs nil)))
+      (list 'start 'list (list :kind kind :tight tight
+                               :style (djot--lm-style lm)
+                               :start (djot--lm-start lm)
+                               :attrs attrs)))))
+
+(defun djot--plain-continuations-p (lines)
+  "Can all but the first of LINES pass unchanged through quotes and lists?
+Leave blanks, indentation and markers to the full block parser."
+  (let ((i 1) (n (length lines)))
+    (while (and (< i n)
+                (let ((line (aref lines i)))
+                  (and (eq (djot--first-nonblank-pos line) 0)
+                       (not (aref djot--subblock-starter-table (aref line 0)))
+                       (not (and (djot--list-plausible-p line 0)
+                                 (djot--list-marker-match line t))))))
+      (setq i (1+ i)))
+    (= i n)))
+
+(defun djot--push-container-chain (lines ctx events)
+  "Parse a container prefix in LINES with CTX and reversed EVENTS.
+Consecutive quote and list markers form a chain of single-child blocks.
+Keep the last marker for normal parsing, including item whitespace rules."
+  (let* ((line (aref lines 0))
+         (limit (length line))
+         (pos 0)
+         (last-start 0)
+         pending next closers)
+    ;; A suffix of stars, dashes and spaces may be a thematic break.
+    ;; Locate it once instead of testing the rest of the line at each level.
+    (while (and (> limit 0) (memq (aref line (1- limit)) '(?- ?* ?\s ?\t)))
+      (setq limit (1- limit)))
+    (while (and (< pos limit)
+                (setq next (or (djot--quote-content-start line pos)
+                               (djot--list-marker-match line nil pos)))
+                (or (integerp next) (not (eq (djot--lm-kind next) 'definition))))
+      ;; A quote has only a body offset.  A list also carries task and
+      ;; numbering metadata.  Neither can have siblings in this slice.
+      (cond
+       ((integerp pending)
+        (push '(start blockquote nil) events)
+        (push '(end blockquote) closers))
+       (pending
+        (push (djot--list-start-event pending t nil) events)
+        (push (djot--list-item-start-event (djot--lm-task pending) t) events)
+        (push '(end list) closers)
+        (push '(end list-item) closers)))
+      (setq pending next
+            last-start pos
+            pos (if (integerp next) next (djot--lm-body-start next))))
+    (when (> last-start 0)
+      (setq lines (copy-sequence lines))
+      (aset lines 0 (substring line last-start)))
+    (setq events (djot--parse-blocks (djot--make-parser lines ctx events) t))
+    (dolist (ev closers) (push ev events))
+    events))
+
 (defun djot--push-blocks (lines ctx events &optional in-container)
   "Push blocks from LINES onto reversed EVENTS using CTX and IN-CONTAINER."
-  (djot--parse-blocks (djot--make-parser lines ctx events) in-container))
+  (if (and in-container (> (length lines) 0)
+           (let* ((line (aref lines 0))
+                  (pos (djot--first-nonblank-pos line)))
+             (and pos (or (= (aref line pos) ?>)
+                          (djot--list-plausible-p line pos))))
+           (or (= (length lines) 1) (djot--plain-continuations-p lines)))
+      (djot--push-container-chain lines ctx events)
+    (djot--parse-blocks (djot--make-parser lines ctx events) in-container)))
 
 (defun djot--disambiguate-roman-style (lines start-idx first-lm limit)
   "Resolve Roman or alpha FIRST-LM in LINES at START-IDX before LIMIT."
@@ -1821,12 +1891,14 @@ Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
                                    'lower-roman 'upper-roman))
                            (= (length (djot--lm-inner cur-lm)) 1))))
         (when (and saw-blank (not prev-ended-with-sublist)) (setq tight nil))
-        (let ((item-lines (list (djot--lm-first-text cur-lm)))
-              (item-saw-internal-blank nil)
-              (ended-with-sublist nil)
-              (item-task (djot--lm-task cur-lm))
-              (next-lm nil)
-              (next-lm-known nil))
+        (let* ((line (aref lines i))
+               (body (djot--lm-body-start cur-lm))
+               (item-lines (list (if (= body (length line)) "" (substring line body))))
+               (item-saw-internal-blank nil)
+               (ended-with-sublist nil)
+               (item-task (djot--lm-task cur-lm))
+               (next-lm nil)
+               (next-lm-known nil))
           (setq i (1+ i) saw-blank nil)
           (let ((cont t))
             (while (and cont (< i n))
@@ -1888,81 +1960,69 @@ Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
                                      (djot--list-plausible-p (aref lines i) ifp)
                                      (djot--list-marker-match (aref lines i))))))))))
     (setq items (nreverse items))
-    (let ((list-start-ev
-           (cond
-            ((and (eq kind 'bullet) (null attrs))
-             (if tight
-                 '(start list (:kind bullet :tight t :style nil :start nil :attrs nil))
-               '(start list (:kind bullet :tight nil :style nil :start nil :attrs nil))))
-            (t
-             (list 'start 'list (list :kind kind
-                                      :tight tight
-                                      :style style
-                                      :start (djot--lm-start first-lm)
-                                      :attrs attrs))))))
-      (push list-start-ev events)
-      (dolist (item items)
-        (let ((item-task (car item))
-              (item-body (cdr item)))
-          (cond
-           ((eq kind 'definition)
-            (let* ((raw-list (if (stringp item-body)
-                                 (list item-body)
-                               (append item-body nil)))
-                   (first-line (or (car raw-list) ""))
-                   (term-lines nil)
-                   (def-lines nil))
-              (if (djot--code-fence-match first-line)
-                  ;; `: ```' -> empty term, strip 1 extra space from continuation lines
-                  (setq def-lines
-                        (cons first-line
-                              (mapcar (lambda (l) (djot--strip-indent l 1))
-                                      (cdr raw-list))))
-                (while (and raw-list (not (djot--blank-line-p (car raw-list))))
-                  (push (djot--trim-ws (pop raw-list)) term-lines))
-                (while (and raw-list (djot--blank-line-p (car raw-list)))
-                  (pop raw-list))
-                (setq def-lines raw-list))
-              (push '(start term nil) events)
-              (setq events (djot--push-inlines
-                            (mapconcat #'identity (nreverse term-lines) "\n") ctx events))
-              (push '(end term) events)
-              (push '(start definition nil) events)
-              (setq events (djot--push-blocks (vconcat def-lines) ctx events t))
-              (push '(end definition) events)))
+    (push (djot--list-start-event first-lm tight attrs) events)
+    (dolist (item items)
+      (let ((item-task (car item))
+            (item-body (cdr item)))
+        (cond
+         ((eq kind 'definition)
+          (let* ((raw-list (if (stringp item-body)
+                               (list item-body)
+                             (append item-body nil)))
+                 (first-line (or (car raw-list) ""))
+                 (term-lines nil)
+                 (def-lines nil))
+            (if (djot--code-fence-match first-line)
+                ;; `: ```' -> empty term, strip 1 extra space from continuation lines
+                (setq def-lines
+                      (cons first-line
+                            (mapcar (lambda (l) (djot--strip-indent l 1))
+                                    (cdr raw-list))))
+              (while (and raw-list (not (djot--blank-line-p (car raw-list))))
+                (push (djot--trim-ws (pop raw-list)) term-lines))
+              (while (and raw-list (djot--blank-line-p (car raw-list)))
+                (pop raw-list))
+              (setq def-lines raw-list))
+            (push '(start term nil) events)
+            (setq events (djot--push-inlines
+                          (mapconcat #'identity (nreverse term-lines) "\n") ctx events))
+            (push '(end term) events)
+            (push '(start definition nil) events)
+            (setq events (djot--push-blocks (vconcat def-lines) ctx events t))
+            (push '(end definition) events)))
 
-           ;; Fast path for single-line list items (skips `vconcat' & recursive block parser)
-           ((stringp item-body)
-            (push (djot--list-item-start-event item-task tight) events)
-            (let ((cfp (djot--first-nonblank-pos item-body)))
-              (when cfp
-                (let ((cfc (aref item-body cfp)))
-                  (if (or (aref djot--subblock-starter-table cfc)
-                          (djot--list-plausible-p item-body cfp))
-                      (setq events (djot--push-blocks (vector item-body) ctx events t))
-                    (let* ((llen (length item-body))
-                           (e llen))
-                      (while (and (> e cfp) (djot--hspace-p (aref item-body (1- e))))
-                        (setq e (1- e)))
-                      (when (and (< e llen)
-                                 (> e cfp)
-                                 (= (aref item-body (1- e)) ?\\)
-                                 (= (aref item-body e) ?\s))
-                        (setq e (1+ e)))
-                      (let ((trimmed (if (and (= cfp 0) (= e llen))
-                                         item-body
-                                       (substring item-body cfp e))))
-                        (push '(start paragraph nil) events)
-                        (setq events (djot--push-inlines trimmed ctx events))
-                        (push '(end paragraph) events)))))))
-            (push '(end list-item) events))
+         ;; Fast path for single-line list items (skips `vconcat' & recursive block parser)
+         ((stringp item-body)
+          (push (djot--list-item-start-event item-task tight) events)
+          (let ((cfp (djot--first-nonblank-pos item-body)))
+            (when cfp
+              (let ((cfc (aref item-body cfp)))
+                (if (or (aref djot--subblock-starter-table cfc)
+                        (djot--list-plausible-p item-body cfp))
+                    (setq events (djot--push-blocks (vector item-body) ctx events t))
+                  (let* ((llen (length item-body))
+                         (e llen))
+                    (while (and (> e cfp) (djot--hspace-p (aref item-body (1- e))))
+                      (setq e (1- e)))
+                    (when (and (< e llen)
+                               (> e cfp)
+                               (= (aref item-body (1- e)) ?\\)
+                               (= (aref item-body e) ?\s))
+                      (setq e (1+ e)))
+                    (let ((trimmed (if (and (= cfp 0) (= e llen))
+                                       item-body
+                                     (substring item-body cfp e))))
+                      (push '(start paragraph nil) events)
+                      (setq events (djot--push-inlines trimmed ctx events))
+                      (push '(end paragraph) events)))))))
+          (push '(end list-item) events))
 
-           (t
-            (push (djot--list-item-start-event item-task tight) events)
-            (setq events (djot--push-blocks item-body ctx events t))
-            (push '(end list-item) events)))))
-      (push '(end list) events)
-      (cons events i))))
+         (t
+          (push (djot--list-item-start-event item-task tight) events)
+          (setq events (djot--push-blocks item-body ctx events t))
+          (push '(end list-item) events)))))
+    (push '(end list) events)
+    (cons events i)))
 
 (defun djot--parse-table (lines start-idx attrs ctx events n)
   "Parse a Djot pipe table in LINES from START-IDX up to the exclusive limit N.

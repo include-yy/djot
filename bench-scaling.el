@@ -41,8 +41,12 @@
     (nested-divs      20 djot--div-fence-match)
     (flat-divs        20 djot--div-fence-match)
     (nested-quotes    20 djot--parse-next-block)
+    (deep-quote-lines 20 djot--parse-next-block)
     (nested-lists     20 djot--parse-next-block)
+    (list-lazy        20 djot--parse-next-block)
+    (mixed-prefixes   20 djot--parse-next-block)
     (nested-notes     20 djot--prescan)
+    (indented-notes   20 djot--prescan)
     (mixed-quotes    160 djot--push-inlines))
   "Each case gives a family, a starting size, and a helper to count.")
 
@@ -82,8 +86,18 @@
                           (djot-bench--repeat n ":::\n")))
     ('flat-divs (djot-bench--repeat n "::: note\ntext\n:::\n\n"))
     ('nested-quotes (concat (djot-bench--repeat n "> ") "text"))
+    ('deep-quote-lines
+     (let ((prefix (djot-bench--repeat n "> ")))
+       (concat prefix "x\n" prefix "y")))
     ('nested-lists (concat (djot-bench--repeat n "- ") "text"))
+    ('list-lazy (concat (djot-bench--repeat n "- ") "text\nsecond line"))
+    ('mixed-prefixes (concat (djot-bench--repeat n "- > ") "text"))
     ('nested-notes (concat "A[^n0001]\n\n" (djot-bench--keys n "[^n%04d]: ") "text"))
+    ('indented-notes
+     (concat "A[^n0001]\n\n"
+             (mapconcat (lambda (i)
+                          (concat (make-string (* 2 (1- i)) ?\s) (format "[^n%04d]: text" i)))
+                        (number-sequence 1 n) "\n")))
     ('mixed-quotes (djot-bench--repeat n " \"a b's"))))
 
 (defun djot-bench--elapsed (doc count)
