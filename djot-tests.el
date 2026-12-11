@@ -904,6 +904,23 @@
     (delete-region (point) (point-max))
     (djot-test--check-buffer-events)))
 
+(ert-deftest djot-test-incremental-closing-fence-boundary ()
+  "An edit at the body end can preserve the fence or turn it into body text."
+  (with-temp-buffer
+    (insert "~~~\nbody\n~~~\n\nNext")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((index djot--edit-index))
+      (goto-char (point-min))
+      (forward-line 2)
+      (insert "tail\n")
+      (djot-test--check-buffer-events)
+      (should (eq index djot--edit-index))
+      ;; At the same boundary, a word joins the fence to the body text.
+      (insert "word")
+      (djot-test--check-buffer-events)
+      (should-not (eq index djot--edit-index)))))
+
 (ert-deftest djot-test-incremental-undo-and-narrowing ()
   "Handle undo, narrowing, missed notifications and disabling the mode."
   (with-temp-buffer

@@ -70,13 +70,14 @@ of the reference namespace when this block began."
       (let ((record (aref pre first)) (opener (caar cell)) beg finish rule)
         (cond
          ((and (vectorp record) (eq (aref record 0) 'code)
-               (< (aref record 2) (length lines)) (= end (aref record 3))
                (or (eq (car opener) 'raw-block) (eq (cadr opener) 'code-block)))
-          ;; Exclude both fences.  The closing line must stay visible
-          ;; and the body must still end at its beginning.
-          (setq beg (aref starts (1+ first))
-                finish (aref starts (aref record 2))
-                rule (cons 'code (djot--code-fence-match (aref lines first)))))
+          (let ((closing-line (aref record 2)) (next-line (aref record 3)))
+            ;; An unclosed fence has closing-line at EOF.  For a closed
+            ;; fence, the editable body ends where the closing line begins.
+            (when (and (< closing-line (length lines)) (= next-line end))
+              (setq beg (aref starts (1+ first))
+                    finish (aref starts closing-line)
+                    rule (cons 'code (djot--code-fence-match (aref lines first)))))))
          ((and (equal opener '(start paragraph nil))
                (or (= first 0) (djot--blank-line-p (aref lines (1- first))))
                (or (= end (length lines)) (djot--blank-line-p (aref lines end)))
