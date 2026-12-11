@@ -26,6 +26,18 @@
   (should (equal (djot-render-html "See [Intro][].\n\n# Intro\n\n## Intro\n")
                  "<p>See <a href=\"#Intro\">Intro</a>.</p>\n<section id=\"Intro\">\n<h1>Intro</h1>\n<section id=\"Intro-1\">\n<h2>Intro</h2>\n</section>\n</section>\n")))
 
+(ert-deftest djot-test-heading-footnote-labels ()
+  "Omit complete note labels from IDs and implicit references only."
+  (let ((events (djot-parse "See [ABC][].\n\n# A[^x]B[^y]C")))
+    (should (member '(start link (:href "#ABC" :attrs nil)) events))
+    (should (member '(start section (("id" . "ABC"))) events))
+    (should (member '(footnote-ref "y") events)))
+  (should (equal (djot--heading-without-notes "a[^]b[^ok]c[^open[^more")
+                 "a[^]bc[^open[^more"))
+  (should (equal (djot--heading-without-notes "a[^x[^y]b") "ab"))
+  (should (equal (car (djot-parse "# Hi [^a\nthere] *z*"))
+                 '(start section (("id" . "Hi-z"))))))
+
 (ert-deftest djot-test-heading-id-collisions ()
   "Skip reserved suffixes and keep empty headings distinct from a literal s."
   (let ((doc (concat "# A\n\n# A\n\n{#A-1}\n# Fixed\n\n# A\n\n# A-2\n\n"

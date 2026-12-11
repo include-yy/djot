@@ -1083,6 +1083,22 @@ Return (LABEL . FIRST-LINE) or nil."
           fp))
     (djot--first-nonblank-pos (aref lines idx))))
 
+(defun djot--heading-without-notes (text)
+  "Remove complete nonempty footnote labels from heading TEXT.
+Each label extends to the first closing bracket.  If no bracket
+remains, all subsequent openers belong to the literal suffix."
+  (let ((start 0) (pos 0) open close parts)
+    (while (and (setq open (string-search "[^" text pos))
+                (setq close (string-search "]" text (+ open 2))))
+      (setq pos (1+ close))
+      (when (> close (+ open 2))
+        (push (substring text start open) parts)
+        (setq start pos)))
+    (if (null parts)
+        text
+      (push (substring text start) parts)
+      (apply #'concat (nreverse parts)))))
+
 (defun djot--prescan (lines)
   "Pre-scan LINES for defs, footnotes, heading IDs, and top-level block bounds.
 Return a 6-slot context vector."
@@ -1162,9 +1178,7 @@ Return a 6-slot context vector."
                                                    (mapconcat #'identity cleaned "\n")
                                                  (or (car cleaned) ""))
                                              joined))
-                                (plain-heading (if (string-search "[^" joined)
-                                                   (replace-regexp-in-string "\\[\\^[^]]+\\]" "" joined)
-                                                 joined))
+                                (plain-heading (djot--heading-without-notes joined))
                                 (hf (vector 'heading level i full-text plain-heading explicit-id multi-p)))
                            (aset pre-vec h-idx hf)
                            (push hf headings-found)))
