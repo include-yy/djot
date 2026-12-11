@@ -2,6 +2,8 @@
 
 A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser and HTML5 renderer, inspired by [hellux/jotdown](https://github.com/hellux/jotdown).
 
+[Public API](#public-api) · [Development history and performance chart](docs/history.md)
+
 ## Features
 
 - **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
@@ -15,7 +17,7 @@ A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser 
 ```elisp
 (require 'djot)
 
-;; Render Djot to HTML5
+;; Render an HTML fragment
 (djot-render-html "# Hello *Djot*\n\nA [span]{.note} and $`e^{i\\pi}+1=0`.\n")
 
 ;; Pull events one by one
@@ -81,6 +83,40 @@ Lists, tables and ambiguous line starts also use the full parser on edit.
 Queries in a narrowed buffer parse its accessible text as a standalone
 document. `M-x djot-render-buffer` uses the cache when enabled and renders
 the complete HTML preview on request.
+
+## Public API
+
+```mermaid
+flowchart LR
+    S["Djot string"] -->|djot-parse| E["Event list"]
+    B["Editing buffer"] -->|djot-buffer-events| E
+    S -->|djot-parser-create| P["Pull parser"]
+    P -->|djot-parser-next| N["One event or nil"]
+    E -->|djot-events-to-html| H["HTML fragment string"]
+    P -->|djot-events-to-html| H
+    S -->|djot-render-html| H
+```
+
+Load the core entry points with `(require 'djot)`. All HTML entry points
+produce a fragment suitable for insertion inside a page's body.
+
+| Call | Result |
+|---|---|
+| `(djot-render-html str)` | Returns the HTML fragment as a string. |
+| `(djot-parse str)` | Returns the complete, read-only event list in document order. |
+| `(djot-parser-create str)` | Returns a fresh pull parser. It scans for document-wide definitions and heading IDs up front, then reads blocks on demand. |
+| `(djot-parser-next parser)` | Consumes one event. Returns `nil` at end of input. |
+| `(djot-events-to-html events)` | Returns an HTML string. Accepts an event list or a parser. With a parser, consumes the remaining events from its current position. |
+| `(djot-render-region beg end)` | Displays the HTML for the region in `*djot-html*` and returns that preview buffer. |
+| `(djot-render-buffer)` | Displays the HTML for the accessible part of the current buffer and returns the preview buffer. |
+| `(djot-render-file input-file &optional output-file)` | Writes UTF-8 HTML and returns the output path. By default, replaces the input filename's extension with `.html`. |
+
+Load the editing entry points with `(require 'djot-incremental)`.
+
+| Call | Effect or result |
+|---|---|
+| `(djot-incremental-mode &optional arg)` | Enables the cache in the current buffer with `1`, disables it with `-1`. The first query builds the index. |
+| `(djot-buffer-events)` | Returns a read-only event snapshot of the accessible text. A whole buffer with the mode enabled can reuse unchanged blocks. |
 
 ## Running Tests
 
