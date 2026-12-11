@@ -35,7 +35,12 @@
 ;; renderer inspired by `hellux/jotdown' and the official Djot
 ;; specification (https://djot.net/).
 ;;
-;; Quick start:
+;; The prescan reserves IDs and resolves forward references.  Block and
+;; inline readers push events in reverse order.  Pull iteration reverses
+;; one complete block at a time, and full parsing reverses the entire body.
+;; Footnote bodies follow the main document in first-reference order.
+;;
+;; Quick start
 ;;
 ;;   (require 'djot)
 ;;   (djot-render-html "# Hello *Djot*")
@@ -45,7 +50,7 @@
 
 (require 'subr-x)
 
-;;;; Utilities & HTML Escaping
+;;;; Character classes, whitespace and identifiers
 
 (put 'djot--char-table 'char-table-extra-slots 0)
 
@@ -117,58 +122,6 @@
         (if (and (= s 0) (= e len))
             str
           (substring str s e))))))
-
-(defconst djot--html-escapes
-  (let ((table (make-char-table 'translation-table)))
-    (aset table ?& (vconcat "&amp;"))
-    (aset table ?< (vconcat "&lt;"))
-    (aset table ?> (vconcat "&gt;"))
-    table)
-  "Character expansions for escaping HTML text in a single pass.")
-
-(defun djot--escape-html-run ()
-  "Escape a run beginning at point and return non-nil on success.
-Limit the run to 512 characters so a pair of nearby escapes does
-not force a full translation scan of a long plain suffix."
-  (let ((start (point))
-        (end (min (point-max) (+ (point) 512))))
-    ;; Translation checks the whole region for writability.  Fall back
-    ;; to editing individual characters around protected text.
-    (unless (text-property-not-all start end 'read-only nil)
-      (goto-char end)
-      (translate-region start end djot--html-escapes)
-      t)))
-
-(defsubst djot--insert-escaped-html (str)
-  "Insert HTML-escaped STR at point (end of output buffer)."
-  (let ((beg (point)) last)
-    (insert str)
-    (goto-char beg)
-    (while (progn (skip-chars-forward "^&<>") (not (eobp)))
-      ;; Reuse literal entities for isolated escapes.  A second escape within
-      ;; 64 characters makes bulk translation worthwhile on code blocks.
-      (if (and last (< (- (point) last) 64) (djot--escape-html-run))
-          (setq last nil)
-        (let ((c (char-after)))
-          (delete-char 1)
-          (insert (cond ((= c ?&) "&amp;")
-                        ((= c ?<) "&lt;")
-                        (t "&gt;")))
-          (setq last (point)))))))
-
-(defsubst djot--insert-escaped-attr (str)
-  "Insert HTML-attribute-escaped STR at point (end of output buffer)."
-  (let ((beg (point)))
-    (insert str)
-    (goto-char beg)
-    (while (progn (skip-chars-forward "^&<>\"\n") (not (eobp)))
-      (let ((c (char-after)))
-        (delete-char 1)
-        (insert (cond ((= c ?&) "&amp;")
-                      ((= c ?<) "&lt;")
-                      ((= c ?>) "&gt;")
-                      ((= c ?\") "&quot;")
-                      (t "&#10;")))))))
 
 (defun djot--normalize-ref (str)
   "Normalize reference label STR (trim and collapse internal whitespace)."
@@ -442,15 +395,6 @@ For block attributes SOURCE supplies continuation lines.  Return
         (if (and first (< (cdr first) end) (= (aref str (cdr first)) ?\{))
             (djot--more-attrs str first end)
           first)))))
-
-(defun djot--insert-attrs (attrs)
-  "Insert attribute alist ATTRS as HTML attributes into the current buffer."
-  (while attrs
-    (let ((kv (car attrs)))
-      (insert " " (car kv) "=\"")
-      (djot--insert-escaped-attr (cdr kv))
-      (insert "\""))
-    (setq attrs (cdr attrs))))
 
 ;;;; Line & Block Helpers
 
@@ -1138,6 +1082,54 @@ continuations and complex leading blocks to the ordinary prescan."
                    (unless (gethash k notes) (puthash k v notes)))
                  (djot--ctx-footnotes (djot--prescan body)))))))
 
+(defun djot--heading-continuation-text (line level)
+  "If LINE continues a heading of LEVEL, return its trimmed text; else nil."
+  (let ((cfc (djot--first-nonblank-char line)))
+    (when cfc
+      (cond
+       ((= cfc ?#)
+        (let ((nhd (djot--heading-match line)))
+          (if nhd
+              (and (= (car nhd) level) (cdr nhd))
+            (djot--trim-ws line))))
+       ((or (= cfc ?-) (= cfc ?*))
+        (unless (djot--thematic-break-p line)
+          (djot--trim-ws line)))
+       ((or (= cfc ?`) (= cfc ?~))
+        (unless (djot--code-fence-match line)
+          (djot--trim-ws line)))
+       ((= cfc ?:)
+        (unless (djot--div-fence-match line)
+          (djot--trim-ws line)))
+       ((= cfc ?>)
+        (unless (djot--quote-content-start line 0)
+          (djot--trim-ws line)))
+       (t
+        (djot--trim-ws line))))))
+
+(defun djot--read-heading (lines start limit match &optional positions explicit-id)
+  "Read a heading in LINES at START before LIMIT, starting with MATCH.
+Return [heading level next text id explicit-id multiline].  During
+prescan, fill POSITIONS for continuation lines and put the provisional
+reference label in the ID slot until all explicit IDs have been reserved."
+  (let* ((level (car match))
+         (first (cdr match))
+         (parts (unless (string-empty-p first) (list first)))
+         (i (1+ start))
+         next)
+    (while (and (< i limit) (not (string-empty-p (aref lines i)))
+                (setq next (djot--heading-continuation-text (aref lines i) level)))
+      (when positions (aset positions i (djot--first-nonblank-pos (aref lines i))))
+      (unless (string-empty-p next) (push next parts))
+      (setq i (1+ i)))
+    (setq parts (nreverse parts))
+    (let ((text (if (cdr parts) (mapconcat #'identity parts "\n") (or (car parts) ""))))
+      (vector 'heading level i text
+              (and positions
+                   (djot--heading-without-notes
+                    (if (cdr parts) (mapconcat #'identity parts " ") text)))
+              explicit-id (> i (1+ start))))))
+
 (defun djot--prescan (lines)
   "Pre-scan LINES for defs, footnotes, heading IDs, and top-level block bounds.
 Return a 6-slot context vector."
@@ -1191,37 +1183,11 @@ Return a 6-slot context vector."
              ((and (= fc ?#)
                    (let ((hd (djot--heading-match line)))
                      (when hd
-                       (let ((h-idx i)
-                             (level (car hd))
-                             (text-lines (list (cdr hd)))
-                             (explicit-id (cdr (assoc "id" (djot--finish-attrs attr-groups))))
-                             (cont-text nil))
-                         (setq i (1+ i) attr-groups nil)
-                         (while (and (< i n)
-                                     (not (string-empty-p (aref lines i)))
-                                     (setq cont-text
-                                           (djot--heading-continuation-text (aref lines i) level)))
-                           (aset fpos-vec i (djot--first-nonblank-pos (aref lines i)))
-                           (push cont-text text-lines)
-                           (setq i (1+ i)))
-                         (let* ((multi-p (and (cdr text-lines) t))
-                                (cleaned (when multi-p
-                                           (delq nil (mapcar (lambda (s) (unless (string-empty-p s) s))
-                                                             (nreverse text-lines)))))
-                                (joined (if multi-p
-                                            (if (cdr cleaned)
-                                                (mapconcat #'identity cleaned " ")
-                                              (or (car cleaned) ""))
-                                          (car text-lines)))
-                                (full-text (if multi-p
-                                               (if (cdr cleaned)
-                                                   (mapconcat #'identity cleaned "\n")
-                                                 (or (car cleaned) ""))
-                                             joined))
-                                (plain-heading (djot--heading-without-notes joined))
-                                (hf (vector 'heading level i full-text plain-heading explicit-id multi-p)))
-                           (aset pre-vec h-idx hf)
-                           (push hf headings-found)))
+                       (let* ((id (cdr (assoc "id" (djot--finish-attrs attr-groups))))
+                              (heading (djot--read-heading lines i n hd fpos-vec id)))
+                         (aset pre-vec i heading)
+                         (push heading headings-found)
+                         (setq i (aref heading 2) attr-groups nil))
                        t))))
              ;; Link reference definition: memoize integer skip target `next-i'
              ((and (= fc ?\[)
@@ -1332,31 +1298,6 @@ Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
    (start heading (:level 6 :attrs nil))]
   "Immutable bare heading start events for levels 1..6.")
 
-(defun djot--heading-continuation-text (line level)
-  "If LINE continues a heading of LEVEL, return its trimmed text; else nil."
-  (let ((cfc (djot--first-nonblank-char line)))
-    (when cfc
-      (cond
-       ((= cfc ?#)
-        (let ((nhd (djot--heading-match line)))
-          (if nhd
-              (and (= (car nhd) level) (cdr nhd))
-            (djot--trim-ws line))))
-       ((or (= cfc ?-) (= cfc ?*))
-        (unless (djot--thematic-break-p line)
-          (djot--trim-ws line)))
-       ((or (= cfc ?`) (= cfc ?~))
-        (unless (djot--code-fence-match line)
-          (djot--trim-ws line)))
-       ((= cfc ?:)
-        (unless (djot--div-fence-match line)
-          (djot--trim-ws line)))
-       ((= cfc ?>)
-        (unless (djot--quote-content-start line 0)
-          (djot--trim-ws line)))
-       (t
-        (djot--trim-ws line))))))
-
 (defsubst djot--list-item-start-event (task tight)
   "Return immutable `(start list-item ...)' event for TASK and TIGHT."
   (if tight
@@ -1458,6 +1399,45 @@ Strip INDENT spaces and use the fence INFO and block ATTRS."
         (push (list 'str body) events))
       (cons '(end code-block) events))))
 
+(defun djot--push-heading (parser heading attrs events nested)
+  "Push HEADING and its section boundaries onto reversed EVENTS.
+Use PARSER's reference and section state.  A NESTED heading carries
+its own ID, while a top-level heading puts the ID on its section."
+  (let* ((ctx (aref parser 4))
+         (level (aref heading 1))
+         (inlines (djot--parse-inlines (aref heading 3) ctx))
+         (explicit-id (cdr (assoc "id" attrs)))
+         (known-id (and (not explicit-id) (aref heading 4)))
+         (registered (and known-id (not (aref heading 6))
+                          (eq (caar inlines) 'str) (null (cdr inlines))))
+         (plain (unless registered (djot--events-plain-text inlines)))
+         (id (or explicit-id known-id (djot--slugify plain (djot--ctx-used-ids ctx))))
+         (heading-attrs
+          (cond
+           (nested (djot--attrs-merge (list (cons "id" id)) attrs))
+           (explicit-id
+            (let (filtered)
+              (dolist (kv attrs (nreverse filtered))
+                (unless (string= (car kv) "id") (push kv filtered)))))
+           (t attrs))))
+    ;; Inline markup can give a heading a second, plain-text reference label.
+    (unless registered
+      (let ((links (djot--ctx-links ctx)) (label (djot--normalize-ref plain)))
+        (unless (or (string-empty-p label) (gethash label links))
+          (puthash label (cons (concat "#" id) nil) links))))
+    (unless nested
+      (let ((sections (aref parser 5)))
+        (while (and sections (>= (car sections) level))
+          (push '(end section) events)
+          (pop sections))
+        (push (list 'start 'section (list (cons "id" id))) events)
+        (aset parser 5 (cons level sections))))
+    (push (if (and (null heading-attrs) (<= level 6))
+              (aref djot--bare-heading-starts level)
+            (list 'start 'heading (list :level level :attrs heading-attrs)))
+          events)
+    (cons '(end heading) (nconc (nreverse inlines) events))))
+
 (defun djot--parse-block-batch (parser stop &optional in-container)
   "Push complete blocks onto PARSER's reversed events until line STOP.
 STOP is a soft, zero-based limit.  Use zero for the next block only.
@@ -1467,7 +1447,6 @@ IN-CONTAINER suppresses section wrappers around headings."
          (lines (aref parser 2))
          (i (aref parser 3))
          (ctx (aref parser 4))
-         (section-stack (aref parser 5))
          (n (length lines))
          (div-ends nil)
          (outer-limits nil)
@@ -1521,7 +1500,7 @@ IN-CONTAINER suppresses section wrappers around headings."
          (t
           (let ((fc (aref line fpos))
                 (pending-attrs (djot--finish-attrs attr-groups))
-                quote-start first-row)
+                quote-start first-row heading)
             (setq attr-groups nil)
             (cond
              ;; Link reference definition (inside containers)
@@ -1557,80 +1536,14 @@ IN-CONTAINER suppresses section wrappers around headings."
                     events)
               (setq i (1+ i)))
 
-             ;; Heading (reuses prescanned top-level heading record when available)
              ((and (= fc ?#)
-                   (let* ((hpre (and (vectorp pre) (eq (aref pre 0) 'heading) pre))
-                          (hd (unless hpre (djot--heading-match line))))
-                     (when (or hpre hd)
-                       (let ((level nil)
-                             (nested (or in-container outer-limits))
-                             (full-text nil)
-                             (multi-p nil)
-                             (prescanned-id nil)
-                             (attrs pending-attrs))
-                         (if hpre
-                             (setq level (aref hpre 1)
-                                   i (aref hpre 2)
-                                   full-text (aref hpre 3)
-                                   prescanned-id (unless (and attrs (cdr (assoc "id" attrs)))
-                                                   (aref hpre 4))
-                                   multi-p (aref hpre 6))
-                           (let ((text-lines (list (cdr hd)))
-                                 (cont-text nil))
-                             (setq level (car hd)
-                                   i (1+ i))
-                             (while (and (< i n)
-                                         (setq cont-text
-                                               (djot--heading-continuation-text (aref lines i) level)))
-                               (push cont-text text-lines)
-                               (setq i (1+ i)))
-                             (setq multi-p (and (cdr text-lines) t)
-                                   full-text (if multi-p
-                                                 (mapconcat #'identity
-                                                            (delq nil (mapcar (lambda (s) (unless (string-empty-p s) s))
-                                                                              (nreverse text-lines)))
-                                                            "\n")
-                                               (car text-lines)))))
-                         (let* ((inline-evs (djot--parse-inlines full-text ctx))
-                                (plain-same-p (and (not multi-p)
-                                                   inline-evs
-                                                   (null (cdr inline-evs))
-                                                   (eq (caar inline-evs) 'str)))
-                                (explicit-id (and attrs (cdr (assoc "id" attrs))))
-                                (plain (unless (and prescanned-id plain-same-p)
-                                         (djot--events-plain-text inline-evs)))
-                                (sec-id (or explicit-id
-                                            prescanned-id
-                                            (djot--slugify plain (djot--ctx-used-ids ctx))))
-                                (heading-attrs (if (and explicit-id (not nested))
-                                                   (let (filtered)
-                                                     (dolist (kv attrs)
-                                                       (unless (string= (car kv) "id")
-                                                         (push kv filtered)))
-                                                     (nreverse filtered))
-                                                 (if nested
-                                                     (djot--attrs-merge (list (cons "id" sec-id)) attrs)
-                                                   attrs))))
-                           ;; Register implicit heading reference if not already set in prescan
-                           (unless (and prescanned-id plain-same-p)
-                             (let ((links (djot--ctx-links ctx))
-                                   (norm (djot--normalize-ref plain)))
-                               (unless (or (string-empty-p norm) (gethash norm links))
-                                 (puthash norm (cons (concat "#" sec-id) nil) links))))
-                           (unless nested
-                             ;; Close deeper or equal sections
-                             (while (and section-stack (>= (car section-stack) level))
-                               (push '(end section) events)
-                               (pop section-stack))
-                             (push (list 'start 'section (list (cons "id" sec-id))) events)
-                             (push level section-stack))
-                           (push (if (and (null heading-attrs) (<= level 6))
-                                     (aref djot--bare-heading-starts level)
-                                   (list 'start 'heading (list :level level :attrs heading-attrs)))
-                                 events)
-                           (setq events (nconc (nreverse inline-evs) events))
-                           (push '(end heading) events)))
-                       t))))
+                   (setq heading
+                         (or (and (vectorp pre) (eq (aref pre 0) 'heading) pre)
+                             (let ((match (djot--heading-match line)))
+                               (and match (djot--read-heading lines i n match))))))
+              (setq events (djot--push-heading parser heading pending-attrs events
+                                               (or in-container outer-limits))
+                    i (aref heading 2)))
 
              ;; Fenced code block / Raw block (inside containers)
              ((and (not pre-vec) (or (= fc ?`) (= fc ?~))
@@ -1753,8 +1666,7 @@ IN-CONTAINER suppresses section wrappers around headings."
           (setq pre-vec (and top-p (djot--ctx-pre ctx))
                 div-ends nil))))
     (aset parser 1 events)
-    (aset parser 3 i)
-    (aset parser 5 section-stack)))
+    (aset parser 3 i)))
 
 (defun djot--close-sections (parser)
   "Push closing events for open sections onto PARSER's reversed events."
@@ -3149,7 +3061,8 @@ source lines, or up to the end of the body."
         (aset fn-state 3 cell)))))
 
 (defun djot-parser-next (parser)
-  "Pull the next event from PARSER lazily, or return nil at end of stream."
+  "Consume the next event from PARSER, returning nil at end of stream.
+Treat event payloads as read-only.  Common events share literal lists."
   (unless (aref parser 1)
     (let ((case-fold-search nil))
       (djot--parser-refill parser)))
@@ -3163,7 +3076,9 @@ source lines, or up to the end of the body."
 
 ;;;###autoload
 (defun djot-parse (str)
-  "Parse Djot STR into a list of events using the pull parser."
+  "Parse Djot STR into a list of events in document order.
+Container events have the forms (start KIND META) and (end KIND).
+Text is (str TEXT).  Referenced footnotes follow the body."
   (let* ((case-fold-search nil)
          (parser (djot-parser-create str))
          (events (nreverse (djot--parse-blocks parser))))
@@ -3184,6 +3099,67 @@ source lines, or up to the end of the body."
         (apply #'nconc (nreverse batches))))))
 
 ;;;; HTML Renderer
+
+(defconst djot--html-escapes
+  (let ((table (make-char-table 'translation-table)))
+    (aset table ?& (vconcat "&amp;"))
+    (aset table ?< (vconcat "&lt;"))
+    (aset table ?> (vconcat "&gt;"))
+    table)
+  "Character expansions for escaping HTML text in a single pass.")
+
+(defun djot--escape-html-run ()
+  "Escape a run beginning at point and return non-nil on success.
+Limit the run to 512 characters so a pair of nearby escapes does
+not force a full translation scan of a long plain suffix."
+  (let ((start (point))
+        (end (min (point-max) (+ (point) 512))))
+    ;; Translation checks the whole region for writability.  Fall back
+    ;; to editing individual characters around protected text.
+    (unless (text-property-not-all start end 'read-only nil)
+      (goto-char end)
+      (translate-region start end djot--html-escapes)
+      t)))
+
+(defsubst djot--insert-escaped-html (str)
+  "Insert HTML-escaped STR at point (end of output buffer)."
+  (let ((beg (point)) last)
+    (insert str)
+    (goto-char beg)
+    (while (progn (skip-chars-forward "^&<>") (not (eobp)))
+      ;; Reuse literal entities for isolated escapes.  A second escape within
+      ;; 64 characters makes bulk translation worthwhile on code blocks.
+      (if (and last (< (- (point) last) 64) (djot--escape-html-run))
+          (setq last nil)
+        (let ((c (char-after)))
+          (delete-char 1)
+          (insert (cond ((= c ?&) "&amp;")
+                        ((= c ?<) "&lt;")
+                        (t "&gt;")))
+          (setq last (point)))))))
+
+(defsubst djot--insert-escaped-attr (str)
+  "Insert HTML-attribute-escaped STR at point (end of output buffer)."
+  (let ((beg (point)))
+    (insert str)
+    (goto-char beg)
+    (while (progn (skip-chars-forward "^&<>\"\n") (not (eobp)))
+      (let ((c (char-after)))
+        (delete-char 1)
+        (insert (cond ((= c ?&) "&amp;")
+                      ((= c ?<) "&lt;")
+                      ((= c ?>) "&gt;")
+                      ((= c ?\") "&quot;")
+                      (t "&#10;")))))))
+
+(defun djot--insert-attrs (attrs)
+  "Insert attribute alist ATTRS as HTML attributes into the current buffer."
+  (while attrs
+    (let ((kv (car attrs)))
+      (insert " " (car kv) "=\"")
+      (djot--insert-escaped-attr (cdr kv))
+      (insert "\""))
+    (setq attrs (cdr attrs))))
 
 (defvar djot--html-work-buffer nil
   "Reusable hidden scratch buffer for `djot-events-to-html'.")
