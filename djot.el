@@ -447,25 +447,18 @@ For block attributes SOURCE supplies continuation lines.  Return
 
 (defun djot--split-lines (str)
   "Split STR at LF or CRLF, omitting the final empty line."
-  (let ((pos 0)
-        (count 0)
-        nl)
-    ;; Count first to fill the vector without a temporary list.
+  ;; Collect lines in one pass, then build the random-access vector.
+  (let ((pos 0) lines nl)
     (while (setq nl (string-search "\n" str pos))
-      (setq count (1+ count) pos (1+ nl)))
-    (when (or (= count 0) (< pos (length str)))
-      (setq count (1+ count)))
-    (let ((lines (make-vector count ""))
-          (i 0))
-      (setq pos 0)
-      (while (setq nl (string-search "\n" str pos))
-        (when (> nl pos)
-          (let ((end (if (= (aref str (1- nl)) ?\r) (1- nl) nl)))
-            (aset lines i (substring str pos end))))
-        (setq i (1+ i) pos (1+ nl)))
-      (when (< pos (length str))
-        (aset lines i (substring str pos)))
-      lines)))
+      (push (if (= pos nl)
+                ""
+              (let ((end (if (= (aref str (1- nl)) ?\r) (1- nl) nl)))
+                (substring str pos end)))
+            lines)
+      (setq pos (1+ nl)))
+    (when (or (null lines) (< pos (length str)))
+      (push (substring str pos) lines))
+    (vconcat (nreverse lines))))
 
 (defsubst djot--first-nonblank-pos (line)
   "Return index of the first non-space/tab character in LINE, or nil if blank."
@@ -1468,10 +1461,12 @@ innermost div, and only if it is at least as wide as its opener."
     (dolist (entry stack) (puthash (car entry) limit ends))
     (cons (or close limit) ends)))
 
-(defun djot--parse-next-block (parser &optional in-container)
-  "Push one block onto PARSER's reversed events, advancing its cursor.
+(defun djot--parse-block-batch (parser stop &optional in-container)
+  "Push complete blocks onto PARSER's reversed events until line STOP.
+STOP is a soft, zero-based limit.  Use zero for the next block only.
 IN-CONTAINER suppresses section wrappers around headings."
   (let* ((events (aref parser 1))
+         (before events)
          (lines (aref parser 2))
          (i (aref parser 3))
          (ctx (aref parser 4))
@@ -1480,11 +1475,13 @@ IN-CONTAINER suppresses section wrappers around headings."
          (div-ends nil)
          (outer-limits nil)
          (attr-groups nil)
-         (done nil)
          (top-p (and (not in-container) (eq lines (djot--ctx-lines ctx))))
          (fpos-vec (and top-p (djot--ctx-fpos ctx)))
          (pre-vec (and top-p (djot--ctx-pre ctx))))
-    (while (and (< i n) (not done))
+    ;; Skip leading blanks and definitions even if we have reached STOP.
+    ;; Keep attributes with their block and finish any open divs.
+    (while (and (< i n)
+                (or (< i stop) (eq events before) attr-groups outer-limits))
       (let* ((line (aref lines i))
              (pre (and pre-vec (aref pre-vec i)))
              (fpos (djot--line-fpos lines fpos-vec i)))
@@ -1515,7 +1512,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                 (indent (aref pre 4))
                 (attrs (djot--finish-attrs attr-groups))
                 (code-lines nil))
-            (setq i (1+ i) done t)
+            (setq i (1+ i) attr-groups nil)
             (while (< i close-i)
               (push (djot--strip-indent (aref lines i) indent) code-lines)
               (setq i (1+ i)))
@@ -1572,7 +1569,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                         (list 'thematic-break pending-attrs)
                       '(thematic-break nil))
                     events)
-              (setq i (1+ i) done t))
+              (setq i (1+ i)))
 
              ;; Heading (reuses prescanned top-level heading record when available)
              ((and (= fc ?#)
@@ -1580,11 +1577,11 @@ IN-CONTAINER suppresses section wrappers around headings."
                           (hd (unless hpre (djot--heading-match line))))
                      (when (or hpre hd)
                        (let ((level nil)
+                             (nested (or in-container outer-limits))
                              (full-text nil)
                              (multi-p nil)
                              (prescanned-id nil)
                              (attrs pending-attrs))
-                         (setq done t)
                          (if hpre
                              (setq level (aref hpre 1)
                                    i (aref hpre 2)
@@ -1619,13 +1616,13 @@ IN-CONTAINER suppresses section wrappers around headings."
                                 (sec-id (or explicit-id
                                             prescanned-id
                                             (djot--slugify plain (djot--ctx-used-ids ctx))))
-                                (heading-attrs (if (and explicit-id (not in-container))
+                                (heading-attrs (if (and explicit-id (not nested))
                                                    (let (filtered)
                                                      (dolist (kv attrs)
                                                        (unless (string= (car kv) "id")
                                                          (push kv filtered)))
                                                      (nreverse filtered))
-                                                 (if in-container
+                                                 (if nested
                                                      (djot--attrs-merge (list (cons "id" sec-id)) attrs)
                                                    attrs))))
                            ;; Register implicit heading reference if not already set in prescan
@@ -1634,7 +1631,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                                    (norm (djot--normalize-ref plain)))
                                (unless (or (string-empty-p norm) (gethash norm links))
                                  (puthash norm (cons (concat "#" sec-id) nil) links))))
-                           (unless in-container
+                           (unless nested
                              ;; Close deeper or equal sections
                              (while (and section-stack (>= (car section-stack) level))
                                (push '(end section) events)
@@ -1659,7 +1656,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                              (indent (nth 3 fence))
                              (attrs pending-attrs)
                              (code-lines nil))
-                         (setq i (1+ i) done t)
+                         (setq i (1+ i))
                          (while (and (< i n)
                                      (not (djot--code-fence-close-p (aref lines i) ch cnt)))
                            (push (djot--strip-indent (aref lines i) indent) code-lines)
@@ -1696,8 +1693,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                              (setq close (car bounds) div-ends (cdr bounds))))
                          (push (if attrs (list 'start 'div attrs) '(start div nil)) events)
                          (push n outer-limits)
-                         (setq n (min close n) i (1+ i)
-                               in-container t pre-vec nil))
+                         (setq n (min close n) i (1+ i) pre-vec nil))
                        t))))
 
              ;; Block quote > (must be followed by space/tab or EOL)
@@ -1705,7 +1701,7 @@ IN-CONTAINER suppresses section wrappers around headings."
               (let ((attrs pending-attrs)
                     (bq-lines (list (substring line quote-start)))
                     (cont t))
-                (setq i (1+ i) done t)
+                (setq i (1+ i))
                 (while (and cont (< i n))
                   (let ((cur (aref lines i)))
                     (cond
@@ -1736,20 +1732,20 @@ IN-CONTAINER suppresses section wrappers around headings."
                      (when lm
                        (let ((res (djot--parse-list lines i lm pending-attrs ctx events n)))
                          (setq events (car res)
-                               i (cdr res) done t))
+                               i (cdr res)))
                        t))))
 
              ;; Pipe table
              ((and (= fc ?|) (djot--table-row-p line))
               (let ((res (djot--parse-table lines i pending-attrs ctx events n)))
                 (setq events (car res)
-                      i (cdr res) done t)))
+                      i (cdr res))))
 
              ;; Paragraph (in Djot, blank line terminates a paragraph)
              (t
               (let ((attrs pending-attrs)
                     (para-lines (list (if (= fpos 0) line (substring line fpos)))))
-                (setq i (1+ i) done t)
+                (setq i (1+ i))
                 (while (and (< i n)
                             (let* ((cur (aref lines i))
                                    (cfp (djot--line-fpos lines fpos-vec i)))
@@ -1776,7 +1772,10 @@ IN-CONTAINER suppresses section wrappers around headings."
           (setq n (pop outer-limits)
                 i (min (1+ i) n)
                 attr-groups nil))
-        (setq done (null outer-limits))))
+        ;; The next sibling may use top-level prescan records again.
+        (unless outer-limits
+          (setq pre-vec (and top-p (djot--ctx-pre ctx))
+                div-ends nil))))
     (aset parser 1 events)
     (aset parser 3 i)
     (aset parser 5 section-stack)))
@@ -1792,10 +1791,8 @@ IN-CONTAINER suppresses section wrappers around headings."
 (defun djot--parse-blocks (parser &optional in-container)
   "Parse all remaining blocks of PARSER and return the reversed events.
 When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
-  (let ((n (length (aref parser 2))))
-    (while (< (aref parser 3) n)
-      (djot--parse-next-block parser in-container))
-    (djot--close-sections parser)))
+  (djot--parse-block-batch parser (length (aref parser 2)) in-container)
+  (djot--close-sections parser))
 
 (defun djot--list-start-event (lm tight attrs)
   "Return a list opener for marker LM, tightness TIGHT and ATTRS."
@@ -3109,14 +3106,16 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
         (push '(end footnote-item) events)
         (nreverse events)))))
 
-(defun djot--parser-refill (parser)
-  "Lazily parse the next block or footnote item into PARSER's event queue."
+(defun djot--parser-refill (parser &optional batch-lines)
+  "Fill PARSER's empty event queue with one block or footnote item.
+With BATCH-LINES, read complete blocks covering at least that many
+source lines, or up to the end of the body."
   (while (and (null (aref parser 1))
               (not (eq (aref parser 6) 'done)))
     (cond
      ((eq (aref parser 6) 'blocks)
       (if (< (aref parser 3) (length (aref parser 2)))
-          (djot--parse-next-block parser)
+          (djot--parse-block-batch parser (if batch-lines (+ (aref parser 3) batch-lines) 0))
         (djot--close-sections parser)
         (aset parser 6 'footnotes))
       (aset parser 1 (nreverse (aref parser 1))))
@@ -3218,6 +3217,10 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
          (insert ,(or suffix ">")))
      (insert ,bare-tag)))
 
+(defconst djot--html-batch-lines 32
+  "Target lines per HTML refill, rounded up to a complete block.
+This amortizes parser setup across short blocks while streaming long documents.")
+
 (defun djot--insert-html (events)
   "Insert HTML for EVENTS, a list or a pull parser, at point.
 Restrict escaping and footnote edits to the newly inserted text."
@@ -3239,7 +3242,7 @@ Restrict escaping and footnote edits to the newly inserted text."
       (while (setq ev (if cursor
                           (prog1 (car cursor) (setq cursor (cdr cursor)))
                         (when is-parser
-                          (djot--parser-refill events)
+                          (djot--parser-refill events djot--html-batch-lines)
                           (let ((q (aref events 1)))
                             (when q
                               (aset events 1 nil)
@@ -3439,7 +3442,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                               (setq iev (if cursor
                                             (prog1 (car cursor) (setq cursor (cdr cursor)))
                                           (when is-parser
-                                            (djot--parser-refill events)
+                                            (djot--parser-refill events djot--html-batch-lines)
                                             (let ((q (aref events 1)))
                                               (when q
                                                 (aset events 1 nil)

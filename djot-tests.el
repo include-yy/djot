@@ -51,6 +51,9 @@
 
 (ert-deftest djot-test-line-endings-and-link-continuations ()
   "Normalize mixed line endings, preserving a bare CR and a final partial line."
+  (should (equal (djot--split-lines "") [""]))
+  (should (equal (djot--split-lines "\n\r\n中\r\n\n") ["" "" "中" ""]))
+  (should (equal (djot--split-lines "a\r\r\n\r") ["a\r" "\r"]))
   (should (equal (djot-parse "a\r\nb\n\r\nc\rd")
                  (djot-parse "a\nb\n\nc\rd")))
   (should (equal (djot-render-html "[go][a]\r\n\r\n[a]: /one\r\n  /two\n    /three")
@@ -444,6 +447,23 @@
       (should (= (length rest) 6))
       (should (null (djot-parser-next p))))))
 
+(ert-deftest djot-test-block-batches ()
+  "Keep attributes and divs intact and restore the outer heading context."
+  (let* ((doc (concat "first\n\n{.a}\n~~~\nx\n~~~\nafter\n\n"
+                      "::: box\n# In\n:::\n# Out\n\nx[^n]\n\n[^n]: end"))
+         (expected (djot-parse doc)))
+    (should (member '(start section (("id" . "Out"))) expected))
+    (should (string-match-p "</code></pre>\n<p>after</p>" (djot-render-html doc)))
+    (should (equal (djot-render-html doc) (djot-events-to-html expected)))
+    ;; Move the first refill boundary across every line of the document.
+    (dotimes (i (length (djot--split-lines doc)))
+      (let ((parser (djot-parser-create doc)) events ev)
+        (djot--parser-refill parser (1+ i))
+        (when (= i 2) (should (= (aref parser 3) 6)))  ; Attributes and code.
+        (when (= i 8) (should (= (aref parser 3) 11))) ; Entire div.
+        (while (setq ev (djot-parser-next parser)) (push ev events))
+        (should (equal (nreverse events) expected))))))
+
 (ert-deftest djot-test-render-buffer-and-region ()
   "Verify `djot-render-buffer' and `djot-render-region' commands."
   (skip-unless (not (get-buffer "*djot-html*")))
@@ -525,7 +545,7 @@
               (set-buffer-modified-p nil)
               (setq buffer-undo-list undo))
             (with-temp-buffer
-              (insert "First & second.\n\nLast.")
+              (insert "First & second." (make-string djot--html-batch-lines ?\n) "Last.")
               (should (eq t (catch 'aborted (djot-render-buffer)))))
             (with-current-buffer buf
               (should (eq undo buffer-undo-list))
