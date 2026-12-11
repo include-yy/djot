@@ -2017,8 +2017,9 @@ EVENTS and return (EVENTS . NEXT-IDX)."
 
 ;;;; Inline Parser
 
-(defun djot--events-plain-text (events)
-  "Extract plain text from EVENTS (used for heading IDs and image alt)."
+(defun djot--events-plain-text (events &optional image-key)
+  "Extract plain text from EVENTS for a heading or implicit link label.
+For an implicit IMAGE-KEY, retain the source spelling of punctuation."
   (if (and events (null (cdr events)) (eq (caar events) 'str))
       (cadar events)
     (mapconcat
@@ -2027,14 +2028,15 @@ EVENTS and return (EVENTS . NEXT-IDX)."
          (`(str ,s) s)
          (`(softbreak) " ")
          (`(hardbreak) " ")
-         (`(non-breaking-space) "\u00a0")
-         (`(left-single-quote) "\u2018")
-         (`(right-single-quote) "\u2019")
-         (`(left-double-quote) "\u201c")
-         (`(right-double-quote) "\u201d")
-         (`(ellipses) "\u2026")
-         (`(en-dash) "\u2013")
-         (`(em-dash) "\u2014")
+         (`(non-breaking-space) (if image-key "" "\u00a0"))
+         (`(left-single-quote) (if image-key "'" "\u2018"))
+         (`(right-single-quote) (if image-key "'" "\u2019"))
+         (`(left-double-quote) (if image-key "\"" "\u201c"))
+         (`(right-double-quote) (if image-key "\"" "\u201d"))
+         (`(ellipses) (if image-key "..." "\u2026"))
+         (`(en-dash) (if image-key "--" "\u2013"))
+         (`(em-dash) (if image-key "---" "\u2014"))
+         (`(raw-inline ,_ ,text) (if image-key text ""))
          (_ "")))
      events "")))
 
@@ -2472,6 +2474,36 @@ Return (URL . NEXT) or nil.  IMAGE destinations preserve escapes."
             (setq url (replace-regexp-in-string "\\\\\\([!-~]\\)" "\\1" url))))
         (cons url (1+ close))))))
 
+(defun djot--push-reference (str open close ref-close ctx events memo plain attrs)
+  "Push a complete reference link or image from STR onto reversed EVENTS.
+OPEN points to the link bracket or image exclamation mark.  CLOSE and
+REF-CLOSE end the label and reference.  Resolve the key in CTX and use
+MEMO and PLAIN when parsing the label.  ATTRS belong to this occurrence."
+  (let* ((image (= (aref str open) ?!))
+         (start (+ open (if image 2 1)))
+         (implicit (= (+ close 2) ref-close))
+         (text (and plain (substring str start close)))
+         (children (unless plain (djot--push-inlines str ctx nil start close memo)))
+         (key (djot--normalize-ref
+               (cond ((not implicit) (substring str (+ close 2) ref-close))
+                     (text text)
+                     (t (djot--events-plain-text (reverse children) image)))))
+         (entry (and (not (string-empty-p key)) (gethash key (djot--ctx-links ctx))))
+         (missing (and image (null entry)))
+         (attrs (djot--attrs-merge (cdr entry) attrs))
+         (meta (cond (missing (list :src nil :reference key :attrs attrs))
+                     (image (list :src (car entry) :attrs attrs))
+                     (t (list :href (car entry) :attrs attrs)))))
+    (push (list 'start (if image 'image 'link) meta) events)
+    (cond
+     (children
+      ;; Keep the label for enclosing images and links.  Only visible
+      ;; references may enqueue a note for the footer.
+      (when missing (setq children (assq-delete-all 'footnote-ref children)))
+      (setq events (nconc children events)))
+     ((and text (< start close)) (push (list 'str text) events)))
+    (cons (if image '(end image) '(end link)) events)))
+
 (defun djot--push-inner-run (str ctx events memo run end opener closer)
   "Emit nested pairs from RUN inside an outer pair ending at END.
 Use OPENER and CLOSER for each level.  Parse the intervening slices of
@@ -2514,7 +2546,6 @@ CONTINUATION means the slice follows an already parsed nested pair."
                 (chunks nil)
                 (single-open nil)
                 (double-open nil)
-                (links-tbl (djot--ctx-links ctx))
                 (memo (or memo (list nil)))
                 (fail-comment nil)
                 ;; Context-dependent misses stay local to this inline slice.
@@ -2685,21 +2716,11 @@ CONTINUATION means the slice follows an already parsed nested pair."
                                 (let ((close-r (djot--balanced-close str after len memo)))
                                   (when close-r
                                     (djot--flush-text run-start i str full-len chunks events)
-                                    (let* ((inner-evs
-                                            (nreverse (djot--push-label str ctx nil (1+ i) close-b memo plain)))
-                                           (key (djot--normalize-ref
-                                                 (if (= (1+ after) close-r)
-                                                     (djot--events-plain-text inner-evs)
-                                                   (substring str (1+ after) close-r))))
-                                           (entry (gethash key links-tbl))
-                                           (end-pos (1+ close-r))
-                                           (attr-res (djot--parse-consecutive-attrs str end-pos len))
-                                           (attrs (djot--attrs-merge (cdr entry) (car attr-res)))
-                                           (next-i (if attr-res (cdr attr-res) end-pos)))
-                                      (push (list 'start 'link (list :href (car entry) :attrs attrs)) events)
-                                      (setq events (nconc (nreverse inner-evs) events))
-                                      (push '(end link) events)
-                                      (setq i next-i))
+                                    (let* ((next (1+ close-r))
+                                           (attrs (djot--parse-consecutive-attrs str next len)))
+                                      (setq events (djot--push-reference str i close-b close-r ctx events
+                                                                         memo plain (car attrs))
+                                            i (or (cdr attrs) next)))
                                     t)))
                                ;; Span [text]{attrs}
                                ((= ac ?\{)
@@ -2899,46 +2920,36 @@ CONTINUATION means the slice follows an already parsed nested pair."
                        (unless run-start (setq run-start i))
                        (setq i (1+ i)))))
 
-                  ;; Image: ![alt](url) or ![alt][ref]
+                  ;; A complete reference suffix identifies an image even when
+                  ;; its destination is missing.  On an incomplete suffix, leave
+                  ;; the literal ! and let the bracket start its own construct.
                   (?!
-                   (if (and (< (1+ i) len) (= (aref str (1+ i)) ?\[)
-                            (let* ((plain (djot--plain-close str (+ i 2) len ?\]))
-                                   (close-b (or plain (djot--balanced-close str (1+ i) len memo))))
-                              (when close-b
-                                (let ((after (1+ close-b))
-                                      (url nil)
-                                      (ref-attrs nil)
-                                      (end-pos nil))
-                                  (cond
-                                   ((and (< after len) (= (aref str after) ?\())
-                                    (let ((dest (djot--link-destination str after len memo t)))
-                                      (when dest
-                                        (setq url (car dest) end-pos (cdr dest)))))
-                                   ((and (< after len) (= (aref str after) ?\[))
-                                    (let ((close-r (djot--balanced-close str after len memo)))
-                                      (when close-r
-                                        (let* ((rlab (if (= (1+ after) close-r)
-                                                         (substring str (+ i 2) close-b)
-                                                       (substring str (1+ after) close-r)))
-                                               (key (djot--normalize-ref rlab))
-                                               (entry (gethash key links-tbl)))
-                                          (when entry
-                                            (setq url (car entry)
-                                                  ref-attrs (cdr entry)
-                                                  end-pos (1+ close-r))))))))
-                                  (when end-pos
-                                    (djot--flush-text run-start i str full-len chunks events)
-                                    (let* ((attr-res (djot--parse-consecutive-attrs str end-pos len))
-                                           (attrs (djot--attrs-merge ref-attrs (car attr-res)))
-                                           (next-i (if attr-res (cdr attr-res) end-pos)))
-                                      (push (list 'start 'image (list :src url :attrs attrs)) events)
-                                      (setq events (djot--push-label str ctx events (+ i 2) close-b memo plain))
-                                      (push '(end image) events)
-                                      (setq i next-i))
-                                    t)))))
-                       nil
-                     (unless run-start (setq run-start i))
-                     (setq i (1+ i))))
+                   (let* ((start (+ i 2))
+                          (plain (and (<= start len) (djot--plain-close str start len ?\])))
+                          (close (and (<= start len)
+                                      (or plain (djot--balanced-close str (1+ i) len memo))))
+                          (after (and close (1+ close)))
+                          (suffix (and after (< after len) (/= (aref str start) ?^) (aref str after)))
+                          dest ref-close)
+                     (cond
+                      ((and (eq suffix ?\() (setq dest (djot--link-destination str after len memo t)))
+                       (djot--flush-text run-start i str full-len chunks events)
+                       (let* ((next (cdr dest))
+                              (attrs (djot--parse-consecutive-attrs str next len)))
+                         (push (list 'start 'image (list :src (car dest) :attrs (car attrs))) events)
+                         (setq events (djot--push-label str ctx events start close memo plain))
+                         (push '(end image) events)
+                         (setq i (or (cdr attrs) next))))
+                      ((and (eq suffix ?\[) (setq ref-close (djot--balanced-close str after len memo)))
+                       (djot--flush-text run-start i str full-len chunks events)
+                       (let* ((next (1+ ref-close))
+                              (attrs (djot--parse-consecutive-attrs str next len)))
+                         (setq events (djot--push-reference str i close ref-close ctx events
+                                                            memo plain (car attrs))
+                               i (or (cdr attrs) next))))
+                      (t
+                       (unless run-start (setq run-start i))
+                       (setq i (1+ i))))))
 
                   ;; Math: $`...` or $$`...`
                   (?$
@@ -3458,12 +3469,15 @@ Restrict escaping and footnote edits to the newly inserted text."
                        (push (djot--html-note-reference (cadr iev) fn-nums parser) alt-buf))
                       ('start (when (eq (cadr iev) 'image) (setq img-depth (1+ img-depth))))
                       ('end (when (eq (cadr iev) 'image) (setq img-depth (1- img-depth))))))
-                  (let* ((alt (apply #'concat (nreverse alt-buf)))
-                         (src (plist-get meta :src))
+                  (let* ((src (plist-get meta :src))
                          (attrs (plist-get meta :attrs))
-                         (full (djot--attrs-merge
-                                (list (cons "alt" alt) (cons "src" src))
-                                attrs)))
+                         (defaults
+                          ;; An unresolved named reference supplies neither
+                          ;; default.  A reference with an empty name keeps alt.
+                          (when (or src (equal (plist-get meta :reference) ""))
+                            (let ((alt (cons "alt" (apply #'concat (nreverse alt-buf)))))
+                              (if src (list alt (cons "src" src)) (list alt)))))
+                         (full (djot--attrs-merge defaults attrs)))
                     (insert "<img") (djot--insert-attrs full) (insert ">")))))))
 
           ;; Container closers (compiled to O(1) Bswitch jump table)

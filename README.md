@@ -44,6 +44,12 @@ and its HTML attributes under `:attrs`. Leaf events include `(str TEXT)`,
 `(softbreak)` and `(footnote-ref LABEL)`. Referenced footnote bodies follow
 the main document in first-reference order. Treat events as read-only.
 
+A complete image reference with a missing definition still produces an
+image. For example, `![alt][missing]` carries `:src nil` and
+`:reference "missing"` on its opening event and renders as `<img>`.
+Explicit attributes on the image are preserved. An empty inline destination
+in `![alt]()` is a string and renders as `<img alt="alt" src="">`.
+
 ### Repeated parsing in an editing buffer
 
 Load the optional buffer cache and enable it in the Djot source buffer.
