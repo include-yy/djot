@@ -2469,12 +2469,16 @@ number of subsequent lines, so parse the rest of the paragraph together."
     (while (and rest (not (string-match-p djot--inline-special-re (car rest))))
       (unless (eq rest lines) (push '(softbreak) events))
       (push (list 'str (pop rest)) events))
-    (if (null rest)
-        events
-      ;; Keep the boundary newline so a comment at the start of this
-      ;; line is still treated as being inside the paragraph.
+    (cond
+     ((null rest) events)
+     ;; With only the last line left, emit the break without copying the line.
+     ((null (cdr rest))
+      (djot--push-inlines (car rest) ctx (cons '(softbreak) events)))
+     (t
+      ;; Keep the boundary newline for a multiline comment that begins
+      ;; here, so it is still treated as being inside the paragraph.
       (unless (eq rest lines) (push "" rest))
-      (djot--push-inlines (mapconcat #'identity rest "\n") ctx events))))
+      (djot--push-inlines (mapconcat #'identity rest "\n") ctx events)))))
 
 (defmacro djot--flush-text (run-start end-pos str full-len chunks events)
   "Flush pending literal slice RUN-START..END-POS and CHUNKS into EVENTS."
