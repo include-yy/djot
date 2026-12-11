@@ -3218,11 +3218,13 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
          (insert ,(or suffix ">")))
      (insert ,bare-tag)))
 
-;;;###autoload
-(defun djot-events-to-html (events)
-  "Render Djot EVENTS (an event list or `djot-parser') into an HTML5 string."
-  (djot--with-html-buffer
-    (let* ((case-fold-search nil)
+(defun djot--insert-html (events)
+  "Insert HTML for EVENTS, a list or a pull parser, at point.
+Restrict escaping and footnote edits to the newly inserted text."
+  (save-restriction
+    (narrow-to-region (point) (point))
+    (let* ((inhibit-modification-hooks t)
+           (case-fold-search nil)
            (list-stack nil)
            (tight-item-depth 0)
            (fn-nums nil)
@@ -3524,7 +3526,7 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
              ('footnote-item
               (let* ((num (pop list-stack))
                      (backlink (format "<a href=\"#fnref%d\" role=\"doc-backlink\">\u21a9\ufe0e</a>" num)))
-                (if (and (>= (point) 6)
+                (if (and (>= (- (point) (point-min)) 5)
                          (string= (buffer-substring (- (point) 5) (point)) "</p>\n"))
                     (progn
                       (delete-region (- (point) 5) (point))
@@ -3536,8 +3538,14 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
              ('superscript (insert "</sup>"))
              ('subscript (insert "</sub>"))
              ('inline-math (insert "\\)</span>"))
-             ('display-math (insert "\\]</span>"))))))
-      (buffer-string))))
+             ('display-math (insert "\\]</span>")))))))))
+
+;;;###autoload
+(defun djot-events-to-html (events)
+  "Render Djot EVENTS (an event list or `djot-parser') into an HTML5 string."
+  (djot--with-html-buffer
+    (djot--insert-html events)
+    (buffer-string)))
 
 ;;;###autoload
 (defun djot-render-html (str)
@@ -3546,16 +3554,37 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
 
 ;;;; Interactive Commands
 
+(defun djot--replace-preview (parser)
+  "Replace the current preview with HTML from PARSER as one undoable edit."
+  (let ((inhibit-modification-hooks t))
+    (atomic-change-group
+      (erase-buffer)
+      (let ((modified (buffer-modified-p)))
+        ;; Escaping and footnote backlinks edit freshly inserted text.
+        ;; Record only the resulting insertion, even on a nonlocal exit,
+        ;; so the change group can roll back a partially rendered block.
+        (unwind-protect
+            (let ((buffer-undo-list t))
+              (djot--insert-html parser))
+          (when (< (point-min) (point-max))
+            ;; Erasing an empty, unmodified preview creates no undo entry.
+            (unless modified
+              (push (cons t (visited-file-modtime)) buffer-undo-list))
+            (push (cons (point-min) (point-max)) buffer-undo-list)))))))
+
 ;;;###autoload
 (defun djot-render-region (beg end)
   "Render Djot markup in region BEG..END to HTML in `*djot-html*'."
   (interactive "r")
-  (let ((html (djot-render-html (buffer-substring-no-properties beg end)))
+  (let ((parser (djot-parser-create (buffer-substring-no-properties beg end)))
         (buf (get-buffer-create "*djot-html*")))
     (with-current-buffer buf
-      (let ((inhibit-modification-hooks t))
-        (erase-buffer)
-        (insert html))
+      ;; On failure keep the previous view as well as its contents.
+      (save-excursion
+        (save-restriction
+          (widen)
+          (djot--replace-preview parser)))
+      (widen)
       (goto-char (point-min))
       (when (fboundp 'html-mode) (html-mode)))
     (display-buffer buf)
@@ -3574,14 +3603,14 @@ When OUTPUT-FILE is nil, default to INPUT-FILE with an `.html' extension."
   (interactive "fDjot file: ")
   (let* ((out (or output-file
                   (concat (file-name-sans-extension input-file) ".html")))
-         (src (with-temp-buffer
-                (let ((coding-system-for-read 'utf-8))
-                  (insert-file-contents input-file))
-                (buffer-string)))
-         (html (djot-render-html src)))
-    (let ((coding-system-for-write 'utf-8-unix))
-      (with-temp-file out
-        (insert html)))
+         (parser (djot-parser-create
+                  (with-temp-buffer
+                    (let ((coding-system-for-read 'utf-8))
+                      (insert-file-contents input-file))
+                    (buffer-string))))
+         (coding-system-for-write 'utf-8-unix))
+    (with-temp-file out
+      (djot--insert-html parser))
     (when (called-interactively-p 'interactive)
       (message "Wrote %s" out))
     out))

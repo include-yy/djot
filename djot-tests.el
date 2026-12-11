@@ -446,13 +446,124 @@
 
 (ert-deftest djot-test-render-buffer-and-region ()
   "Verify `djot-render-buffer' and `djot-render-region' commands."
+  (skip-unless (not (get-buffer "*djot-html*")))
   (with-temp-buffer
-    (insert "Hello *world*!\n")
-    (let ((out-buf (djot-render-buffer)))
+    (insert "Before\n\nHello *world* & 世界!\n\nAfter")
+    (let* ((source (buffer-string))
+           (expected (djot-render-html source))
+           (djot--html-work-buffer nil)
+           (out-buf (djot-render-buffer)))
       (unwind-protect
-          (with-current-buffer out-buf
-            (should (equal (buffer-string) "<p>Hello <strong>world</strong>!</p>\n")))
+          (progn
+            (should (equal (with-current-buffer out-buf (buffer-string)) expected))
+            (goto-char (point-min))
+            (search-forward "Hello")
+            (let ((beg (match-beginning 0)) (end (line-end-position)))
+              (should (eq (djot-render-region beg end) out-buf)))
+            (should (equal source (buffer-string)))
+            (with-current-buffer out-buf
+              (should (= (point) (point-min)))
+              (should (equal (buffer-string) "<p>Hello <strong>world</strong> &amp; 世界!</p>\n")))
+            (should-not djot--html-work-buffer))
         (kill-buffer out-buf)))))
+
+(ert-deftest djot-test-insert-html-boundaries ()
+  "Render lists and partially consumed parsers without touching surrounding text."
+  (let* ((doc "a & b [link](x&y)[^a]\n\n[^a]: <tag>")
+         (events (djot-parse doc))
+         (parser (djot-parser-create doc)))
+    (djot-parser-next parser)
+    (dolist (input (list (cdr events) parser))
+      (with-temp-buffer
+        (insert "before&<>after")
+        (goto-char 7)
+        (let ((expected (djot-events-to-html (cdr events))))
+          (djot--insert-html input)
+          (should (= (point) (+ 7 (length expected))))
+          (should (equal (buffer-string) (concat "before" expected "&<>after"))))))
+    (should-not (djot-parser-next parser))))
+
+(ert-deftest djot-test-preview-undo ()
+  "Keep undo compact even when each text event needs many escapes."
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (djot--replace-preview (djot-parser-create "first"))
+    (undo-boundary)
+    (undo 1)
+    (should (zerop (buffer-size)))
+    (should-not (buffer-modified-p)))
+  (with-temp-buffer
+    (insert "old preview")
+    (set-buffer-modified-p nil)
+    (buffer-enable-undo)
+    (let ((text (make-string 200 ?&)))
+      (djot--replace-preview (djot-parser-create text))
+      (should (equal (buffer-string) (djot-render-html text)))
+      (should (< (length buffer-undo-list) 10))
+      (undo-boundary)
+      (undo 1)
+      (should (equal (buffer-string) "old preview"))
+      (should-not (buffer-modified-p)))))
+
+(ert-deftest djot-test-preview-rollback ()
+  "Restore the previous preview on a nonlocal exit during a later block."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  (let* ((buf (get-buffer-create "*djot-html*"))
+         (calls 0)
+         (abort (lambda (&rest _)
+                  (when (= (setq calls (1+ calls)) 2) (throw 'aborted t)))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--parser-refill :before abort)
+          (dolist (undo '(nil t))
+            (setq calls 0)
+            (with-current-buffer buf
+              (erase-buffer)
+              (insert "old preview!")
+              (narrow-to-region 3 9)
+              (goto-char 5)
+              (set-buffer-modified-p nil)
+              (setq buffer-undo-list undo))
+            (with-temp-buffer
+              (insert "First & second.\n\nLast.")
+              (should (eq t (catch 'aborted (djot-render-buffer)))))
+            (with-current-buffer buf
+              (should (eq undo buffer-undo-list))
+              (should-not (buffer-modified-p))
+              (should (equal (list (point-min) (point-max) (point)) '(3 9 5)))
+              (widen)
+              (should (equal (buffer-string) "old preview!")))))
+      (advice-remove 'djot--parser-refill abort)
+      (kill-buffer buf))))
+
+(ert-deftest djot-test-render-file ()
+  "Write UTF-8 HTML only after a complete render, without a scratch buffer."
+  (let* ((dir (make-temp-file "djot-test-" t))
+         (src (expand-file-name "in.dj" dir))
+         (dst (expand-file-name "in.html" dir))
+         (text "中文 & *text*[^x]\n\n[^x]: <tag>\n")
+         (expected (encode-coding-string (djot-render-html text) 'utf-8-unix))
+         (djot--html-work-buffer nil)
+         (fail (lambda (&rest _) (error "Test rendering failure"))))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'utf-8-dos))
+            (with-temp-file src (insert text)))
+          (should (equal (djot-render-file src) dst))
+          (should-not djot--html-work-buffer)
+          ;; If a failed render writes anything, it will differ from the
+          ;; HTML already on disk.
+          (with-temp-file src (insert "different content"))
+          (advice-add 'djot--insert-html :after fail)
+          (should-error (djot-render-file src dst))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally dst)
+            (should (equal (buffer-string) expected))))
+      (advice-remove 'djot--insert-html fail)
+      (dolist (file (list src dst))
+        (when (file-exists-p file) (delete-file file)))
+      (delete-directory dir))))
 
 (ert-deftest djot-test-adversarial-unclosed ()
   "Verify unclosed delimiters scale linearly without stack overflow."
