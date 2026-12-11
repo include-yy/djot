@@ -1802,6 +1802,31 @@ IN-CONTAINER supplies a private line vector and suppresses sections."
             first-lm))
       first-lm)))
 
+(defsubst djot--push-definition-item (item-body ctx events)
+  "Push the term and definition from ITEM-BODY onto reversed EVENTS using CTX.
+ITEM-BODY is a single line or a vector of lines in source order."
+  (let* ((lines (if (stringp item-body) (list item-body) (append item-body nil)))
+         (first-line (or (car lines) ""))
+         term-lines)
+    (if (djot--code-fence-match first-line)
+        ;; A fence immediately after the list marker starts a definition
+        ;; with an empty term.  Strip up to one more leading space per line.
+        (setq lines (cons first-line
+                          (mapcar (lambda (line) (djot--strip-indent line 1))
+                                  (cdr lines))))
+      ;; The first blank line separates the term from its block content.
+      (while (and lines (not (djot--blank-line-p (car lines))))
+        (push (djot--trim-ws (pop lines)) term-lines))
+      (while (and lines (djot--blank-line-p (car lines)))
+        (pop lines)))
+    (push '(start term nil) events)
+    (setq events (djot--push-inlines
+                  (mapconcat #'identity (nreverse term-lines) "\n") ctx events))
+    (push '(end term) events)
+    (push '(start definition nil) events)
+    (setq events (djot--push-blocks (vconcat lines) ctx events t))
+    (cons '(end definition) events)))
+
 (defun djot--parse-list (lines start-idx first-lm attrs ctx events n)
   "Parse a Djot list in LINES from START-IDX up to the exclusive limit N.
 Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
@@ -1907,30 +1932,7 @@ Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
             (item-body (cdr item)))
         (cond
          ((eq kind 'definition)
-          (let* ((raw-list (if (stringp item-body)
-                               (list item-body)
-                             (append item-body nil)))
-                 (first-line (or (car raw-list) ""))
-                 (term-lines nil)
-                 (def-lines nil))
-            (if (djot--code-fence-match first-line)
-                ;; `: ```' -> empty term, strip 1 extra space from continuation lines
-                (setq def-lines
-                      (cons first-line
-                            (mapcar (lambda (l) (djot--strip-indent l 1))
-                                    (cdr raw-list))))
-              (while (and raw-list (not (djot--blank-line-p (car raw-list))))
-                (push (djot--trim-ws (pop raw-list)) term-lines))
-              (while (and raw-list (djot--blank-line-p (car raw-list)))
-                (pop raw-list))
-              (setq def-lines raw-list))
-            (push '(start term nil) events)
-            (setq events (djot--push-inlines
-                          (mapconcat #'identity (nreverse term-lines) "\n") ctx events))
-            (push '(end term) events)
-            (push '(start definition nil) events)
-            (setq events (djot--push-blocks (vconcat def-lines) ctx events t))
-            (push '(end definition) events)))
+          (setq events (djot--push-definition-item item-body ctx events)))
 
          ;; Fast path for single-line list items (skips `vconcat' & recursive block parser)
          ((stringp item-body)
@@ -2518,7 +2520,12 @@ CONTINUATION means the slice follows an already parsed nested pair."
                 ;; Context-dependent misses stay local to this inline slice.
                 (fail-braced nil))
             (while (< i len)
-              ;; Loop invariant: `i' always points to a `djot--inline-special-re' hit
+              ;; At dispatch, i points to an inline trigger.  When set,
+              ;; run-start begins the pending literal slice ending before i.
+              ;; chunks holds earlier pieces of the same text, newest first.
+              ;; For a\*b the escape saves "a" in chunks and starts the next
+              ;; slice at "*".  Flushing pushes one (str "a*b") onto events,
+              ;; which are also accumulated in reverse order.
               (let ((c (aref str i)))
                 (pcase c
                   ;; Newline -> softbreak
@@ -3242,7 +3249,9 @@ Restrict escaping and footnote edits to the newly inserted text."
     (narrow-to-region (point) (point))
     (let* ((inhibit-modification-hooks t)
            (case-fold-search nil)
-           (list-stack nil)
+           ;; Only openers that need data at close time push here.  Their
+           ;; closers pop a heading level, list or cell tag, or footnote number.
+           (close-stack nil)
            (tight-item-depth 0)
            (fn-nums nil)
            (parser (and (vectorp events) (> (length events) 0)
@@ -3321,7 +3330,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                               (format "<h%d" lvl)))
                     (when attrs (djot--insert-attrs attrs))
                     (insert ">"))
-                  (push lvl list-stack)))
+                  (push lvl close-stack)))
                ('blockquote
                 (djot--insert-open-tag "<blockquote>\n" "<blockquote" meta ">\n"))
                ('div
@@ -3344,7 +3353,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                   (pcase kind
                     ('definition
                      (djot--insert-open-tag "<dl>\n" "<dl" attrs ">\n")
-                     (push 'dl list-stack))
+                     (push 'dl close-stack))
                     ('ordered
                      (let ((style (plist-get meta :style))
                            (start (plist-get meta :start))
@@ -3360,7 +3369,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                        (when (eq style 'upper-roman)
                          (setq ol-attrs (djot--attrs-merge ol-attrs '(("type" . "I")))))
                        (djot--insert-open-tag "<ol>\n" "<ol" ol-attrs ">\n")
-                       (push 'ol list-stack)))
+                       (push 'ol close-stack)))
                     ('task
                      (if attrs
                          (let ((ul-attrs (djot--attrs-merge (list (cons "class" "task-list")) attrs)))
@@ -3368,10 +3377,10 @@ Restrict escaping and footnote edits to the newly inserted text."
                            (djot--insert-attrs ul-attrs)
                            (insert ">\n"))
                        (insert "<ul class=\"task-list\">\n"))
-                     (push 'ul list-stack))
+                     (push 'ul close-stack))
                     (_
                      (djot--insert-open-tag "<ul>\n" "<ul" attrs ">\n")
-                     (push 'ul list-stack)))))
+                     (push 'ul close-stack)))))
                ('list-item
                 (let ((task (plist-get meta :task))
                       (tight (plist-get meta :tight)))
@@ -3389,7 +3398,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                ('table-cell
                 (let ((head (plist-get meta :head))
                       (align (plist-get meta :align)))
-                  (push (if head 'th 'td) list-stack)
+                  (push (if head 'th 'td) close-stack)
                   (insert (if head
                               (pcase align
                                 ('left "<th style=\"text-align: left;\">")
@@ -3406,7 +3415,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                ('footnote-item
                 (let ((num (plist-get meta :num)))
                   (insert (format "<li id=\"fn%d\">\n" num))
-                  (push num list-stack)))
+                  (push num close-stack)))
                ('mark        (djot--insert-open-tag "<mark>" "<mark" meta))
                ('insert      (djot--insert-open-tag "<ins>" "<ins" meta))
                ('delete      (djot--insert-open-tag "<del>" "<del" meta))
@@ -3469,7 +3478,7 @@ Restrict escaping and footnote edits to the newly inserted text."
              ('link (insert "</a>"))
              ('section (insert "</section>\n"))
              ('heading
-              (let ((lvl (pop list-stack)))
+              (let ((lvl (pop close-stack)))
                 (insert (if (<= lvl 6)
                             (aref djot--heading-close-tags lvl)
                           (format "</h%d>\n" lvl)))))
@@ -3477,7 +3486,7 @@ Restrict escaping and footnote edits to the newly inserted text."
              ('div (insert "</div>\n"))
              ('code-block (insert "</code></pre>\n"))
              ('list
-              (insert (pcase (pop list-stack)
+              (insert (pcase (pop close-stack)
                         ('ul "</ul>\n")
                         ('ol "</ol>\n")
                         (_ "</dl>\n"))))
@@ -3491,10 +3500,10 @@ Restrict escaping and footnote edits to the newly inserted text."
              ('caption (insert "</caption>\n"))
              ('table-row (insert "</tr>\n"))
              ('table-cell
-              (insert (if (eq (pop list-stack) 'th) "</th>\n" "</td>\n")))
+              (insert (if (eq (pop close-stack) 'th) "</th>\n" "</td>\n")))
              ('footnote-section (insert "</ol>\n</section>\n"))
              ('footnote-item
-              (let* ((num (pop list-stack))
+              (let* ((num (pop close-stack))
                      (backlink (format "<a href=\"#fnref%d\" role=\"doc-backlink\">\u21a9\ufe0e</a>" num)))
                 (if (and (>= (- (point) (point-min)) 5)
                          (string= (buffer-substring (- (point) 5) (point)) "</p>\n"))
