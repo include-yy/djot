@@ -2498,7 +2498,7 @@ PLAIN means we found the closing bracket before any inline markup."
   "Decode escapes and line endings in the literal destination URL.
 Return nil if an unclosed verbatim span hides the closing parenthesis."
   (let ((end (length url)) (i 0) (start 0) parts hit)
-    (while (and i (< i end) (setq hit (string-match-p "[\\`<]" url i)))
+    (while (and i (< i end) (setq hit (string-match-p "[\\`<{]" url i)))
       (setq i (1+ hit))
       (pcase (aref url hit)
         (?\\
@@ -2521,7 +2521,9 @@ Return nil if an unclosed verbatim span hides the closing parenthesis."
          (while (and (< i end) (= (aref url i) ?`)) (setq i (1+ i)))
          (let* ((width (- i hit)) (close (djot--find-matching-backticks url i width end)))
            (setq i (and close (+ close width)))))
-        (?< (when (djot--match-autolink url hit end) (setq i (match-end 0))))))
+        (?< (when (djot--match-autolink url hit end) (setq i (match-end 0))))
+        (?\{ (let ((attrs (djot--parse-attrs-at url hit end)))
+               (when attrs (setq i (cdr attrs)))))))
     (when i
       (when parts
         (push (substring url start) parts)
