@@ -2146,6 +2146,16 @@ Never consume a closer outside END or propagate a miss to a different slice."
     (?+ . "[\\`+]") (?- . "[\\`-]") (?^ . "[\\`^]") (?~ . "[\\`~]"))
   "Pre-compiled fast-skip regexes for `djot--find-braced-delim-close'.")
 
+(defconst djot--braced-events
+  '((?_ (start emphasis nil)    (end emphasis))
+    (?* (start strong nil)      (end strong))
+    (?= (start mark nil)        (end mark))
+    (?+ (start insert nil)      (end insert))
+    (?- (start delete nil)      (end delete))
+    (?^ (start superscript nil) (end superscript))
+    (?~ (start subscript nil)   (end subscript)))
+  "Braced delimiter markers and their shared opening and closing events.")
+
 (defun djot--find-braced-delim-close (str pos delim-ch &optional end)
   "Find closing `DELIM-CH}' in STR from POS (up to END); return index or nil."
   (let* ((len (or end (length str)))
@@ -2728,152 +2738,113 @@ CONTINUATION means the slice follows an already parsed nested pair."
                   ;; Footnote, link or attributed span.  The caret in a
                   ;; footnote label has no effect on bracket balancing.
                   (?\[
-                   (let* ((plain (djot--plain-close str (1+ i) len ?\]))
-                          (close-b (or plain (djot--balanced-close str i len memo))))
+                   (let* ((start (1+ i))
+                          (plain (djot--plain-close str start len ?\]))
+                          (close (or plain (djot--balanced-close str i len memo)))
+                          (after (and close (1+ close)))
+                          (suffix (and after (< after len) (aref str after)))
+                          dest ref-close span-attrs)
                      (cond
-                      ((and close-b (= (aref str (1+ i)) ?^))
-                       (let ((label (djot--normalize-ref (substring str (+ i 2) close-b))))
+                      ((and close (= (aref str start) ?^))
+                       (let ((label (djot--normalize-ref (substring str (1+ start) close))))
                          (djot--flush-text run-start i str full-len chunks events)
                          (unless (eq djot--label-kind 'image)
                            (push (list 'footnote-ref label) events))
-                         (setq i (1+ close-b))))
-                      ((and close-b (< (1+ close-b) len)
-                            (let* ((after (1+ close-b))
-                                   (ac (aref str after)))
-                              (cond
-                               ;; Inline link [text](url)
-                               ((= ac ?\()
-                                (let ((dest (djot--link-destination str after len memo)))
-                                  (when dest
-                                    (djot--flush-text run-start i str full-len chunks events)
-                                    (let* ((url (car dest))
-                                           (end-pos (cdr dest))
-                                           (attr-res (djot--parse-consecutive-attrs str end-pos len))
-                                           (attrs (car attr-res))
-                                           (next-i (if attr-res (cdr attr-res) end-pos)))
-                                      (push (list 'start 'link (list :href url :attrs attrs)) events)
-                                      (setq events (djot--push-label str ctx events (1+ i) close-b memo plain))
-                                      (push '(end link) events)
-                                      (setq i next-i))
-                                    t)))
-                               ;; Reference link [text][ref] or [text][]
-                               ((= ac ?\[)
-                                (let ((close-r (djot--balanced-close str after len memo)))
-                                  (when close-r
-                                    (djot--flush-text run-start i str full-len chunks events)
-                                    (let* ((next (1+ close-r))
-                                           (attrs (djot--parse-consecutive-attrs str next len)))
-                                      (setq events (djot--push-reference str i close-b close-r ctx events
-                                                                         memo plain (car attrs))
-                                            i (or (cdr attrs) next)))
-                                    t)))
-                               ;; Span [text]{attrs}
-                               ((= ac ?\{)
-                                (let ((attr-res (djot--parse-consecutive-attrs str after len)))
-                                  (when attr-res
-                                    (djot--flush-text run-start i str full-len chunks events)
-                                    (push (list 'start 'span (car attr-res)) events)
-                                    (setq events (djot--push-label str ctx events (1+ i) close-b memo plain))
-                                    (push '(end span) events)
-                                    (setq i (cdr attr-res))
-                                    t)))
-                               (t nil)))))
+                         (setq i after)))
+                      ;; [text](url)
+                      ((and (eq suffix ?\() (setq dest (djot--link-destination str after len memo)))
+                       (djot--flush-text run-start i str full-len chunks events)
+                       (let* ((next (cdr dest))
+                              (attrs (djot--parse-consecutive-attrs str next len)))
+                         (push (list 'start 'link (list :href (car dest) :attrs (car attrs))) events)
+                         (setq events (djot--push-label str ctx events start close memo plain))
+                         (push '(end link) events)
+                         (setq i (or (cdr attrs) next))))
+                      ;; [text][ref] or [text][]
+                      ((and (eq suffix ?\[)
+                            (setq ref-close (djot--balanced-close str after len memo)))
+                       (djot--flush-text run-start i str full-len chunks events)
+                       (let* ((next (1+ ref-close))
+                              (attrs (djot--parse-consecutive-attrs str next len)))
+                         (setq events
+                               (djot--push-reference
+                                str i close ref-close ctx events memo plain (car attrs))
+                               i (or (cdr attrs) next))))
+                      ;; [text]{attrs}
+                      ((and (eq suffix ?\{)
+                            (setq span-attrs (djot--parse-consecutive-attrs str after len)))
+                       (djot--flush-text run-start i str full-len chunks events)
+                       (push (list 'start 'span (car span-attrs)) events)
+                       (setq events (djot--push-label str ctx events start close memo plain))
+                       (push '(end span) events)
+                       (setq i (cdr span-attrs)))
+                      (t
+                       (unless run-start (setq run-start i))
+                       (setq i start)))))
+
+                  ;; Braced delimiters, inline comments and trailing attributes.
+                  (?\{
+                   (let* ((marker (and (< (1+ i) len) (aref str (1+ i))))
+                          (pair (unless (memq marker fail-braced)
+                                  (cdr (assq marker djot--braced-events))))
+                          (braced-close (and pair (djot--braced-close str (+ i 2) marker len memo)))
+                          trailing-attrs)
+                     ;; A failed delimiter can still begin an attribute group.
+                     (when (and pair (not braced-close)) (push marker fail-braced))
+                     (cond
+                      ((eq marker ?%)
+                       (let ((start (+ i 2)) close)
+                         (unless (and fail-comment (>= start fail-comment))
+                           (setq close (string-search "%}" str start))
+                           (unless (and close (<= (+ close 2) len))
+                             (setq fail-comment start close nil)))
+                         ;; Reject an inline comment that fills a fresh multiline slice.
+                         (if (or (null close)
+                                 (and (not continuation) (= i beg) (= (+ close 2) len)
+                                      (let ((nl (string-search "\n" str start)))
+                                        (and nl (< nl close)))))
+                             (progn
+                               (unless run-start (setq run-start i))
+                               (setq i (1+ i)))
+                           ;; Join the text before and after the comment.
+                           (when (and run-start (< run-start i))
+                             (push (substring str run-start i) chunks))
+                           (setq run-start nil i (+ close 2)))))
+                      (braced-close
+                       (djot--flush-text run-start i str full-len chunks events)
+                       (let* ((next (+ braced-close 2))
+                              (attr-res (djot--parse-consecutive-attrs str next len))
+                              (attrs (car attr-res))
+                              (opener (car pair)))
+                         (push (if attrs (list 'start (cadr opener) attrs) opener) events)
+                         (setq events (djot--push-inlines str ctx events (+ i 2) braced-close memo))
+                         (push (cadr pair) events)
+                         (setq i (or (cdr attr-res) next))))
+                      ;; Braced smart quote opener: {' or {"
+                      ((memq marker '(?' ?\"))
+                       (djot--flush-text run-start i str full-len chunks events)
+                       (push (if (= marker ?\") '(left-double-quote) '(left-single-quote)) events)
+                       (when djot--label-kind
+                         (let ((opener (djot--quote-frame events single-open double-open label-braces)))
+                           (setq label-braces
+                                 (if (= marker ?\")
+                                     (cons (car label-braces) opener)
+                                   (cons opener (cdr label-braces))))))
+                       (setq i (+ i 2)))
+                      ((setq trailing-attrs (djot--parse-consecutive-attrs str i len))
+                       ;; Escapes and comments can join several fragments
+                       ;; in one str event.  Only the last can own attributes.
+                       (let ((tail
+                              (when chunks
+                                (if (and run-start (< run-start i))
+                                    (- i run-start)
+                                  (length (car chunks))))))
+                         (djot--flush-text run-start i str full-len chunks events)
+                         (setq events (djot--attach-trailing-attrs events (car trailing-attrs) tail)
+                               i (cdr trailing-attrs))))
                       (t
                        (unless run-start (setq run-start i))
                        (setq i (1+ i))))))
-
-                  ;; Braced inline delimiters & inline comments & trailing attributes: {...}
-                  (?\{
-                   (cond
-                    ;; Inline comment {% ... %} (reject unindented block-like `{%' at start of paragraph)
-                    ((and (< (1+ i) len) (= (aref str (1+ i)) ?%))
-                     (let ((close (unless (and fail-comment (>= (+ i 2) fail-comment))
-                                    (let ((h (string-search "%}" str (+ i 2))))
-                                      (if (and h (<= (+ h 2) len))
-                                          h
-                                        (setq fail-comment (+ i 2))
-                                        nil)))))
-                       (if (and close
-                                (not (and (not continuation) (= i beg)
-                                          (= (+ close 2) len)
-                                          (let ((nl (string-search "\n" str (+ i 2))))
-                                            (and nl (< nl close))))))
-                           (progn
-                             ;; Comment deletes itself from text flow, so flush active run before it
-                             (when (and run-start (< run-start i))
-                               (push (substring str run-start i) chunks))
-                             (setq run-start nil
-                                   i (+ close 2)))
-                         (unless run-start (setq run-start i))
-                         (setq i (1+ i)))))
-                    ;; Braced delimiters: {_ _} {* *} {= =} {+ +} {- -} {^ ^} {~ ~}
-                    ((and (< (1+ i) len)
-                          (memq (aref str (1+ i)) '(?_ ?* ?= ?+ ?- ?^ ?~))
-                          (let* ((dch (aref str (1+ i)))
-                                 (close (unless (memq dch fail-braced)
-                                          (or (djot--braced-close str (+ i 2) dch len memo)
-                                              (progn (push dch fail-braced) nil)))))
-                            (when close
-                              (djot--flush-text run-start i str full-len chunks events)
-                              (let* ((end-pos (+ close 2))
-                                     (attr-res (djot--parse-consecutive-attrs str end-pos len))
-                                     (attrs (car attr-res))
-                                     (next-i (if attr-res (cdr attr-res) end-pos))
-                                     (start-ev
-                                      (if attrs
-                                          (list 'start
-                                                (pcase dch
-                                                  (?_ 'emphasis) (?* 'strong) (?= 'mark)
-                                                  (?+ 'insert) (?- 'delete) (?^ 'superscript)
-                                                  (?~ 'subscript))
-                                                attrs)
-                                        (pcase dch
-                                          (?_ '(start emphasis nil))
-                                          (?* '(start strong nil))
-                                          (?= '(start mark nil))
-                                          (?+ '(start insert nil))
-                                          (?- '(start delete nil))
-                                          (?^ '(start superscript nil))
-                                          (?~ '(start subscript nil)))))
-                                     (end-ev (pcase dch
-                                               (?_ '(end emphasis))
-                                               (?* '(end strong))
-                                               (?= '(end mark))
-                                               (?+ '(end insert))
-                                               (?- '(end delete))
-                                               (?^ '(end superscript))
-                                               (?~ '(end subscript)))))
-                                (push start-ev events)
-                                (setq events (djot--push-inlines str ctx events (+ i 2) close memo))
-                                (push end-ev events)
-                                (setq i next-i))
-                              t))))
-                    ;; Braced smart quote opener: {' or {"
-                    ((and (< (1+ i) len)
-                          (let ((q (aref str (1+ i)))) (or (= q ?\") (= q ?'))))
-                     (djot--flush-text run-start i str full-len chunks events)
-                     (push (if (= (aref str (1+ i)) ?\") '(left-double-quote) '(left-single-quote)) events)
-                     (when djot--label-kind
-                       (let ((opener (djot--quote-frame events single-open double-open label-braces)))
-                         (setq label-braces (if (= (aref str (1+ i)) ?\")
-                                               (cons (car label-braces) opener)
-                                             (cons opener (cdr label-braces))))))
-                     (setq i (+ i 2)))
-                    ;; Inline attributes attached to preceding word/element
-                    ((let ((attr-res (djot--parse-consecutive-attrs str i len)))
-                       (when attr-res
-                         ;; Escapes and comments can join several fragments
-                         ;; in one str event.  Only the last can own attributes.
-                         (let ((tail (and chunks (if (and run-start (< run-start i))
-                                                     (- i run-start)
-                                                   (length (car chunks))))))
-                           (djot--flush-text run-start i str full-len chunks events)
-                           (setq events (djot--attach-trailing-attrs events (car attr-res) tail)
-                                 i (cdr attr-res)))
-                         t)))
-                    (t
-                     (unless run-start (setq run-start i))
-                     (setq i (1+ i)))))
 
                   ;; Smart quotes: ' "
                   ((or ?' ?\")
@@ -2999,8 +2970,9 @@ CONTINUATION means the slice follows an already parsed nested pair."
                        (djot--flush-text run-start i str full-len chunks events)
                        (let* ((next (1+ ref-close))
                               (attrs (djot--parse-consecutive-attrs str next len)))
-                         (setq events (djot--push-reference str i close ref-close ctx events
-                                                            memo plain (car attrs))
+                         (setq events
+                               (djot--push-reference
+                                str i close ref-close ctx events memo plain (car attrs))
                                i (or (cdr attrs) next))))
                       (t
                        (unless run-start (setq run-start i))

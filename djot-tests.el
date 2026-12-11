@@ -278,6 +278,15 @@
   (should (equal (djot-render-html "`<b>ok</b>`{=html} -- --- ...\n")
                  "<p><b>ok</b> \u2013 \u2014 \u2026</p>\n")))
 
+(ert-deftest djot-test-braced-delimiter-attributes ()
+  "Keep attributes local to each delimiter pair and accept attribute-only braces."
+  (should (equal (djot-render-html "{=one=}{.a} {=two=} {=three=}{% c %}{.b} {=four=}")
+                 (concat "<p><mark class=\"a\">one</mark> <mark>two</mark> "
+                         "<mark class=\"b\">three</mark> <mark>four</mark></p>\n")))
+  ;; The first failed search for _} also covers the second attribute group.
+  (should (equal (djot-render-html "a{_k=v} b{_k=w}")
+                 "<p><span _k=\"v\">a</span> <span _k=\"w\">b</span></p>\n")))
+
 (ert-deftest djot-test-plain-inline-boundaries ()
   "Use plain text only up to an eligible closing marker."
   (should (equal (djot-render-html "*汉字*{.b} _one two_ ^sup^ ~sub~")
