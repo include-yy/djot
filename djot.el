@@ -2160,12 +2160,11 @@ Return index of closing run or nil."
     (while (and (< i len) (not found)
                 (setq hit (string-search "`" str i))
                 (< hit len))
-      (let ((j (1+ hit)))
-        (while (and (< j len) (= (aref str j) ?`))
-          (setq j (1+ j)))
-        (if (= (- j hit) count)
-            (setq found hit)
-          (setq i j))))
+      (setq i (1+ hit))
+      (while (and (< i len) (= (aref str i) ?`))
+        (setq i (1+ i)))
+      (when (= (- i hit) count)
+        (setq found hit)))
     found))
 
 (defsubst djot--slice-verbatim (str start end)
@@ -2342,6 +2341,12 @@ At least one opener remains because an empty pair cannot close."
      ((= (aref str end) ?\}) (1- width))
      (t width))))
 
+(defsubst djot--can-close-delim-p (str pos hit end)
+  "Can the delimiter at HIT close text starting at POS in STR before END?"
+  (and (> hit pos)
+       (not (djot--ws-char-p (aref str (1- hit))))
+       (or (= (1+ hit) end) (/= (aref str (1+ hit)) ?\}))))
+
 (defun djot--find-simple-delim-close (str pos delim-ch len memo &optional run)
   "Find a closer for DELIM-CH in STR starting at POS, up to LEN.
 POS follows the first opener.  Share MEMO with nested link searches.
@@ -2409,9 +2414,7 @@ reusable closing positions, from the outermost to the innermost."
                     nil
                   (setq i (1+ i)))))
              ((= c delim-ch)
-              (let ((can-close (and (> i pos)
-                                    (not (djot--ws-char-p (aref str (1- i))))
-                                    (not (and (< (1+ i) len) (= (aref str (1+ i)) ?\})))))
+              (let ((can-close (djot--can-close-delim-p str pos i len))
                     (can-open (and (< (1+ i) len)
                                    (not (djot--ws-char-p (aref str (1+ i))))
                                    (not (= (aref str (1+ i)) ?\})))))
@@ -2504,6 +2507,16 @@ reusable closing positions, from the outermost to the innermost."
   "[\n\\$`<\\[{_*^~'\"]\\|\\.\\.\\.\\|--\\|!\\[\\|:[a-zA-Z0-9_+-]"
   "Regexp matching inline triggers while skipping isolated `.', `-', `:', `!' in C.")
 
+(defconst djot--plain-end-re
+  (concat djot--inline-special-re "\\|]")
+  "Stop at any inline trigger or closing bracket.
+A bare ] also ends delimiter lookahead, even outside a link.")
+
+(defsubst djot--plain-close (str pos end marker)
+  "Find MARKER at or after POS in STR before END with only plain text before it."
+  (let ((hit (string-match-p djot--plain-end-re str pos)))
+    (and hit (< hit end) (= (aref str hit) marker) hit)))
+
 (defun djot--push-multiline-paragraph (lines ctx events)
   "Push paragraph LINES in document order onto reversed EVENTS using CTX.
 Reuse whole lines up to the first inline trigger.  Markup can span any
@@ -2542,6 +2555,30 @@ number of subsequent lines, so parse the rest of the paragraph together."
 (defun djot--parse-inlines (str ctx &optional start end memo)
   "Return inline events for STR[START..END) using CTX and optional MEMO."
   (nreverse (djot--push-inlines str ctx nil start end memo)))
+
+(defsubst djot--push-label (str ctx events start end memo plain)
+  "Push the label STR[START..END) onto EVENTS using CTX and MEMO.
+PLAIN means we found the closing bracket before any inline markup."
+  (cond
+   ((= start end) events)
+   (plain (cons (list 'str (substring str start end)) events))
+   (t (djot--push-inlines str ctx events start end memo))))
+
+(defun djot--link-destination (str open end memo &optional image)
+  "Read the destination at OPEN in STR before END using MEMO.
+Return (URL . NEXT) or nil.  IMAGE destinations preserve escapes."
+  (let* ((start (1+ open))
+         (hit (string-match-p "[\\`()\r\n]" str start))
+         (plain (and hit (< hit end) (= (aref str hit) ?\))))
+         (close (if plain hit (djot--balanced-close str open end memo))))
+    (when close
+      (let ((url (substring str start close)))
+        (unless plain
+          (when (string-match-p "[\r\n]" url)
+            (setq url (replace-regexp-in-string "[\r\n]" "" url)))
+          (when (and (not image) (string-search "\\" url))
+            (setq url (replace-regexp-in-string "\\\\\\([!-~]\\)" "\\1" url))))
+        (cons url (1+ close))))))
 
 (defun djot--push-inner-run (str ctx events memo run end opener closer)
   "Emit nested pairs from RUN inside an outer pair ending at END.
@@ -2643,6 +2680,7 @@ CONTINUATION means the slice follows an already parsed nested pair."
                   (?`
                    (let ((vstart i))
                      (djot--flush-text run-start vstart str full-len chunks events)
+                     (setq i (1+ i))
                      (while (and (< i len) (= (aref str i) ?`))
                        (setq i (1+ i)))
                      (let* ((cnt (- i vstart))
@@ -2682,8 +2720,13 @@ CONTINUATION means the slice follows an already parsed nested pair."
                    (let* ((next (1+ i))
                           (after (and (< next len) (aref str next)))
                           (run (and (eq after c) (cons nil nil)))
-                          (close (and after (not (djot--ws-char-p after)) (/= after ?\})
-                                      (djot--find-simple-delim-close str next c len memo run))))
+                          (can-open (and after (not (djot--ws-char-p after)) (/= after ?\})))
+                          (plain (and can-open (not run)
+                                      (let ((hit (djot--plain-close str next len c)))
+                                        (and hit (djot--can-close-delim-p str next hit len) hit))))
+                          (close (or plain
+                                     (and can-open
+                                          (djot--find-simple-delim-close str next c len memo run)))))
                      (when (or (not close) (and run (> (car run) i)))
                        (unless run-start (setq run-start i))
                        (setq i (if run (car run) next)))
@@ -2702,16 +2745,19 @@ CONTINUATION means the slice follows an already parsed nested pair."
                                             (t '(end subscript)))))
                          ;; Attributes following a closing run belong to its outermost pair.
                          (push (if attrs (list 'start (cadr opener) attrs) opener) events)
-                         (setq events (if (cdr run)
-                                          (djot--push-inner-run str ctx events memo run close opener closer)
-                                        (djot--push-inlines str ctx events (1+ i) close memo)))
+                         (cond
+                          (plain (push (list 'str (substring str next close)) events))
+                          ((cdr run)
+                           (setq events (djot--push-inner-run str ctx events memo run close opener closer)))
+                          (t (setq events (djot--push-inlines str ctx events (1+ i) close memo))))
                          (push closer events)
                          (setq i (if attr-res (cdr attr-res) end-pos))))))
 
                   ;; Footnote, link or attributed span.  The caret in a
                   ;; footnote label has no effect on bracket balancing.
                   (?\[
-                   (let ((close-b (djot--balanced-close str i len memo)))
+                   (let* ((plain (djot--plain-close str (1+ i) len ?\]))
+                          (close-b (or plain (djot--balanced-close str i len memo))))
                      (cond
                       ((and close-b (= (aref str (1+ i)) ?^))
                        (let ((label (djot--normalize-ref (substring str (+ i 2) close-b))))
@@ -2724,23 +2770,16 @@ CONTINUATION means the slice follows an already parsed nested pair."
                               (cond
                                ;; Inline link [text](url)
                                ((= ac ?\()
-                                (let ((close-p (djot--balanced-close str after len memo)))
-                                  (when close-p
+                                (let ((dest (djot--link-destination str after len memo)))
+                                  (when dest
                                     (djot--flush-text run-start i str full-len chunks events)
-                                    (let* ((raw-u (substring str (1+ after) close-p))
-                                           (no-nl (if (or (string-search "\n" raw-u)
-                                                          (string-search "\r" raw-u))
-                                                      (replace-regexp-in-string "[\r\n]" "" raw-u)
-                                                    raw-u))
-                                           (url (if (string-search "\\" no-nl)
-                                                    (replace-regexp-in-string "\\\\\\([!-~]\\)" "\\1" no-nl)
-                                                  no-nl))
-                                           (end-pos (1+ close-p))
+                                    (let* ((url (car dest))
+                                           (end-pos (cdr dest))
                                            (attr-res (djot--parse-consecutive-attrs str end-pos len))
                                            (attrs (car attr-res))
                                            (next-i (if attr-res (cdr attr-res) end-pos)))
                                       (push (list 'start 'link (list :href url :attrs attrs)) events)
-                                      (setq events (djot--push-inlines str ctx events (1+ i) close-b memo))
+                                      (setq events (djot--push-label str ctx events (1+ i) close-b memo plain))
                                       (push '(end link) events)
                                       (setq i next-i))
                                     t)))
@@ -2749,7 +2788,8 @@ CONTINUATION means the slice follows an already parsed nested pair."
                                 (let ((close-r (djot--balanced-close str after len memo)))
                                   (when close-r
                                     (djot--flush-text run-start i str full-len chunks events)
-                                    (let* ((inner-evs (djot--parse-inlines str ctx (1+ i) close-b memo))
+                                    (let* ((inner-evs
+                                            (nreverse (djot--push-label str ctx nil (1+ i) close-b memo plain)))
                                            (key (djot--normalize-ref
                                                  (if (= (1+ after) close-r)
                                                      (djot--events-plain-text inner-evs)
@@ -2770,7 +2810,7 @@ CONTINUATION means the slice follows an already parsed nested pair."
                                   (when attr-res
                                     (djot--flush-text run-start i str full-len chunks events)
                                     (push (list 'start 'span (car attr-res)) events)
-                                    (setq events (djot--push-inlines str ctx events (1+ i) close-b memo))
+                                    (setq events (djot--push-label str ctx events (1+ i) close-b memo plain))
                                     (push '(end span) events)
                                     (setq i (cdr attr-res))
                                     t)))
@@ -2965,7 +3005,8 @@ CONTINUATION means the slice follows an already parsed nested pair."
                   ;; Image: ![alt](url) or ![alt][ref]
                   (?!
                    (if (and (< (1+ i) len) (= (aref str (1+ i)) ?\[)
-                            (let ((close-b (djot--balanced-close str (1+ i) len memo)))
+                            (let* ((plain (djot--plain-close str (+ i 2) len ?\]))
+                                   (close-b (or plain (djot--balanced-close str (1+ i) len memo))))
                               (when close-b
                                 (let ((after (1+ close-b))
                                       (url nil)
@@ -2973,14 +3014,9 @@ CONTINUATION means the slice follows an already parsed nested pair."
                                       (end-pos nil))
                                   (cond
                                    ((and (< after len) (= (aref str after) ?\())
-                                    (let ((close-p (djot--balanced-close str after len memo)))
-                                      (when close-p
-                                        (let ((raw-u (substring str (1+ after) close-p)))
-                                          (setq url (if (or (string-search "\n" raw-u)
-                                                            (string-search "\r" raw-u))
-                                                        (replace-regexp-in-string "[\r\n]" "" raw-u)
-                                                      raw-u)
-                                                end-pos (1+ close-p))))))
+                                    (let ((dest (djot--link-destination str after len memo t)))
+                                      (when dest
+                                        (setq url (car dest) end-pos (cdr dest)))))
                                    ((and (< after len) (= (aref str after) ?\[))
                                     (let ((close-r (djot--balanced-close str after len memo)))
                                       (when close-r
@@ -2999,7 +3035,7 @@ CONTINUATION means the slice follows an already parsed nested pair."
                                            (attrs (djot--attrs-merge ref-attrs (car attr-res)))
                                            (next-i (if attr-res (cdr attr-res) end-pos)))
                                       (push (list 'start 'image (list :src url :attrs attrs)) events)
-                                      (setq events (djot--push-inlines str ctx events (+ i 2) close-b memo))
+                                      (setq events (djot--push-label str ctx events (+ i 2) close-b memo plain))
                                       (push '(end image) events)
                                       (setq i next-i))
                                     t)))))

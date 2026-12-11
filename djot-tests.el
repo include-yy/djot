@@ -232,6 +232,29 @@
   (should (equal (djot-render-html "`<b>ok</b>`{=html} -- --- ...\n")
                  "<p><b>ok</b> \u2013 \u2014 \u2026</p>\n")))
 
+(ert-deftest djot-test-plain-inline-boundaries ()
+  "Use plain text only up to an eligible closing marker."
+  (should (equal (djot-render-html "*汉字*{.b} _one two_ ^sup^ ~sub~")
+                 (concat "<p><strong class=\"b\">汉字</strong> <em>one two</em> "
+                         "<sup>sup</sup> <sub>sub</sub></p>\n")))
+  (should (equal (djot-render-html "*a]b* *c*} *d *") "<p>*a]b* *c*} *d *</p>\n"))
+  (should (equal (djot-render-html "p *a\\*b* [a\\]b](u)")
+                 "<p>p <strong>a*b</strong> <a href=\"u\">a]b</a></p>\n"))
+  (should (equal (djot-render-html "*a -- b* [a -- b](a-b)")
+                 "<p><strong>a \u2013 b</strong> <a href=\"a-b\">a \u2013 b</a></p>\n"))
+  (should (equal (djot-render-html "`a``b` and ``a`b``")
+                 "<p><code>a``b</code> and <code>a`b</code></p>\n")))
+
+(ert-deftest djot-test-inline-labels-and-destinations ()
+  "Preserve empty labels, nested parentheses and image escape rules."
+  (should (equal (djot-render-html "[]() ![](img) [t...]{.x} [中][r]\n\n[r]: /go")
+                 (concat "<p><a href=\"\"></a> <img alt=\"\" src=\"img\"> "
+                         "<span class=\"x\">t\u2026</span> <a href=\"/go\">中</a></p>\n")))
+  (should (equal (djot-render-html "[t](a\\)b) ![x](a\\)b)")
+                 "<p><a href=\"a)b\">t</a> <img alt=\"x\" src=\"a\\)b\"></p>\n"))
+  (should (equal (djot-render-html "[x](a(b)c) [y](a\nb)")
+                 "<p><a href=\"a(b)c\">x</a> <a href=\"ab\">y</a></p>\n")))
+
 (ert-deftest djot-test-delimiter-runs ()
   "Keep unpaired prefixes literal and preserve staggered and attributed closers."
   (dolist (pair '(("_____a__" . "___<em><em>a</em></em>")
