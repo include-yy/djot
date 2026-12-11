@@ -299,6 +299,10 @@
   (cond
    ((null b) a)
    ((null a) b)
+   ;; A renderer-supplied attribute such as href can share the entire
+   ;; parsed alist when it introduces a new key.
+   ((and (null (cdr a)) (not (assoc (caar a) b)))
+    (cons (car a) b))
    ;; A single override is common for reference links and HTML defaults.
    ((null (cdr b))
     (let* ((key (caar b))
@@ -1060,7 +1064,8 @@ Return (LABEL . FIRST-LINE) or nil."
 ;;   [2] used-ids hash-table (id -> next suffix to try)
 ;;   [3] top-level lines vector (for pointer-identity check)
 ;;   [4] fpos-vec: per-line first non-blank char index (nil = blank, t = uncomputed)
-;;   [5] pre-vec: per-line memoized top-level block record
+;;   [5] pre-vec: nil, a definition skip index, an (attrs . next-index)
+;;       pair, or a tagged heading or code vector
 
 (defsubst djot--ctx-links (ctx)     (aref ctx 0))
 (defsubst djot--ctx-footnotes (ctx) (aref ctx 1))
@@ -1116,11 +1121,11 @@ Return a 6-slot context vector."
                            (aset pre-vec f-idx (vector 'code info i next-i indent))
                            (setq i next-i)))
                        t))))
-             ;; Standalone block attribute line: memoize (attrs . (parsed . next-i))
+             ;; Standalone block attributes are the only cons records.
              ((and (= fc ?\{)
                    (let ((res (djot--try-block-attrs lines i)))
                      (when res
-                       (aset pre-vec i (cons 'attrs res))
+                       (aset pre-vec i res)
                        (push (car res) attr-groups)
                        (setq i (cdr res))
                        ;; Reserve each explicit ID even if a later row overrides it.
@@ -1265,7 +1270,9 @@ Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
       (when (< (cdr res) (length line))
         (setq res (djot--more-attrs line res (length line))))
       (when (= (cdr res) (length line))
-        (cons (car res) next)))))
+        ;; Reuse the fresh result pair, replacing its column with a line index.
+        (setcdr res next)
+        res))))
 
 ;;;; Block Parser -> Event List
 
@@ -1373,7 +1380,7 @@ IN-CONTAINER suppresses section wrappers around headings."
 
          ;; Keep groups separate until the target block is known.
          ((let ((res (if pre-vec
-                         (and (eq (car-safe pre) 'attrs) (cdr pre))
+                         (and (consp pre) pre)
                        (and (= (aref line fpos) ?\{)
                             (djot--try-block-attrs lines i)))))
             (when res
