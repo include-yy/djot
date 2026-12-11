@@ -572,6 +572,31 @@
           (should (equal (buffer-string) (concat "before" expected "&<>after"))))))
     (should-not (djot-parser-next parser))))
 
+(ert-deftest djot-test-dense-html-escapes ()
+  "Expand adjacent escapes once, including at the edges of translation runs."
+  (dolist (n '(0 1 63 64 511 512 513 1025))
+    (let* ((src (concat (make-string n ?&) "<中>\"&amp;"))
+           (out (concat (apply #'concat (make-list n "&amp;"))
+                        "&lt;中&gt;\"&amp;amp;")))
+      (should (equal (djot-render-html (concat "~~~\n" src "\n~~~"))
+                     (concat "<pre><code>" out "\n</code></pre>\n")))
+      (with-temp-buffer
+        (insert "before&<>after")
+        (goto-char 7)
+        (djot--insert-html (list (list 'str src) '(raw-inline "html" "<br>")))
+        (should (= (point) (+ 7 (length out) 4)))
+        (should (equal (buffer-string) (concat "before" out "<br>&<>after")))))))
+
+(ert-deftest djot-test-escape-around-read-only-text ()
+  "Escape text without editing an unrelated protected suffix."
+  (with-temp-buffer
+    (let ((text (concat "&&before " (propertize "fixed" 'read-only t) " after")))
+      (djot--insert-html (list (list 'str text)))
+      (should (equal (buffer-string) "&amp;&amp;before fixed after"))
+      (goto-char (point-min))
+      (search-forward "fixed")
+      (should (get-text-property (1- (point)) 'read-only)))))
+
 (ert-deftest djot-test-preview-undo ()
   "Keep undo compact even when each text event needs many escapes."
   (with-temp-buffer

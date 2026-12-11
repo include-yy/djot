@@ -118,17 +118,43 @@
             str
           (substring str s e))))))
 
+(defconst djot--html-escapes
+  (let ((table (make-char-table 'translation-table)))
+    (aset table ?& (vconcat "&amp;"))
+    (aset table ?< (vconcat "&lt;"))
+    (aset table ?> (vconcat "&gt;"))
+    table)
+  "Character expansions for escaping HTML text in a single pass.")
+
+(defun djot--escape-html-run ()
+  "Escape a run beginning at point and return non-nil on success.
+Limit the run to 512 characters so a pair of nearby escapes does
+not force a full translation scan of a long plain suffix."
+  (let ((start (point))
+        (end (min (point-max) (+ (point) 512))))
+    ;; Translation checks the whole region for writability.  Fall back
+    ;; to editing individual characters around protected text.
+    (unless (text-property-not-all start end 'read-only nil)
+      (goto-char end)
+      (translate-region start end djot--html-escapes)
+      t)))
+
 (defsubst djot--insert-escaped-html (str)
   "Insert HTML-escaped STR at point (end of output buffer)."
-  (let ((beg (point)))
+  (let ((beg (point)) last)
     (insert str)
     (goto-char beg)
     (while (progn (skip-chars-forward "^&<>") (not (eobp)))
-      (let ((c (char-after)))
-        (delete-char 1)
-        (insert (cond ((= c ?&) "&amp;")
-                      ((= c ?<) "&lt;")
-                      (t "&gt;")))))))
+      ;; Reuse literal entities for isolated escapes.  A second escape within
+      ;; 64 characters makes bulk translation worthwhile on code blocks.
+      (if (and last (< (- (point) last) 64) (djot--escape-html-run))
+          (setq last nil)
+        (let ((c (char-after)))
+          (delete-char 1)
+          (insert (cond ((= c ?&) "&amp;")
+                        ((= c ?<) "&lt;")
+                        (t "&gt;")))
+          (setq last (point)))))))
 
 (defsubst djot--insert-escaped-attr (str)
   "Insert HTML-attribute-escaped STR at point (end of output buffer)."
