@@ -2,7 +2,7 @@
 
 A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser and HTML5 renderer, inspired by [hellux/jotdown](https://github.com/hellux/jotdown).
 
-[Public API](#public-api) · [Development history and performance chart](docs/history.md)
+[Public API](#public-api) · [Development history and performance chart](docs/history.md) · [逐提交改进记录（中文）](docs/commit-history.zh-CN.md)
 
 ## Features
 

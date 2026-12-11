@@ -1,5 +1,7 @@
 # Development history
 
+[逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
+
 On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to
 19.97 MiB/s** between the first commit and `5ba42dd`. Rendering the same
 source to an HTML fragment went from **2.18 to 15.02 MiB/s**. Every revision
