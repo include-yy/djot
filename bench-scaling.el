@@ -1,0 +1,135 @@
+;;; bench-scaling.el --- Djot parser growth benchmarks -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: MIT
+
+;;; Commentary:
+
+;; Run from a checkout after byte-compiling djot.el.
+;;   emacs -Q --batch -L . -l bench-scaling.el -f djot-bench-scaling
+;;
+;; Each row doubles a count of tokens, keys, lines or nesting levels.
+;; Compare successive ratios for the same family.  Allocation counters
+;; report cumulative work per document, not live memory.  The last column
+;; counts entries to the named parser helper in a separate untimed parse.
+;; A single entry can still scan many characters.  Timing is diagnostic,
+;; so this benchmark intentionally has no machine-specific pass threshold.
+
+;;; Code:
+
+(require 'djot)
+
+(defconst djot-bench--families
+  '((literal-tags    160 djot--push-inlines)
+    (autolinks       160 djot--push-inlines)
+    (comparisons     160 djot--push-inlines)
+    (wrapped-lines   160 djot--push-inlines)
+    (late-markup     160 djot--push-inlines)
+    (attribute-keys  200 djot--parse-attrs-at)
+    (attribute-sets  200 djot--parse-attrs-at)
+    (attribute-rows  100 djot--parse-attrs-at)
+    (classes         400 djot--parse-attrs-at)
+    (quoted-lines     60 djot--parse-attrs-at)
+    (keys-on-lines    60 djot--parse-attrs-at)
+    (brackets         80 djot--find-balanced)
+    (link-drafts      80 djot--find-balanced)
+    (nested-spans     20 djot--find-balanced)
+    (delimiter-run    40 djot--find-simple-delim-close)
+    (braced-markup   100 djot--find-braced-delim-close)
+    (heading-notes   160 djot--heading-match)
+    (nested-divs      20 djot--div-fence-match)
+    (flat-divs        20 djot--div-fence-match)
+    (nested-quotes    20 djot--parse-next-block)
+    (nested-lists     20 djot--parse-next-block)
+    (nested-notes     20 djot--prescan)
+    (mixed-quotes    160 djot--push-inlines))
+  "Each case gives a family, a starting size, and a helper to count.")
+
+(defun djot-bench--repeat (n s)
+  "Return N copies of S joined together."
+  (apply #'concat (make-list n s)))
+
+(defun djot-bench--keys (n pattern)
+  "Generate N distinct keys using format string PATTERN."
+  (mapconcat (lambda (i) (format pattern i)) (number-sequence 1 n) ""))
+
+(defun djot-bench--input (family n)
+  "Build a document of size N for FAMILY."
+  (pcase family
+    ('literal-tags (djot-bench--repeat n "<span>note</span> "))
+    ('autolinks (djot-bench--repeat n "<https://example.net> "))
+    ('comparisons (djot-bench--repeat n "i<n and "))
+    ((or 'wrapped-lines 'late-markup)
+     (concat (djot-bench--repeat n "An ordinary line of text.\n")
+             (if (eq family 'late-markup) "Last *line*." "Last line.")))
+    ('attribute-keys (concat "x{" (djot-bench--keys n " k%04d=x") "}"))
+    ('attribute-sets (concat "x" (djot-bench--keys n "{k%04d=x}")))
+    ('attribute-rows (concat (djot-bench--keys n "{k%04d=x}\n") "text\n"))
+    ('classes (concat "x{" (djot-bench--repeat n " .chapter") "}"))
+    ('quoted-lines (concat "{title=\"note\n" (djot-bench--repeat n "  more notes\n")
+                           "  end\"}\ntext\n"))
+    ('keys-on-lines (concat "{\n" (djot-bench--keys n "  k%04d=ok\n") "  }\ntext\n"))
+    ('brackets (concat (make-string n ?\[) "math" (make-string n ?\])))
+    ('link-drafts (djot-bench--repeat n "see [ref](draft "))
+    ('nested-spans (concat (make-string n ?\[) "text" (djot-bench--repeat n "]{.note}")))
+    ('delimiter-run (concat "word " (make-string n ?_) " tail"))
+    ('braced-markup (concat "x " (djot-bench--repeat n "{*x ") "end"))
+    ('heading-notes (concat "# heading " (djot-bench--repeat n "[^a ")))
+    ('nested-divs (concat (djot-bench--repeat n "::: note\n") "text\n"
+                          (djot-bench--repeat n ":::\n")))
+    ('flat-divs (djot-bench--repeat n "::: note\ntext\n:::\n\n"))
+    ('nested-quotes (concat (djot-bench--repeat n "> ") "text"))
+    ('nested-lists (concat (djot-bench--repeat n "- ") "text"))
+    ('nested-notes (concat "A[^n0001]\n\n" (djot-bench--keys n "[^n%04d]: ") "text"))
+    ('mixed-quotes (djot-bench--repeat n " \"a b's"))))
+
+(defun djot-bench--elapsed (doc count)
+  "Return milliseconds per parse for COUNT repetitions of DOC."
+  (let ((gcs gcs-done)
+        (start (current-time)))
+    (dotimes (_ count) (djot-parse doc))
+    (prog1 (/ (* 1000 (float-time (time-since start))) count)
+      (unless (= gcs gcs-done)
+        (error "GC during timed sample, reduce input size")))))
+
+(defun djot-bench--measure (doc helper)
+  "Measure time, allocation and HELPER call count separately for DOC."
+  (let ((gc-cons-threshold (* 128 1024 1024))
+        (calls 0)
+        times)
+    (garbage-collect)
+    (let* ((warm (djot-bench--elapsed doc 1))
+           (count (max 1 (min 100 (floor 4.0 (max 0.01 warm))))))
+      (dotimes (_ 5)
+        (garbage-collect)
+        (push (djot-bench--elapsed doc count) times)))
+    (let ((before (memory-use-counts)))
+      (djot-parse doc)
+      (let ((after (memory-use-counts))
+            (counter (lambda (&rest _) (setq calls (1+ calls)))))
+        (unwind-protect
+            (progn
+              (advice-add helper :before counter)
+              (djot-parse doc))
+          (advice-remove helper counter))
+        (list (nth 2 (sort times #'<))
+              (- (car after) (car before))
+              (- (nth 4 after) (nth 4 before))
+              calls)))))
+
+(defun djot-bench-scaling ()
+  "Print median parse times, doubling ratios, allocations and scan counts."
+  (princ (format "Emacs %s   %s\n" emacs-version (symbol-file 'djot-parse)))
+  (princ "Family               N    Bytes       ms   Ratio   Conses   String chars    Calls  Helper\n")
+  (dolist (spec djot-bench--families)
+    (let ((n (cadr spec)) (helper (nth 2 spec)) previous)
+      (dotimes (_ 3)
+        (let* ((doc (djot-bench--input (car spec) n))
+               (sample (djot-bench--measure doc helper))
+               (ms (car sample)))
+          (princ (format "%-17s %4d %8d %8.4f %7s %8d %14d %8d  %s\n"
+                         (car spec) n (string-bytes doc) ms
+                         (if previous (format "%.2fx" (/ ms previous)) "-")
+                         (nth 1 sample) (nth 2 sample) (nth 3 sample) helper))
+          (setq previous ms n (* 2 n)))))))
+
+;;; bench-scaling.el ends here
