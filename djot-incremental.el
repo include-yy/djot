@@ -1,4 +1,4 @@
-;;; djot-incremental.el --- Incremental Djot parsing for buffers -*- lexical-binding: t; -*-
+;;; djot-incremental.el --- Djot buffer snapshots -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: MIT
 
@@ -77,7 +77,8 @@ of the reference namespace when this block began."
             (when (and (< closing-line (length lines)) (= next-line end))
               (setq beg (aref starts (1+ first))
                     finish (aref starts closing-line)
-                    rule (cons 'code (djot--code-fence-match (aref lines first)))))))
+                    rule
+                    (cons 'code (djot--code-fence-match (aref lines first)))))))
          ((and (equal opener '(start paragraph nil))
                (or (= first 0) (djot--blank-line-p (aref lines (1- first))))
                (or (= end (length lines)) (djot--blank-line-p (aref lines end)))
@@ -102,7 +103,9 @@ of the reference namespace when this block began."
 
 (defun djot--edit-rebuild ()
   "Build the buffer index from complete blocks and the parser's footer."
-  (let* ((parser (djot-parser-create (buffer-substring-no-properties (point-min) (point-max))))
+  (let* ((parser
+          (djot-parser-create
+           (buffer-substring-no-properties (point-min) (point-max))))
          (ctx (aref parser 4))
          (count (length (aref parser 2)))
          (starts (make-vector (1+ count) (point-max)))
@@ -119,7 +122,9 @@ of the reference namespace when this block began."
         (aset parser 1 (nreverse (aref parser 1)))
         (when (aref parser 1)
           (push (djot--edit-take-events parser) groups)
-          (let ((range (djot--edit-range parser starts first (aref parser 3) groups link-count)))
+          (let ((range
+                 (djot--edit-range
+                  parser starts first (aref parser 3) groups link-count)))
             (when range (push range ranges))))))
     ;; Closing sections and footnote bodies come from the normal pull
     ;; reader.  A footnote may itself enqueue another referenced note.
@@ -178,29 +183,43 @@ of the reference namespace when this block began."
 (defun djot--edit-paragraph (beg end old-events link-count)
   "Reparse BEG..END if its reference context still matches OLD-EVENTS.
 LINK-COUNT records how many links were visible at this paragraph."
-  (let* ((text (buffer-substring-no-properties beg (if (eq (char-after end) ?\n) (1+ end) end)))
+  (let* ((text
+          (buffer-substring-no-properties
+           beg
+           (if (eq (char-after end) ?\n) (1+ end) end)))
          (lines (djot--split-lines text)))
     (when (and (djot--edit-paragraph-p lines 0 (length lines))
                ;; Headings encountered later can add plain-text aliases.
                ;; The link table grows monotonically during the full parse.
-               (or (= link-count (hash-table-count (djot--ctx-links djot--edit-context)))
+               (or (= link-count
+                      (hash-table-count (djot--ctx-links djot--edit-context)))
                    (not (string-search "][" text))))
       (let (parts events)
         (dotimes (i (length lines))
           (push (djot--trim-left-hws (aref lines i)) parts))
-        (setq events (nreverse (djot--push-paragraph parts nil djot--edit-context nil)))
-        (when (equal (djot--edit-note-labels old-events) (djot--edit-note-labels events))
+        (setq events
+              (nreverse
+               (djot--push-paragraph parts nil djot--edit-context nil)))
+        (when (equal (djot--edit-note-labels old-events)
+                     (djot--edit-note-labels events))
           events)))))
 
 (defun djot--edit-code (beg end fence)
   "Reparse BEG..END while the original enclosing FENCE still closes it."
   (when (or (= beg end) (eq (char-before end) ?\n))
-    (let* ((lines (if (= beg end) [] (djot--split-lines (buffer-substring-no-properties beg end))))
+    (let* ((lines (if (= beg end)
+                      []
+                    (djot--split-lines
+                     (buffer-substring-no-properties beg end))))
            (n (length lines)) (i 0))
-      (while (and (< i n) (not (djot--code-fence-close-p (aref lines i) (car fence) (cadr fence))))
+      (while (and (< i n)
+                  (not (djot--code-fence-close-p
+                        (aref lines i) (car fence) (cadr fence))))
         (setq i (1+ i)))
       (when (= i n)
-        (nreverse (djot--push-code-block lines 0 n (nth 3 fence) (nth 2 fence) nil nil))))))
+        (nreverse
+         (djot--push-code-block
+          lines 0 n (nth 3 fence) (nth 2 fence) nil nil))))))
 
 (defun djot--edit-refresh ()
   "Refresh dirty ranges, rebuilding when a dependency or boundary changed."
@@ -213,7 +232,8 @@ LINK-COUNT records how many links were visible at this paragraph."
                      (`[,beg ,end ,cell ,rule ,_] range)
                      (events (if (eq (car rule) 'code)
                                  (djot--edit-code beg end (cdr rule))
-                               (djot--edit-paragraph beg end (car cell) (cdr rule)))))
+                               (djot--edit-paragraph
+                                beg end (car cell) (cdr rule)))))
           (if events (push (cons range events) replacements) (setq failed t))))
       (if failed (djot--edit-rebuild)
         (dolist (replacement replacements)
