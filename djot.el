@@ -2017,9 +2017,8 @@ EVENTS and return (EVENTS . NEXT-IDX)."
 
 ;;;; Inline Parser
 
-(defun djot--events-plain-text (events &optional image-key)
-  "Extract plain text from EVENTS for a heading or implicit link label.
-For an implicit IMAGE-KEY, retain the source spelling of punctuation."
+(defun djot--events-plain-text (events)
+  "Extract the visible text of EVENTS for heading IDs and implicit targets."
   (if (and events (null (cdr events)) (eq (caar events) 'str))
       (cadar events)
     (mapconcat
@@ -2028,17 +2027,47 @@ For an implicit IMAGE-KEY, retain the source spelling of punctuation."
          (`(str ,s) s)
          (`(softbreak) " ")
          (`(hardbreak) " ")
-         (`(non-breaking-space) (if image-key "" "\u00a0"))
-         (`(left-single-quote) (if image-key "'" "\u2018"))
-         (`(right-single-quote) (if image-key "'" "\u2019"))
-         (`(left-double-quote) (if image-key "\"" "\u201c"))
-         (`(right-double-quote) (if image-key "\"" "\u201d"))
-         (`(ellipses) (if image-key "..." "\u2026"))
-         (`(en-dash) (if image-key "--" "\u2013"))
-         (`(em-dash) (if image-key "---" "\u2014"))
-         (`(raw-inline ,_ ,text) (if image-key text ""))
+         (`(non-breaking-space) "\u00a0")
+         (`(left-single-quote) "\u2018")
+         (`(right-single-quote) "\u2019")
+         (`(left-double-quote) "\u201c")
+         (`(right-double-quote) "\u201d")
+         (`(ellipses) "\u2026")
+         (`(en-dash) "\u2013")
+         (`(em-dash) "\u2014")
          (_ "")))
      events "")))
+
+(defsubst djot--label-piece (event)
+  "Return EVENT's contribution to an image description or reference name."
+  (pcase (car event)
+    ('str (cadr event))
+    ((or 'softbreak 'hardbreak) "\n")
+    ((or 'left-single-quote 'right-single-quote) (unless (eq (cadr event) 'paired) "'"))
+    ((or 'left-double-quote 'right-double-quote) (unless (eq (cadr event) 'paired) "\""))
+    ('ellipses "...")
+    ('en-dash "--")
+    ('em-dash "---")
+    ('raw-inline (nth 2 event))))
+
+(defvar djot--label-kind nil
+  "Bound to `image' or `reference' when reading inlines for label text.")
+
+(defun djot--label-quote-pair (open close)
+  "Mark the quote events at OPEN and CLOSE as delimiters in a label."
+  (if (eq (caar open) 'left-double-quote)
+      (progn (setcar open '(left-double-quote paired))
+             (setcar close '(right-double-quote paired)))
+    (setcar open '(left-single-quote paired))
+    (setcar close '(right-single-quote paired))))
+
+(defun djot--label-content (children)
+  "Extract plain label text from reversed CHILDREN."
+  (let (parts)
+    (dolist (event children)
+      (let ((piece (djot--label-piece event)))
+        (when piece (push piece parts))))
+    (apply #'concat parts)))
 
 (defun djot--find-matching-backticks (str pos count &optional lim)
   "Find matching run of exactly COUNT backticks in STR after POS (up to LIM).
@@ -2513,25 +2542,20 @@ MEMO and PLAIN when parsing the label.  ATTRS belong to this occurrence."
          (start (+ open (if image 2 1)))
          (implicit (= (+ close 2) ref-close))
          (text (and plain (substring str start close)))
+         (djot--label-kind (if image 'image (or djot--label-kind (and implicit 'reference))))
          (children (unless plain (djot--push-inlines str ctx nil start close memo)))
          (key (djot--normalize-ref
                (cond ((not implicit) (substring str (+ close 2) ref-close))
                      (text text)
-                     (t (djot--events-plain-text (reverse children) image)))))
+                     (t (djot--label-content children)))))
          (entry (and (not (string-empty-p key)) (gethash key (djot--ctx-links ctx))))
-         (missing (and image (null entry)))
          (attrs (djot--attrs-merge (cdr entry) attrs))
-         (meta (cond (missing (list :src nil :reference key :attrs attrs))
-                     (image (list :src (car entry) :attrs attrs))
-                     (t (list :href (car entry) :attrs attrs)))))
+         (meta (cond ((not image) (list :href (car entry) :attrs attrs))
+                     (entry (list :src (car entry) :attrs attrs))
+                     (t (list :src nil :reference key :attrs attrs)))))
     (push (list 'start (if image 'image 'link) meta) events)
-    (cond
-     (children
-      ;; Keep the label for enclosing images and links.  Only visible
-      ;; references may enqueue a note for the footer.
-      (when missing (setq children (assq-delete-all 'footnote-ref children)))
-      (setq events (nconc children events)))
-     ((and text (< start close)) (push (list 'str text) events)))
+    (cond (children (setq events (nconc children events)))
+          ((and text (< start close)) (push (list 'str text) events)))
     (cons (if image '(end image) '(end link)) events)))
 
 (defun djot--push-inner-run (str ctx events memo run end opener closer)
@@ -2576,6 +2600,7 @@ CONTINUATION means the slice follows an already parsed nested pair."
                 (chunks nil)
                 (single-open nil)
                 (double-open nil)
+                (label-braces nil)
                 (memo (or memo (list nil)))
                 (fail-comment nil)
                 ;; Context-dependent misses stay local to this inline slice.
@@ -2720,7 +2745,8 @@ CONTINUATION means the slice follows an already parsed nested pair."
                       ((and close-b (= (aref str (1+ i)) ?^))
                        (let ((label (djot--normalize-ref (substring str (+ i 2) close-b))))
                          (djot--flush-text run-start i str full-len chunks events)
-                         (push (list 'footnote-ref label) events)
+                         (unless (eq djot--label-kind 'image)
+                           (push (list 'footnote-ref label) events))
                          (setq i (1+ close-b))))
                       ((and close-b (< (1+ close-b) len)
                             (let* ((after (1+ close-b))
@@ -2838,6 +2864,11 @@ CONTINUATION means the slice follows an already parsed nested pair."
                           (let ((q (aref str (1+ i)))) (or (= q ?\") (= q ?'))))
                      (djot--flush-text run-start i str full-len chunks events)
                      (push (if (= (aref str (1+ i)) ?\") '(left-double-quote) '(left-single-quote)) events)
+                     (when djot--label-kind
+                       (let ((opener (list events single-open double-open label-braces)))
+                         (setq label-braces (if (= (aref str (1+ i)) ?\")
+                                               (cons (car label-braces) opener)
+                                             (cons opener (cdr label-braces))))))
                      (setq i (+ i 2)))
                     ;; Inline attributes attached to preceding word/element
                     ((let ((attr-res (djot--parse-consecutive-attrs str i len)))
@@ -2857,6 +2888,11 @@ CONTINUATION means the slice follows an already parsed nested pair."
                        ;; Braced closing smart quote: '} or "}
                        (progn
                          (push (if (= c ?\") '(right-double-quote) '(right-single-quote)) events)
+                         (let ((match (if (= c ?\") (cdr label-braces) (car label-braces))))
+                           (when (and match (not (eq (car match) (cdr events))))
+                             (djot--label-quote-pair (car match) events)
+                             (setq single-open (cadr match) double-open (caddr match)
+                                   label-braces (nth 3 match))))
                          (setq i (+ i 2)))
                      (let* ((prev (and (or continuation (> i beg)) (aref str (1- i))))
                             (next (and (< (1+ i) len) (aref str (1+ i))))
@@ -2874,19 +2910,23 @@ CONTINUATION means the slice follows an already parsed nested pair."
                                         (if (eq (car top) events)
                                             (if double-p (caddr top) (cadr top))
                                           top))))
-                       ;; Each opener saves (EVENT-CELL SINGLE-OPEN DOUBLE-OPEN).
-                       ;; Restoring both stacks discards unmatched inner openers
-                       ;; without scanning past quotes of the other kind.
+                       ;; Each opener saves its event cell and the open quote
+                       ;; stacks.  Restoring them discards crossing openers,
+                       ;; including explicit braced delimiters inside a label.
                        (if match
                            (progn
                              (unless double-p
                                (setcar (car match) '(left-single-quote)))
                              (push (if double-p '(right-double-quote) '(right-single-quote)) events)
+                             (when djot--label-kind (djot--label-quote-pair (car match) events))
                              (setq single-open (cadr match)
-                                   double-open (caddr match)))
+                                   double-open (caddr match)
+                                   label-braces (nth 3 match)))
                          (push (if double-p '(left-double-quote) '(right-single-quote)) events)
                          (when can-open
-                           (let ((opener (list events single-open double-open)))
+                           (let ((opener (if label-braces
+                                             (list events single-open double-open label-braces)
+                                           (list events single-open double-open))))
                              (if double-p
                                  (setq double-open opener)
                                (setq single-open opener)))))
@@ -2965,7 +3005,8 @@ CONTINUATION means the slice follows an already parsed nested pair."
                       ((and (eq suffix ?\() (setq dest (djot--link-destination str after len memo)))
                        (djot--flush-text run-start i str full-len chunks events)
                        (let* ((next (cdr dest))
-                              (attrs (djot--parse-consecutive-attrs str next len)))
+                              (attrs (djot--parse-consecutive-attrs str next len))
+                              (djot--label-kind 'image))
                          (push (list 'start 'image (list :src (car dest) :attrs (car attrs))) events)
                          (setq events (djot--push-label str ctx events start close memo plain))
                          (push '(end image) events)
@@ -3195,14 +3236,13 @@ not force a full translation scan of a long plain suffix."
   (let ((beg (point)))
     (insert str)
     (goto-char beg)
-    (while (progn (skip-chars-forward "^&<>\"\n") (not (eobp)))
+    (while (progn (skip-chars-forward "^&<>\"") (not (eobp)))
       (let ((c (char-after)))
         (delete-char 1)
         (insert (cond ((= c ?&) "&amp;")
                       ((= c ?<) "&lt;")
                       ((= c ?>) "&gt;")
-                      ((= c ?\") "&quot;")
-                      (t "&#10;")))))))
+                      (t "&quot;")))))))
 
 (defun djot--insert-attrs (attrs)
   "Insert attribute alist ATTRS as HTML attributes into the current buffer."
@@ -3480,25 +3520,10 @@ Restrict escaping and footnote edits to the newly inserted text."
                   (while (and (> img-depth 0)
                               (setq iev (djot--next-html-event cursor parser)))
                     (pcase (car iev)
-                      ('str (push (cadr iev) alt-buf))
-                      ('softbreak (push "\n" alt-buf))
-                      ('hardbreak (push " " alt-buf))
-                      ('non-breaking-space (push "\u00a0" alt-buf))
-                      ('left-single-quote (push "\u2018" alt-buf))
-                      ('right-single-quote (push "\u2019" alt-buf))
-                      ('left-double-quote (push "\u201c" alt-buf))
-                      ('right-double-quote (push "\u201d" alt-buf))
-                      ('ellipses (push "\u2026" alt-buf))
-                      ('en-dash (push "\u2013" alt-buf))
-                      ('em-dash (push "\u2014" alt-buf))
-                      ('symbol (push (concat ":" (cadr iev) ":") alt-buf))
-                      ('raw-inline (when (string= (cadr iev) "html")
-                                     (push (car (cddr iev)) alt-buf)))
-                      ('footnote-ref
-                       (unless fn-nums (setq fn-nums (make-hash-table :test #'equal :size 8)))
-                       (push (djot--html-note-reference (cadr iev) fn-nums parser) alt-buf))
                       ('start (when (eq (cadr iev) 'image) (setq img-depth (1+ img-depth))))
-                      ('end (when (eq (cadr iev) 'image) (setq img-depth (1- img-depth))))))
+                      ('end (when (eq (cadr iev) 'image) (setq img-depth (1- img-depth))))
+                      (_ (let ((piece (djot--label-piece iev)))
+                           (when piece (push piece alt-buf))))))
                   (let* ((src (plist-get meta :src))
                          (attrs (plist-get meta :attrs))
                          (defaults

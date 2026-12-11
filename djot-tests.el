@@ -495,14 +495,34 @@
                  "<p>a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> b<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
 
 (ert-deftest djot-test-image-note-numbering ()
-  "Share first-reference numbering between image alt text and body text."
-  (let* ((doc "![alt[^a]](x) then [^a] and [^b].\n\n[^a]: One\n[^b]: Two")
+  "Only visible footnote references start or advance numbering."
+  (let* ((doc "![alt[^b]](x) then [^a] and [^b].\n\n[^a]: One\n[^b]: Two")
          (html (djot-render-html doc)))
     (should (equal html (djot-events-to-html (djot-parse doc))))
-    (should (string-match-p (regexp-quote "alt&lt;a id=&quot;fnref1&quot;") html))
-    (should (string-match-p (regexp-quote "then <a href=\"#fn1\"") html))
+    (should (string-prefix-p "<p><img alt=\"alt\" src=\"x\"> then <a id=\"fnref1\"" html))
     (should (string-match-p (regexp-quote "and <a id=\"fnref2\"") html))
     (should (string-match-p (regexp-quote "<li id=\"fn2\">\n<p>Two") html))))
+
+(ert-deftest djot-test-image-string-content ()
+  "Extract the same label content for image alt text and implicit references."
+  (dolist (pair '(("a -- b... ---" . "a -- b... ---") ("don't" . "don't")
+                  ("a \"quoted\" word" . "a quoted word") ("{“hi”}" . "{“hi”}")
+                  ("a {\"quoted\"} word" . "a quoted word") ("\"open" . "&quot;open")
+                  ("{\"one 'two\"} three'" . "one 'two three'")
+                  ("*bold* [label](x)" . "bold label") ("a:smile:b\\ c" . "abc")
+                  ("``a`b``" . "a`b") ("a`raw`{=latex}b" . "arawb")
+                  ("first\\\nsecond" . "first\nsecond") ("first\nsecond" . "first\nsecond")
+                  ("a ![\"inner\"](inside) b" . "a inner b")))
+    (let* ((doc (concat "![" (car pair) "](u)"))
+           (expected (concat "<p><img alt=\"" (cdr pair) "\" src=\"u\"></p>\n")))
+      (should (equal (djot-render-html doc) expected))
+      (should (equal (djot-events-to-html (djot-parse doc)) expected))))
+  (dolist (source '("![\"hi\"][]\n\n[hi]: /ok" "![{\"hi\"}][]\n\n[hi]: /ok"))
+    (should (equal (djot-render-html source) "<p><img alt=\"hi\" src=\"/ok\"></p>\n")))
+  (should (equal (djot-render-html "[\"hi\"][]\n\n[hi]: /ok")
+                 "<p><a href=\"/ok\">“hi”</a></p>\n"))
+  (should (equal (djot-render-html "[a -- b][]\n\n[a -- b]: /ok")
+                 "<p><a href=\"/ok\">a – b</a></p>\n")))
 
 (ert-deftest djot-test-note-definition-chains ()
   "Register all children but never render their definitions in the parent."

@@ -49,6 +49,10 @@ image. For example, `![alt][missing]` carries `:src nil` and
 `:reference "missing"` on its opening event and renders as `<img>`.
 Explicit attributes on the image are preserved. An empty inline destination
 in `![alt]()` is a string and renders as `<img alt="alt" src="">`.
+Image descriptions and implicit reference names use the label's text content.
+For example, `![a *word*...](url)` has the alt text `a word...`.
+Inside these labels, paired quote events may carry a second element,
+`paired`, so consumers can distinguish quotation delimiters from apostrophes.
 
 ### Repeated parsing in an editing buffer
 
