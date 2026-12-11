@@ -38,6 +38,16 @@
   (should (equal (car (djot-parse "# Hi [^a\nthere] *z*"))
                  '(start section (("id" . "Hi-z"))))))
 
+(ert-deftest djot-test-heading-id-cleanup ()
+  "Normalize heading IDs consistently across simple and complex titles."
+  (let ((ids (make-hash-table :test #'equal)))
+    (should (equal (djot--slugify "One_two-3" ids) "One_two-3"))
+    (should (equal (djot--slugify "A - b" ids) "A---b"))
+    (should (equal (djot--slugify " a \t b! " ids) "a-b"))
+    (should (equal (djot--slugify "a b" ids) "a-b-1"))
+    (should (equal (djot--slugify "x/y" ids) "xy"))
+    (should (equal (djot--slugify "中文 标题" ids) "中文-标题"))))
+
 (ert-deftest djot-test-heading-id-collisions ()
   "Skip reserved suffixes and keep empty headings distinct from a literal s."
   (let ((doc (concat "# A\n\n# A\n\n{#A-1}\n# Fixed\n\n# A\n\n# A-2\n\n"
@@ -222,6 +232,26 @@
   "Verify pipe tables with headers, alignment, and caption."
   (should (equal (djot-render-html "| a | b |\n|:---|---:|\n| 1 | 2 |\n\n^ Cap\n")
                  "<table>\n<caption>Cap</caption>\n<tr>\n<th style=\"text-align: left;\">a</th>\n<th style=\"text-align: right;\">b</th>\n</tr>\n<tr>\n<td style=\"text-align: left;\">1</td>\n<td style=\"text-align: right;\">2</td>\n</tr>\n</table>\n")))
+
+(ert-deftest djot-test-table-row-boundaries ()
+  "Respect escaped pipes, code spans, trailing blanks and separator syntax."
+  (should (equal (djot--table-row "  | a\\|b | `c|d` |  ") '(row "a|b" "`c|d`")))
+  (should (equal (djot--table-row "|||") '(row "" "")))
+  (should (equal (djot--table-row "|:-|-:|:-:|-|") '(sep left right center default)))
+  (should (equal (djot--table-row "| :-: |") '(row ":-:")))
+  (should (equal (djot--table-row "|x\\\\|") '(row "x\\\\")))
+  (should-not (djot--table-row "|x\\|"))
+  (should-not (djot--table-row "|`oops|"))
+  (should-not (djot--table-row "|\\``|z|")))
+
+(ert-deftest djot-test-code-block-bodies ()
+  "Preserve code lines at closed, indented and implicit fence boundaries."
+  (should (equal (djot-parse "~~~\n~~~")
+                 '((start code-block (:lang "" :attrs nil)) (end code-block))))
+  (should (member '(str "\n") (djot-parse "~~~\n\n~~~\n\ntail")))
+  (should (member '(str "  a\n\nb\n") (djot-parse "  ~~~ foo\n    a\n\n b\n  ~~~\nafter")))
+  (should (equal (djot-parse "~~~ =html\n<p>a</p>") '((raw-block "html" "<p>a</p>\n"))))
+  (should (member '(str "x\n") (djot-parse "::: block\n~~~\nx\n~~~\n:::\n"))))
 
 (ert-deftest djot-test-inlines-and-math ()
   "Verify braced delimiters, math, raw HTML, and smart punctuation."
@@ -469,6 +499,16 @@
         (push ev rest))
       (should (= (length rest) 6))
       (should (null (djot-parser-next p))))))
+
+(ert-deftest djot-test-paragraph-separators ()
+  "Preserve the pull cursor and keep following block attributes separate."
+  (let* ((doc "   text\\ \n\n{.x}\n next\nline two\n\nlast")
+         (parser (djot-parser-create doc)))
+    (should (equal (djot-parser-next parser) '(start paragraph nil)))
+    (should (= (aref parser 3) 1))
+    (should (equal (djot-events-to-html parser)
+                   "text&nbsp;</p>\n<p class=\"x\">next\nline two</p>\n<p>last</p>\n"))
+    (should (equal (djot-events-to-html (djot-parse doc)) (djot-render-html doc)))))
 
 (ert-deftest djot-test-block-batches ()
   "Keep attributes and divs intact and restore the outer heading context."

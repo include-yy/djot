@@ -157,31 +157,16 @@
 
 (defun djot--slugify (text used-ids)
   "Generate a unique Djot heading ID from plain TEXT, recording in USED-IDS."
-  (let* ((len (length text))
-         (k 0)
-         (clean-slug t)
-         (simple-space t)
-         (prev-space t)
-         (non-ascii nil))
-    (while (and (< k len) (not non-ascii))
-      (let ((c (aref text k)))
-        (cond
-         ((>= c 128)
-          (setq non-ascii t))
-         ((djot--slug-keep-ascii-p c)
-          (setq prev-space nil))
-         ((= c ?\s)
-          (setq clean-slug nil)
-          (if (or prev-space (= (1+ k) len))
-              (setq simple-space nil)
-            (setq prev-space t)))
-         (t
-          (setq clean-slug nil
-                simple-space nil))))
-      (setq k (1+ k)))
+  (let ((len (length text)))
+    ;; Most ASCII headings are already valid IDs or need only single
+    ;; interior spaces replaced.  Use the full cleanup for punctuation,
+    ;; runs of whitespace and non-ASCII text.
     (let* ((collapsed
             (cond
-             (non-ascii
+             ((not (string-match-p "[^a-zA-Z0-9_-]" text)) text)
+             ((not (string-match-p "[^a-zA-Z0-9_ -]\\|  \\|\\` \\| \\'" text))
+              (string-replace " " "-" text))
+             ((string-match-p "[^\0-\177]" text)
               (let* ((stripped (if (string-match-p "[^[:alnum:]_ \t-]" text)
                                    (replace-regexp-in-string "[^[:alnum:]_ \t-]" "" text)
                                  text))
@@ -193,8 +178,6 @@
                   (string-replace " " "-" cleaned))
                  (t
                   (replace-regexp-in-string "[ \t\r\n]+" "-" cleaned)))))
-             (clean-slug text)
-             (simple-space (string-replace " " "-" text))
              (t
               (let ((i 0)
                     (chars nil)
@@ -836,85 +819,50 @@ Otherwise return an 8-slot list-marker vector."
                                   (min len (1+ mend))
                                   nil inner)))))))))))))))
 
-(defun djot--table-row-p (line)
-  "Return non-nil if LINE looks like a Djot pipe table row."
-  (let ((len (length line))
-        (s 0))
-    (while (and (< s len) (djot--hspace-p (aref line s)))
-      (setq s (1+ s)))
-    (when (and (< s len) (= (aref line s) ?|))
-      (let ((e len))
-        (while (and (> e s) (djot--hspace-p (aref line (1- e))))
-          (setq e (1- e)))
-        (and (>= (- e s) 2)
-             (= (aref line (1- e)) ?|)
-             ;; Final `|' must not be escaped by an odd number of backslashes
-             (let ((k (- e 2)) (bs 0))
-               (while (and (>= k s) (= (aref line k) ?\\))
-                 (setq bs (1+ bs) k (1- k)))
-               (= (% bs 2) 0))
-             ;; Final `|' must not be inside a backtick span
-             (let ((lim (1- e))
-                   (i (1+ s))
-                   (ok t)
-                   hit)
-               (while (and ok (< i lim)
-                           (setq hit (string-match-p "[\\`]" line i))
-                           (< hit lim))
-                 (if (= (aref line hit) ?\\)
-                     (setq i (+ hit 2))
-                   (let ((j (1+ hit)))
-                     (while (and (< j lim) (= (aref line j) ?`))
-                       (setq j (1+ j)))
-                     (let ((close (djot--find-matching-backticks line j (- j hit))))
-                       (if (and close (< close lim))
-                           (setq i (+ close (- j hit)))
-                         ;; Unclosed backtick swallows the trailing `|'
-                         (setq ok nil))))))
-               ok))))))
+(defun djot--table-code-end (line hit end &optional literal)
+  "Skip a verbatim span at HIT in LINE before END.
+If unclosed, return nil or skip just the backtick run when LITERAL."
+  (let ((i (1+ hit)))
+    (while (and (< i end) (= (aref line i) ?`))
+      (setq i (1+ i)))
+    (let* ((width (- i hit))
+           (close (djot--find-matching-backticks line i width end)))
+      (if close (+ close width) (and literal i)))))
 
-(defun djot--table-separator-alignments (line)
-  "Parse a Djot table separator LINE.
-Return list of alignments (`default', `left', `center', `right') or nil."
-  (let ((len (length line))
-        (s 0))
-    (while (and (< s len) (djot--hspace-p (aref line s)))
-      (setq s (1+ s)))
-    (when (and (< s len) (= (aref line s) ?|))
-      (let ((e len))
-        (while (and (> e s) (djot--hspace-p (aref line (1- e))))
-          (setq e (1- e)))
-        (when (and (>= (- e s) 3) (= (aref line (1- e)) ?|))
-          (let ((i (1+ s))
-                (lim (1- e))
-                (aligns nil)
-                (ok t))
-            (while (and ok (< i lim))
-              (let* ((bar (let ((h (string-search "|" line i)))
-                            (if (and h (< h lim)) h lim)))
-                     (cs i)
-                     (ce bar))
-                (if (<= ce cs)
-                    (setq ok nil)
-                  (let* ((lcol (= (aref line cs) ?:))
-                         (rcol (= (aref line (1- ce)) ?:))
-                         (ds (if lcol (1+ cs) cs))
-                         (de (if rcol (1- ce) ce)))
-                    (if (<= de ds)
-                        (setq ok nil)
-                      (let ((k ds))
-                        (while (and (< k de) (= (aref line k) ?-))
-                          (setq k (1+ k)))
-                        (if (/= k de)
-                            (setq ok nil)
-                          (push (cond ((and lcol rcol) 'center)
-                                      (lcol 'left)
-                                      (rcol 'right)
-                                      (t 'default))
-                                aligns))))))
-                (setq i (1+ bar))))
-            (when (and ok aligns)
-              (nreverse aligns))))))))
+(defun djot--table-end-visible-p (line start end)
+  "Check that the pipe at END in LINE is unescaped and outside code.
+Begin scanning at START."
+  (let ((pos (string-match-p "[\\`]" line start)) (ok t))
+    (while (and ok pos)
+      (let ((next (if (= (aref line pos) ?\\)
+                      (+ pos 2)
+                    (djot--table-code-end line pos end))))
+        (if (and next (<= next end))
+            (setq pos (string-match-p "[\\`]" line next))
+          (setq ok nil))))
+    ok))
+
+(defun djot--table-separator-alignments (line start end)
+  "Return alignments for the separator between START and END in LINE."
+  (let ((i start) aligns (ok t))
+    (while (and ok (< i end))
+      (let* ((bar (string-search "|" line i))
+             (left (= (aref line i) ?:))
+             (right (= (aref line (1- bar)) ?:))
+             (beg (if left (1+ i) i))
+             (stop (if right (1- bar) bar)))
+        (setq i beg)
+        (while (and (< i stop) (= (aref line i) ?-))
+          (setq i (1+ i)))
+        (if (and (> i beg) (= i stop))
+            (push (cond ((and left right) 'center)
+                        (left 'left)
+                        (right 'right)
+                        (t 'default))
+                  aligns)
+          (setq ok nil))
+        (setq i (1+ bar))))
+    (and ok (nreverse aligns))))
 
 (defsubst djot--slice-table-cell (s seg lim)
   "Extract trimmed table cell slice S[SEG..LIM), preserving trailing `\\ '."
@@ -934,61 +882,53 @@ Return list of alignments (`default', `left', `center', `right') or nil."
      ((and (= start 0) (= end (length s))) s)
      (t (substring s start end)))))
 
-(defun djot--split-table-cells (line)
-  "Split pipe table row LINE into cell strings (respecting `\\|' and backticks)."
-  (let ((len (length line))
-        (s 0))
-    (while (and (< s len) (djot--hspace-p (aref line s)))
-      (setq s (1+ s)))
-    (let ((e len))
-      (while (and (> e s) (djot--hspace-p (aref line (1- e))))
-        (setq e (1- e)))
-      (let ((i (1+ s))
-            (lim (1- e))
-            (seg (1+ s))
-            (cells nil)
-            (parts nil)
-            hit)
-        (while (< i lim)
-          (setq hit (string-match-p "[\\`|]" line i))
-          (if (or (null hit) (>= hit lim))
-              (setq i lim)
-            (let ((c (aref line hit)))
-              (cond
-               ((and (= c ?\\) (< (1+ hit) lim) (= (aref line (1+ hit)) ?|))
-                (when (> hit seg)
-                  (push (substring line seg hit) parts))
-                (push "|" parts)
-                (setq i (+ hit 2) seg i))
-               ((= c ?\\)
-                (setq i (1+ hit)))
-               ((= c ?`)
-                (let ((j (1+ hit)))
-                  (while (and (< j lim) (= (aref line j) ?`))
-                    (setq j (1+ j)))
-                  (let* ((cnt (- j hit))
-                         (close (djot--find-matching-backticks line j cnt)))
-                    (setq i (if (and close (< close lim)) (+ close cnt) j)))))
-               (t
-                (push (if parts
-                          (let ((joined (progn
-                                          (when (> hit seg)
-                                            (push (substring line seg hit) parts))
-                                          (prog1 (apply #'concat (nreverse parts))
-                                            (setq parts nil)))))
-                            (djot--slice-table-cell joined 0 (length joined)))
-                        (djot--slice-table-cell line seg hit))
-                      cells)
-                (setq i (1+ hit) seg i))))))
-        (push (if parts
-                  (let ((joined (progn
-                                  (when (> lim seg)
-                                    (push (substring line seg lim) parts))
-                                  (apply #'concat (nreverse parts)))))
-                    (djot--slice-table-cell joined 0 (length joined)))
-                (djot--slice-table-cell line seg lim))
-              cells)
-        (nreverse cells)))))
+(defun djot--split-table-cells (line start end escaped)
+  "Split LINE between START and END at unescaped pipes.
+ESCAPED means the row contains backslashes and has already been
+checked for a visible closing pipe."
+  (let ((i start) (seg start) cells parts)
+    ;; The final pipe at END terminates the last cell just like any other.
+    (while (and i (<= i end))
+      (let* ((hit (string-match-p "[\\`|]" line i))
+             (ch (aref line hit)))
+        (cond
+         ((= ch ?|)
+          (if parts
+              (progn
+                (when (> hit seg) (push (substring line seg hit) parts))
+                (let ((joined (apply #'concat (nreverse parts))))
+                  (push (djot--slice-table-cell joined 0 (length joined)) cells))
+                (setq parts nil))
+            (push (djot--slice-table-cell line seg hit) cells))
+          (setq i (1+ hit) seg i))
+         ((= ch ?`)
+          (setq i (djot--table-code-end line hit end escaped)))
+         ((and (< (1+ hit) end) (= (aref line (1+ hit)) ?|))
+          (when (> hit seg) (push (substring line seg hit) parts))
+          (push "|" parts)
+          (setq i (+ hit 2) seg i))
+         (t (setq i (1+ hit))))))
+    (and i (nreverse cells))))
+
+(defun djot--table-row (line &optional first)
+  "Read LINE as (row . CELLS), (sep . ALIGNMENTS), or nil.
+FIRST is the first nonblank position when already known."
+  (let ((first (or first (djot--first-nonblank-pos line))))
+    (when (and first (= (aref line first) ?|))
+      (let ((start (1+ first)) (end (1- (length line))))
+        (while (and (>= end start) (djot--hspace-p (aref line end)))
+          (setq end (1- end)))
+        (when (and (>= end start) (= (aref line end) ?|))
+          (let ((sep (and (memq (aref line start) '(?- ?:))
+                          (djot--table-separator-alignments line start end)))
+                (escaped (string-search "\\" line start)))
+            (cond
+             (sep (cons 'sep sep))
+             ;; Validation skips every escaped character.  Cell splitting
+             ;; unescapes only pipes, so backslashes need a separate check.
+             ((or (not escaped) (djot--table-end-visible-p line start end))
+              (let ((cells (djot--split-table-cells line start end escaped)))
+                (and cells (cons 'row cells)))))))))))
 
 (defun djot--link-def-match (line)
   "Match a Djot link reference definition `[label]: url' on LINE.
@@ -1232,6 +1172,7 @@ Return a 6-slot context vector."
                              (cont-text nil))
                          (setq i (1+ i) attr-groups nil)
                          (while (and (< i n)
+                                     (not (string-empty-p (aref lines i)))
                                      (setq cont-text
                                            (djot--heading-continuation-text (aref lines i) level)))
                            (aset fpos-vec i (djot--first-nonblank-pos (aref lines i)))
@@ -1461,6 +1402,36 @@ innermost div, and only if it is at least as wide as its opener."
     (dolist (entry stack) (puthash (car entry) limit ends))
     (cons (or close limit) ends)))
 
+(defsubst djot--push-paragraph-line (line start ctx events)
+  "Push a single paragraph from LINE at START onto EVENTS using CTX."
+  (push '(start paragraph nil) events)
+  (setq events (djot--push-inlines (djot--paragraph-last-line line) ctx events start))
+  (cons '(end paragraph) events))
+
+(defun djot--push-code-block (lines start end indent info attrs events)
+  "Emit code or raw text in LINES from START up to END onto EVENTS.
+Strip INDENT spaces and use the fence INFO and block ATTRS."
+  ;; Use an extra empty element to give every code line a final LF.
+  (let* ((count (- end start))
+         (parts (if (and (zerop indent) (< end (length lines)))
+                    (let ((copy (substring lines start (1+ end))))
+                      (aset copy count "")
+                      copy)
+                  (let ((copy (make-vector (1+ count) "")))
+                    (dotimes (j count)
+                      (aset copy j (djot--strip-indent (aref lines (+ start j)) indent)))
+                    copy)))
+         (body (mapconcat #'identity parts "\n")))
+    (if (string-prefix-p "=" info)
+        (cons (list 'raw-block (substring info 1) body) events)
+      (push (if (and (null attrs) (string-empty-p info))
+                '(start code-block (:lang "" :attrs nil))
+              (list 'start 'code-block (list :lang info :attrs attrs)))
+            events)
+      (unless (string-empty-p body)
+        (push (list 'str body) events))
+      (cons '(end code-block) events))))
+
 (defun djot--parse-block-batch (parser stop &optional in-container)
   "Push complete blocks onto PARSER's reversed events until line STOP.
 STOP is a soft, zero-based limit.  Use zero for the next block only.
@@ -1490,6 +1461,16 @@ IN-CONTAINER suppresses section wrappers around headings."
          ((null fpos)
           (setq attr-groups nil i (1+ i)))
 
+         ;; An isolated paragraph needs no continuation scan or line list.
+         ((and (not pre) (not attr-groups)
+               (or (= (1+ i) n) (and fpos-vec (null (aref fpos-vec (1+ i)))))
+               (not (aref djot--subblock-starter-table (aref line fpos)))
+               (not (djot--list-plausible-p line fpos)))
+          (setq events (djot--push-paragraph-line line fpos ctx events)
+                i (1+ i))
+          ;; Leave the separator for the next refill on a single-block pull.
+          (when (and (< i n) (< i stop)) (setq i (1+ i))))
+
          ;; Memoized top-level link/footnote definition skip target
          ((integerp pre)
           (setq i pre attr-groups nil))
@@ -1506,36 +1487,15 @@ IN-CONTAINER suppresses section wrappers around headings."
 
          ;; Memoized top-level fenced code block / raw block
          ((and (vectorp pre) (eq (aref pre 0) 'code))
-          (let ((info (aref pre 1))
-                (close-i (aref pre 2))
-                (next-i (aref pre 3))
-                (indent (aref pre 4))
-                (attrs (djot--finish-attrs attr-groups))
-                (code-lines nil))
-            (setq i (1+ i) attr-groups nil)
-            (while (< i close-i)
-              (push (djot--strip-indent (aref lines i) indent) code-lines)
-              (setq i (1+ i)))
-            (setq i next-i)
-            (let ((body (if code-lines
-                            (progn
-                              (push "" code-lines)
-                              (mapconcat #'identity (nreverse code-lines) "\n"))
-                          "")))
-              (if (string-prefix-p "=" info)
-                  (push (list 'raw-block (substring info 1) body) events)
-                (push (if (and (null attrs) (string-empty-p info))
-                          '(start code-block (:lang "" :attrs nil))
-                        (list 'start 'code-block (list :lang info :attrs attrs)))
-                      events)
-                (unless (string-empty-p body)
-                  (push (list 'str body) events))
-                (push '(end code-block) events)))))
+          (setq events (djot--push-code-block lines (1+ i) (aref pre 2) (aref pre 4)
+                                               (aref pre 1) (djot--finish-attrs attr-groups) events)
+                i (aref pre 3)
+                attr-groups nil))
 
          (t
           (let ((fc (aref line fpos))
                 (pending-attrs (djot--finish-attrs attr-groups))
-                quote-start)
+                quote-start first-row)
             (setq attr-groups nil)
             (cond
              ;; Link reference definition (inside containers)
@@ -1654,28 +1614,13 @@ IN-CONTAINER suppresses section wrappers around headings."
                              (cnt (nth 1 fence))
                              (info (nth 2 fence))
                              (indent (nth 3 fence))
-                             (attrs pending-attrs)
-                             (code-lines nil))
-                         (setq i (1+ i))
+                             (start (1+ i)))
+                         (setq i start)
                          (while (and (< i n)
                                      (not (djot--code-fence-close-p (aref lines i) ch cnt)))
-                           (push (djot--strip-indent (aref lines i) indent) code-lines)
                            (setq i (1+ i)))
-                         (when (< i n) (setq i (1+ i)))
-                         (let ((body (if code-lines
-                                         (progn
-                                           (push "" code-lines)
-                                           (mapconcat #'identity (nreverse code-lines) "\n"))
-                                       "")))
-                           (if (string-prefix-p "=" info)
-                               (push (list 'raw-block (substring info 1) body) events)
-                             (push (if (and (null attrs) (string-empty-p info))
-                                       '(start code-block (:lang "" :attrs nil))
-                                     (list 'start 'code-block (list :lang info :attrs attrs)))
-                                   events)
-                             (unless (string-empty-p body)
-                               (push (list 'str body) events))
-                             (push '(end code-block) events))))
+                         (setq events (djot--push-code-block lines start i indent info pending-attrs events))
+                         (when (< i n) (setq i (1+ i))))
                        t))))
 
              ;; Enter the div in the same vector.  Its closing fence is
@@ -1717,7 +1662,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                                   (not (and (or (= cfc ?-) (= cfc ?*)) (djot--thematic-break-p cur)))
                                   (not (and (or (= cfc ?`) (= cfc ?~)) (djot--code-fence-match cur)))
                                   (not (and (= cfc ?:) (djot--div-fence-match cur)))
-                                  (not (and (= cfc ?|) (djot--table-row-p cur)))
+                                  (not (and (= cfc ?|) (djot--table-row cur)))
                                   (not (djot--list-marker-match cur t)))))
                       (push (djot--trim-left-hws cur) bq-lines)
                       (setq i (1+ i)))
@@ -1736,8 +1681,8 @@ IN-CONTAINER suppresses section wrappers around headings."
                        t))))
 
              ;; Pipe table
-             ((and (= fc ?|) (djot--table-row-p line))
-              (let ((res (djot--parse-table lines i pending-attrs ctx events n)))
+             ((and (= fc ?|) (setq first-row (djot--table-row line fpos)))
+              (let ((res (djot--parse-table lines i first-row pending-attrs ctx events n)))
                 (setq events (car res)
                       i (cdr res))))
 
@@ -1749,15 +1694,20 @@ IN-CONTAINER suppresses section wrappers around headings."
                 (while (and (< i n)
                             (let* ((cur (aref lines i))
                                    (cfp (djot--line-fpos lines fpos-vec i)))
-                              (when (and cfp
-                                         (not (if pre-vec
-                                                  (integerp (aref pre-vec i))
-                                                (and (= (aref cur cfp) ?\[)
-                                                     (or (djot--link-def-match cur)
-                                                         (djot--footnote-def-match cur))))))
+                              (cond
+                               ((null cfp)
+                                (when (< i stop) (setq i (1+ i)))
+                                nil)
+                               ((if pre-vec
+                                    (integerp (aref pre-vec i))
+                                  (and (= (aref cur cfp) ?\[)
+                                       (or (djot--link-def-match cur)
+                                           (djot--footnote-def-match cur))))
+                                nil)
+                               (t
                                 (push (if (= cfp 0) cur (substring cur cfp)) para-lines)
                                 (setq i (1+ i))
-                                t))))
+                                t)))))
                 (setcar para-lines (djot--paragraph-last-line (car para-lines)))
                 (push (if attrs (list 'start 'paragraph attrs) '(start paragraph nil)) events)
                 (setq events (if (cdr para-lines)
@@ -1878,10 +1828,7 @@ IN-CONTAINER supplies a private line vector and suppresses sections."
      ;; Avoid a second block parser for a one-line paragraph in a container.
      ((and pos (= (length lines) 1)
            (not (aref djot--subblock-starter-table (aref first pos))))
-      (let ((text (djot--paragraph-last-line first)))
-        (push '(start paragraph nil) events)
-        (setq events (djot--push-inlines text ctx events pos))
-        (cons '(end paragraph) events)))
+      (djot--push-paragraph-line first pos ctx events))
      (t (djot--parse-blocks (djot--make-parser lines ctx events) in-container)))))
 
 (defun djot--disambiguate-roman-style (lines start-idx first-lm limit)
@@ -2076,18 +2023,15 @@ Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
     (push '(end list) events)
     (cons events i)))
 
-(defun djot--parse-table (lines start-idx attrs ctx events n)
-  "Parse a Djot pipe table in LINES from START-IDX up to the exclusive limit N.
-Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
-  (let ((i start-idx)
-        (rows nil)
-        (caption nil))
-    (while (and (< i n) (djot--table-row-p (aref lines i)))
-      (let* ((cur (aref lines i))
-             (sep (djot--table-separator-alignments cur)))
-        (if sep
-            (push (cons 'sep sep) rows)
-          (push (cons 'row (djot--split-table-cells cur)) rows)))
+(defun djot--parse-table (lines start-idx first-row attrs ctx events n)
+  "Parse a table in LINES from START-IDX with FIRST-ROW already read.
+Use ATTRS and CTX up to the exclusive limit N.  Push onto reversed
+EVENTS and return (EVENTS . NEXT-IDX)."
+  (let ((i (1+ start-idx))
+        (rows (list first-row))
+        caption row)
+    (while (and (< i n) (setq row (djot--table-row (aref lines i))))
+      (push row rows)
       (setq i (1+ i)))
     ;; Optional caption: blank line(s) followed by ^ caption
     (let ((j i))
