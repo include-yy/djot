@@ -86,6 +86,24 @@
   (should (equal (djot-render-html "\"a 'b' c\" \"*inner*\" can't \"unclosed 'x")
                  "<p>“a ‘b’ c” “<strong>inner</strong>” can’t “unclosed ’x</p>\n")))
 
+(ert-deftest djot-test-quote-stack-restoration ()
+  "Closing an outer quote discards inner openers and skips adjacent ones."
+  (should (equal (djot-render-html "'a \"b' c\"")
+                 "<p>‘a “b’ c“</p>\n"))
+  (should (equal (djot-render-html "\"a 'b\" c'")
+                 "<p>“a ’b” c’</p>\n"))
+  (should (equal (djot-render-html "\"a \"\" b\"")
+                 "<p>“a “” b“</p>\n"))
+  (should (equal (djot-render-html "''a'' and \"\"b\"\"")
+                 "<p>‘‘a’’ and ““b””</p>\n")))
+
+(ert-deftest djot-test-many-unmatched-double-quotes ()
+  "Apostrophes must remain literal closers even with many open double quotes."
+  (let* ((n 4000)
+         (doc (mapconcat #'identity (make-list n "\"a b's") " "))
+         (text (mapconcat #'identity (make-list n "“a b’s") " ")))
+    (should (equal (djot-render-html doc) (concat "<p>" text "</p>\n")))))
+
 (ert-deftest djot-test-footnotes ()
   "Verify footnote numbering, backlinks, and nested footnotes."
   (should (equal (djot-render-html "a[^1] b[^1]\n\n[^1]: note\n")

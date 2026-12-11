@@ -2240,7 +2240,8 @@ The caller has already pushed the opening tag, or supplied nil."
           (let ((i first-hit)
                 (run-start (and (> first-hit beg) beg))
                 (chunks nil)
-                (open-quotes nil)
+                (single-open nil)
+                (double-open nil)
                 (links-tbl (djot--ctx-links ctx))
                 ;; Lazy failure frontiers to keep unclosed delimiters O(n)
                 (fail-bracket nil)
@@ -2558,18 +2559,30 @@ The caller has already pushed the opening tag, or supplied nil."
                                                (djot--ws-char-p prev)
                                                (and (djot--ascii-punct-p prev)
                                                     (not (or (= prev ?\]) (= prev ?\)) (= prev ?\})))))))
-                            (can-close (and prev (not (djot--ws-char-p prev)))))
-                       ;; Use the unmatched form until a closer pairs with it.
-                       (let ((match (and can-close open-quotes
-                                         (djot--quote-opener open-quotes c events))))
-                         (if match
-                             (progn
-                               (when (= c ?')
-                                 (setcar (car match) '(left-single-quote)))
-                               (push (if (= c ?\") '(right-double-quote) '(right-single-quote)) events)
-                               (setq open-quotes (cdr match)))
-                           (push (if (= c ?\") '(left-double-quote) '(right-single-quote)) events)
-                           (when can-open (push events open-quotes))))
+                            (can-close (and prev (not (djot--ws-char-p prev))))
+                            (double-p (= c ?\"))
+                            (top (if double-p double-open single-open))
+                            ;; Adjacent quotes have no intervening content.
+                            (match (and can-close top
+                                        (if (eq (car top) events)
+                                            (if double-p (caddr top) (cadr top))
+                                          top))))
+                       ;; Each opener saves (EVENT-CELL SINGLE-OPEN DOUBLE-OPEN).
+                       ;; Restoring both stacks discards unmatched inner openers
+                       ;; without scanning past quotes of the other kind.
+                       (if match
+                           (progn
+                             (unless double-p
+                               (setcar (car match) '(left-single-quote)))
+                             (push (if double-p '(right-double-quote) '(right-single-quote)) events)
+                             (setq single-open (cadr match)
+                                   double-open (caddr match)))
+                         (push (if double-p '(left-double-quote) '(right-single-quote)) events)
+                         (when can-open
+                           (let ((opener (list events single-open double-open)))
+                             (if double-p
+                                 (setq double-open opener)
+                               (setq single-open opener)))))
                        (setq i (1+ i)))))
 
                   ;; En/em dashes: -- / ---
@@ -2746,17 +2759,6 @@ The caller has already pushed the opening tag, or supplied nil."
                     (setq i len)))))
             (djot--flush-text run-start len str full-len chunks events)
             events))))))
-
-(defun djot--quote-opener (stack ch events)
-  "Return the tail of STACK starting at a matching opener for CH.
-STACK holds cells of reversed EVENTS.  An adjacent opener has no
-intervening content and cannot match."
-  (let ((opener (if (= ch ?\") 'left-double-quote 'right-single-quote)))
-    (while (and stack
-                (or (eq (car stack) events)
-                    (not (eq (caaar stack) opener))))
-      (setq stack (cdr stack)))
-    stack))
 
 ;;;; Pull Parser API (Lazy Block-by-Block)
 
