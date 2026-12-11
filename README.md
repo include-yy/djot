@@ -88,6 +88,15 @@ the complete HTML preview on request.
 emacs --batch -L . -l djot-tests.el -f ert-run-tests-batch-and-exit
 ```
 
+## TODO
+
+- **Compatibility** — Decide how an unescaped `[` inside a link or image
+  destination affects its closing parenthesis. Check literal text such as
+  `[x](a[b)`, bracketed IPv6 hosts and nested markup together.
+- **Editor support** — Expose the type and buffer range of the block at
+  point for a future major mode. Explore optional diagnostics that locate
+  unresolved references after checking the whole document for definitions.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
