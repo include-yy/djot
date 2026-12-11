@@ -430,6 +430,16 @@
   (should (equal (djot-render-html "a[^1] b[^1]\n\n[^1]: note\n")
                  "<p>a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> b<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
 
+(ert-deftest djot-test-image-note-numbering ()
+  "Share first-reference numbering between image alt text and body text."
+  (let* ((doc "![alt[^a]](x) then [^a] and [^b].\n\n[^a]: One\n[^b]: Two")
+         (html (djot-render-html doc)))
+    (should (equal html (djot-events-to-html (djot-parse doc))))
+    (should (string-match-p (regexp-quote "alt&lt;a id=&quot;fnref1&quot;") html))
+    (should (string-match-p (regexp-quote "then <a href=\"#fn1\"") html))
+    (should (string-match-p (regexp-quote "and <a id=\"fnref2\"") html))
+    (should (string-match-p (regexp-quote "<li id=\"fn2\">\n<p>Two") html))))
+
 (ert-deftest djot-test-note-definition-chains ()
   "Register all children but never render their definitions in the parent."
   (let ((events (djot-parse (concat "See[^a][^b][^c]\n\n[^b]: first\n\n"

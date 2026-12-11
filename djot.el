@@ -3211,6 +3211,30 @@ not force a full translation scan of a long plain suffix."
   "Target lines per HTML refill, rounded up to a complete block.
 This amortizes parser setup across short blocks while streaming long documents.")
 
+(defmacro djot--next-html-event (cursor parser)
+  "Pop an event from CURSOR, drawing another batch from PARSER if present."
+  `(if ,cursor
+       (pop ,cursor)
+     (when ,parser
+       (djot--parser-refill ,parser djot--html-batch-lines)
+       (let ((queue (aref ,parser 1)))
+         (when queue
+           (aset ,parser 1 nil)
+           (setq ,cursor (cdr queue))
+           (car queue))))))
+
+(defun djot--html-note-reference (label numbers parser)
+  "Format the reference to LABEL using the first-use order in NUMBERS.
+When rendering a live PARSER, also enqueue the note for the footer."
+  (when parser (djot--record-footnote-ref parser label))
+  (let ((num (gethash label numbers)))
+    (if num
+        (format "<a href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>" num num)
+      (setq num (1+ (hash-table-count numbers)))
+      (puthash label num numbers)
+      (format "<a id=\"fnref%d\" href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
+              num num num))))
+
 (defun djot--insert-html (events)
   "Insert HTML for EVENTS, a list or a pull parser, at point.
 Restrict escaping and footnote edits to the newly inserted text."
@@ -3221,23 +3245,13 @@ Restrict escaping and footnote edits to the newly inserted text."
            (list-stack nil)
            (tight-item-depth 0)
            (fn-nums nil)
-           (fn-counter 0)
-           (is-parser (and (vectorp events)
-                           (> (length events) 0)
-                           (eq (aref events 0) 'djot-parser)))
-           (cursor (if is-parser
+           (parser (and (vectorp events) (> (length events) 0)
+                        (eq (aref events 0) 'djot-parser) events))
+           (cursor (if parser
                        (prog1 (aref events 1) (aset events 1 nil))
                      events))
            (ev nil))
-      (while (setq ev (if cursor
-                          (prog1 (car cursor) (setq cursor (cdr cursor)))
-                        (when is-parser
-                          (djot--parser-refill events djot--html-batch-lines)
-                          (let ((q (aref events 1)))
-                            (when q
-                              (aset events 1 nil)
-                              (setq cursor (cdr q))
-                              (car q))))))
+      (while (setq ev (djot--next-html-event cursor parser))
         (pcase (car ev)
           ('str (djot--insert-escaped-html (cadr ev)))
           ('softbreak (insert "\n"))
@@ -3263,23 +3277,8 @@ Restrict escaping and footnote edits to the newly inserted text."
           ('thematic-break
            (djot--insert-open-tag "<hr>\n" "<hr" (cadr ev) ">\n"))
           ('footnote-ref
-           (let ((label (cadr ev)))
-             (when is-parser
-               (djot--record-footnote-ref events label))
-             (unless fn-nums
-               (setq fn-nums (make-hash-table :test #'equal :size 8)))
-             (let* ((existing (gethash label fn-nums))
-                    (num (or existing
-                             (progn
-                               (setq fn-counter (1+ fn-counter))
-                               (puthash label fn-counter fn-nums)
-                               fn-counter))))
-               (insert
-                (if existing
-                    (format "<a href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
-                            num num)
-                  (format "<a id=\"fnref%d\" href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
-                          num num num))))))
+           (unless fn-nums (setq fn-nums (make-hash-table :test #'equal :size 8)))
+           (insert (djot--html-note-reference (cadr ev) fn-nums parser)))
 
           ;; Container openers (compiled to O(1) Bswitch jump table)
           ('start
@@ -3429,15 +3428,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                       (alt-buf nil)
                       iev)
                   (while (and (> img-depth 0)
-                              (setq iev (if cursor
-                                            (prog1 (car cursor) (setq cursor (cdr cursor)))
-                                          (when is-parser
-                                            (djot--parser-refill events djot--html-batch-lines)
-                                            (let ((q (aref events 1)))
-                                              (when q
-                                                (aset events 1 nil)
-                                                (setq cursor (cdr q))
-                                                (car q)))))))
+                              (setq iev (djot--next-html-event cursor parser)))
                     (pcase (car iev)
                       ('str (push (cadr iev) alt-buf))
                       ('softbreak (push "\n" alt-buf))
@@ -3454,22 +3445,8 @@ Restrict escaping and footnote edits to the newly inserted text."
                       ('raw-inline (when (string= (cadr iev) "html")
                                      (push (car (cddr iev)) alt-buf)))
                       ('footnote-ref
-                       (let ((label (cadr iev)))
-                         (when is-parser (djot--record-footnote-ref events label))
-                         (unless fn-nums
-                           (setq fn-nums (make-hash-table :test #'equal :size 8)))
-                         (let* ((existing (gethash label fn-nums))
-                                (num (or existing
-                                         (progn
-                                           (setq fn-counter (1+ fn-counter))
-                                           (puthash label fn-counter fn-nums)
-                                           fn-counter))))
-                           (push (if existing
-                                     (format "<a href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
-                                             num num)
-                                   (format "<a id=\"fnref%d\" href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
-                                           num num num))
-                                 alt-buf))))
+                       (unless fn-nums (setq fn-nums (make-hash-table :test #'equal :size 8)))
+                       (push (djot--html-note-reference (cadr iev) fn-nums parser) alt-buf))
                       ('start (when (eq (cadr iev) 'image) (setq img-depth (1+ img-depth))))
                       ('end (when (eq (cadr iev) 'image) (setq img-depth (1- img-depth))))))
                   (let* ((alt (apply #'concat (nreverse alt-buf)))
