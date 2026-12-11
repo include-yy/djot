@@ -134,6 +134,11 @@
                   ("____ a_" . "_<em>__ a</em>")
                   ("___}a_" . "_<em>_}a</em>")
                   ("___a__ b_" . "<em><em><em>a</em></em> b</em>")
+                  ("___a_b_c_" . "<em><em><em>a</em>b</em>c</em>")
+                  ("__a_{.x} b_{.y}" . "<em class=\"y\"><em class=\"x\">a</em> b</em>")
+                  ;; A competing opener inside brackets may win over a
+                  ;; shorter slice, invalidating the outer scan's inner pairs.
+                  ("^^[ ^_ ^^^e" . "<sup>^[ <sup>_ ^</sup></sup>e")
                   ("__a_{.x}_" . "<em><em class=\"x\">a</em></em>")
                   ("**a**{.x}" . "<strong class=\"x\"><strong>a</strong></strong>")
                   ("^^a^^" . "<sup><sup>a</sup></sup>")
@@ -150,7 +155,10 @@
                    (list '(start paragraph nil) (list 'str literal) '(end paragraph))))
     (should (equal (djot-render-html (concat run "x" run))
                    (concat "<p>" (apply #'concat (make-list n "<em>"))
-                           "x" (apply #'concat (make-list n "</em>")) "</p>\n")))))
+                           "x" (apply #'concat (make-list n "</em>")) "</p>\n")))
+    (should (equal (djot-render-html (concat run (apply #'concat (make-list n "x_"))))
+                   (concat "<p>" (apply #'concat (make-list n "<em>"))
+                           (apply #'concat (make-list n "x</em>")) "</p>\n")))))
 
 (ert-deftest djot-test-balanced-inline-pairs ()
   "Keep inner pairs usable after failed outer brackets and destinations."

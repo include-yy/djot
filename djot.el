@@ -2165,15 +2165,15 @@ At least one opener remains because an empty pair cannot close."
 (defun djot--find-simple-delim-close (str pos delim-ch len memo &optional run)
   "Find a closer for DELIM-CH in STR starting at POS, up to LEN.
 POS follows the first opener.  Share MEMO with nested link searches.
-For repeated openers, optional RUN is an output pair (START . LEVELS).
+For repeated openers, optional RUN is an output pair (START . INNER).
 Allow unmatched leading markers in this mode.  START is the first paired
-opener, or the position after the run if none match.  LEVELS counts
-consecutive closers that can share a single recursive parse."
+opener, or the position after the run if none match.  INNER holds the
+reusable closing positions, from the outermost to the innermost."
   (let ((re (cdr (assq delim-ch djot--delim-scan-res)))
         (i pos)
         (bracket-depth 0)
         (remaining 1)
-        (adjacent 0)
+        (collect run)
         (close nil))
     ;; All candidate suffixes of the opening run see the same closers.
     ;; Search once for the longest match instead of retrying each suffix.
@@ -2240,6 +2240,11 @@ consecutive closers that can share a single recursive parse."
                  ;; at bracket-depth 0, a real inner opener (run followed by non-ws)
                  ;; either steals the closer or both fail, so abort without recursion.
                  ((and can-open (not can-close))
+                  ;; A nested opener may win in a shorter slice even when
+                  ;; it fails here.  Reparse inner levels in that case.
+                  (when collect
+                    (setcdr collect nil)
+                    (setq collect nil))
                   (let ((abort nil))
                     (if (= bracket-depth 0)
                         (let ((j (1+ i)))
@@ -2255,8 +2260,7 @@ consecutive closers that can share a single recursive parse."
                         (setq i len)
                       (setq i (1+ i)))))
                  (can-close
-                  (when run
-                    (setq adjacent (if (and close (= i (1+ close))) (1+ adjacent) 1)))
+                  (when (and collect close) (push close (cdr collect)))
                   (setq remaining (1- remaining)
                         close i
                         i (1+ i)))
@@ -2265,7 +2269,6 @@ consecutive closers that can share a single recursive parse."
     (cond
      ((and run close)
       (setcar run (+ (1- pos) remaining))
-      (setcdr run adjacent)
       close)
      ((zerop remaining) close))))
 
@@ -2360,10 +2363,32 @@ number of subsequent lines, so parse the rest of the paragraph together."
   "Return inline events for STR[START..END) using CTX and optional MEMO."
   (nreverse (djot--push-inlines str ctx nil start end memo)))
 
-(defun djot--push-inlines (str ctx events &optional start end memo)
+(defun djot--push-inner-run (str ctx events memo run end opener closer)
+  "Emit nested pairs from RUN inside an outer pair ending at END.
+Use OPENER and CLOSER for each level.  Parse the intervening slices of
+STR with CTX and MEMO, accumulating reversed EVENTS."
+  (let ((start (1+ (car run))) gaps)
+    ;; Open from outside in, attaching attributes after each closer to
+    ;; its own level.  Only the innermost text and the gaps need parsing.
+    (dolist (close (cdr run))
+      (let* ((after (1+ close))
+             (res (djot--parse-consecutive-attrs str after end))
+             (gap (or (cdr res) after)))
+        (push (if (car res) (list 'start (cadr opener) (car res)) opener) events)
+        (push (and (< gap end) (cons gap end)) gaps)
+        (setq start (1+ start) end close)))
+    (setq events (djot--push-inlines str ctx events start end memo))
+    (dolist (gap gaps)
+      (push closer events)
+      (when gap
+        (setq events (djot--push-inlines str ctx events (car gap) (cdr gap) memo t))))
+    events))
+
+(defun djot--push-inlines (str ctx events &optional start end memo continuation)
   "Push inline events for STR[START..END) onto reversed EVENTS using CTX.
 The caller has already pushed the opening tag, or supplied nil.
-Recursive parses of the same string share MEMO for bracket matching."
+Recursive parses of the same string share MEMO for bracket matching.
+CONTINUATION means the slice follows an already parsed nested pair."
   (let* ((full-len (length str))
          (beg (or start 0))
          (len (or end full-len)))
@@ -2484,8 +2509,7 @@ Recursive parses of the same string share MEMO for bracket matching."
                        (setq i (if run (car run) next)))
                      (when close
                        (djot--flush-text run-start i str full-len chunks events)
-                       (let* ((levels (if run (cdr run) 1))
-                              (end-pos (1+ close))
+                       (let* ((end-pos (1+ close))
                               (attr-res (djot--parse-consecutive-attrs str end-pos len))
                               (attrs (car attr-res))
                               (opener (cond ((= c ?_) '(start emphasis nil))
@@ -2498,10 +2522,10 @@ Recursive parses of the same string share MEMO for bracket matching."
                                             (t '(end subscript)))))
                          ;; Attributes following a closing run belong to its outermost pair.
                          (push (if attrs (list 'start (cadr opener) attrs) opener) events)
-                         (dotimes (_ (1- levels)) (push opener events))
-                         (setq events (djot--push-inlines str ctx events
-                                                         (+ i levels) (- end-pos levels) memo))
-                         (dotimes (_ levels) (push closer events))
+                         (setq events (if (cdr run)
+                                          (djot--push-inner-run str ctx events memo run close opener closer)
+                                        (djot--push-inlines str ctx events (1+ i) close memo)))
+                         (push closer events)
                          (setq i (if attr-res (cdr attr-res) end-pos))))))
 
                   ;; Footnote, link or attributed span.  The caret in a
@@ -2587,7 +2611,7 @@ Recursive parses of the same string share MEMO for bracket matching."
                                         (setq fail-comment (+ i 2))
                                         nil)))))
                        (if (and close
-                                (not (and (= i beg)
+                                (not (and (not continuation) (= i beg)
                                           (= (+ close 2) len)
                                           (let ((nl (string-search "\n" str (+ i 2))))
                                             (and nl (< nl close))))))
@@ -2666,7 +2690,7 @@ Recursive parses of the same string share MEMO for bracket matching."
                        (progn
                          (push (if (= c ?\") '(right-double-quote) '(right-single-quote)) events)
                          (setq i (+ i 2)))
-                     (let* ((prev (and (> i beg) (aref str (1- i))))
+                     (let* ((prev (and (or continuation (> i beg)) (aref str (1- i))))
                             (next (and (< (1+ i) len) (aref str (1+ i))))
                             (can-open (and next (not (djot--ws-char-p next))
                                            (or (= c ?\")
