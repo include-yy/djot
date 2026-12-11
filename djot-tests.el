@@ -81,6 +81,20 @@
   (should (equal (djot-render-html "`<b>ok</b>`{=html} -- --- ...\n")
                  "<p><b>ok</b> \u2013 \u2014 \u2026</p>\n")))
 
+(ert-deftest djot-test-local-autolinks ()
+  "Distinguish literal angle brackets from autolinks inside the current slice."
+  (should (equal (djot-render-html "<span>i<n</span> <https://example.net> <bad> <a@b.co>")
+                 (concat "<p>&lt;span&gt;i&lt;n&lt;/span&gt; "
+                         "<a href=\"https://example.net\">https://example.net</a> "
+                         "&lt;bad&gt; <a href=\"mailto:a@b.co\">a@b.co</a></p>\n")))
+  (should (equal (djot-render-html "*see <em>i<n</em> <https://example.net/a*b> end*")
+                 (concat "<p><strong>see &lt;em&gt;i&lt;n&lt;/em&gt; "
+                         "<a href=\"https://example.net/a*b\">https://example.net/a*b</a>"
+                         " end</strong></p>\n")))
+  ;; A closing angle bracket outside the link label cannot complete an autolink.
+  (should (equal (djot-render-html "[<https://example.net](u)>")
+                 "<p><a href=\"u\">&lt;https://example.net</a>&gt;</p>\n")))
+
 (ert-deftest djot-test-smart-quote-pairs ()
   "Match nested quotes across inlines and leave unmatched quotes alone."
   (should (equal (djot-render-html "\"a 'b' c\" \"*inner*\" can't \"unclosed 'x")

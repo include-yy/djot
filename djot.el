@@ -2031,10 +2031,21 @@ Respects backslash escapes and backtick spans.  Return index of CLOSE-CH or nil.
         (setq k (1+ k))))
     found))
 
-(defsubst djot--autolink-start-p (str pos &optional lim)
-  "Return non-nil if STR at POS (below LIM) may start an autolink scheme or email."
-  (and (< pos (or lim (length str)))
-       (aref djot--autolink-start-table (aref str pos))))
+(defconst djot--autolink-re
+  (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+"
+          "\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
+          "\\|<")
+  "Match an autolink or just the opening angle bracket.
+The fallback keeps a failed match from searching the rest of the paragraph.")
+
+(defsubst djot--match-autolink (str pos end)
+  "Match an autolink at the opening angle bracket POS in STR before END.
+On success, match group 1 contains the destination."
+  (and (< (1+ pos) end)
+       (aref djot--autolink-start-table (aref str (1+ pos)))
+       (string-match djot--autolink-re str pos)
+       (match-beginning 1)
+       (<= (match-end 0) end)))
 
 (defconst djot--delim-scan-res
   '((?_ . "[]\\`<{[_]")
@@ -2071,12 +2082,7 @@ Respects nested same-delimiter openers and unbalanced brackets."
                        (close (djot--find-matching-backticks str i cnt len)))
                   (setq i (if close (+ close cnt) len)))))
              ;; Skip autolinks `<https://...>'
-             ((and (= c ?<)
-                   (djot--autolink-start-p str (1+ i) len)
-                   (string-match "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
-                                 str i)
-                   (= (match-beginning 0) i)
-                   (<= (match-end 0) len))
+             ((and (= c ?<) (djot--match-autolink str i len))
               (setq i (match-end 0)))
              ;; Skip braced delimiters `{_ ... _}'
              ((and (= c ?\{) (< (1+ i) len)
@@ -2726,11 +2732,7 @@ The caller has already pushed the opening tag, or supplied nil."
 
                   ;; Autolink: <https://...> or <a@b.c>
                   (?<
-                   (if (and (djot--autolink-start-p str (1+ i) len)
-                            (string-match "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
-                                          str i)
-                            (= (match-beginning 0) i)
-                            (<= (match-end 0) len))
+                   (if (djot--match-autolink str i len)
                        (let* ((target (match-string 1 str))
                               (next-i (match-end 0))
                               (is-email (not (string-search ":" target)))
