@@ -152,6 +152,31 @@
                    (concat "<p>" (apply #'concat (make-list n "<em>"))
                            "x" (apply #'concat (make-list n "</em>")) "</p>\n")))))
 
+(ert-deftest djot-test-balanced-inline-pairs ()
+  "Keep inner pairs usable after failed outer brackets and destinations."
+  (should (equal (djot-render-html "[outer [inner](dest)")
+                 "<p>[outer <a href=\"dest\">inner</a></p>\n"))
+  (should (equal (djot-render-html "[a](draft [b](x(y)z)")
+                 "<p>[a](draft <a href=\"x(y)z\">b</a></p>\n"))
+  (should (equal (djot-render-html "[a [b\\]c]{.inner}](go) ![a [b]](img)")
+                 (concat "<p><a href=\"go\">a <span class=\"inner\">b]c</span></a> "
+                         "<img alt=\"a [b]\" src=\"img\"></p>\n")))
+  (should (equal (djot-render-html "[see [a `]` b]{.note}][ref]\n\n[ref]: /doc")
+                 (concat "<p><a href=\"/doc\">see <span class=\"note\">"
+                         "a <code>]</code> b</span></a></p>\n"))))
+
+(ert-deftest djot-test-balanced-slice-bounds ()
+  "Respect the current slice even when another search used the same positions."
+  (let ((memo (list nil))
+        (text "[[x]]"))
+    (should (= (djot--balanced-close text 0 5 memo) 4))
+    (should-not (djot--balanced-close text 1 3 memo))
+    (should (= (djot--balanced-close text 1 4 memo) 3)))
+  (let* ((n 2000)
+         (doc (concat (make-string n ?\[) "math" (make-string n ?\]))))
+    (should (equal (djot-parse doc)
+                   (list '(start paragraph nil) (list 'str doc) '(end paragraph))))))
+
 (ert-deftest djot-test-local-autolinks ()
   "Distinguish literal angle brackets from autolinks inside the current slice."
   (should (equal (djot-render-html "<span>i<n</span> <https://example.net> <bad> <a@b.co>")

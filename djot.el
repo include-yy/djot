@@ -2025,39 +2025,55 @@ Return index of closing run or nil."
 (defconst djot--balanced-paren-re "[\\`()]"
   "Fast-skip regexp for balanced parenthesis scanning.")
 
-(defun djot--find-balanced (str pos open-ch close-ch &optional lim)
-  "Find matching CLOSE-CH for OPEN-CH in STR starting at POS (up to LIM).
-Respects backslash escapes and backtick spans.  Return index of CLOSE-CH or nil."
-  (let ((len (or lim (length str)))
-        (re (cond ((= open-ch ?\[) djot--balanced-bracket-re)
-                  ((= open-ch ?\() djot--balanced-paren-re)
-                  (t (format "[\\`%c%c]" open-ch close-ch))))
-        (i pos)
-        (depth 1)
-        (found nil)
-        hit)
-    (while (and (< i len) (not found)
+(defun djot--find-balanced (str start end memo)
+  "Match the bracket or parenthesis at START in STR before END.
+Record nested pairs in MEMO, skipping escaped and verbatim characters.
+A negative entry records the bound of an unsuccessful search."
+  (let* ((open (aref str start))
+         (re (if (= open ?\[) djot--balanced-bracket-re djot--balanced-paren-re))
+         (i (1+ start))
+         (pairs (car memo))
+         stack hit found)
+    (while (and (< i end) (not found)
                 (setq hit (string-match-p re str i))
-                (< hit len))
+                (< hit end))
       (let ((c (aref str hit)))
         (cond
-         ((and (= c ?\\) (< (1+ hit) len))
+         ((= c ?\\)
           (setq i (+ hit 2)))
          ((= c ?`)
           (let ((j (1+ hit)))
-            (while (and (< j len) (= (aref str j) ?`))
+            (while (and (< j end) (= (aref str j) ?`))
               (setq j (1+ j)))
-            (let ((close (djot--find-matching-backticks str j (- j hit) len)))
+            (let ((close (djot--find-matching-backticks str j (- j hit) end)))
               (setq i (if close (+ close (- j hit)) j)))))
-         ((= c open-ch)
-          (setq depth (1+ depth) i (1+ hit)))
-         ((= c close-ch)
-          (setq depth (1- depth))
-          (if (= depth 0)
-              (setq found hit)
-            (setq i (1+ hit))))
-         (t (setq i (1+ hit))))))
+         ((= c open)
+          ;; Simple links need neither a stack nor a hash table.
+          (unless pairs
+            (setq pairs (make-hash-table :test #'eql :size 8))
+            (setcar memo pairs))
+          (push hit stack)
+          (setq i (1+ hit)))
+         (stack
+          (puthash (pop stack) hit pairs)
+          (setq i (1+ hit)))
+         (t (setq found hit)))))
+    (when pairs
+      ;; If the outer opener failed, its matched children are still valid.
+      (dolist (pos stack) (puthash pos (- end) pairs))
+      (puthash start (or found (- end)) pairs))
     found))
+
+(defsubst djot--balanced-close (str start end memo)
+  "Look up the close for START in STR, scanning on a miss in MEMO.
+Never consume a closer outside END or propagate a miss to a different slice."
+  (let* ((pairs (car memo))
+         (hit (and pairs (gethash start pairs))))
+    (cond
+     ((null hit) (djot--find-balanced str start end memo))
+     ((and (>= hit 0) (< hit end)) hit)
+     ((= hit (- end)) nil)
+     (t (djot--find-balanced str start end memo)))))
 
 (defconst djot--braced-delim-res
   '((?_ . "[\\`_]") (?* . "[\\`*]") (?= . "[\\`=]")
@@ -2125,15 +2141,14 @@ At least one opener remains because an empty pair cannot close."
      ((= (aref str end) ?\}) (1- width))
      (t width))))
 
-(defun djot--find-simple-delim-close (str pos delim-ch &optional lim run)
-  "Find a closer for DELIM-CH in STR starting at POS, up to LIM.
-POS follows the first opener.  Skip escapes, verbatim, links and attributes.
+(defun djot--find-simple-delim-close (str pos delim-ch len memo &optional run)
+  "Find a closer for DELIM-CH in STR starting at POS, up to LEN.
+POS follows the first opener.  Share MEMO with nested link searches.
 For repeated openers, optional RUN is an output pair (START . LEVELS).
 Allow unmatched leading markers in this mode.  START is the first paired
 opener, or the position after the run if none match.  LEVELS counts
 consecutive closers that can share a single recursive parse."
-  (let ((len (or lim (length str)))
-        (re (cdr (assq delim-ch djot--delim-scan-res)))
+  (let ((re (cdr (assq delim-ch djot--delim-scan-res)))
         (i pos)
         (bracket-depth 0)
         (remaining 1)
@@ -2186,7 +2201,7 @@ consecutive closers that can share a single recursive parse."
                   (setq i len)
                 (setq bracket-depth (1- bracket-depth))
                 (if (and (< (1+ i) len) (= (aref str (1+ i)) ?\()
-                         (let ((close-p (djot--find-balanced str (+ i 2) ?\( ?\) len)))
+                         (let ((close-p (djot--balanced-close str (1+ i) len memo)))
                            (when close-p
                              (setq i (1+ close-p))
                              t)))
@@ -2213,8 +2228,8 @@ consecutive closers that can share a single recursive parse."
                                    (not (djot--ws-char-p (aref str j)))
                                    (not (= (aref str j) ?\})))
                               (setq abort t)
-                            (setq abort (djot--find-simple-delim-close str (1+ i) delim-ch len))))
-                      (setq abort (djot--find-simple-delim-close str (1+ i) delim-ch len)))
+                            (setq abort (djot--find-simple-delim-close str (1+ i) delim-ch len memo))))
+                      (setq abort (djot--find-simple-delim-close str (1+ i) delim-ch len memo)))
                     (if abort
                         (setq i len)
                       (setq i (1+ i)))))
@@ -2320,13 +2335,14 @@ number of subsequent lines, so parse the rest of the paragraph together."
            ,events)
      (setq ,chunks nil)))
 
-(defun djot--parse-inlines (str ctx &optional start end)
-  "Return inline events for STR[START..END) in document order using CTX."
-  (nreverse (djot--push-inlines str ctx nil start end)))
+(defun djot--parse-inlines (str ctx &optional start end memo)
+  "Return inline events for STR[START..END) using CTX and optional MEMO."
+  (nreverse (djot--push-inlines str ctx nil start end memo)))
 
-(defun djot--push-inlines (str ctx events &optional start end)
+(defun djot--push-inlines (str ctx events &optional start end memo)
   "Push inline events for STR[START..END) onto reversed EVENTS using CTX.
-The caller has already pushed the opening tag, or supplied nil."
+The caller has already pushed the opening tag, or supplied nil.
+Recursive parses of the same string share MEMO for bracket matching."
   (let* ((full-len (length str))
          (beg (or start 0))
          (len (or end full-len)))
@@ -2344,8 +2360,7 @@ The caller has already pushed the opening tag, or supplied nil."
                 (single-open nil)
                 (double-open nil)
                 (links-tbl (djot--ctx-links ctx))
-                ;; Lazy failure frontiers to keep unclosed delimiters O(n)
-                (fail-bracket nil)
+                (memo (or memo (list nil)))
                 (fail-comment nil)
                 (fail-braced nil))
             (while (< i len)
@@ -2441,7 +2456,7 @@ The caller has already pushed the opening tag, or supplied nil."
                           (after (and (< next len) (aref str next)))
                           (run (and (eq after c) (cons nil nil)))
                           (close (and after (not (djot--ws-char-p after)) (/= after ?\})
-                                      (djot--find-simple-delim-close str next c len run))))
+                                      (djot--find-simple-delim-close str next c len memo run))))
                      (when (or (not close) (and run (> (car run) i)))
                        (unless run-start (setq run-start i))
                        (setq i (if run (car run) next)))
@@ -2463,97 +2478,80 @@ The caller has already pushed the opening tag, or supplied nil."
                          (push (if attrs (list 'start (cadr opener) attrs) opener) events)
                          (dotimes (_ (1- levels)) (push opener events))
                          (setq events (djot--push-inlines str ctx events
-                                                         (+ i levels) (- end-pos levels)))
+                                                         (+ i levels) (- end-pos levels) memo))
                          (dotimes (_ levels) (push closer events))
                          (setq i (if attr-res (cdr attr-res) end-pos))))))
 
-                  ;; Footnote ref [^label], Link [text](url)/[text][ref], OR Span [text]{attrs}
+                  ;; Footnote, link or attributed span.  The caret in a
+                  ;; footnote label has no effect on bracket balancing.
                   (?\[
-                   (if (and (< (1+ i) len) (= (aref str (1+ i)) ?^))
-                       ;; Footnote ref
-                       (if (and (not (and fail-bracket (>= (+ i 2) fail-bracket)))
-                                (let ((close-b (djot--find-balanced str (+ i 2) ?\[ ?\] len)))
-                                  (unless close-b
-                                    (let ((rb (string-search "]" str (+ i 2))))
-                                      (unless (and rb (< rb len))
-                                        (setq fail-bracket (+ i 2)))))
-                                  (when close-b
-                                    (let ((label (djot--normalize-ref (substring str (+ i 2) close-b))))
-                                      (djot--flush-text run-start i str full-len chunks events)
-                                      (push (list 'footnote-ref label) events)
-                                      (setq i (1+ close-b))
-                                      t))))
-                           nil
-                         (unless run-start (setq run-start i))
-                         (setq i (1+ i)))
-                     ;; Link or Span
-                     (if (and (not (and fail-bracket (>= (1+ i) fail-bracket)))
-                              (let ((close-b (djot--find-balanced str (1+ i) ?\[ ?\] len)))
-                                (unless close-b
-                                  (let ((rb (string-search "]" str (1+ i))))
-                                    (unless (and rb (< rb len))
-                                      (setq fail-bracket (1+ i)))))
-                                (when close-b
-                                  (let ((after (1+ close-b)))
-                                    (when (< after len)
-                                      (let ((ac (aref str after)))
-                                        (cond
-                                         ;; Inline link [text](url)
-                                         ((= ac ?\()
-                                          (let ((close-p (djot--find-balanced str (1+ after) ?\( ?\) len)))
-                                            (when close-p
-                                              (djot--flush-text run-start i str full-len chunks events)
-                                              (let* ((raw-u (substring str (1+ after) close-p))
-                                                     (no-nl (if (or (string-search "\n" raw-u)
-                                                                    (string-search "\r" raw-u))
-                                                                (replace-regexp-in-string "[\r\n]" "" raw-u)
-                                                              raw-u))
-                                                     (url (if (string-search "\\" no-nl)
-                                                              (replace-regexp-in-string "\\\\\\([!-~]\\)" "\\1" no-nl)
-                                                            no-nl))
-                                                     (end-pos (1+ close-p))
-                                                     (attr-res (djot--parse-consecutive-attrs str end-pos len))
-                                                     (attrs (car attr-res))
-                                                     (next-i (if attr-res (cdr attr-res) end-pos)))
-                                                (push (list 'start 'link (list :href url :attrs attrs)) events)
-                                                (setq events (djot--push-inlines str ctx events (1+ i) close-b))
-                                                (push '(end link) events)
-                                                (setq i next-i))
-                                              t)))
-                                         ;; Reference link [text][ref] or [text][]
-                                         ((= ac ?\[)
-                                          (let ((close-r (djot--find-balanced str (1+ after) ?\[ ?\] len)))
-                                            (when close-r
-                                              (djot--flush-text run-start i str full-len chunks events)
-                                              (let* ((inner-evs (djot--parse-inlines str ctx (1+ i) close-b))
-                                                     (key (djot--normalize-ref
-                                                           (if (= (1+ after) close-r)
-                                                               (djot--events-plain-text inner-evs)
-                                                             (substring str (1+ after) close-r))))
-                                                     (entry (gethash key links-tbl))
-                                                     (end-pos (1+ close-r))
-                                                     (attr-res (djot--parse-consecutive-attrs str end-pos len))
-                                                     (attrs (djot--attrs-merge (cdr entry) (car attr-res)))
-                                                     (next-i (if attr-res (cdr attr-res) end-pos)))
-                                                (push (list 'start 'link (list :href (car entry) :attrs attrs)) events)
-                                                (setq events (nconc (nreverse inner-evs) events))
-                                                (push '(end link) events)
-                                                (setq i next-i))
-                                              t)))
-                                         ;; Span [text]{attrs}
-                                         ((= ac ?\{)
-                                          (let ((attr-res (djot--parse-consecutive-attrs str after len)))
-                                            (when attr-res
-                                              (djot--flush-text run-start i str full-len chunks events)
-                                              (push (list 'start 'span (car attr-res)) events)
-                                              (setq events (djot--push-inlines str ctx events (1+ i) close-b))
-                                              (push '(end span) events)
-                                              (setq i (cdr attr-res))
-                                              t)))
-                                         (t nil))))))))
-                         nil
+                   (let ((close-b (djot--balanced-close str i len memo)))
+                     (cond
+                      ((and close-b (= (aref str (1+ i)) ?^))
+                       (let ((label (djot--normalize-ref (substring str (+ i 2) close-b))))
+                         (djot--flush-text run-start i str full-len chunks events)
+                         (push (list 'footnote-ref label) events)
+                         (setq i (1+ close-b))))
+                      ((and close-b (< (1+ close-b) len)
+                            (let* ((after (1+ close-b))
+                                   (ac (aref str after)))
+                              (cond
+                               ;; Inline link [text](url)
+                               ((= ac ?\()
+                                (let ((close-p (djot--balanced-close str after len memo)))
+                                  (when close-p
+                                    (djot--flush-text run-start i str full-len chunks events)
+                                    (let* ((raw-u (substring str (1+ after) close-p))
+                                           (no-nl (if (or (string-search "\n" raw-u)
+                                                          (string-search "\r" raw-u))
+                                                      (replace-regexp-in-string "[\r\n]" "" raw-u)
+                                                    raw-u))
+                                           (url (if (string-search "\\" no-nl)
+                                                    (replace-regexp-in-string "\\\\\\([!-~]\\)" "\\1" no-nl)
+                                                  no-nl))
+                                           (end-pos (1+ close-p))
+                                           (attr-res (djot--parse-consecutive-attrs str end-pos len))
+                                           (attrs (car attr-res))
+                                           (next-i (if attr-res (cdr attr-res) end-pos)))
+                                      (push (list 'start 'link (list :href url :attrs attrs)) events)
+                                      (setq events (djot--push-inlines str ctx events (1+ i) close-b memo))
+                                      (push '(end link) events)
+                                      (setq i next-i))
+                                    t)))
+                               ;; Reference link [text][ref] or [text][]
+                               ((= ac ?\[)
+                                (let ((close-r (djot--balanced-close str after len memo)))
+                                  (when close-r
+                                    (djot--flush-text run-start i str full-len chunks events)
+                                    (let* ((inner-evs (djot--parse-inlines str ctx (1+ i) close-b memo))
+                                           (key (djot--normalize-ref
+                                                 (if (= (1+ after) close-r)
+                                                     (djot--events-plain-text inner-evs)
+                                                   (substring str (1+ after) close-r))))
+                                           (entry (gethash key links-tbl))
+                                           (end-pos (1+ close-r))
+                                           (attr-res (djot--parse-consecutive-attrs str end-pos len))
+                                           (attrs (djot--attrs-merge (cdr entry) (car attr-res)))
+                                           (next-i (if attr-res (cdr attr-res) end-pos)))
+                                      (push (list 'start 'link (list :href (car entry) :attrs attrs)) events)
+                                      (setq events (nconc (nreverse inner-evs) events))
+                                      (push '(end link) events)
+                                      (setq i next-i))
+                                    t)))
+                               ;; Span [text]{attrs}
+                               ((= ac ?\{)
+                                (let ((attr-res (djot--parse-consecutive-attrs str after len)))
+                                  (when attr-res
+                                    (djot--flush-text run-start i str full-len chunks events)
+                                    (push (list 'start 'span (car attr-res)) events)
+                                    (setq events (djot--push-inlines str ctx events (1+ i) close-b memo))
+                                    (push '(end span) events)
+                                    (setq i (cdr attr-res))
+                                    t)))
+                               (t nil)))))
+                      (t
                        (unless run-start (setq run-start i))
-                       (setq i (1+ i)))))
+                       (setq i (1+ i))))))
 
                   ;; Braced inline delimiters & inline comments & trailing attributes: {...}
                   (?\{
@@ -2618,7 +2616,7 @@ The caller has already pushed the opening tag, or supplied nil."
                                                (?^ '(end superscript))
                                                (?~ '(end subscript)))))
                                 (push start-ev events)
-                                (setq events (djot--push-inlines str ctx events (+ i 2) close))
+                                (setq events (djot--push-inlines str ctx events (+ i 2) close memo))
                                 (push end-ev events)
                                 (setq i next-i))
                               t))))
@@ -2742,12 +2740,7 @@ The caller has already pushed the opening tag, or supplied nil."
                   ;; Image: ![alt](url) or ![alt][ref]
                   (?!
                    (if (and (< (1+ i) len) (= (aref str (1+ i)) ?\[)
-                            (not (and fail-bracket (>= (+ i 2) fail-bracket)))
-                            (let ((close-b (djot--find-balanced str (+ i 2) ?\[ ?\] len)))
-                              (unless close-b
-                                (let ((rb (string-search "]" str (+ i 2))))
-                                  (unless (and rb (< rb len))
-                                    (setq fail-bracket (+ i 2)))))
+                            (let ((close-b (djot--balanced-close str (1+ i) len memo)))
                               (when close-b
                                 (let ((after (1+ close-b))
                                       (url nil)
@@ -2755,7 +2748,7 @@ The caller has already pushed the opening tag, or supplied nil."
                                       (end-pos nil))
                                   (cond
                                    ((and (< after len) (= (aref str after) ?\())
-                                    (let ((close-p (djot--find-balanced str (1+ after) ?\( ?\) len)))
+                                    (let ((close-p (djot--balanced-close str after len memo)))
                                       (when close-p
                                         (let ((raw-u (substring str (1+ after) close-p)))
                                           (setq url (if (or (string-search "\n" raw-u)
@@ -2764,7 +2757,7 @@ The caller has already pushed the opening tag, or supplied nil."
                                                       raw-u)
                                                 end-pos (1+ close-p))))))
                                    ((and (< after len) (= (aref str after) ?\[))
-                                    (let ((close-r (djot--find-balanced str (1+ after) ?\[ ?\] len)))
+                                    (let ((close-r (djot--balanced-close str after len memo)))
                                       (when close-r
                                         (let* ((rlab (if (= (1+ after) close-r)
                                                          (substring str (+ i 2) close-b)
@@ -2781,7 +2774,7 @@ The caller has already pushed the opening tag, or supplied nil."
                                            (attrs (djot--attrs-merge ref-attrs (car attr-res)))
                                            (next-i (if attr-res (cdr attr-res) end-pos)))
                                       (push (list 'start 'image (list :src url :attrs attrs)) events)
-                                      (setq events (djot--push-inlines str ctx events (+ i 2) close-b))
+                                      (setq events (djot--push-inlines str ctx events (+ i 2) close-b memo))
                                       (push '(end image) events)
                                       (setq i next-i))
                                     t)))))
