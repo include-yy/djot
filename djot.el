@@ -1008,31 +1008,46 @@ Return (LABEL . URL) or nil."
                   (cons (djot--normalize-ref (substring line (1+ i) close))
                         (if (= ustart uend) "" (substring line ustart uend))))))))))))
 
-(defun djot--footnote-def-match (line)
-  "Match a Djot footnote definition `[^label]: ...' on LINE.
-Return (LABEL . FIRST-LINE) or nil."
+(defun djot--footnote-def-match (line &optional start)
+  "Match a footnote definition in LINE from START.
+Return (LABEL . BODY-START) without copying the body, or nil."
   (let ((len (length line))
-        (i 0))
+        (i (or start 0)))
     (while (and (< i len) (djot--hspace-p (aref line i)))
       (setq i (1+ i)))
     (when (and (< (+ i 3) len)
                (= (aref line i) ?\[)
                (= (aref line (1+ i)) ?^))
       (let ((close (string-search "]" line (+ i 2))))
-        (when (and close
-                   (> close (+ i 2))
-                   (< (1+ close) len)
-                   (= (aref line (1+ close)) ?:))
-          (let ((after (+ close 2)))
-            (cond
-             ((= after len)
-              (cons (djot--normalize-ref (substring line (+ i 2) close)) ""))
-             ((djot--hspace-p (aref line after))
-              (let ((tstart (1+ after)))
-                (while (and (< tstart len) (djot--hspace-p (aref line tstart)))
-                  (setq tstart (1+ tstart)))
-                (cons (djot--normalize-ref (substring line (+ i 2) close))
-                      (if (< tstart len) (substring line tstart) "")))))))))))
+        (when (and close (> close (+ i 2))
+                   (< (1+ close) len) (= (aref line (1+ close)) ?:))
+          (let ((body (+ close 2)))
+            (when (or (= body len) (djot--hspace-p (aref line body)))
+              (while (and (< body len) (djot--hspace-p (aref line body)))
+                (setq body (1+ body)))
+              (cons (djot--normalize-ref (substring line (+ i 2) close)) body))))))))
+
+(defun djot--possible-note-body-p (lines)
+  "Whether any of LINES could introduce a nested footnote definition."
+  (let ((i 0))
+    (while (and (< i (length lines))
+                (not (eq (djot--first-nonblank-char (aref lines i)) ?\[)))
+      (setq i (1+ i)))
+    (< i (length lines))))
+
+(defun djot--register-note-line (line def notes)
+  "Register DEF and any nested definitions on a single LINE in NOTES.
+A note containing only another definition has no visible body.  Direct
+definitions replace earlier entries, nested ones only fill missing keys."
+  (let ((direct t) child)
+    (while (and (< (cdr def) (length line))
+                (= (aref line (cdr def)) ?\[)
+                (setq child (djot--footnote-def-match line (cdr def))))
+      (when (or direct (not (gethash (car def) notes)))
+        (puthash (car def) [] notes))
+      (setq direct nil def child))
+    (when (or direct (not (gethash (car def) notes)))
+      (puthash (car def) (vector (substring line (cdr def))) notes))))
 
 (defsubst djot--strip-indent (line n)
   "Strip up to N leading spaces from LINE without allocating when unindented."
@@ -1211,7 +1226,7 @@ Return a 6-slot context vector."
                      (when fdef
                        (let ((fn-idx i)
                              (label (car fdef))
-                             (body-lines (list (cdr fdef))))
+                             (body-lines nil))
                          (setq i (1+ i))
                          (while (and (< i n)
                                      (or (djot--blank-line-p (aref lines i))
@@ -1226,19 +1241,17 @@ Return a 6-slot context vector."
                              (push (djot--strip-indent (aref lines i) 2) body-lines)
                              (setq i (1+ i))))
                          (aset pre-vec fn-idx i)
-                         ;; Register nested footnote defs only if `[' starts any line in body
-                         (let ((body-vec (vconcat (nreverse body-lines)))
-                               (has-bracket nil))
-                           (dotimes (bi (length body-vec))
-                             (when (eq (djot--first-nonblank-char (aref body-vec bi)) ?\[)
-                               (setq has-bracket t)))
-                           (when has-bracket
-                             (let ((sub-ctx (djot--prescan body-vec)))
-                               (maphash (lambda (k v)
-                                          (unless (gethash k footnotes)
-                                            (puthash k v footnotes)))
-                                        (djot--ctx-footnotes sub-ctx))))
-                           (puthash label body-vec footnotes))
+                         (if (null body-lines)
+                             (djot--register-note-line line fdef footnotes)
+                           (let* ((first (substring line (cdr fdef)))
+                                  (body (vconcat (cons first (nreverse body-lines)))))
+                             (when (djot--possible-note-body-p body)
+                               (let ((sub-ctx (djot--prescan body)))
+                                 (maphash (lambda (k v)
+                                            (unless (gethash k footnotes)
+                                              (puthash k v footnotes)))
+                                          (djot--ctx-footnotes sub-ctx))))
+                             (puthash label body footnotes)))
                          (setq attr-groups nil))
                        t))))
              (t

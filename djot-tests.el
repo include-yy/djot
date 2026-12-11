@@ -310,6 +310,30 @@
   (should (equal (djot-render-html "a[^1] b[^1]\n\n[^1]: note\n")
                  "<p>a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> b<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
 
+(ert-deftest djot-test-note-definition-chains ()
+  "Register all children but never render their definitions in the parent."
+  (let ((events (djot-parse (concat "See[^a][^b][^c]\n\n[^b]: first\n\n"
+                                    "[^a]: [^b]: [^c]: last\n"))))
+    (should (equal (nthcdr 6 events)
+                   '((start footnote-section nil)
+                     (start footnote-item (:label "a" :num 1))
+                     (start paragraph nil) (end paragraph) (end footnote-item)
+                     (start footnote-item (:label "b" :num 2))
+                     (start paragraph nil) (str "first") (end paragraph) (end footnote-item)
+                     (start footnote-item (:label "c" :num 3))
+                     (start paragraph nil) (str "last") (end paragraph) (end footnote-item)
+                     (end footnote-section)))))
+  (let ((events (djot-parse "See[^a][^b]\n\n[^a]: [^b]: child\n  parent")))
+    (should (member '(str "parent") events))
+    (should (member '(str "child") events)))
+  (should-not (member '(str "hidden") (djot-parse "See[^a]\n\n[^a]: [^a]: hidden"))))
+
+(ert-deftest djot-test-deep-note-definitions ()
+  "Find the innermost definition without copying every intermediate body."
+  (let ((doc (concat "See[^last]\n\n" (apply #'concat (make-list 2000 "[^a]: "))
+                     "[^last]: final")))
+    (should (member '(str "final") (djot-parse doc)))))
+
 (ert-deftest djot-test-nested-footnote-order ()
   "Keep first-reference order as notes enqueue other notes, even after draining."
   (let* ((doc (concat "# Notes\n\nN[^a] [^b] [^a]\n\n"
