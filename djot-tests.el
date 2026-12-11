@@ -58,6 +58,53 @@
   (should (equal (djot-render-html "`a`{% c %}{.x} `b` *c*{% c %}{.y} *d*\n")
                  "<p><code class=\"x\">a</code> <code>b</code> <strong class=\"y\">c</strong> <strong>d</strong></p>\n")))
 
+(ert-deftest djot-test-attribute-order-and-overrides ()
+  "Preserve order and duplicate semantics across the alist-to-hash transition."
+  (let* ((keys (mapconcat (lambda (i) (format "k%d=old" i))
+                          (number-sequence 1 40) "\n  "))
+         (doc (concat "{.a #first\n  " keys "\n  k1=new .b class=\"\"}\n"
+                      "{#last}{k40=end .c}\ntext\n"))
+         (attrs (nth 2 (car (djot-parse doc)))))
+    (should (equal (mapcar #'car attrs)
+                   (append '("class" "id")
+                           (mapcar (lambda (i) (format "k%d" i)) (number-sequence 1 40)))))
+    (should (equal (cdr (assoc "class" attrs)) "a b c"))
+    (should (equal (cdr (assoc "id" attrs)) "last"))
+    (should (equal (cdr (assoc "k1" attrs)) "new"))
+    (should (equal (cdr (assoc "k40" attrs)) "end")))
+  (should (equal (djot-render-html "word{class=\"\"}{.a}{class=\"\"}{.b}")
+                 "<p><span class=\"a b\">word</span></p>\n")))
+
+(ert-deftest djot-test-multiline-attribute-state ()
+  "Carry comments, escapes and quoted values across indented lines."
+  (let ((doc (concat "{#id x=y\n  % note\n  end % .z title=\"first\n"
+                     "  second\\\n  tail \\\"ok\\\"\"}{#bye}\nbody")))
+    (should (equal (car (djot-parse doc))
+                   '(start paragraph (("id" . "bye") ("x" . "y") ("class" . "z")
+                                      ("title" . "first\n  second  tail \"ok\""))))))
+  (should (equal (djot-render-html "{key=\"a\\a\\*b\\\\z\"}\nx")
+                 "<p key=\"a\\a*b\\z\">x</p>\n"))
+  (should (equal (djot-render-html "> {.a}\n> {.b}\n> body")
+                 "<blockquote>\n<p class=\"a b\">body</p>\n</blockquote>\n")))
+
+(ert-deftest djot-test-invalid-attribute-continuations ()
+  "Reject partial groups without losing preceding attributes or later text."
+  (should (equal (djot-render-html "word{.a}{#x bad}")
+                 "<p><span class=\"a\">word</span>{#x bad}</p>\n"))
+  (dolist (doc '("{.a\nunindented}\nbody" "{.a\n\n  .b}\nbody"
+                 "{.a\n  .b} trailing\nbody" "{.a key=\n  x}\nbody"
+                 "{title=\"open\n  still open\nbody"))
+    (should (equal (car (djot-parse doc)) '(start paragraph nil)))))
+
+(ert-deftest djot-test-attribute-sharing ()
+  "Keep per-link overrides local and reserve IDs from earlier attribute rows."
+  (should (equal (djot-render-html "{a=x}\n{.b}\n[ref]: /x\n\n[one][ref]{.z} [two][ref]")
+                 (concat "<p><a href=\"/x\" a=\"x\" class=\"b z\">one</a> "
+                         "<a href=\"/x\" a=\"x\" class=\"b\">two</a></p>\n")))
+  (should (equal (djot-render-html "{#first}\n{#final}\n# Intro\n\n# first")
+                 (concat "<section id=\"final\">\n<h1>Intro</h1>\n</section>\n"
+                         "<section id=\"first-1\">\n<h1>first</h1>\n</section>\n"))))
+
 (ert-deftest djot-test-lists ()
   "Verify bullet, ordered (alpha/Roman), task, and definition lists."
   (should (equal (djot-render-html "- [ ] todo\n- [x] done\n")

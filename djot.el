@@ -229,155 +229,206 @@
 
 ;;;; Attributes Parser
 
-;; Attributes are represented as an alist of (KEY . VALUE) strings.
-;; Multiple `class' values are space-concatenated; duplicate `id' or
-;; other keys take the last value, preserving first-seen key order.
+;; Accumulate unique keys in reverse order.  Small sets need only an
+;; alist.  At eight keys, add a hash index and keep both in [alist index].
+;; Repeated classes use a reversed list of strings until finalization.
 
-(defun djot--attrs-add (attrs key val)
-  "Destructively add or merge (KEY . VAL) into fresh alist ATTRS."
-  (let ((existing (assoc key attrs)))
-    (cond
-     ((and existing (string= key "class"))
-      (unless (string-empty-p val)
-        (setcdr existing
-                (if (string-empty-p (cdr existing))
-                    val
-                  (concat (cdr existing) " " val))))
-      attrs)
-     (existing
-      (setcdr existing val)
-      attrs)
-     (t
-      (nconc attrs (list (cons key val)))))))
+(defun djot--index-attrs (pairs)
+  "Index the cells of the private alist PAIRS as it grows."
+  (let ((index (make-hash-table :test #'equal :size 16)))
+    (dolist (kv pairs)
+      (puthash (car kv) kv index))
+    (vector pairs index)))
+
+(defun djot--attrs-update (cell value)
+  "Replace the value in CELL, accumulating classes for a single join."
+  (if (equal (car cell) "class")
+      (unless (string-empty-p value)
+        (let ((old (cdr cell)))
+          (setcdr cell (cond
+                        ((consp old) (cons value old))
+                        ((string-empty-p old) value)
+                        (t (list value old))))))
+    (setcdr cell value)))
+
+(defun djot--indexed-attrs-add (attrs key value)
+  "Insert or update KEY with VALUE in the indexed accumulator ATTRS."
+  (let* ((index (aref attrs 1))
+         (cell (gethash key index)))
+    (if cell
+        (djot--attrs-update cell value)
+      (let ((kv (cons key value)))
+        (puthash key kv index)
+        (aset attrs 0 (cons kv (aref attrs 0))))))
+  attrs)
+
+(defsubst djot--attrs-add (attrs key value)
+  "Add KEY and VALUE to the private accumulator ATTRS and return it."
+  (cond
+   ((null attrs) (list (cons key value)))
+   ((consp attrs)
+    (let ((cell (assoc key attrs)))
+      (if cell
+          (progn (djot--attrs-update cell value) attrs)
+        (push (cons key value) attrs)
+        (if (= (length attrs) 8) (djot--index-attrs attrs) attrs))))
+   (t (djot--indexed-attrs-add attrs key value))))
+
+(defsubst djot--attrs-alist (attrs)
+  "Consume ATTRS, joining class values and restoring first-seen key order."
+  (let ((pairs (if (listp attrs) attrs (aref attrs 0))))
+    (when (and pairs (or (cdr pairs) (consp (cdar pairs))))
+      (let* ((class (assoc "class" pairs))
+             (parts (cdr class)))
+        (when (consp parts)
+          (setcdr class (if (cddr parts)
+                            (mapconcat #'identity (nreverse parts) " ")
+                          (concat (cadr parts) " " (car parts)))))))
+    (nreverse pairs)))
+
+(defun djot--collect-attrs (groups)
+  "Merge attribute GROUPS in source order without modifying shared entries."
+  (let (result)
+    (dolist (group groups)
+      (dolist (kv group)
+        (setq result (djot--attrs-add result (car kv) (cdr kv)))))
+    (djot--attrs-alist result)))
 
 (defun djot--attrs-merge (a b)
-  "Merge attribute alists A and B according to Djot rules."
+  "Merge attribute alists A and B without changing either one."
   (cond
    ((null b) a)
    ((null a) b)
-   (t
-    (let ((result (mapcar (lambda (kv) (cons (car kv) (cdr kv))) a)))
-      (dolist (kv b result)
-        (setq result (djot--attrs-add result (car kv) (cdr kv))))))))
+   ;; A single override is common for reference links and HTML defaults.
+   ((null (cdr b))
+    (let* ((key (caar b))
+           (value (cdar b))
+           (old (assoc key a)))
+      (if (null old)
+          (append a b)
+        (when (and (equal key "class") (not (string-empty-p (cdr old))))
+          (setq value (if (string-empty-p value)
+                          (cdr old)
+                        (concat (cdr old) " " value))))
+        (let (result)
+          (dolist (entry a (nreverse result))
+            (push (if (eq entry old) (cons key value) entry) result))))))
+   (t (djot--collect-attrs (list a b)))))
 
-(defun djot--parse-attrs-at (str pos &optional lim)
-  "Parse a Djot `{...}' attribute block in STR starting at POS (up to LIM).
-Return (ATTRS . END-POS) on success, or nil if invalid."
+(defsubst djot--finish-attrs (groups)
+  "Consume reversed GROUPS of parsed attributes, merging only if needed."
+  (if (cdr groups)
+      (djot--collect-attrs (nreverse groups))
+    (car groups)))
+
+(defun djot--quoted-attr (str start end source)
+  "Read a quoted value in STR from START after the opening quote to END.
+Continue on indented lines of SOURCE if present.  Return (VALUE . POS)
+with POS after the closing quote in the final line, or nil on failure."
+  (let ((i start) pieces value)
+    (while (and str (not value))
+      (while (and (< i end) (/= (aref str i) ?\") (/= (aref str i) ?\\))
+        (setq i (1+ i)))
+      (cond
+       ((or (= i end) (and (= (1+ i) end) (= (aref str i) ?\\)))
+        ;; A final backslash escapes the implicit newline between lines.
+        (push (substring str start i) pieces)
+        (when (= i end) (push "\n" pieces))
+        (setq str (djot--next-attr-line source)
+              start 0 i 0 end (length str)))
+       ((= (aref str i) ?\")
+        (setq value (substring str start i))
+        (when pieces
+          (push value pieces)
+          (setq value (apply #'concat (nreverse pieces)))))
+       (t
+        (let ((next (aref str (1+ i))))
+          (when (or (= next ?\n) (djot--ascii-punct-p next))
+            (push (substring str start i) pieces)
+            (setq start (if (= next ?\n) (+ i 2) (1+ i))))
+          (setq i (+ i 2))))))
+    (when value (cons value (1+ i)))))
+
+(defsubst djot--attr-ident-end (str pos end)
+  "Skip attribute identifier characters in STR from POS up to END."
+  (while (and (< pos end) (djot--attr-ident-char-p (aref str pos)))
+    (setq pos (1+ pos)))
+  pos)
+
+(defun djot--parse-attrs-at (str pos &optional lim source)
+  "Parse one attribute group at POS in STR, bounded by LIM.
+For block attributes SOURCE supplies continuation lines.  Return
+(ATTRS . END-POS) on success, or nil for an incomplete or invalid group."
   (let ((len (or lim (length str))))
     (when (and (< pos len) (= (aref str pos) ?\{))
-      (let ((i (1+ pos))
-            (attrs nil)
-            (ok t)
-            (done nil))
-        (while (and ok (not done) (< i len))
-          ;; Skip whitespace
+      (let ((i (1+ pos)) attrs comment done)
+        (while (and str (not done))
           (while (and (< i len) (djot--ws-char-p (aref str i)))
             (setq i (1+ i)))
-          (if (>= i len)
-              (setq ok nil)
-            (let ((ch (aref str i)))
+          (cond
+           ((= i len)
+            (setq str (djot--next-attr-line source)
+                  i 0 len (length str)))
+           (comment
+            (while (and (< i len) (/= (aref str i) ?%) (/= (aref str i) ?\}))
+              (setq i (1+ i)))
+            (when (< i len)
+              (setq comment nil)
+              (when (= (aref str i) ?%) (setq i (1+ i)))))
+           ((= (aref str i) ?\})
+            (setq done t i (1+ i)))
+           ((= (aref str i) ?%)
+            (setq comment t i (1+ i)))
+           (t
+            (let* ((ch (aref str i))
+                   (short (or (= ch ?#) (= ch ?.)))
+                   (start (if short (1+ i) i))
+                   (stop (djot--attr-ident-end str start len))
+                   key value)
               (cond
-               ((= ch ?\})
-                (setq i (1+ i) done t))
-               ;; Comment inside attributes: % ... %
-               ((= ch ?%)
-                (setq i (1+ i))
-                (while (and (< i len) (let ((c (aref str i))) (and (/= c ?%) (/= c ?\}))))
-                  (setq i (1+ i)))
-                (when (and (< i len) (= (aref str i) ?%))
-                  (setq i (1+ i))))
-               ;; ID: #ident
-               ((= ch ?#)
-                (setq i (1+ i))
-                (let ((start i))
-                  (while (and (< i len) (djot--attr-ident-char-p (aref str i)))
-                    (setq i (1+ i)))
-                  (if (= i start)
-                      (setq ok nil)
-                    (setq attrs (djot--attrs-add attrs "id" (substring str start i))))))
-               ;; Class: .ident
-               ((= ch ?.)
-                (setq i (1+ i))
-                (let ((start i))
-                  (while (and (< i len) (djot--attr-ident-char-p (aref str i)))
-                    (setq i (1+ i)))
-                  (if (= i start)
-                      (setq ok nil)
-                    (setq attrs (djot--attrs-add attrs "class" (substring str start i))))))
-               ;; Key=Value
-               ((djot--attr-ident-char-p ch)
-                (let ((kstart i))
-                  (while (and (< i len) (djot--attr-ident-char-p (aref str i)))
-                    (setq i (1+ i)))
-                  (let ((key (substring str kstart i)))
-                    (if (or (>= i len) (/= (aref str i) ?=))
-                        (setq ok nil)
-                      (setq i (1+ i))
-                      (if (>= i len)
-                          (setq ok nil)
-                        (if (= (aref str i) ?\")
-                            ;; Quoted value (fast-path when unescaped)
-                            (let ((vstart (1+ i))
-                                  (has-esc nil)
-                                  (closed nil))
-                              (setq i (1+ i))
-                              (while (and (< i len) (not closed))
-                                (let ((c (aref str i)))
-                                  (cond
-                                   ((= c ?\\)
-                                    (setq has-esc t
-                                          i (min len (+ i 2))))
-                                   ((= c ?\")
-                                    (setq closed t i (1+ i)))
-                                   (t
-                                    (setq i (1+ i))))))
-                              (if (not closed)
-                                  (setq ok nil)
-                                (let ((val (if (not has-esc)
-                                               (substring str vstart (1- i))
-                                             (let ((j vstart)
-                                                   (vend (1- i))
-                                                   (buf nil))
-                                               (while (< j vend)
-                                                 (let ((c (aref str j)))
-                                                   (if (and (= c ?\\) (< (1+ j) vend))
-                                                       (let ((nxt (aref str (1+ j))))
-                                                         (if (or (= nxt ?\n) (djot--ascii-punct-p nxt))
-                                                             (progn
-                                                               (unless (= nxt ?\n) (push nxt buf))
-                                                               (setq j (+ j 2)))
-                                                           (push c buf)
-                                                           (setq j (1+ j))))
-                                                     (push c buf)
-                                                     (setq j (1+ j)))))
-                                               (apply #'string (nreverse buf))))))
-                                  (setq attrs (djot--attrs-add attrs key val)))))
-                          ;; Bare value
-                          (let ((vstart i))
-                            (while (and (< i len) (djot--attr-ident-char-p (aref str i)))
-                              (setq i (1+ i)))
-                            (if (= i vstart)
-                                (setq ok nil)
-                              (setq attrs (djot--attrs-add attrs key (substring str vstart i)))))))))))
-               (t (setq ok nil))))))
-        (when (and ok done)
-          (cons attrs i))))))
+               ((= start stop) nil)
+               (short
+                (setq key (if (= ch ?#) "id" "class")
+                      value (substring str start stop)
+                      i stop))
+               ;; A key, the equals sign and the start of its value must
+               ;; be on the same line.  Only quoted values can continue.
+               ((and (< (1+ stop) len) (= (aref str stop) ?=))
+                (setq key (substring str start stop))
+                (if (= (aref str (1+ stop)) ?\")
+                    (let ((quoted (djot--quoted-attr str (+ stop 2) len source)))
+                      (when quoted
+                        (when source
+                          (setq str (aref source 2) len (length str)))
+                        (setq value (car quoted) i (cdr quoted))))
+                  (setq i (djot--attr-ident-end str (1+ stop) len))
+                  (when (> i (1+ stop))
+                    (setq value (substring str (1+ stop) i))))))
+              (if value
+                  (setq attrs (djot--attrs-add attrs key value))
+                (setq str nil))))))
+        (when done
+          (cons (djot--attrs-alist attrs) i))))))
+
+(defun djot--more-attrs (str first end)
+  "Extend FIRST with complete adjacent attribute groups in STR up to END."
+  (let ((groups (list (car first)))
+        (pos (cdr first))
+        next)
+    (while (and (< pos end) (= (aref str pos) ?\{)
+                (setq next (djot--parse-attrs-at str pos end)))
+      (push (car next) groups)
+      (setq pos (cdr next)))
+    (cons (djot--finish-attrs groups) pos)))
 
 (defsubst djot--parse-consecutive-attrs (str pos &optional lim)
-  "Parse one or more consecutive `{...}' attribute blocks starting at POS.
-Return (ATTRS . END-POS) or nil."
-  (let ((len (or lim (length str))))
-    (when (and (< pos len) (= (aref str pos) ?\{))
-      (let ((first (djot--parse-attrs-at str pos len)))
-        (when first
-          (let ((attrs (car first))
-                (end (cdr first))
-                (next nil))
-            (while (and (< end len) (= (aref str end) ?\{)
-                        (setq next (djot--parse-attrs-at str end len)))
-              (setq attrs (djot--attrs-merge attrs (car next))
-                    end (cdr next)))
-            (cons attrs end)))))))
+  "Parse adjacent attribute groups at POS in STR up to LIM."
+  (let ((end (or lim (length str))))
+    (when (and (< pos end) (= (aref str pos) ?\{))
+      (let ((first (djot--parse-attrs-at str pos end)))
+        (if (and first (< (cdr first) end) (= (aref str (cdr first)) ?\{))
+            (djot--more-attrs str first end)
+          first)))))
 
 (defun djot--insert-attrs (attrs)
   "Insert attribute alist ATTRS as HTML attributes into the current buffer."
@@ -1039,13 +1090,13 @@ Return a 6-slot context vector."
          (pre-vec (make-vector n nil))
          (headings-found nil)
          (i 0)
-         (pending-attrs nil))
+         (attr-groups nil))
     (while (< i n)
       (let* ((line (aref lines i))
              (fpos (djot--first-nonblank-pos line)))
         (aset fpos-vec i fpos)
         (if (null fpos)
-            (setq pending-attrs nil i (1+ i))
+            (setq attr-groups nil i (1+ i))
           (let ((fc (aref line fpos)))
             (cond
              ;; Fenced code block: memoize [code info close-i next-i indent]
@@ -1057,7 +1108,7 @@ Return a 6-slot context vector."
                              (cnt (nth 1 fence))
                              (info (nth 2 fence))
                              (indent (nth 3 fence)))
-                         (setq i (1+ i) pending-attrs nil)
+                         (setq i (1+ i) attr-groups nil)
                          (while (and (< i n)
                                      (not (djot--code-fence-close-p (aref lines i) ch cnt)))
                            (setq i (1+ i)))
@@ -1070,9 +1121,10 @@ Return a 6-slot context vector."
                    (let ((res (djot--try-block-attrs lines i)))
                      (when res
                        (aset pre-vec i (cons 'attrs res))
-                       (setq pending-attrs (djot--attrs-merge pending-attrs (car res))
-                             i (cdr res))
-                       (when-let* ((eid (cdr (assoc "id" pending-attrs))))
+                       (push (car res) attr-groups)
+                       (setq i (cdr res))
+                       ;; Reserve each explicit ID even if a later row overrides it.
+                       (when-let* ((eid (cdr (assoc "id" (car res)))))
                          (puthash eid 1 used-ids))
                        t))))
              ;; Heading: collect for forward references & direct pre-vec reuse
@@ -1082,9 +1134,9 @@ Return a 6-slot context vector."
                        (let ((h-idx i)
                              (level (car hd))
                              (text-lines (list (cdr hd)))
-                             (explicit-id (cdr (assoc "id" pending-attrs)))
+                             (explicit-id (cdr (assoc "id" (djot--finish-attrs attr-groups))))
                              (cont-text nil))
-                         (setq i (1+ i) pending-attrs nil)
+                         (setq i (1+ i) attr-groups nil)
                          (while (and (< i n)
                                      (setq cont-text
                                            (djot--heading-continuation-text (aref lines i) level)))
@@ -1131,8 +1183,8 @@ Return a 6-slot context vector."
                          (unless (gethash label links)
                            (when parts
                              (setq url (apply #'concat url (nreverse parts))))
-                           (puthash label (cons url pending-attrs) links))
-                         (setq pending-attrs nil))
+                           (puthash label (cons url (djot--finish-attrs attr-groups)) links))
+                         (setq attr-groups nil))
                        t))))
              ;; Footnote definition: memoize integer skip target `next-i'
              ((and (= fc ?\[)
@@ -1168,10 +1220,10 @@ Return a 6-slot context vector."
                                             (puthash k v footnotes)))
                                         (djot--ctx-footnotes sub-ctx))))
                            (puthash label body-vec footnotes))
-                         (setq pending-attrs nil))
+                         (setq attr-groups nil))
                        t))))
              (t
-              (setq pending-attrs nil i (1+ i))))))))
+              (setq attr-groups nil i (1+ i))))))))
     ;; Assign deduplicated IDs to headings and register implicit link targets
     (dolist (hf (nreverse headings-found))
       (let* ((raw-text (aref hf 4))
@@ -1183,24 +1235,37 @@ Return a 6-slot context vector."
           (puthash norm (cons (concat "#" sec-id) nil) links))))
     (vector links footnotes used-ids lines fpos-vec pre-vec)))
 
+;; A block attribute source is [lines next-index current-line].  Inline
+;; attributes use only their bounded string slice and have no source.
+(defun djot--next-attr-line (source)
+  "Advance SOURCE to a nonblank continuation starting with a space."
+  (when source
+    (let ((lines (aref source 0))
+          (i (aref source 1)))
+      (when (< i (length lines))
+        (let ((line (aref lines i)))
+          (when (and (> (length line) 0) (= (aref line 0) ?\s)
+                     (not (djot--blank-line-p line)))
+            (aset source 1 (1+ i))
+            (aset source 2 line)))))))
+
 (defun djot--try-block-attrs (lines idx)
-  "Try to parse block attribute lines starting at IDX in LINES.
-Continuation lines must be indented.  Return (ATTRS . NEXT-IDX) or nil."
-  (let ((line (aref lines idx)))
-    (when (eq (djot--first-nonblank-char line) ?\{)
-      (let ((n (length lines))
-            (acc (djot--trim-ws line))
-            (j (1+ idx))
-            (res nil))
-        (setq res (djot--parse-consecutive-attrs acc 0))
-        (while (and (not res) (< j n)
-                    (not (djot--blank-line-p (aref lines j)))
-                    (> (djot--leading-spaces (aref lines j)) 0))
-          (setq acc (concat acc "\n" (aref lines j))
-                j (1+ j)
-                res (djot--parse-consecutive-attrs acc 0)))
-        (when (and res (= (cdr res) (length acc)))
-          (cons (car res) j))))))
+  "Read standalone attribute groups in LINES starting at IDX.
+Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
+  (let* ((line (djot--trim-ws (aref lines idx)))
+         (next (1+ idx))
+         (source (and (< next (length lines))
+                      (string-prefix-p " " (aref lines next))
+                      (vector lines next line)))
+         (res (djot--parse-attrs-at line 0 nil source)))
+    (when res
+      (when source
+        (setq next (aref source 1) line (aref source 2)))
+      ;; Once a group closes, all adjacent groups must fit on this line.
+      (when (< (cdr res) (length line))
+        (setq res (djot--more-attrs line res (length line))))
+      (when (= (cdr res) (length line))
+        (cons (car res) next)))))
 
 ;;;; Block Parser -> Event List
 
@@ -1288,7 +1353,7 @@ IN-CONTAINER suppresses section wrappers around headings."
          (ctx (aref parser 4))
          (section-stack (aref parser 5))
          (n (length lines))
-         (pending-attrs nil)
+         (attr-groups nil)
          (done nil)
          (top-p (and (not in-container) (eq lines (djot--ctx-lines ctx))))
          (fpos-vec (and top-p (djot--ctx-fpos ctx)))
@@ -1300,17 +1365,21 @@ IN-CONTAINER suppresses section wrappers around headings."
         (cond
          ;; Blank line
          ((null fpos)
-          (setq pending-attrs nil i (1+ i)))
+          (setq attr-groups nil i (1+ i)))
 
          ;; Memoized top-level link/footnote definition skip target
          ((integerp pre)
-          (setq i pre pending-attrs nil))
+          (setq i pre attr-groups nil))
 
-         ;; Memoized top-level block attributes
-         ((and (consp pre) (eq (car pre) 'attrs))
-          (let ((res (cdr pre)))
-            (setq pending-attrs (djot--attrs-merge pending-attrs (car res))
-                  i (cdr res))))
+         ;; Keep groups separate until the target block is known.
+         ((let ((res (if pre-vec
+                         (and (eq (car-safe pre) 'attrs) (cdr pre))
+                       (and (= (aref line fpos) ?\{)
+                            (djot--try-block-attrs lines i)))))
+            (when res
+              (push (car res) attr-groups)
+              (setq i (cdr res))
+              t)))
 
          ;; Memoized top-level fenced code block / raw block
          ((and (vectorp pre) (eq (aref pre 0) 'code))
@@ -1318,9 +1387,9 @@ IN-CONTAINER suppresses section wrappers around headings."
                 (close-i (aref pre 2))
                 (next-i (aref pre 3))
                 (indent (aref pre 4))
-                (attrs pending-attrs)
+                (attrs (djot--finish-attrs attr-groups))
                 (code-lines nil))
-            (setq i (1+ i) pending-attrs nil done t)
+            (setq i (1+ i) done t)
             (while (< i close-i)
               (push (djot--strip-indent (aref lines i) indent) code-lines)
               (setq i (1+ i)))
@@ -1341,19 +1410,13 @@ IN-CONTAINER suppresses section wrappers around headings."
                 (push '(end code-block) events)))))
 
          (t
-          (let ((fc (aref line fpos)))
+          (let ((fc (aref line fpos))
+                (pending-attrs (djot--finish-attrs attr-groups)))
+            (setq attr-groups nil)
             (cond
-             ;; Block attributes (inside containers)
-             ((and (= fc ?\{) (not pre-vec)
-                   (let ((res (djot--try-block-attrs lines i)))
-                     (when res
-                       (setq pending-attrs (djot--attrs-merge pending-attrs (car res))
-                             i (cdr res))
-                       t))))
-
              ;; Link reference definition (inside containers)
              ((and (= fc ?\[) (not pre-vec) (djot--link-def-match line))
-              (setq i (1+ i) pending-attrs nil)
+              (setq i (1+ i))
               (while (and (< i n)
                           (not (djot--blank-line-p (aref lines i)))
                           (> (djot--leading-spaces (aref lines i)) 0))
@@ -1361,7 +1424,7 @@ IN-CONTAINER suppresses section wrappers around headings."
 
              ;; Footnote definition (inside containers)
              ((and (= fc ?\[) (not pre-vec) (djot--footnote-def-match line))
-              (setq i (1+ i) pending-attrs nil)
+              (setq i (1+ i))
               (let ((cont t))
                 (while (and cont (< i n))
                   (cond
@@ -1382,7 +1445,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                         (list 'thematic-break pending-attrs)
                       '(thematic-break nil))
                     events)
-              (setq pending-attrs nil i (1+ i) done t))
+              (setq i (1+ i) done t))
 
              ;; Heading (reuses prescanned top-level heading record when available)
              ((and (= fc ?#)
@@ -1394,7 +1457,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                              (multi-p nil)
                              (prescanned-id nil)
                              (attrs pending-attrs))
-                         (setq pending-attrs nil done t)
+                         (setq done t)
                          (if hpre
                              (setq level (aref hpre 1)
                                    i (aref hpre 2)
@@ -1469,7 +1532,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                              (indent (nth 3 fence))
                              (attrs pending-attrs)
                              (code-lines nil))
-                         (setq i (1+ i) pending-attrs nil done t)
+                         (setq i (1+ i) done t)
                          (while (and (< i n)
                                      (not (djot--code-fence-close-p (aref lines i) ch cnt)))
                            (push (djot--strip-indent (aref lines i) indent) code-lines)
@@ -1500,7 +1563,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                              (inner-lines nil)
                              (div-stack (list (nth 0 div)))
                              (in-code nil))
-                         (setq i (1+ i) pending-attrs nil done t)
+                         (setq i (1+ i) done t)
                          (while (and (< i n) div-stack)
                            (let ((cur (aref lines i)))
                              (cond
@@ -1545,7 +1608,7 @@ IN-CONTAINER suppresses section wrappers around headings."
               (let ((attrs pending-attrs)
                     (bq-lines nil)
                     (cont t))
-                (setq pending-attrs nil done t)
+                (setq done t)
                 (while (and cont (< i n))
                   (let ((cur (aref lines i)))
                     (cond
@@ -1577,20 +1640,20 @@ IN-CONTAINER suppresses section wrappers around headings."
                      (when lm
                        (let ((res (djot--parse-list lines i lm pending-attrs ctx events)))
                          (setq events (car res)
-                               i (cdr res) pending-attrs nil done t))
+                               i (cdr res) done t))
                        t))))
 
              ;; Pipe table
              ((and (= fc ?|) (djot--table-row-p line))
               (let ((res (djot--parse-table lines i pending-attrs ctx events)))
                 (setq events (car res)
-                      i (cdr res) pending-attrs nil done t)))
+                      i (cdr res) done t)))
 
              ;; Paragraph (in Djot, blank line terminates a paragraph)
              (t
               (let ((attrs pending-attrs)
                     (para-lines (list (if (= fpos 0) line (substring line fpos)))))
-                (setq i (1+ i) pending-attrs nil done t)
+                (setq i (1+ i) done t)
                 (while (and (< i n)
                             (let* ((cur (aref lines i))
                                    (cfp (djot--line-fpos lines fpos-vec i)))
