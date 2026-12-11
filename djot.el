@@ -2091,15 +2091,6 @@ Respects backslash escapes and backtick spans.  Return index of CLOSE-CH or nil.
          (t (setq i (1+ hit))))))
     found))
 
-(defsubst djot--has-other-char-p (str start end ch)
-  "Return non-nil if STR[START..END) contains any character other than CH."
-  (let ((k start) (found nil))
-    (while (and (< k end) (not found))
-      (if (/= (aref str k) ch)
-          (setq found t)
-        (setq k (1+ k))))
-    found))
-
 (defconst djot--autolink-re
   (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+"
           "\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
@@ -2123,18 +2114,39 @@ On success, match group 1 contains the destination."
     (?~ . "[]\\`<{[~]"))
   "Pre-compiled fast-skip regexes for `djot--find-simple-delim-close'.")
 
-(defun djot--find-simple-delim-close (str pos delim-ch &optional lim)
-  "Find closing DELIM-CH in STR starting from POS (up to LIM).
-Skips verbatim spans, autolinks, braced pairs, inline links, and attributes.
-Respects nested same-delimiter openers and unbalanced brackets."
+(defun djot--run-depth (str start end limit)
+  "Count open levels in a delimiter run at START..END in STR before LIMIT.
+The final marker before a closing brace cannot open or close.  Before
+whitespace it cannot open, but it can offset one earlier opener.
+At least one opener remains because an empty pair cannot close."
+  (let ((width (- end start)))
+    (cond
+     ((or (= end limit) (djot--ws-char-p (aref str end))) (max 1 (- width 2)))
+     ((= (aref str end) ?\}) (1- width))
+     (t width))))
+
+(defun djot--find-simple-delim-close (str pos delim-ch &optional lim run)
+  "Find a closer for DELIM-CH in STR starting at POS, up to LIM.
+POS follows the first opener.  Skip escapes, verbatim, links and attributes.
+For repeated openers, optional RUN is an output pair (START . LEVELS).
+Allow unmatched leading markers in this mode.  START is the first paired
+opener, or the position after the run if none match.  LEVELS counts
+consecutive closers that can share a single recursive parse."
   (let ((len (or lim (length str)))
-        (re (or (cdr (assq delim-ch djot--delim-scan-res))
-                (format "[\\`<{[\\]%c]" delim-ch)))
+        (re (cdr (assq delim-ch djot--delim-scan-res)))
         (i pos)
         (bracket-depth 0)
-        (delim-depth 0)
-        (found nil))
-    (while (and (< i len) (not found))
+        (remaining 1)
+        (adjacent 0)
+        (close nil))
+    ;; All candidate suffixes of the opening run see the same closers.
+    ;; Search once for the longest match instead of retrying each suffix.
+    (when (and (< i len) (= (aref str i) delim-ch))
+      (while (and (< i len) (= (aref str i) delim-ch))
+        (setq i (1+ i)))
+      (setq remaining (djot--run-depth str (1- pos) i len))
+      (when run (setcar run i)))
+    (while (and (< i len) (> remaining 0))
       (let ((hit (string-match-p re str i)))
         (if (or (null hit) (>= hit len))
             (setq i len)
@@ -2186,13 +2198,8 @@ Respects nested same-delimiter openers and unbalanced brackets."
                                     (not (and (< (1+ i) len) (= (aref str (1+ i)) ?\})))))
                     (can-open (and (< (1+ i) len)
                                    (not (djot--ws-char-p (aref str (1+ i))))
-                                   (not (= (aref str (1+ i)) ?\}))))
-                    (in-leading-run (and (= (aref str (1- i)) delim-ch)
-                                         (not (djot--has-other-char-p str pos i delim-ch)))))
+                                   (not (= (aref str (1+ i)) ?\})))))
                 (cond
-                 ;; Leading run of identical delimiters (e.g. `*****a*****` or `__em_ em_`)
-                 ((and can-open in-leading-run)
-                  (setq delim-depth (1+ delim-depth) i (1+ i)))
                  ;; Pure opener after whitespace (e.g. `*not strong *strong*`):
                  ;; at bracket-depth 0, a real inner opener (run followed by non-ws)
                  ;; either steals the closer or both fail, so abort without recursion.
@@ -2212,15 +2219,19 @@ Respects nested same-delimiter openers and unbalanced brackets."
                         (setq i len)
                       (setq i (1+ i)))))
                  (can-close
-                  (if (> delim-depth 0)
-                      (setq delim-depth (1- delim-depth) i (1+ i))
-                    ;; Reject all-same-delimiter content like `___`
-                    (if (djot--has-other-char-p str pos i delim-ch)
-                        (setq found i)
-                      (setq i len))))
+                  (when run
+                    (setq adjacent (if (and close (= i (1+ close))) (1+ adjacent) 1)))
+                  (setq remaining (1- remaining)
+                        close i
+                        i (1+ i)))
                  (t (setq i (1+ i))))))
              (t (setq i (1+ i))))))))
-    found))
+    (cond
+     ((and run close)
+      (setcar run (+ (1- pos) remaining))
+      (setcdr run adjacent)
+      close)
+     ((zerop remaining) close))))
 
 (defun djot--attach-trailing-attrs (events attrs)
   "Attach ATTRS to the last element in reversed EVENTS, or wrap preceding word."
@@ -2426,40 +2437,35 @@ The caller has already pushed the opening tag, or supplied nil."
 
                   ;; Standard delimiters: _em_, *strong*, ^sup^, ~sub~
                   ((or ?_ ?* ?^ ?~)
-                   (if (and (< (1+ i) len)
-                            (not (djot--ws-char-p (aref str (1+ i))))
-                            (not (= (aref str (1+ i)) ?\}))
-                            (let ((close (djot--find-simple-delim-close str (1+ i) c len)))
-                              (when close
-                                (djot--flush-text run-start i str full-len chunks events)
-                                (let* ((end-pos (1+ close))
-                                       (attr-res (djot--parse-consecutive-attrs str end-pos len))
-                                       (attrs (car attr-res))
-                                       (next-i (if attr-res (cdr attr-res) end-pos))
-                                       (start-ev
-                                        (if attrs
-                                            (list 'start
-                                                  (cond ((= c ?_) 'emphasis)
-                                                        ((= c ?*) 'strong)
-                                                        ((= c ?^) 'superscript)
-                                                        (t 'subscript))
-                                                  attrs)
-                                          (cond ((= c ?_) '(start emphasis nil))
-                                                ((= c ?*) '(start strong nil))
-                                                ((= c ?^) '(start superscript nil))
-                                                (t '(start subscript nil)))))
-                                       (end-ev (cond ((= c ?_) '(end emphasis))
-                                                     ((= c ?*) '(end strong))
-                                                     ((= c ?^) '(end superscript))
-                                                     (t '(end subscript)))))
-                                  (push start-ev events)
-                                  (setq events (djot--push-inlines str ctx events (1+ i) close))
-                                  (push end-ev events)
-                                  (setq i next-i))
-                                t)))
-                       nil
-                     (unless run-start (setq run-start i))
-                     (setq i (1+ i))))
+                   (let* ((next (1+ i))
+                          (after (and (< next len) (aref str next)))
+                          (run (and (eq after c) (cons nil nil)))
+                          (close (and after (not (djot--ws-char-p after)) (/= after ?\})
+                                      (djot--find-simple-delim-close str next c len run))))
+                     (when (or (not close) (and run (> (car run) i)))
+                       (unless run-start (setq run-start i))
+                       (setq i (if run (car run) next)))
+                     (when close
+                       (djot--flush-text run-start i str full-len chunks events)
+                       (let* ((levels (if run (cdr run) 1))
+                              (end-pos (1+ close))
+                              (attr-res (djot--parse-consecutive-attrs str end-pos len))
+                              (attrs (car attr-res))
+                              (opener (cond ((= c ?_) '(start emphasis nil))
+                                            ((= c ?*) '(start strong nil))
+                                            ((= c ?^) '(start superscript nil))
+                                            (t '(start subscript nil))))
+                              (closer (cond ((= c ?_) '(end emphasis))
+                                            ((= c ?*) '(end strong))
+                                            ((= c ?^) '(end superscript))
+                                            (t '(end subscript)))))
+                         ;; Attributes following a closing run belong to its outermost pair.
+                         (push (if attrs (list 'start (cadr opener) attrs) opener) events)
+                         (dotimes (_ (1- levels)) (push opener events))
+                         (setq events (djot--push-inlines str ctx events
+                                                         (+ i levels) (- end-pos levels)))
+                         (dotimes (_ levels) (push closer events))
+                         (setq i (if attr-res (cdr attr-res) end-pos))))))
 
                   ;; Footnote ref [^label], Link [text](url)/[text][ref], OR Span [text]{attrs}
                   (?\[

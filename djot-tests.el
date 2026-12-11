@@ -128,6 +128,30 @@
   (should (equal (djot-render-html "`<b>ok</b>`{=html} -- --- ...\n")
                  "<p><b>ok</b> \u2013 \u2014 \u2026</p>\n")))
 
+(ert-deftest djot-test-delimiter-runs ()
+  "Keep unpaired prefixes literal and preserve staggered and attributed closers."
+  (dolist (pair '(("_____a__" . "___<em><em>a</em></em>")
+                  ("____ a_" . "_<em>__ a</em>")
+                  ("___}a_" . "_<em>_}a</em>")
+                  ("___a__ b_" . "<em><em><em>a</em></em> b</em>")
+                  ("__a_{.x}_" . "<em><em class=\"x\">a</em></em>")
+                  ("**a**{.x}" . "<strong class=\"x\"><strong>a</strong></strong>")
+                  ("^^a^^" . "<sup><sup>a</sup></sup>")
+                  ("~~a~~" . "<sub><sub>a</sub></sub>")))
+    (should (equal (djot-render-html (concat "p " (car pair)))
+                   (concat "<p>p " (cdr pair) "</p>\n")))))
+
+(ert-deftest djot-test-long-delimiter-runs ()
+  "Parse long literal and paired runs without recursing once per marker."
+  (let* ((n 2000)
+         (run (make-string n ?_))
+         (literal (concat "p " run " end")))
+    (should (equal (djot-parse literal)
+                   (list '(start paragraph nil) (list 'str literal) '(end paragraph))))
+    (should (equal (djot-render-html (concat run "x" run))
+                   (concat "<p>" (apply #'concat (make-list n "<em>"))
+                           "x" (apply #'concat (make-list n "</em>")) "</p>\n")))))
+
 (ert-deftest djot-test-local-autolinks ()
   "Distinguish literal angle brackets from autolinks inside the current slice."
   (should (equal (djot-render-html "<span>i<n</span> <https://example.net> <bad> <a@b.co>")

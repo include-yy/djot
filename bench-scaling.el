@@ -34,6 +34,7 @@
     (link-drafts      80 djot--find-balanced)
     (nested-spans     20 djot--find-balanced)
     (delimiter-run    40 djot--find-simple-delim-close)
+    (paired-run      500 djot--find-simple-delim-close)
     (braced-markup   100 djot--find-braced-delim-close)
     (heading-notes   160 djot--heading-match)
     (nested-divs      20 djot--div-fence-match)
@@ -72,6 +73,7 @@
     ('link-drafts (djot-bench--repeat n "see [ref](draft "))
     ('nested-spans (concat (make-string n ?\[) "text" (djot-bench--repeat n "]{.note}")))
     ('delimiter-run (concat "word " (make-string n ?_) " tail"))
+    ('paired-run (let ((run (make-string n ?_))) (concat run "text" run)))
     ('braced-markup (concat "x " (djot-bench--repeat n "{*x ") "end"))
     ('heading-notes (concat "# heading " (djot-bench--repeat n "[^a ")))
     ('nested-divs (concat (djot-bench--repeat n "::: note\n") "text\n"
