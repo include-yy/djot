@@ -379,6 +379,18 @@
     (should (member '(str "child") events)))
   (should-not (member '(str "hidden") (djot-parse "See[^a]\n\n[^a]: [^a]: hidden"))))
 
+(ert-deftest djot-test-indented-note-definitions ()
+  "Distinguish a child owning the remaining lines from siblings and dedents."
+  (dolist (case '(("outer\n\n  [^b]: middle\n    [^c]: inner\n      more"
+                   "outer" "middle" "inner" "more")
+                  ("outer\n  [^b]: middle\n  [^c]: inner\n  final"
+                   "outer" "final" "middle" "inner")
+                  ("~~~\n  [^b]: code\n  ~~~" "[^b]: code\n")))
+    (let ((doc (concat "[^a][^b][^c]\n\n[^a]: " (car case))) text)
+      (dolist (ev (djot-parse doc))
+        (when (eq (car ev) 'str) (push (cadr ev) text)))
+      (should (equal (nreverse text) (cdr case))))))
+
 (ert-deftest djot-test-deep-note-definitions ()
   "Find the innermost definition without copying every intermediate body."
   (let ((doc (concat "See[^last]\n\n" (apply #'concat (make-list 2000 "[^a]: "))

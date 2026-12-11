@@ -1038,14 +1038,6 @@ Return (LABEL . BODY-START) without copying the body, or nil."
                 (setq body (1+ body)))
               (cons (djot--normalize-ref (substring line (+ i 2) close)) body))))))))
 
-(defun djot--possible-note-body-p (lines)
-  "Whether any of LINES could introduce a nested footnote definition."
-  (let ((i 0))
-    (while (and (< i (length lines))
-                (not (eq (djot--first-nonblank-char (aref lines i)) ?\[)))
-      (setq i (1+ i)))
-    (< i (length lines))))
-
 (defun djot--register-note-line (line def notes)
   "Register DEF and any nested definitions on a single LINE in NOTES.
 A note containing only another definition has no visible body.  Direct
@@ -1124,6 +1116,61 @@ remains, all subsequent openers belong to the literal suffix."
         text
       (push (substring text start) parts)
       (apply #'concat (nreverse parts)))))
+
+(defun djot--note-child-limits (reversed)
+  "For each nonblank line of REVERSED, give the minimum indentation after it.
+Return the limits in document order.  Blank lines do not end a note."
+  (let ((limit most-positive-fixnum) limits)
+    (dolist (line reversed limits)
+      (unless (string-empty-p line)
+        (push limit limits)
+        (setq limit (min limit (djot--leading-spaces line)))))))
+
+(defun djot--note-content (lines)
+  "Return the tail of LINES starting at the next nonblank continuation."
+  (while (and lines (string-empty-p (car lines)))
+    (setq lines (cdr lines)))
+  lines)
+
+(defun djot--plain-note-head-p (text)
+  "Can TEXT stand alone before a nested definition without absorbing it?"
+  (or (string-empty-p text)
+      (and (not (aref djot--subblock-starter-table (aref text 0)))
+           (not (and (djot--list-plausible-p text 0)
+                     (djot--list-marker-match text t))))))
+
+(defun djot--register-note-body (label first reversed notes)
+  "Register LABEL with FIRST and its REVERSED continuation lines in NOTES.
+Peel complete child definitions together.  Leave siblings, dedented
+continuations and complex leading blocks to the ordinary prescan."
+  (let ((limits (djot--note-child-limits reversed))
+        (lines (nreverse reversed))
+        (indent 2)
+        (direct t)
+        next child)
+    ;; Each child must own every following line.  Otherwise the parent
+    ;; has more content and cannot be reduced to its first line.
+    (while (and limits (>= (car limits) (+ indent 2))
+                (djot--plain-note-head-p first)
+                (setq next (djot--note-content lines))
+                (setq child (djot--footnote-def-match (car next) indent)))
+      (when (or direct (not (gethash label notes)))
+        (puthash label (vector first) notes))
+      (setq direct nil label (car child)
+            first (substring (car next) (cdr child)) lines (cdr next)
+            limits (cdr limits) indent (+ indent 2)))
+    (let ((nested (eq (djot--first-nonblank-char first) ?\[))
+          (body (vconcat (cons first lines))))
+      (dotimes (i (1- (length body)))
+        (let ((text (djot--strip-indent (aref body (1+ i)) indent)))
+          (when (eq (djot--first-nonblank-char text) ?\[) (setq nested t))
+          (aset body (1+ i) text)))
+      (when (or direct (not (gethash label notes)))
+        (puthash label body notes))
+      (when nested
+        (maphash (lambda (k v)
+                   (unless (gethash k notes) (puthash k v notes)))
+                 (djot--ctx-footnotes (djot--prescan body)))))))
 
 (defun djot--prescan (lines)
   "Pre-scan LINES for defs, footnotes, heading IDs, and top-level block bounds.
@@ -1249,20 +1296,13 @@ Return a 6-slot context vector."
                                  (when (and (< j n) (>= (djot--leading-spaces (aref lines j)) 2))
                                    (setq body-lines (nconc (make-list (- j i) "") body-lines)))
                                  (setq i j))
-                             (push (djot--strip-indent (aref lines i) 2) body-lines)
+                             (push (aref lines i) body-lines)
                              (setq i (1+ i))))
                          (aset pre-vec fn-idx i)
                          (if (null body-lines)
                              (djot--register-note-line line fdef footnotes)
-                           (let* ((first (substring line (cdr fdef)))
-                                  (body (vconcat (cons first (nreverse body-lines)))))
-                             (when (djot--possible-note-body-p body)
-                               (let ((sub-ctx (djot--prescan body)))
-                                 (maphash (lambda (k v)
-                                            (unless (gethash k footnotes)
-                                              (puthash k v footnotes)))
-                                          (djot--ctx-footnotes sub-ctx))))
-                             (puthash label body footnotes)))
+                           (djot--register-note-body label (substring line (cdr fdef))
+                                                     body-lines footnotes))
                          (setq attr-groups nil))
                        t))))
              (t
