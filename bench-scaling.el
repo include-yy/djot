@@ -111,7 +111,7 @@
 
 (defun djot-bench--measure (doc helper)
   "Measure time, allocation and HELPER call count separately for DOC."
-  (let ((gc-cons-threshold (* 128 1024 1024))
+  (let ((gc-cons-threshold (* 64 1024 1024))
         (calls 0)
         times)
     (garbage-collect)
