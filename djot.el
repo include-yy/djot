@@ -2051,14 +2051,16 @@ A negative entry records the bound of an unsuccessful search."
             (let ((close (djot--find-matching-backticks str j (- j hit) end)))
               (setq i (if close (+ close (- j hit)) j)))))
          ((= c open)
-          ;; Simple links need neither a stack nor a hash table.
-          (unless pairs
+          ;; One inner pair can be scanned a second time in bounded
+          ;; work.  Allocate an index only when nesting goes deeper.
+          (when (and stack (not pairs))
             (setq pairs (make-hash-table :test #'eql :size 8))
             (setcar memo pairs))
           (push hit stack)
           (setq i (1+ hit)))
          (stack
-          (puthash (pop stack) hit pairs)
+          (when pairs (puthash (car stack) hit pairs))
+          (pop stack)
           (setq i (1+ hit)))
          (t (setq found hit)))))
     (when pairs
