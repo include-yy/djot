@@ -2458,21 +2458,51 @@ PLAIN means we found the closing bracket before any inline markup."
    (plain (cons (list 'str (substring str start end)) events))
    (t (djot--push-inlines str ctx events start end memo))))
 
-(defun djot--link-destination (str open end memo &optional image)
+(defun djot--decode-destination (url)
+  "Decode escapes and line endings in the literal destination URL.
+Return nil if an unclosed verbatim span hides the closing parenthesis."
+  (let ((end (length url)) (i 0) (start 0) parts hit)
+    (while (and i (< i end) (setq hit (string-match-p "[\\`<]" url i)))
+      (setq i (1+ hit))
+      (pcase (aref url hit)
+        (?\\
+         (when (< i end)
+           (let ((ch (aref url i)))
+             (when (or (djot--ascii-punct-p ch) (= ch ?\s)
+                       ;; A backslash before a line break is also an escape.
+                       ;; Preserve any intervening spaces or tabs.
+                       (and (djot--ws-char-p ch)
+                            (let ((j i))
+                              (while (and (< j end) (djot--hspace-p (aref url j)))
+                                (setq j (1+ j)))
+                              (when (and (< j end) (= (aref url j) ?\r)) (setq j (1+ j)))
+                              (and (< j end) (= (aref url j) ?\n)))))
+               (push (substring url start hit) parts)
+               (setq start i))
+             (setq i (1+ i)))))
+        (?`
+         ;; Backslashes within verbatim spans are literal in destinations.
+         (while (and (< i end) (= (aref url i) ?`)) (setq i (1+ i)))
+         (let* ((width (- i hit)) (close (djot--find-matching-backticks url i width end)))
+           (setq i (and close (+ close width)))))
+        (?< (when (djot--match-autolink url hit end) (setq i (match-end 0))))))
+    (when i
+      (when parts
+        (push (substring url start) parts)
+        (setq url (apply #'concat (nreverse parts))))
+      (if (string-match-p "[\r\n]" url) (replace-regexp-in-string "[\r\n]" "" url) url))))
+
+(defun djot--link-destination (str open end memo)
   "Read the destination at OPEN in STR before END using MEMO.
-Return (URL . NEXT) or nil.  IMAGE destinations preserve escapes."
+Return (URL . NEXT) or nil for an incomplete destination."
   (let* ((start (1+ open))
          (hit (string-match-p "[\\`()\r\n]" str start))
          (plain (and hit (< hit end) (= (aref str hit) ?\))))
          (close (if plain hit (djot--balanced-close str open end memo))))
     (when close
       (let ((url (substring str start close)))
-        (unless plain
-          (when (string-match-p "[\r\n]" url)
-            (setq url (replace-regexp-in-string "[\r\n]" "" url)))
-          (when (and (not image) (string-search "\\" url))
-            (setq url (replace-regexp-in-string "\\\\\\([!-~]\\)" "\\1" url))))
-        (cons url (1+ close))))))
+        (unless plain (setq url (djot--decode-destination url)))
+        (and url (cons url (1+ close)))))))
 
 (defun djot--push-reference (str open close ref-close ctx events memo plain attrs)
   "Push a complete reference link or image from STR onto reversed EVENTS.
@@ -2932,7 +2962,7 @@ CONTINUATION means the slice follows an already parsed nested pair."
                           (suffix (and after (< after len) (/= (aref str start) ?^) (aref str after)))
                           dest ref-close)
                      (cond
-                      ((and (eq suffix ?\() (setq dest (djot--link-destination str after len memo t)))
+                      ((and (eq suffix ?\() (setq dest (djot--link-destination str after len memo)))
                        (djot--flush-text run-start i str full-len chunks events)
                        (let* ((next (cdr dest))
                               (attrs (djot--parse-consecutive-attrs str next len)))

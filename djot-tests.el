@@ -277,14 +277,28 @@
                  "<p><code>a``b</code> and <code>a`b</code></p>\n")))
 
 (ert-deftest djot-test-inline-labels-and-destinations ()
-  "Preserve empty labels, nested parentheses and image escape rules."
+  "Preserve empty labels, nested parentheses and escaped destinations."
   (should (equal (djot-render-html "[]() ![](img) [t...]{.x} [中][r]\n\n[r]: /go")
                  (concat "<p><a href=\"\"></a> <img alt=\"\" src=\"img\"> "
                          "<span class=\"x\">t\u2026</span> <a href=\"/go\">中</a></p>\n")))
   (should (equal (djot-render-html "[t](a\\)b) ![x](a\\)b)")
-                 "<p><a href=\"a)b\">t</a> <img alt=\"x\" src=\"a\\)b\"></p>\n"))
+                 "<p><a href=\"a)b\">t</a> <img alt=\"x\" src=\"a)b\"></p>\n"))
   (should (equal (djot-render-html "[x](a(b)c) [y](a\nb)")
                  "<p><a href=\"a(b)c\">x</a> <a href=\"ab\">y</a></p>\n")))
+
+(ert-deftest djot-test-destination-escapes ()
+  "Links and images decode the same destination in events and HTML."
+  (dolist (pair '(("a\\)b" . "a)b") ("a\\(b" . "a(b") ("a\\\\b" . "a\\b")
+                  ("a\\qb" . "a\\qb") ("a\\1b" . "a\\1b") ("a\\中" . "a\\中")
+                  ("a\\ b" . "a b") ("a\\\tb" . "a\\\tb")
+                  ("a\\\n!b" . "a!b") ("a\\\t \nb" . "a\t b") ("a\\\r!b" . "a\\!b")
+                  ("a\\\\\\)b" . "a\\)b") ("p(a\\)b)c" . "p(a)b)c")
+                  ("`a\\*b`" . "`a\\*b`") ("<x:a\\*b>" . "<x:a\\*b>")))
+    (let* ((s (concat "[x](" (car pair) ") ![x](" (car pair) ")"))
+           (events (djot-parse s)) (url (cdr pair)))
+      (should (member (list 'start 'link (list :href url :attrs nil)) events))
+      (should (member (list 'start 'image (list :src url :attrs nil)) events))
+      (should (equal (djot-events-to-html events) (djot-render-html s))))))
 
 (ert-deftest djot-test-unresolved-reference-images ()
   "A complete reference keeps its element kind even when lookup fails."
