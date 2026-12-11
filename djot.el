@@ -2019,6 +2019,9 @@ Return index of closing run or nil."
     (setq end (1- end)))
   (if (= start end) "" (substring str start end)))
 
+;; Each inline string owns one memo shared by its recursive slices.
+;; The car is a lazily allocated bracket table.  The cdr holds the
+;; latest suffix (MARKER FROM . END) known to contain no literal closer.
 (defconst djot--balanced-bracket-re "[]\\`[]"
   "Fast-skip regexp for balanced bracket scanning.")
 
@@ -2107,6 +2110,22 @@ Never consume a closer outside END or propagate a miss to a different slice."
          (t (setq i (1+ hit))))))
     found))
 
+(defun djot--braced-close (str pos marker end memo)
+  "Find a braced MARKER closer in STR between POS and END.
+Share failed suffix searches in MEMO with simple delimiter lookahead."
+  (let ((miss (assq marker (cdr memo))))
+    (unless (and miss (>= pos (cadr miss)) (<= end (cddr miss)))
+      (let ((close (djot--find-braced-delim-close str pos marker end)))
+        (unless close
+          ;; Backticks inside comments or attributes can hide a closer
+          ;; from one scan but leave it visible to a different caller.
+          (let ((raw (string-search (string marker ?\}) str pos)))
+            (unless (and raw (< (1+ raw) end))
+              (if miss
+                  (setcdr miss (cons pos end))
+                (push (cons marker (cons pos end)) (cdr memo))))))
+        close))))
+
 (defconst djot--autolink-re
   (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+"
           "\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
@@ -2183,7 +2202,7 @@ consecutive closers that can share a single recursive parse."
              ;; Skip braced delimiters `{_ ... _}'
              ((and (= c ?\{) (< (1+ i) len)
                    (memq (aref str (1+ i)) '(?_ ?* ?= ?+ ?- ?^ ?~))
-                   (let ((close (djot--find-braced-delim-close str (+ i 2) (aref str (1+ i)) len)))
+                   (let ((close (djot--braced-close str (+ i 2) (aref str (1+ i)) len memo)))
                      (when close
                        (setq i (+ close 2))
                        t))))
@@ -2362,6 +2381,7 @@ Recursive parses of the same string share MEMO for bracket matching."
                 (links-tbl (djot--ctx-links ctx))
                 (memo (or memo (list nil)))
                 (fail-comment nil)
+                ;; Context-dependent misses stay local to this inline slice.
                 (fail-braced nil))
             (while (< i len)
               ;; Loop invariant: `i' always points to a `djot--inline-special-re' hit
@@ -2581,10 +2601,9 @@ Recursive parses of the same string share MEMO for bracket matching."
                     ((and (< (1+ i) len)
                           (memq (aref str (1+ i)) '(?_ ?* ?= ?+ ?- ?^ ?~))
                           (let* ((dch (aref str (1+ i)))
-                                 (fpos (cdr (assq dch fail-braced)))
-                                 (close (unless (and fpos (>= (+ i 2) fpos))
-                                          (or (djot--find-braced-delim-close str (+ i 2) dch len)
-                                              (progn (push (cons dch (+ i 2)) fail-braced) nil)))))
+                                 (close (unless (memq dch fail-braced)
+                                          (or (djot--braced-close str (+ i 2) dch len memo)
+                                              (progn (push dch fail-braced) nil)))))
                             (when close
                               (djot--flush-text run-start i str full-len chunks events)
                               (let* ((end-pos (+ close 2))

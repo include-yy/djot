@@ -177,6 +177,21 @@
     (should (equal (djot-parse doc)
                    (list '(start paragraph nil) (list 'str doc) '(end paragraph))))))
 
+(ert-deftest djot-test-braced-search-context ()
+  "Share only misses that remain valid under different inline lookahead."
+  ;; Backticks in an attribute or comment are literal there.  A search
+  ;; starting outside it may instead see a verbatim span hiding a closer.
+  (should (equal (djot-render-html "{*{t=\"`\"}\\\\{**}`")
+                 "<p><span t=\"`\">{*</span>\\{**}<code></code></p>\n"))
+  (should (equal (djot-render-html "{+{%`%}_{+_+}`")
+                 "<p>{+_{+_+}<code></code></p>\n"))
+  (should (equal (djot-render-html "[{*foo](x) {*bar*}")
+                 "<p><a href=\"x\">{*foo</a> <strong>bar</strong></p>\n"))
+  (should (equal (djot-render-html "a {+x `+}` y+} z")
+                 "<p>a <ins>x <code>+}</code> y</ins> z</p>\n"))
+  (should (equal (djot-render-html "{*a \\*} b*}")
+                 "<p><strong>a *} b</strong></p>\n")))
+
 (ert-deftest djot-test-local-autolinks ()
   "Distinguish literal angle brackets from autolinks inside the current slice."
   (should (equal (djot-render-html "<span>i<n</span> <https://example.net> <bad> <a@b.co>")
