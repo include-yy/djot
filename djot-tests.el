@@ -7,6 +7,7 @@
 
 (require 'ert)
 (require 'djot)
+(require 'djot-incremental)
 
 (ert-deftest djot-test-pull-api ()
   "Verify incremental pull iteration via `djot-parser-create' and `djot-parser-next'."
@@ -688,6 +689,170 @@
            (dt (- (float-time) t0)))
       (should (string-prefix-p "<p>" html))
       (should (< dt 1.0)))))
+
+;;;; Incremental buffer parsing
+
+(defun djot-test--check-buffer-events ()
+  "Check the buffer snapshot against full parsing and return the snapshot."
+  (let ((events (djot-buffer-events))
+        (source (buffer-substring-no-properties (point-min) (point-max))))
+    (should (equal events (djot-parse source)))
+    (should (equal (djot-events-to-html events) (djot-render-html source)))
+    events))
+
+(ert-deftest djot-test-incremental-local-edits ()
+  "Refresh several source ranges while previous snapshots retain their values."
+  (with-temp-buffer
+    (insert "# Title\n\nFirst *paragraph*.\n\nSecond line\nand [x][r].\n\n"
+            "~~~ html\n<a>\n~~~\n\nLast[^n].\n\n[r]: /target\n[^n]: Note.\n")
+    (djot-incremental-mode 1)
+    (let* ((original (buffer-string)) (first (djot-test--check-buffer-events))
+           (index djot--edit-index))
+      (should (eq first (djot-buffer-events)))
+      (goto-char (point-min))
+      (search-forward "First")
+      (insert "中文")
+      (search-forward "Second")
+      (insert "\nnew *line*")
+      (search-forward "<a>")
+      (replace-match "<b>\n[^literal]: code" t t)
+      (search-forward "Last")
+      (insert " note")
+      (should (= (length djot--edit-dirty) 4))
+      (djot-test--check-buffer-events)
+      (should (eq index djot--edit-index))
+      (should (equal first (djot-parse original)))
+      (should-not djot--edit-dirty))))
+
+(ert-deftest djot-test-incremental-structural-edits ()
+  "Rebuild when blanks, definitions, section IDs or note order can change."
+  (dolist (case '(("First line\nanother\n\nLast" "line" "line\n\nsplit")
+                  ("First\n\nLast" "\n\n" "\n")
+                  ("See [Name][].\n\n# Name" "# Name" "# New name")
+                  ("See [x][r].\n\n[r]: /old" "/old" "/new")
+                  ("First[^a]\n\n[^a]: A\n[^b]: B" "[^a]" "[^b]")
+                  ("|a|\n\nCaption" "Caption" "^ Actual caption")
+                  ("[^n]: note\n\nBody" "Body" "  continuation")
+                  ("~~~\nbody\n~~~\n\nLast" "body" "~~~\n# New")
+                  ("Opening\n\nBody\nline\n\nEnd" "line" "[r]: /new")))
+    (with-temp-buffer
+      (insert (nth 0 case))
+      (djot-incremental-mode 1)
+      (djot-test--check-buffer-events)
+      (let ((context djot--edit-context))
+        (goto-char (point-min))
+        (search-forward (nth 1 case))
+        (replace-match (nth 2 case) t t)
+        (djot-test--check-buffer-events)
+        (should-not (eq context djot--edit-context))))))
+
+(ert-deftest djot-test-incremental-heading-alias-order ()
+  "A new reference before a formatted heading must see the earlier namespace."
+  (with-temp-buffer
+    (insert "First plain paragraph.\n\n# *Formatted*\n\nLater paragraph.")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (goto-char (point-min))
+    (search-forward "First")
+    (insert " [x][Formatted]")
+    (goto-char (point-max))
+    (insert " [x][Formatted]")
+    (djot-test--check-buffer-events)))
+
+(ert-deftest djot-test-incremental-code-and-line-endings ()
+  "Track Unicode character positions, CRLF and empty fenced bodies."
+  (with-temp-buffer
+    (insert "标题\r\n\r\n~~~~ =html\r\n~~~~\r\n\r\nEnd")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((index djot--edit-index))
+      (goto-char (point-min))
+      (search-forward "=html\r\n")
+      (insert "~~~\r\n中文 & <b>\r\n")
+      (goto-char (point-max))
+      (insert " emoji 😀\r")
+      (djot-test--check-buffer-events)
+      (should (eq index djot--edit-index)))
+    (goto-char (point-min))
+    (search-forward "中文")
+    (delete-region (point) (point-max))
+    (djot-test--check-buffer-events)))
+
+(ert-deftest djot-test-incremental-undo-and-narrowing ()
+  "Handle undo, narrowing, missed notifications and disabling the mode."
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "First.\n\nSecond.")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (undo-boundary)
+    (insert " *text*")
+    (undo-boundary)
+    (djot-test--check-buffer-events)
+    (undo 1)
+    (should (equal (buffer-string) "First.\n\nSecond."))
+    (djot-test--check-buffer-events)
+    (save-restriction
+      (narrow-to-region 4 (point-max))
+      (djot-test--check-buffer-events)
+      (goto-char (point-max))
+      (insert " extra"))
+    (djot-test--check-buffer-events)
+    (let ((inhibit-modification-hooks t)) (insert " unseen"))
+    (djot-test--check-buffer-events)
+    (djot-incremental-mode -1)
+    (should-not djot--edit-index)
+    (djot-test--check-buffer-events)))
+
+(ert-deftest djot-test-incremental-indirect-buffer ()
+  "Independent indices in two buffers must follow shared text changes."
+  (with-temp-buffer
+    (insert "First.\n\nSecond.")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((base (current-buffer)) (clone (clone-indirect-buffer nil nil)))
+      (unwind-protect
+          (progn
+            (with-current-buffer clone
+              (djot-test--check-buffer-events)
+              (should (eq djot--edit-owner clone))
+              (goto-char (point-max))
+              (insert " from clone"))
+            (djot-test--check-buffer-events)
+            (should (eq djot--edit-owner base))
+            (goto-char (point-min))
+            (insert "New ")
+            (with-current-buffer clone (djot-test--check-buffer-events)))
+        (kill-buffer clone)))))
+
+(ert-deftest djot-test-incremental-marker-boundary ()
+  "Rebuild when insertion moves the start marker past the new text."
+  (with-temp-buffer
+    (insert "First.\n\nSecond.")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((context djot--edit-context))
+      (goto-char (point-min))
+      (insert-before-markers "# Heading\n\n")
+      (djot-test--check-buffer-events)
+      (should-not (eq context djot--edit-context)))))
+
+(ert-deftest djot-test-incremental-preview ()
+  "Render the refreshed snapshot through the interactive preview command."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  (with-temp-buffer
+    (insert "First\n\nSecond *marked*.")
+    (djot-incremental-mode 1)
+    (let ((preview (djot-render-buffer)))
+      (unwind-protect
+          (progn
+            (should djot--edit-context)
+            (goto-char (point-max))
+            (insert " & more")
+            (should (eq preview (djot-render-buffer)))
+            (let ((html (djot-render-html (buffer-string))))
+              (should (equal html (with-current-buffer preview (buffer-string))))))
+        (kill-buffer preview)))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

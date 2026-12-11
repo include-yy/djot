@@ -1375,6 +1375,16 @@ innermost div, and only if it is at least as wide as its opener."
   (setq events (djot--push-inlines (djot--paragraph-last-line line) ctx events start))
   (cons '(end paragraph) events))
 
+(defsubst djot--push-paragraph (lines attrs ctx events)
+  "Push a paragraph with ATTRS onto reversed EVENTS using CTX.
+LINES is an owned list of left-trimmed lines in reverse order."
+  (setcar lines (djot--paragraph-last-line (car lines)))
+  (push (if attrs (list 'start 'paragraph attrs) '(start paragraph nil)) events)
+  (setq events (if (cdr lines)
+                   (djot--push-multiline-paragraph (nreverse lines) ctx events)
+                 (djot--push-inlines (car lines) ctx events)))
+  (cons '(end paragraph) events))
+
 (defun djot--push-code-block (lines start end indent info attrs events)
   "Emit code or raw text in LINES from START up to END onto EVENTS.
 Strip INDENT spaces and use the fence INFO and block ATTRS."
@@ -1627,8 +1637,7 @@ IN-CONTAINER suppresses section wrappers around headings."
 
              ;; Paragraph (in Djot, blank line terminates a paragraph)
              (t
-              (let ((attrs pending-attrs)
-                    (para-lines (list (if (= fpos 0) line (substring line fpos)))))
+              (let ((para-lines (list (if (= fpos 0) line (substring line fpos)))))
                 (setq i (1+ i))
                 (while (and (< i n)
                             (let* ((cur (aref lines i))
@@ -1647,12 +1656,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                                 (push (if (= cfp 0) cur (substring cur cfp)) para-lines)
                                 (setq i (1+ i))
                                 t)))))
-                (setcar para-lines (djot--paragraph-last-line (car para-lines)))
-                (push (if attrs (list 'start 'paragraph attrs) '(start paragraph nil)) events)
-                (setq events (if (cdr para-lines)
-                                 (djot--push-multiline-paragraph (nreverse para-lines) ctx events)
-                               (djot--push-inlines (car para-lines) ctx events)))
-                (push '(end paragraph) events))))))))
+                (setq events (djot--push-paragraph para-lines pending-attrs ctx events)))))))))
       (when outer-limits
         ;; Finish all levels sharing an implicit end.  An explicit fence
         ;; consumes one line, never a line belonging to the parent.
@@ -3543,8 +3547,9 @@ Restrict escaping and footnote edits to the newly inserted text."
 
 ;;;; Interactive Commands
 
-(defun djot--replace-preview (parser)
-  "Replace the current preview with HTML from PARSER as one undoable edit."
+(defun djot--replace-preview (events)
+  "Replace the current preview with HTML from EVENTS as one undoable edit.
+EVENTS is a list or a pull parser."
   (let ((inhibit-modification-hooks t))
     (atomic-change-group
       (erase-buffer)
@@ -3554,25 +3559,22 @@ Restrict escaping and footnote edits to the newly inserted text."
         ;; so the change group can roll back a partially rendered block.
         (unwind-protect
             (let ((buffer-undo-list t))
-              (djot--insert-html parser))
+              (djot--insert-html events))
           (when (< (point-min) (point-max))
             ;; Erasing an empty, unmodified preview creates no undo entry.
             (unless modified
               (push (cons t (visited-file-modtime)) buffer-undo-list))
             (push (cons (point-min) (point-max)) buffer-undo-list)))))))
 
-;;;###autoload
-(defun djot-render-region (beg end)
-  "Render Djot markup in region BEG..END to HTML in `*djot-html*'."
-  (interactive "r")
-  (let ((parser (djot-parser-create (buffer-substring-no-properties beg end)))
-        (buf (get-buffer-create "*djot-html*")))
+(defun djot--display-preview (events)
+  "Render EVENTS, display the HTML preview and return its buffer."
+  (let ((buf (get-buffer-create "*djot-html*")))
     (with-current-buffer buf
       ;; On failure keep the previous view as well as its contents.
       (save-excursion
         (save-restriction
           (widen)
-          (djot--replace-preview parser)))
+          (djot--replace-preview events)))
       (widen)
       (goto-char (point-min))
       (when (fboundp 'html-mode) (html-mode)))
@@ -3580,10 +3582,21 @@ Restrict escaping and footnote edits to the newly inserted text."
     buf))
 
 ;;;###autoload
+(defun djot-render-region (beg end)
+  "Render Djot markup in region BEG..END to HTML in `*djot-html*'."
+  (interactive "r")
+  (djot--display-preview (djot-parser-create (buffer-substring-no-properties beg end))))
+
+(declare-function djot-buffer-events "djot-incremental" ())
+
+;;;###autoload
 (defun djot-render-buffer ()
-  "Render the current buffer's Djot markup to HTML in `*djot-html*'."
+  "Render accessible Djot markup to HTML in `*djot-html*'.
+Use cached events when `djot-incremental-mode' is active in a full buffer."
   (interactive)
-  (djot-render-region (point-min) (point-max)))
+  (if (and (bound-and-true-p djot-incremental-mode) (not (buffer-narrowed-p)))
+      (djot--display-preview (djot-buffer-events))
+    (djot-render-region (point-min) (point-max))))
 
 ;;;###autoload
 (defun djot-render-file (input-file &optional output-file)

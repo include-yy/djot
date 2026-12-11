@@ -28,6 +28,50 @@ A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser 
 (djot-events-to-html (djot-parse "Hello *world*!"))
 ```
 
+### Reading events
+
+`djot-parse` returns events in document order. For example,
+`(djot-parse "One *word*.")` returns
+
+```elisp
+((start paragraph nil) (str "One ") (start strong nil) (str "word")
+ (end strong) (str ".") (end paragraph))
+```
+
+Container events use `(start KIND META)` and `(end KIND)`. Metadata depends
+on the element. For example, a link stores its destination under `:href`,
+and its HTML attributes under `:attrs`. Leaf events include `(str TEXT)`,
+`(softbreak)` and `(footnote-ref LABEL)`. Referenced footnote bodies follow
+the main document in first-reference order. Treat events as read-only.
+
+### Repeated parsing in an editing buffer
+
+Load the optional buffer cache and enable it in the Djot source buffer.
+
+```elisp
+(require 'djot-incremental)
+(djot-incremental-mode 1)
+(djot-buffer-events)  ; Build the first snapshot.
+;; Edit the buffer, then request the updated events or preview.
+(djot-buffer-events)
+(djot-render-buffer)
+```
+
+The first query uses the normal block parser to index the buffer. Edits are
+collected until the next query. Changes inside eligible top-level paragraphs
+and closed fenced code bodies reparse just those ranges. Unchanged blocks
+share events with the previous snapshot. Returning the full list after an
+edit still takes time proportional to the number of events. Repeated queries
+between edits return the cached list directly.
+
+Paragraphs qualify when blank lines or document edges isolate them and their
+lines can be recognized as ordinary prose. Changing block boundaries,
+definitions, headings, or the order of footnote references rebuilds the index.
+Lists, tables and ambiguous line starts also use the full parser on edit.
+Queries in a narrowed buffer parse its accessible text as a standalone
+document. `M-x djot-render-buffer` uses the cache when enabled and renders
+the complete HTML preview on request.
+
 ## Running Tests
 
 ```bash
