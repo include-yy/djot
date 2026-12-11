@@ -2374,8 +2374,14 @@ reusable closing positions, from the outermost to the innermost."
       close)
      ((zerop remaining) close))))
 
-(defun djot--attach-trailing-attrs (events attrs)
-  "Attach ATTRS to the last element in reversed EVENTS, or wrap preceding word."
+(defconst djot--word-space-table
+  (djot--make-char-table '((9 . 13) (#x2000 . #x200a))
+                         '(?\s #xa0 #x1680 #x2028 #x2029 #x202f #x205f #x3000 #xfeff))
+  "Whitespace that separates a bare word from preceding inline text.")
+
+(defun djot--attach-trailing-attrs (events attrs &optional tail-length)
+  "Attach ATTRS to the last element in reversed EVENTS, or wrap its last word.
+TAIL-LENGTH bounds the final source fragment of a combined text event."
   (if (null attrs)
       events
     (let ((top (car events)))
@@ -2407,11 +2413,12 @@ reusable closing positions, from the outermost to the innermost."
        ;; Last event is `(str S)': wrap trailing non-whitespace token in `<span ...>'
        ((and (consp top) (eq (car top) 'str))
         (let* ((s (cadr top))
-               (len (length s)))
-          (if (and (> len 0) (not (djot--ws-char-p (aref s (1- len)))))
+               (len (length s))
+               (limit (if tail-length (- len tail-length) 0)))
+          (if (and (> len limit) (not (aref djot--word-space-table (aref s (1- len)))))
               (let ((i (1- len))
                     (rest (cdr events)))
-                (while (and (> i 0) (not (djot--ws-char-p (aref s (1- i)))))
+                (while (and (> i limit) (not (aref djot--word-space-table (aref s (1- i)))))
                   (setq i (1- i)))
                 (when (> i 0)
                   (push (list 'str (substring s 0 i)) rest))
@@ -2873,9 +2880,14 @@ CONTINUATION means the slice follows an already parsed nested pair."
                     ;; Inline attributes attached to preceding word/element
                     ((let ((attr-res (djot--parse-consecutive-attrs str i len)))
                        (when attr-res
-                         (djot--flush-text run-start i str full-len chunks events)
-                         (setq events (djot--attach-trailing-attrs events (car attr-res))
-                               i (cdr attr-res))
+                         ;; Escapes and comments can join several fragments
+                         ;; in one str event.  Only the last can own attributes.
+                         (let ((tail (and chunks (if (and run-start (< run-start i))
+                                                     (- i run-start)
+                                                   (length (car chunks))))))
+                           (djot--flush-text run-start i str full-len chunks events)
+                           (setq events (djot--attach-trailing-attrs events (car attr-res) tail)
+                                 i (cdr attr-res)))
                          t)))
                     (t
                      (unless run-start (setq run-start i))

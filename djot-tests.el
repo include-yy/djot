@@ -84,6 +84,18 @@
   (should (equal (djot-render-html "`a`{% c %}{.x} `b` *c*{% c %}{.y} *d*\n")
                  "<p><code class=\"x\">a</code> <code>b</code> <strong class=\"y\">c</strong> <strong>d</strong></p>\n")))
 
+(ert-deftest djot-test-attribute-text-fragments ()
+  "Wrap only the final word in the last source fragment."
+  (dolist (pair '(("abc\\*def{.x}" . "abc<span class=\"x\">*def</span>")
+                  ("abc\\*def\\#ghi{.x}" . "abc*def<span class=\"x\">#ghi</span>")
+                  ("![x\\*y][r{.x}" . "![x<span class=\"x\">*y][r</span>")
+                  ("a{%c%}b{.x}" . "a<span class=\"x\">b</span>")
+                  ("a\\*{%c%}{.x}" . "a<span class=\"x\">*</span>")
+                  ("a\\* b{.x}" . "a* <span class=\"x\">b</span>")
+                  ("a　b{.x}" . "a　<span class=\"x\">b</span>")
+                  ("a\u00a0{.x}" . "a\u00a0")))
+    (should (equal (djot-render-html (car pair)) (concat "<p>" (cdr pair) "</p>\n")))))
+
 (ert-deftest djot-test-attribute-order-and-overrides ()
   "Preserve order and duplicate semantics across the alist-to-hash transition."
   (let* ((keys (mapconcat (lambda (i) (format "k%d=old" i))
