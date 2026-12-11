@@ -126,6 +126,30 @@
   (should (equal (djot-render-html ": term\n\n  desc\n")
                  "<dl>\n<dt>term</dt>\n<dd>\n<p>desc</p>\n</dd>\n</dl>\n")))
 
+(ert-deftest djot-test-quote-prefixes ()
+  "Respect lazy continuations and consume the separator after a quote marker."
+  (should (equal (djot-render-html "> > a\n> > b\n> c\n>\n> d\n")
+                 (concat "<blockquote>\n<blockquote>\n<p>a\nb\nc</p>\n"
+                         "</blockquote>\n<p>d</p>\n</blockquote>\n")))
+  (should (equal (djot-render-html "{.outer}\n> > text\nlazy\n\nend")
+                 (concat "<blockquote class=\"outer\">\n<blockquote>\n<p>text\nlazy</p>\n"
+                         "</blockquote>\n</blockquote>\n<p>end</p>\n")))
+  ;; Check cursor progress before asking for the rest of the document.
+  (let ((p (djot-parser-create ">\ttext\n>\tmore\n\nend")))
+    (should (equal (djot-parser-next p) '(start blockquote nil)))
+    (should (= (aref p 3) 2))
+    (should (equal (djot-events-to-html p) "<p>text\nmore</p>\n</blockquote>\n<p>end</p>\n"))))
+
+(ert-deftest djot-test-deep-multiline-quotes ()
+  "Share the quote depth across lines and preserve the body of nested code."
+  (let* ((n 1500)
+         (prefix (apply #'concat (make-list n "> ")))
+         (doc (concat prefix "~~~\n" prefix " a\n" prefix "~~~")))
+    (should (equal (djot-render-html doc)
+                   (concat (apply #'concat (make-list n "<blockquote>\n"))
+                           "<pre><code> a\n</code></pre>\n"
+                           (apply #'concat (make-list n "</blockquote>\n")))))))
+
 (ert-deftest djot-test-div-bounds ()
   "Keep child blocks inside their fences and preserve literal colons in code."
   (should (equal (djot-render-html
