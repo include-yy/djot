@@ -1,4 +1,4 @@
-;;; bench-scaling.el --- Djot parser growth benchmarks -*- lexical-binding: t; -*-
+;;; bench-scaling.el --- Djot growth benchmarks -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: MIT
 
@@ -71,12 +71,15 @@
     ('attribute-sets (concat "x" (djot-bench--keys n "{k%04d=x}")))
     ('attribute-rows (concat (djot-bench--keys n "{k%04d=x}\n") "text\n"))
     ('classes (concat "x{" (djot-bench--repeat n " .chapter") "}"))
-    ('quoted-lines (concat "{title=\"note\n" (djot-bench--repeat n "  more notes\n")
-                           "  end\"}\ntext\n"))
-    ('keys-on-lines (concat "{\n" (djot-bench--keys n "  k%04d=ok\n") "  }\ntext\n"))
+    ('quoted-lines
+     (concat "{title=\"note\n" (djot-bench--repeat n "  more notes\n")
+             "  end\"}\ntext\n"))
+    ('keys-on-lines
+     (concat "{\n" (djot-bench--keys n "  k%04d=ok\n") "  }\ntext\n"))
     ('brackets (concat (make-string n ?\[) "math" (make-string n ?\])))
     ('link-drafts (djot-bench--repeat n "see [ref](draft "))
-    ('nested-spans (concat (make-string n ?\[) "text" (djot-bench--repeat n "]{.note}")))
+    ('nested-spans
+     (concat (make-string n ?\[) "text" (djot-bench--repeat n "]{.note}")))
     ('delimiter-run (concat "word " (make-string n ?_) " tail"))
     ('paired-run (let ((run (make-string n ?_))) (concat run "text" run)))
     ('staggered-run (concat (make-string n ?_) (djot-bench--repeat n "x_")))
@@ -92,11 +95,13 @@
     ('nested-lists (concat (djot-bench--repeat n "- ") "text"))
     ('list-lazy (concat (djot-bench--repeat n "- ") "text\nsecond line"))
     ('mixed-prefixes (concat (djot-bench--repeat n "- > ") "text"))
-    ('nested-notes (concat "A[^n0001]\n\n" (djot-bench--keys n "[^n%04d]: ") "text"))
+    ('nested-notes
+     (concat "A[^n0001]\n\n" (djot-bench--keys n "[^n%04d]: ") "text"))
     ('indented-notes
      (concat "A[^n0001]\n\n"
              (mapconcat (lambda (i)
-                          (concat (make-string (* 2 (1- i)) ?\s) (format "[^n%04d]: text" i)))
+                          (concat (make-string (* 2 (1- i)) ?\s)
+                                  (format "[^n%04d]: text" i)))
                         (number-sequence 1 n) "\n")))
     ('mixed-quotes (djot-bench--repeat n " \"a b's"))))
 
@@ -137,7 +142,8 @@
 (defun djot-bench-scaling ()
   "Print median parse times, doubling ratios, allocations and scan counts."
   (princ (format "Emacs %s   %s\n" emacs-version (symbol-file 'djot-parse)))
-  (princ "Family               N    Bytes       ms   Ratio   Conses   String chars    Calls  Helper\n")
+  (princ (concat "Family               N    Bytes       ms   Ratio   Conses"
+                 "   String chars    Calls  Helper\n"))
   (dolist (spec djot-bench--families)
     (let ((n (cadr spec)) (helper (nth 2 spec)) previous)
       (dotimes (_ 3)
