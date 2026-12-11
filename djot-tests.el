@@ -126,6 +126,38 @@
   (should (equal (djot-render-html ": term\n\n  desc\n")
                  "<dl>\n<dt>term</dt>\n<dd>\n<p>desc</p>\n</dd>\n</dl>\n")))
 
+(ert-deftest djot-test-div-bounds ()
+  "Keep child blocks inside their fences and preserve literal colons in code."
+  (should (equal (djot-render-html
+                  ":::: outer\n::: inner\n~~~\n::::\n~~~\n:::\n- item\n::::\nNext")
+                 (concat "<div class=\"outer\">\n<div class=\"inner\">\n"
+                         "<pre><code>::::\n</code></pre>\n</div>\n"
+                         "<ul>\n<li>\nitem\n</li>\n</ul>\n</div>\n<p>Next</p>\n")))
+  (should (equal (djot-render-html "::: box\n|a|b|\n\n^ Cap\n:::\nTail")
+                 (concat "<div class=\"box\">\n<table>\n<caption>Cap</caption>\n"
+                         "<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n</table>\n</div>\n<p>Tail</p>\n")))
+  (should (equal (djot-render-html "::: a\n::: b\ntext")
+                 "<div class=\"a\">\n<div class=\"b\">\n<p>text</p>\n</div>\n</div>\n"))
+  (should (equal (djot-render-html ":::: outer\n::: inner\n{key=\"value\n  :::\n  more\"}\n::::\nend")
+                 (concat "<div class=\"outer\">\n<div class=\"inner\">\n"
+                         "<p>{key=“value</p>\n</div>\n<p>more”</p>\n</div>\n<p>end</p>\n"))))
+
+(ert-deftest djot-test-deep-divs ()
+  "Pull one deeply nested div without traversing the following block."
+  (let* ((n 1500)
+         (doc (concat (apply #'concat (make-list n "::: box\n"))
+                      "text\n" (apply #'concat (make-list n ":::\n")) "next"))
+         (parser (djot-parser-create doc)))
+    (dotimes (_ n)
+      (should (equal (djot-parser-next parser) '(start div (("class" . "box"))))))
+    (should (equal (djot-parser-next parser) '(start paragraph nil)))
+    (should (equal (djot-parser-next parser) '(str "text")))
+    (should (equal (djot-parser-next parser) '(end paragraph)))
+    (dotimes (_ n)
+      (should (equal (djot-parser-next parser) '(end div))))
+    (should (= (aref parser 3) (1+ (* 2 n))))
+    (should (equal (djot-events-to-html parser) "<p>next</p>\n"))))
+
 (ert-deftest djot-test-tables ()
   "Verify pipe tables with headers, alignment, and caption."
   (should (equal (djot-render-html "| a | b |\n|:---|---:|\n| 1 | 2 |\n\n^ Cap\n")

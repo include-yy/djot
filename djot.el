@@ -1139,7 +1139,7 @@ Return a 6-slot context vector."
                        t))))
              ;; Standalone block attributes are the only cons records.
              ((and (= fc ?\{)
-                   (let ((res (djot--try-block-attrs lines i)))
+                   (let ((res (djot--try-block-attrs lines i n)))
                      (when res
                        (aset pre-vec i res)
                        (push (car res) attr-groups)
@@ -1254,28 +1254,29 @@ Return a 6-slot context vector."
           (puthash norm (cons (concat "#" sec-id) nil) links))))
     (vector links footnotes used-ids lines fpos-vec pre-vec)))
 
-;; A block attribute source is [lines next-index current-line].  Inline
+;; A block attribute source is [lines next-index current-line limit].  Inline
 ;; attributes use only their bounded string slice and have no source.
 (defun djot--next-attr-line (source)
   "Advance SOURCE to a nonblank continuation starting with a space."
   (when source
     (let ((lines (aref source 0))
           (i (aref source 1)))
-      (when (< i (length lines))
+      (when (< i (aref source 3))
         (let ((line (aref lines i)))
           (when (and (> (length line) 0) (= (aref line 0) ?\s)
                      (not (djot--blank-line-p line)))
             (aset source 1 (1+ i))
             (aset source 2 line)))))))
 
-(defun djot--try-block-attrs (lines idx)
-  "Read standalone attribute groups in LINES starting at IDX.
+(defun djot--try-block-attrs (lines idx &optional limit)
+  "Read standalone attribute groups in LINES starting at IDX before LIMIT.
 Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
-  (let* ((line (djot--trim-ws (aref lines idx)))
+  (let* ((limit (or limit (length lines)))
+         (line (djot--trim-ws (aref lines idx)))
          (next (1+ idx))
-         (source (and (< next (length lines))
+         (source (and (< next limit)
                       (string-prefix-p " " (aref lines next))
-                      (vector lines next line)))
+                      (vector lines next line limit)))
          (res (djot--parse-attrs-at line 0 nil source)))
     (when res
       (when source
@@ -1365,6 +1366,37 @@ Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
   "Make a parser for LINES with context CTX and initial reversed EVENTS."
   (vector 'djot-parser events lines 0 ctx nil 'blocks nil))
 
+(defun djot--scan-div (lines start limit width ends)
+  "Find the end of a WIDTH-colon div in LINES at START before LIMIT.
+Return (CLOSE . ENDS), indexing nested named divs in ENDS as we go.
+An unclosed div ends at LIMIT.  A bare fence can close only the
+innermost div, and only if it is at least as wide as its opener."
+  (let ((i (1+ start)) stack close)
+    (while (and (< i limit) (not close))
+      (let* ((line (aref lines i))
+             (ch (djot--first-nonblank-char line))
+             fence)
+        (cond
+         ((and (or (eq ch ?`) (eq ch ?~))
+               (setq fence (djot--code-fence-match line)))
+          ;; Colons inside verbatim blocks are literal text.
+          (setq i (1+ i))
+          (while (and (< i limit)
+                      (not (djot--code-fence-close-p (aref lines i) ch (cadr fence))))
+            (setq i (1+ i))))
+         ((and (eq ch ?:) (setq fence (djot--div-fence-match line)))
+          (cond
+           ((not (string-empty-p (cadr fence)))
+            (unless ends (setq ends (make-hash-table :test #'eql :size 8)))
+            (push (cons i (car fence)) stack))
+           ((>= (car fence) (if stack (cdar stack) width))
+            (if stack
+                (puthash (car (pop stack)) i ends)
+              (setq close i))))))
+        (setq i (1+ i))))
+    (dolist (entry stack) (puthash (car entry) limit ends))
+    (cons (or close limit) ends)))
+
 (defun djot--parse-next-block (parser &optional in-container)
   "Push one block onto PARSER's reversed events, advancing its cursor.
 IN-CONTAINER suppresses section wrappers around headings."
@@ -1374,6 +1406,8 @@ IN-CONTAINER suppresses section wrappers around headings."
          (ctx (aref parser 4))
          (section-stack (aref parser 5))
          (n (length lines))
+         (div-ends nil)
+         (outer-limits nil)
          (attr-groups nil)
          (done nil)
          (top-p (and (not in-container) (eq lines (djot--ctx-lines ctx))))
@@ -1396,7 +1430,7 @@ IN-CONTAINER suppresses section wrappers around headings."
          ((let ((res (if pre-vec
                          (and (consp pre) pre)
                        (and (= (aref line fpos) ?\{)
-                            (djot--try-block-attrs lines i)))))
+                            (djot--try-block-attrs lines i n)))))
             (when res
               (push (car res) attr-groups)
               (setq i (cdr res))
@@ -1575,53 +1609,23 @@ IN-CONTAINER suppresses section wrappers around headings."
                              (push '(end code-block) events))))
                        t))))
 
-             ;; Fenced div :::
+             ;; Enter the div in the same vector.  Its closing fence is
+             ;; the exclusive limit for every block reader inside it.
              ((and (= fc ?:)
                    (let ((div (djot--div-fence-match line)))
                      (when div
-                       (let ((cls (nth 1 div))
-                             (attrs pending-attrs)
-                             (inner-lines nil)
-                             (div-stack (list (nth 0 div)))
-                             (in-code nil))
-                         (setq i (1+ i) done t)
-                         (while (and (< i n) div-stack)
-                           (let ((cur (aref lines i)))
-                             (cond
-                              (in-code
-                               (push cur inner-lines)
-                               (when (djot--code-fence-close-p cur (car in-code) (cdr in-code))
-                                 (setq in-code nil))
-                               (setq i (1+ i)))
-                              ((let ((cf (djot--code-fence-match cur)))
-                                 (when cf
-                                   (setq in-code (cons (nth 0 cf) (nth 1 cf)))
-                                   (push cur inner-lines)
-                                   (setq i (1+ i))
-                                   t)))
-                              ((let ((sub (djot--div-fence-match cur)))
-                                 (when sub
-                                   (cond
-                                    ((and (string-empty-p (nth 1 sub))
-                                          (>= (nth 0 sub) (car div-stack)))
-                                     (pop div-stack)
-                                     (when div-stack (push cur inner-lines))
-                                     (setq i (1+ i))
-                                     t)
-                                    ((not (string-empty-p (nth 1 sub)))
-                                     (push (nth 0 sub) div-stack)
-                                     (push cur inner-lines)
-                                     (setq i (1+ i))
-                                     t)))))
-                              (t
-                               (push cur inner-lines)
-                               (setq i (1+ i))))))
-                         (let ((merged (if (string-empty-p cls)
-                                           attrs
-                                         (djot--attrs-merge attrs (list (cons "class" cls))))))
-                           (push (if merged (list 'start 'div merged) '(start div nil)) events)
-                           (setq events (djot--push-blocks (vconcat (nreverse inner-lines)) ctx events t))
-                           (push '(end div) events)))
+                       (let* ((cls (cadr div))
+                              (attrs (if (string-empty-p cls)
+                                         pending-attrs
+                                       (djot--attrs-merge pending-attrs (list (cons "class" cls)))))
+                              (close (and div-ends (gethash i div-ends))))
+                         (unless close
+                           (let ((bounds (djot--scan-div lines i n (car div) div-ends)))
+                             (setq close (car bounds) div-ends (cdr bounds))))
+                         (push (if attrs (list 'start 'div attrs) '(start div nil)) events)
+                         (push n outer-limits)
+                         (setq n (min close n) i (1+ i)
+                               in-container t pre-vec nil))
                        t))))
 
              ;; Block quote > (must be followed by space/tab or EOL)
@@ -1659,14 +1663,14 @@ IN-CONTAINER suppresses section wrappers around headings."
              ((and (djot--list-plausible-p line fpos)
                    (let ((lm (djot--list-marker-match line)))
                      (when lm
-                       (let ((res (djot--parse-list lines i lm pending-attrs ctx events)))
+                       (let ((res (djot--parse-list lines i lm pending-attrs ctx events n)))
                          (setq events (car res)
                                i (cdr res) done t))
                        t))))
 
              ;; Pipe table
              ((and (= fc ?|) (djot--table-row-p line))
-              (let ((res (djot--parse-table lines i pending-attrs ctx events)))
+              (let ((res (djot--parse-table lines i pending-attrs ctx events n)))
                 (setq events (car res)
                       i (cdr res) done t)))
 
@@ -1700,7 +1704,16 @@ IN-CONTAINER suppresses section wrappers around headings."
                 (setq events (if (cdr para-lines)
                                  (djot--push-multiline-paragraph (nreverse para-lines) ctx events)
                                (djot--push-inlines (car para-lines) ctx events)))
-                (push '(end paragraph) events)))))))))
+                (push '(end paragraph) events))))))))
+      (when outer-limits
+        ;; Finish all levels sharing an implicit end.  An explicit fence
+        ;; consumes one line, never a line belonging to the parent.
+        (while (and outer-limits (= i n))
+          (push '(end div) events)
+          (setq n (pop outer-limits)
+                i (min (1+ i) n)
+                attr-groups nil))
+        (setq done (null outer-limits))))
     (aset parser 1 events)
     (aset parser 3 i)
     (aset parser 5 section-stack)))
@@ -1725,15 +1738,15 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
   "Push blocks from LINES onto reversed EVENTS using CTX and IN-CONTAINER."
   (djot--parse-blocks (djot--make-parser lines ctx events) in-container))
 
-(defun djot--disambiguate-roman-style (lines start-idx first-lm)
-  "Disambiguate single-letter Roman vs alpha list marker (e.g. `i. a\\nj. b')."
+(defun djot--disambiguate-roman-style (lines start-idx first-lm limit)
+  "Resolve Roman or alpha FIRST-LM in LINES at START-IDX before LIMIT."
   (let ((style (djot--lm-style first-lm))
         (inner (djot--lm-inner first-lm))
         (delim (djot--lm-marker first-lm))
         (indent (djot--lm-indent first-lm)))
     (if (and (memq style '(lower-roman upper-roman))
              (= (length inner) 1)
-             (< (1+ start-idx) (length lines)))
+             (< (1+ start-idx) limit))
         (let* ((nxt-lm (djot--list-marker-match (aref lines (1+ start-idx)))))
           (if (and nxt-lm
                    (eq (djot--lm-kind nxt-lm) 'ordered)
@@ -1754,11 +1767,10 @@ When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
             first-lm))
       first-lm)))
 
-(defun djot--parse-list (lines start-idx first-lm attrs ctx events)
-  "Parse a Djot list starting at START-IDX in LINES.
+(defun djot--parse-list (lines start-idx first-lm attrs ctx events n)
+  "Parse a Djot list in LINES from START-IDX up to the exclusive limit N.
 Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
-  (let* ((first-lm (djot--disambiguate-roman-style lines start-idx first-lm))
-         (n (length lines))
+  (let* ((first-lm (djot--disambiguate-roman-style lines start-idx first-lm n))
          (kind (djot--lm-kind first-lm))
          (marker (djot--lm-marker first-lm))
          (style (djot--lm-style first-lm))
@@ -1928,11 +1940,10 @@ Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
       (push '(end list) events)
       (cons events i))))
 
-(defun djot--parse-table (lines start-idx attrs ctx events)
-  "Parse a Djot pipe table starting at START-IDX in LINES.
+(defun djot--parse-table (lines start-idx attrs ctx events n)
+  "Parse a Djot pipe table in LINES from START-IDX up to the exclusive limit N.
 Push onto reversed EVENTS and return (EVENTS . NEXT-IDX)."
-  (let ((n (length lines))
-        (i start-idx)
+  (let ((i start-idx)
         (rows nil)
         (caption nil))
     (while (and (< i n) (djot--table-row-p (aref lines i)))
