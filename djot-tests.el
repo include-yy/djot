@@ -145,6 +145,9 @@
 
 (ert-deftest djot-test-lists ()
   "Verify bullet, ordered (alpha/Roman), task, and definition lists."
+  (dolist (case '(("- a\n\n  b" . nil) ("- a\n\n  - b" . t)))
+    (let ((opener (car (djot-parse (car case)))))
+      (should (eq (plist-get (nth 2 opener) :tight) (cdr case)))))
   (should (equal (djot-render-html "- [ ] todo\n- [x] done\n")
                  "<ul class=\"task-list\">\n<li>\n<input disabled=\"\" type=\"checkbox\"/>\ntodo\n</li>\n<li>\n<input disabled=\"\" type=\"checkbox\" checked=\"\"/>\ndone\n</li>\n</ul>\n"))
   (should (equal (djot-render-html "i. one\nii. two\n")
