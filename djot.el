@@ -601,14 +601,6 @@ prefix or lazy continuation goes through normal block parsing."
           (aset lines j (substring line pos)))))
     depth))
 
-(defconst djot--lower-roman-table
-  (djot--make-char-table nil '(?i ?v ?x ?l ?c ?d ?m))
-  "Lookup char-table for lowercase Roman numeral characters.")
-
-(defconst djot--upper-roman-table
-  (djot--make-char-table nil '(?I ?V ?X ?L ?C ?D ?M))
-  "Lookup char-table for uppercase Roman numeral characters.")
-
 (defconst djot--roman-val-table
   (let ((ct (make-char-table 'djot--char-table nil)))
     (dolist (pair '((?i . 1) (?I . 1) (?v . 5) (?V . 5) (?x . 10) (?X . 10)
@@ -620,11 +612,12 @@ prefix or lazy continuation goes through normal block parsing."
 
 (defconst djot--list-fc-table
   (let ((ct (make-char-table 'djot--char-table nil)))
-    (set-char-table-range ct '(?a . ?z) 'lalpha)
-    (set-char-table-range ct '(?A . ?Z) 'ualpha)
-    (set-char-table-range ct '(?0 . ?9) 'digit)
-    (dolist (c '(?i ?v ?x ?l ?c ?d ?m)) (aset ct c 'lroman))
-    (dolist (c '(?I ?V ?X ?L ?C ?D ?M)) (aset ct c 'uroman))
+    (set-char-table-range ct '(?a . ?z) 'lower-alpha)
+    (set-char-table-range ct '(?A . ?Z) 'upper-alpha)
+    (set-char-table-range ct '(?0 . ?9) 'decimal)
+    ;; A single Roman letter can be disambiguated by the next list item.
+    (dolist (c '(?i ?v ?x ?l ?c ?d ?m)) (aset ct c 'lower-roman))
+    (dolist (c '(?I ?V ?X ?L ?C ?D ?M)) (aset ct c 'upper-roman))
     (dolist (c '(?- ?* ?+ ?:)) (aset ct c 'bullet))
     (aset ct ?\( 'paren)
     ct)
@@ -633,14 +626,6 @@ prefix or lazy continuation goes through normal block parsing."
 (defconst djot--subblock-starter-table
   (djot--make-char-table nil '(?\{ ?\[ ?- ?* ?# ?` ?~ ?: ?> ?|))
   "Lookup char-table for characters that can initiate a non-paragraph block.")
-
-(defsubst djot--lower-roman-char-p (ch)
-  "Return non-nil if CH is a lowercase Roman numeral character."
-  (aref djot--lower-roman-table ch))
-
-(defsubst djot--upper-roman-char-p (ch)
-  "Return non-nil if CH is an uppercase Roman numeral character."
-  (aref djot--upper-roman-table ch))
 
 (defsubst djot--roman-char-val (ch)
   "Return integer value of Roman numeral character CH, or nil."
@@ -691,7 +676,7 @@ prefix or lazy continuation goes through normal block parsing."
         (cond
          ((eq cls 'bullet)
           (or (= p1 len) (= (aref line p1) ?\s)))
-         ((or (eq cls 'lalpha) (eq cls 'ualpha))
+         ((memq cls '(lower-alpha upper-alpha))
           (and (< p1 len)
                (let ((c1 (aref line p1)))
                  (or (= c1 ?.) (= c1 ?\))))))
@@ -702,28 +687,19 @@ prefix or lazy continuation goes through normal block parsing."
 Return t for a PRED-ONLY match, otherwise the list-marker vector."
   (let* ((limit (length line))
          (paren (= (aref line pos) ?\())
-         (beg (if paren (1+ pos) pos))
-         (end (1+ beg)))
+         (beg (if paren (1+ pos) pos)))
     (when (< beg limit)
-      (let ((first (aref line beg)) style)
-        ;; Roman letters have priority over single-letter alpha markers.
-        ;; The next list item can later disambiguate a lone i, v, etc.
-        (cond
-         ((<= ?0 first ?9)
-          (setq style 'decimal)
-          (while (and (< end limit) (<= ?0 (aref line end) ?9))
-            (setq end (1+ end))))
-         ((djot--lower-roman-char-p first)
-          (setq style 'lower-roman)
-          (while (and (< end limit) (djot--lower-roman-char-p (aref line end)))
-            (setq end (1+ end))))
-         ((djot--upper-roman-char-p first)
-          (setq style 'upper-roman)
-          (while (and (< end limit) (djot--upper-roman-char-p (aref line end)))
-            (setq end (1+ end))))
-         ((<= ?a first ?z) (setq style 'lower-alpha))
-         ((<= ?A first ?Z) (setq style 'upper-alpha)))
-        (when (and style (< end limit))
+      (let* ((first (aref line beg))
+             (style (aref djot--list-fc-table first))
+             (end (pcase style
+                    ((or 'lower-alpha 'upper-alpha) (1+ beg))
+                    ((or 'decimal 'lower-roman 'upper-roman)
+                     (let ((i (1+ beg)))
+                       (while (and (< i limit)
+                                   (eq (aref djot--list-fc-table (aref line i)) style))
+                         (setq i (1+ i)))
+                       i)))))
+        (when (and end (< end limit))
           (let* ((ch (aref line end))
                  (marker (cond (paren (and (= ch ?\)) "()"))
                                ((= ch ?.) ".")
