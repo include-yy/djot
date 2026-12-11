@@ -1612,12 +1612,11 @@ IN-CONTAINER suppresses section wrappers around headings."
                     ;; Keep trailing `\ ' intact
                     (unless (and (> e 0) (= (aref last-l (1- e)) ?\\) (= (aref last-l e) ?\s))
                       (setcar para-lines (substring last-l 0 e)))))
-                (let ((text (if (cdr para-lines)
-                                (mapconcat #'identity (nreverse para-lines) "\n")
-                              (car para-lines))))
-                  (push (if attrs (list 'start 'paragraph attrs) '(start paragraph nil)) events)
-                  (setq events (djot--push-inlines text ctx events))
-                  (push '(end paragraph) events))))))))))
+                (push (if attrs (list 'start 'paragraph attrs) '(start paragraph nil)) events)
+                (setq events (if (cdr para-lines)
+                                 (djot--push-multiline-paragraph (nreverse para-lines) ctx events)
+                               (djot--push-inlines (car para-lines) ctx events)))
+                (push '(end paragraph) events)))))))))
     (aset parser 1 events)
     (aset parser 3 i)
     (aset parser 5 section-stack)))
@@ -2204,6 +2203,21 @@ Respects nested same-delimiter openers and unbalanced brackets."
 (defconst djot--inline-special-re
   "[\n\\$`<\\[{_*^~'\"]\\|\\.\\.\\.\\|--\\|!\\[\\|:[a-zA-Z0-9_+-]"
   "Regexp matching inline triggers while skipping isolated `.', `-', `:', `!' in C.")
+
+(defun djot--push-multiline-paragraph (lines ctx events)
+  "Push paragraph LINES in document order onto reversed EVENTS using CTX.
+Reuse whole lines up to the first inline trigger.  Markup can span any
+number of subsequent lines, so parse the rest of the paragraph together."
+  (let ((rest lines))
+    (while (and rest (not (string-match-p djot--inline-special-re (car rest))))
+      (unless (eq rest lines) (push '(softbreak) events))
+      (push (list 'str (pop rest)) events))
+    (if (null rest)
+        events
+      ;; Keep the boundary newline so a comment at the start of this
+      ;; line is still treated as being inside the paragraph.
+      (unless (eq rest lines) (push "" rest))
+      (djot--push-inlines (mapconcat #'identity rest "\n") ctx events))))
 
 (defmacro djot--flush-text (run-start end-pos str full-len chunks events)
   "Flush pending literal slice RUN-START..END-POS and CHUNKS into EVENTS."

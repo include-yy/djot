@@ -95,6 +95,20 @@
   (should (equal (djot-render-html "[<https://example.net](u)>")
                  "<p><a href=\"u\">&lt;https://example.net</a>&gt;</p>\n")))
 
+(ert-deftest djot-test-plain-paragraph-prefix ()
+  "Keep line boundaries and whitespace when reusing plain paragraph lines."
+  (should (equal (djot-parse "  中文\r\nsecond  \n  third  \n")
+                 '((start paragraph nil) (str "中文") (softbreak)
+                   (str "second  ") (softbreak) (str "third") (end paragraph))))
+  (should (equal (djot-render-html "one\ntwo\n*open\nclose*")
+                 "<p>one\ntwo\n<strong>open\nclose</strong></p>\n"))
+  (should (equal (djot-render-html "plain\n[next\nline](url)")
+                 "<p>plain\n<a href=\"url\">next\nline</a></p>\n"))
+  (should (equal (djot-render-html "line\n  next\\\nlast")
+                 "<p>line\nnext<br>\nlast</p>\n"))
+  (should (equal (djot-render-html "one\ntwo\n{% note\nmore %}")
+                 "<p>one\ntwo\n</p>\n")))
+
 (ert-deftest djot-test-smart-quote-pairs ()
   "Match nested quotes across inlines and leave unmatched quotes alone."
   (should (equal (djot-render-html "\"a 'b' c\" \"*inner*\" can't \"unclosed 'x")
