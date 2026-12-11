@@ -517,6 +517,21 @@
     (should (string-match-p (regexp-quote "and <a id=\"fnref2\"") html))
     (should (string-match-p (regexp-quote "<li id=\"fn2\">\n<p>Two") html))))
 
+(ert-deftest djot-test-label-quote-events ()
+  "Mark paired delimiters only in labels that need their plain text."
+  (should
+   (equal (djot-parse "\"hi\" ![\"hi\"](u) [\"hi\"][] \"hi\"\n\n[hi]: /ref")
+          '((start paragraph nil)
+            (left-double-quote) (str "hi") (right-double-quote) (str " ")
+            (start image (:src "u" :attrs nil))
+            (left-double-quote paired) (str "hi") (right-double-quote paired)
+            (end image) (str " ")
+            (start link (:href "/ref" :attrs nil))
+            (left-double-quote paired) (str "hi") (right-double-quote paired)
+            (end link) (str " ")
+            (left-double-quote) (str "hi") (right-double-quote)
+            (end paragraph)))))
+
 (ert-deftest djot-test-image-string-content ()
   "Extract the same label content for image alt text and implicit references."
   (dolist (pair '(("a -- b... ---" . "a -- b... ---") ("don't" . "don't")

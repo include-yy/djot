@@ -2038,8 +2038,19 @@ EVENTS and return (EVENTS . NEXT-IDX)."
          (_ "")))
      events "")))
 
+;; Body HTML renders "hi" as “hi”.  For !["hi"](u), `djot--insert-image'
+;; uses hi as the alt text.  For ["hi"][], `djot--push-reference' looks
+;; up hi while the link still displays “hi”.  Both derive their plain
+;; text with `djot--label-piece'.  Only lookup normalizes whitespace.
+(defvar djot--label-kind nil
+  "How to parse inlines whose text will be used as a label.
+With nil, emit ordinary inline events.  Both `image' and `reference'
+mark paired quotes so label text can omit their delimiters.  Inside an
+image, also suppress footnote references so they cannot number a note.
+Nested inline slices inherit the binding.")
+
 (defsubst djot--label-piece (event)
-  "Return EVENT's contribution to an image description or reference name."
+  "Return EVENT's literal contribution to label text, or nil to omit it."
   (pcase (car event)
     ('str (cadr event))
     ((or 'softbreak 'hardbreak) "\n")
@@ -2050,11 +2061,10 @@ EVENTS and return (EVENTS . NEXT-IDX)."
     ('em-dash "---")
     ('raw-inline (nth 2 event))))
 
-(defvar djot--label-kind nil
-  "Bound to `image' or `reference' when reading inlines for label text.")
-
-(defun djot--label-quote-pair (open close)
-  "Mark the quote events at OPEN and CLOSE as delimiters in a label."
+(defun djot--mark-label-quote-pair (open close)
+  "Mark both delimiters of a label quote pair.
+OPEN and CLOSE are cells of the reversed event list.  Replace their
+events in place because the event literals themselves may be shared."
   (if (eq (caar open) 'left-double-quote)
       (progn (setcar open '(left-double-quote paired))
              (setcar close '(right-double-quote paired)))
@@ -2551,8 +2561,11 @@ MEMO and PLAIN when parsing the label.  ATTRS belong to this occurrence."
          (start (+ open (if image 2 1)))
          (implicit (= (+ close 2) ref-close))
          (text (and plain (substring str start close)))
-         (djot--label-kind (if image 'image (or djot--label-kind (and implicit 'reference))))
-         (children (unless plain (djot--push-inlines str ctx nil start close memo)))
+         (children
+          (unless plain
+            (let ((djot--label-kind (or (and image 'image) djot--label-kind
+                                        (and implicit 'reference))))
+              (djot--push-inlines str ctx nil start close memo))))
          (key (djot--normalize-ref
                (cond ((not implicit) (substring str (+ close 2) ref-close))
                      (text text)
@@ -2588,6 +2601,25 @@ STR with CTX and MEMO, accumulating reversed EVENTS."
         (setq events (djot--push-inlines str ctx events (car gap) (cdr gap) memo t))))
     events))
 
+(defsubst djot--quote-can-open-p (quote-char prev next)
+  "Whether QUOTE-CHAR between PREV and NEXT can open a smart quote pair.
+Either neighbor can be nil at a slice boundary."
+  (and next (not (djot--ws-char-p next))
+       (or (= quote-char ?\")
+           (null prev)
+           (djot--ws-char-p prev)
+           (and (djot--ascii-punct-p prev)
+                (not (memq prev '(?\] ?\) ?\})))))))
+
+(defsubst djot--quote-frame (events single-open double-open braced)
+  "Save the opener's EVENTS cell and the quote stacks active before it.
+Restoring SINGLE-OPEN, DOUBLE-OPEN and BRACED when this opener closes
+discards any crossing openers in constant time.  Only labels track
+braced openers, so the usual frame has three cells."
+  (if braced
+      (list events single-open double-open braced)
+    (list events single-open double-open)))
+
 (defun djot--push-inlines (str ctx events &optional start end memo continuation)
   "Push inline events for STR[START..END) onto reversed EVENTS using CTX.
 The caller has already pushed the opening tag, or supplied nil.
@@ -2609,6 +2641,7 @@ CONTINUATION means the slice follows an already parsed nested pair."
                 (chunks nil)
                 (single-open nil)
                 (double-open nil)
+                ;; (SINGLE . DOUBLE) opener stacks for braced quotes in labels.
                 (label-braces nil)
                 (memo (or memo (list nil)))
                 (fail-comment nil)
@@ -2874,7 +2907,7 @@ CONTINUATION means the slice follows an already parsed nested pair."
                      (djot--flush-text run-start i str full-len chunks events)
                      (push (if (= (aref str (1+ i)) ?\") '(left-double-quote) '(left-single-quote)) events)
                      (when djot--label-kind
-                       (let ((opener (list events single-open double-open label-braces)))
+                       (let ((opener (djot--quote-frame events single-open double-open label-braces)))
                          (setq label-braces (if (= (aref str (1+ i)) ?\")
                                                (cons (car label-braces) opener)
                                              (cons opener (cdr label-braces))))))
@@ -2904,18 +2937,12 @@ CONTINUATION means the slice follows an already parsed nested pair."
                          (push (if (= c ?\") '(right-double-quote) '(right-single-quote)) events)
                          (let ((match (if (= c ?\") (cdr label-braces) (car label-braces))))
                            (when (and match (not (eq (car match) (cdr events))))
-                             (djot--label-quote-pair (car match) events)
+                             (djot--mark-label-quote-pair (car match) events)
                              (setq single-open (cadr match) double-open (caddr match)
                                    label-braces (nth 3 match))))
                          (setq i (+ i 2)))
                      (let* ((prev (and (or continuation (> i beg)) (aref str (1- i))))
                             (next (and (< (1+ i) len) (aref str (1+ i))))
-                            (can-open (and next (not (djot--ws-char-p next))
-                                           (or (= c ?\")
-                                               (null prev)
-                                               (djot--ws-char-p prev)
-                                               (and (djot--ascii-punct-p prev)
-                                                    (not (or (= prev ?\]) (= prev ?\)) (= prev ?\})))))))
                             (can-close (and prev (not (djot--ws-char-p prev))))
                             (double-p (= c ?\"))
                             (top (if double-p double-open single-open))
@@ -2924,23 +2951,19 @@ CONTINUATION means the slice follows an already parsed nested pair."
                                         (if (eq (car top) events)
                                             (if double-p (caddr top) (cadr top))
                                           top))))
-                       ;; Each opener saves its event cell and the open quote
-                       ;; stacks.  Restoring them discards crossing openers,
-                       ;; including explicit braced delimiters inside a label.
                        (if match
                            (progn
+                             ;; A single quote starts as an apostrophe until paired.
                              (unless double-p
                                (setcar (car match) '(left-single-quote)))
                              (push (if double-p '(right-double-quote) '(right-single-quote)) events)
-                             (when djot--label-kind (djot--label-quote-pair (car match) events))
+                             (when djot--label-kind (djot--mark-label-quote-pair (car match) events))
                              (setq single-open (cadr match)
                                    double-open (caddr match)
                                    label-braces (nth 3 match)))
                          (push (if double-p '(left-double-quote) '(right-single-quote)) events)
-                         (when can-open
-                           (let ((opener (if label-braces
-                                             (list events single-open double-open label-braces)
-                                           (list events single-open double-open))))
+                         (when (djot--quote-can-open-p c prev next)
+                           (let ((opener (djot--quote-frame events single-open double-open label-braces)))
                              (if double-p
                                  (setq double-open opener)
                                (setq single-open opener)))))
@@ -3337,6 +3360,28 @@ When rendering a live PARSER, also enqueue the note for the footer."
       (format "<a id=\"fnref%d\" href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
               num num num))))
 
+(defun djot--insert-image (meta cursor parser)
+  "Insert an img tag for META and return CURSOR after its closing event.
+Read children in document order, refilling from PARSER as needed.
+Nested images contribute their description to the outer alt text."
+  (let ((depth 1) pieces event)
+    (while (and (> depth 0) (setq event (djot--next-html-event cursor parser)))
+      (pcase (car event)
+        ('start (when (eq (cadr event) 'image) (setq depth (1+ depth))))
+        ('end (when (eq (cadr event) 'image) (setq depth (1- depth))))
+        (_ (let ((piece (djot--label-piece event)))
+             (when piece (push piece pieces))))))
+    (let* ((src (plist-get meta :src))
+           ;; An unresolved named reference gets only its explicit attrs.
+           ;; A reference with an empty name still gets alt text.
+           (defaults (when (or src (equal (plist-get meta :reference) ""))
+                       (let ((alt (cons "alt" (apply #'concat (nreverse pieces)))))
+                         (if src (list alt (cons "src" src)) (list alt))))))
+      (insert "<img")
+      (djot--insert-attrs (djot--attrs-merge defaults (plist-get meta :attrs)))
+      (insert ">")))
+  cursor)
+
 (defun djot--insert-html (events)
   "Insert HTML for EVENTS, a list or a pull parser, at point.
 Restrict escaping and footnote edits to the newly inserted text."
@@ -3526,28 +3571,8 @@ Restrict escaping and footnote edits to the newly inserted text."
                     (let ((a (djot--attrs-merge (list (cons "class" "math display")) meta)))
                       (insert "<span") (djot--insert-attrs a) (insert ">\\["))
                   (insert "<span class=\"math display\">\\[")))
-               ;; Dedicated sub-loop for image alt text keeps main loop branch-free
                ('image
-                (let ((img-depth 1)
-                      (alt-buf nil)
-                      iev)
-                  (while (and (> img-depth 0)
-                              (setq iev (djot--next-html-event cursor parser)))
-                    (pcase (car iev)
-                      ('start (when (eq (cadr iev) 'image) (setq img-depth (1+ img-depth))))
-                      ('end (when (eq (cadr iev) 'image) (setq img-depth (1- img-depth))))
-                      (_ (let ((piece (djot--label-piece iev)))
-                           (when piece (push piece alt-buf))))))
-                  (let* ((src (plist-get meta :src))
-                         (attrs (plist-get meta :attrs))
-                         (defaults
-                          ;; An unresolved named reference supplies neither
-                          ;; default.  A reference with an empty name keeps alt.
-                          (when (or src (equal (plist-get meta :reference) ""))
-                            (let ((alt (cons "alt" (apply #'concat (nreverse alt-buf)))))
-                              (if src (list alt (cons "src" src)) (list alt)))))
-                         (full (djot--attrs-merge defaults attrs)))
-                    (insert "<img") (djot--insert-attrs full) (insert ">")))))))
+                (setq cursor (djot--insert-image meta cursor parser))))))
 
           ;; Container closers (compiled to O(1) Bswitch jump table)
           ('end
