@@ -2022,6 +2022,22 @@ Return index of closing run or nil."
 ;; Each inline string owns one memo shared by its recursive slices.
 ;; The car is a lazily allocated bracket table.  The cdr holds the
 ;; latest suffix (MARKER FROM . END) known to contain no literal closer.
+(defsubst djot--known-miss-p (memo marker pos end)
+  "Check whether MEMO rules out a MARKER closer between POS and END."
+  (let ((miss (assq marker (cdr memo))))
+    (and miss (>= pos (cadr miss)) (<= end (cddr miss)))))
+
+(defun djot--missing-closer-p (str pos end marker closer memo)
+  "Record in MEMO if STR[POS..END) contains no literal CLOSER for MARKER."
+  (let ((raw (string-search closer str pos)))
+    (unless (and raw (<= (+ raw (length closer)) end))
+      (let ((miss (assq marker (cdr memo)))
+            (range (cons pos (if raw end (length str)))))
+        (if miss
+            (setcdr miss range)
+          (push (cons marker range) (cdr memo))))
+      t)))
+
 (defconst djot--balanced-bracket-re "[]\\`[]"
   "Fast-skip regexp for balanced bracket scanning.")
 
@@ -2036,7 +2052,7 @@ A negative entry records the bound of an unsuccessful search."
          (re (if (= open ?\[) djot--balanced-bracket-re djot--balanced-paren-re))
          (i (1+ start))
          (pairs (car memo))
-         stack hit found)
+         stack hit found unmatched-tick)
     (while (and (< i end) (not found)
                 (setq hit (string-match-p re str i))
                 (< hit end))
@@ -2049,24 +2065,32 @@ A negative entry records the bound of an unsuccessful search."
             (while (and (< j end) (= (aref str j) ?`))
               (setq j (1+ j)))
             (let ((close (djot--find-matching-backticks str j (- j hit) end)))
-              (setq i (if close (+ close (- j hit)) j)))))
+              (if close
+                  (setq i (+ close (- j hit)))
+                (setq unmatched-tick hit i j)))))
          ((= c open)
-          ;; One inner pair can be scanned a second time in bounded
-          ;; work.  Allocate an index only when nesting goes deeper.
-          (when (and stack (not pairs))
-            (setq pairs (make-hash-table :test #'eql :size 8))
-            (setcar memo pairs))
-          (push hit stack)
-          (setq i (1+ hit)))
+          ;; One level of nesting needs no index.  Before allocating
+          ;; one, rule out the common case of a wholly unfinished label.
+          (if (and stack (not pairs)
+                   (djot--missing-closer-p str start end open (if (= open ?\[) "]" ")") memo))
+              (setq i end)
+            (when (and stack (not pairs))
+              (setq pairs (make-hash-table :test #'eql :size 8))
+              (setcar memo pairs))
+            (push hit stack)
+            (setq i (1+ hit))))
          (stack
-          (when pairs (puthash (car stack) hit pairs))
+          ;; A longer slice could close an unmatched backtick and hide
+          ;; the bracket that currently appears to close this pair.
+          (when (and pairs (or (not unmatched-tick) (> (car stack) unmatched-tick)))
+            (puthash (car stack) hit pairs))
           (pop stack)
           (setq i (1+ hit)))
          (t (setq found hit)))))
-    (when pairs
+    (when (and pairs (not found))
       ;; If the outer opener failed, its matched children are still valid.
       (dolist (pos stack) (puthash pos (- end) pairs))
-      (puthash start (or found (- end)) pairs))
+      (puthash start (- end) pairs))
     found))
 
 (defsubst djot--balanced-close (str start end memo)
@@ -2075,9 +2099,9 @@ Never consume a closer outside END or propagate a miss to a different slice."
   (let* ((pairs (car memo))
          (hit (and pairs (gethash start pairs))))
     (cond
-     ((null hit) (djot--find-balanced str start end memo))
-     ((and (>= hit 0) (< hit end)) hit)
-     ((= hit (- end)) nil)
+     ((and hit (>= hit 0) (< hit end)) hit)
+     ((and hit (= hit (- end))) nil)
+     ((and (cdr memo) (djot--known-miss-p memo (aref str start) start end)) nil)
      (t (djot--find-balanced str start end memo)))))
 
 (defconst djot--braced-delim-res
@@ -2115,18 +2139,13 @@ Never consume a closer outside END or propagate a miss to a different slice."
 (defun djot--braced-close (str pos marker end memo)
   "Find a braced MARKER closer in STR between POS and END.
 Share failed suffix searches in MEMO with simple delimiter lookahead."
-  (let ((miss (assq marker (cdr memo))))
-    (unless (and miss (>= pos (cadr miss)) (<= end (cddr miss)))
-      (let ((close (djot--find-braced-delim-close str pos marker end)))
-        (unless close
-          ;; Backticks inside comments or attributes can hide a closer
-          ;; from one scan but leave it visible to a different caller.
-          (let ((raw (string-search (string marker ?\}) str pos)))
-            (unless (and raw (< (1+ raw) end))
-              (if miss
-                  (setcdr miss (cons pos end))
-                (push (cons marker (cons pos end)) (cdr memo))))))
-        close))))
+  (unless (djot--known-miss-p memo marker pos end)
+    (let ((close (djot--find-braced-delim-close str pos marker end)))
+      (unless close
+        ;; Backticks in comments or attributes can hide a closer from
+        ;; one scan but leave it visible to a different caller.
+        (djot--missing-closer-p str pos end marker (string marker ?\}) memo))
+      close)))
 
 (defconst djot--autolink-re
   (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+"

@@ -177,10 +177,19 @@
   "Respect the current slice even when another search used the same positions."
   (let ((memo (list nil))
         (text "[[[x]]]"))
+    ;; No closer is in this slice.  A single miss covers all openers.
+    (should-not (djot--balanced-close text 0 4 memo))
+    (should-not (car memo))
+    (should-not (djot--balanced-close text 1 4 memo))
     (should (= (djot--balanced-close text 0 7 memo) 6))
     (should (hash-table-p (car memo)))
     (should-not (djot--balanced-close text 2 4 memo))
     (should (= (djot--balanced-close text 2 5 memo) 4)))
+  ;; An unmatched backtick in the first slice pairs up in the second.
+  (let ((memo (list nil))
+        (text "[[[`x]`]]]"))
+    (should-not (djot--balanced-close text 0 6 memo))
+    (should (= (djot--balanced-close text 2 10 memo) 7)))
   (let* ((n 2000)
          (doc (concat (make-string n ?\[) "math" (make-string n ?\]))))
     (should (equal (djot-parse doc)
