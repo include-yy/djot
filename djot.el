@@ -2254,7 +2254,9 @@ POS follows the first opener.  Share MEMO with nested link searches.
 For repeated openers, optional RUN is an output pair (START . INNER).
 Allow unmatched leading markers in this mode.  START is the first paired
 opener, or the position after the run if none match.  INNER holds the
-reusable closing positions, from the outermost to the innermost."
+reusable closing positions, from the outermost to the innermost.
+For \"___a_b_c_\", return 8 and set RUN to (0 6 4).  The caller can
+open all three levels before a, then emit b and c between closers."
   (let ((re (cdr (assq delim-ch djot--delim-scan-res)))
         (i pos)
         (bracket-depth 0)
@@ -2306,14 +2308,11 @@ reusable closing positions, from the outermost to the innermost."
              ((= c ?\])
               (if (= bracket-depth 0)
                   (setq i len)
-                (setq bracket-depth (1- bracket-depth))
-                (if (and (< (1+ i) len) (= (aref str (1+ i)) ?\()
-                         (let ((close-p (djot--balanced-close str (1+ i) len memo)))
-                           (when close-p
-                             (setq i (1+ close-p))
-                             t)))
-                    nil
-                  (setq i (1+ i)))))
+                (setq bracket-depth (1- bracket-depth) i (1+ i))
+                ;; Skip a complete link destination following this label.
+                (let ((dest-end (and (< i len) (= (aref str i) ?\()
+                                     (djot--balanced-close str i len memo))))
+                  (when dest-end (setq i (1+ dest-end))))))
              ((= c delim-ch)
               (let ((can-close (djot--can-close-delim-p str pos i len))
                     (can-open (and (< (1+ i) len)
