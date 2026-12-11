@@ -155,6 +155,12 @@
 
 (ert-deftest djot-test-quote-prefixes ()
   "Respect lazy continuations and consume the separator after a quote marker."
+  (should (equal (djot-render-html ">     hi *there*  ")
+                 "<blockquote>\n<p>hi <strong>there</strong></p>\n</blockquote>\n"))
+  (should (equal (djot-render-html ">     hi\\   ")
+                 "<blockquote>\n<p>hi&nbsp;  </p>\n</blockquote>\n"))
+  (should (equal (djot-render-html ">    >x")
+                 "<blockquote>\n<p>&gt;x</p>\n</blockquote>\n"))
   (should (equal (djot-render-html "> > a\n> > b\n> c\n>\n> d\n")
                  (concat "<blockquote>\n<blockquote>\n<p>a\nb\nc</p>\n"
                          "</blockquote>\n<p>d</p>\n</blockquote>\n")))

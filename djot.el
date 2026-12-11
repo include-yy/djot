@@ -512,6 +512,16 @@ For block attributes SOURCE supplies continuation lines.  Return
           (substring str 0 e))
       str)))
 
+(defsubst djot--paragraph-last-line (line)
+  "Remove trailing horizontal whitespace from LINE unless a space is escaped."
+  (let* ((len (length line)) (end len))
+    (while (and (> end 0) (djot--hspace-p (aref line (1- end))))
+      (setq end (1- end)))
+    (if (or (= end len)
+            (and (> end 0) (= (aref line (1- end)) ?\\) (= (aref line end) ?\s)))
+        line
+      (substring line 0 end))))
+
 (defun djot--thematic-break-p (line)
   "Return non-nil if LINE is a Djot thematic break (3+ `-' or `*')."
   (let ((len (length line))
@@ -626,11 +636,11 @@ Return (COUNT CLASS INDENT) or nil."
             (setq i (1+ i)))
           (if (= i end) end (1+ pos))))))))
 
-(defun djot--push-quote-body (lines ctx events)
-  "Append quoted LINES to reversed EVENTS with context CTX.
-Peel only levels explicitly present on every line.  A shorter prefix
-or lazy continuation goes through normal block parsing."
-  (let ((depth (if (> (length lines) 0) (length (aref lines 0)) 0))
+(defun djot--strip-common-quotes (lines)
+  "Strip shared quote prefixes from a private nonempty LINES vector.
+Return the number of levels explicitly present on every line.  A shorter
+prefix or lazy continuation goes through normal block parsing."
+  (let ((depth (length (aref lines 0)))
         (i 0))
     (while (and (> depth 0) (< i (length lines)))
       (let ((line (aref lines i)) (pos 0) (count 0))
@@ -642,11 +652,8 @@ or lazy continuation goes through normal block parsing."
         (let ((line (aref lines j)) (pos 0))
           (dotimes (_ depth)
             (setq pos (djot--quote-content-start line pos)))
-          (aset lines j (substring line pos))))
-      (dotimes (_ depth) (push '(start blockquote nil) events)))
-    (setq events (djot--push-blocks lines ctx events t))
-    (dotimes (_ depth) (push '(end blockquote) events))
-    events))
+          (aset lines j (substring line pos)))))
+    depth))
 
 (defconst djot--lower-roman-table
   (djot--make-char-table nil '(?i ?v ?x ?l ?c ?d ?m))
@@ -1530,7 +1537,8 @@ IN-CONTAINER suppresses section wrappers around headings."
 
          (t
           (let ((fc (aref line fpos))
-                (pending-attrs (djot--finish-attrs attr-groups)))
+                (pending-attrs (djot--finish-attrs attr-groups))
+                quote-start)
             (setq attr-groups nil)
             (cond
              ;; Link reference definition (inside containers)
@@ -1693,11 +1701,11 @@ IN-CONTAINER suppresses section wrappers around headings."
                        t))))
 
              ;; Block quote > (must be followed by space/tab or EOL)
-             ((and (= fc ?>) (djot--quote-content-start line 0))
+             ((and (= fc ?>) (setq quote-start (djot--quote-content-start line fpos)))
               (let ((attrs pending-attrs)
-                    (bq-lines nil)
+                    (bq-lines (list (substring line quote-start)))
                     (cont t))
-                (setq done t)
+                (setq i (1+ i) done t)
                 (while (and cont (< i n))
                   (let ((cur (aref lines i)))
                     (cond
@@ -1706,8 +1714,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                           (push (substring cur pos) bq-lines)
                           (setq i (1+ i))
                           t)))
-                     ((and bq-lines
-                           (not (djot--blank-line-p (car bq-lines)))
+                     ((and (not (djot--blank-line-p (car bq-lines)))
                            (let ((cfc (djot--first-nonblank-char cur)))
                              (and cfc
                                   (not (and (= cfc ?#) (djot--heading-match cur)))
@@ -1720,7 +1727,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                       (setq i (1+ i)))
                      (t (setq cont nil)))))
                 (push (if attrs (list 'start 'blockquote attrs) '(start blockquote nil)) events)
-                (setq events (djot--push-quote-body (vconcat (nreverse bq-lines)) ctx events))
+                (setq events (djot--push-blocks (vconcat (nreverse bq-lines)) ctx events t))
                 (push '(end blockquote) events)))
 
              ;; List (bullet, ordered, task, definition) with O(1) plausibility guard
@@ -1755,15 +1762,7 @@ IN-CONTAINER suppresses section wrappers around headings."
                                 (push (if (= cfp 0) cur (substring cur cfp)) para-lines)
                                 (setq i (1+ i))
                                 t))))
-                (let* ((last-l (car para-lines))
-                       (llen (length last-l))
-                       (e llen))
-                  (while (and (> e 0) (djot--hspace-p (aref last-l (1- e))))
-                    (setq e (1- e)))
-                  (when (< e llen)
-                    ;; Keep trailing `\ ' intact
-                    (unless (and (> e 0) (= (aref last-l (1- e)) ?\\) (= (aref last-l e) ?\s))
-                      (setcar para-lines (substring last-l 0 e)))))
+                (setcar para-lines (djot--paragraph-last-line (car para-lines)))
                 (push (if attrs (list 'start 'paragraph attrs) '(start paragraph nil)) events)
                 (setq events (if (cdr para-lines)
                                  (djot--push-multiline-paragraph (nreverse para-lines) ctx events)
@@ -1862,15 +1861,31 @@ Keep the last marker for normal parsing, including item whitespace rules."
     events))
 
 (defun djot--push-blocks (lines ctx events &optional in-container)
-  "Push blocks from LINES onto reversed EVENTS using CTX and IN-CONTAINER."
-  (if (and in-container (> (length lines) 0)
-           (let* ((line (aref lines 0))
-                  (pos (djot--first-nonblank-pos line)))
-             (and pos (or (= (aref line pos) ?>)
-                          (djot--list-plausible-p line pos))))
+  "Push blocks from LINES onto reversed EVENTS using CTX.
+IN-CONTAINER supplies a private line vector and suppresses sections."
+  (let* ((first (and in-container (> (length lines) 0) (aref lines 0)))
+         (pos (and first (djot--first-nonblank-pos first)))
+         (quoted (and pos (= (aref first pos) ?>)))
+         (depth (and quoted (djot--strip-common-quotes lines)))
+         (list-p (and pos (not quoted) (djot--list-plausible-p first pos))))
+    (cond
+     ((and depth (> depth 0))
+      (dotimes (_ depth) (push '(start blockquote nil) events))
+      (setq events (djot--push-blocks lines ctx events t))
+      (dotimes (_ depth) (push '(end blockquote) events))
+      events)
+     ((and (or quoted list-p)
            (or (= (length lines) 1) (djot--plain-continuations-p lines)))
-      (djot--push-container-chain lines ctx events)
-    (djot--parse-blocks (djot--make-parser lines ctx events) in-container)))
+      (djot--push-container-chain lines ctx events))
+     ;; The first-line checks already rule out every other block kind.
+     ;; Avoid a second block parser for a one-line paragraph in a container.
+     ((and pos (= (length lines) 1)
+           (not (aref djot--subblock-starter-table (aref first pos))))
+      (let ((text (djot--paragraph-last-line first)))
+        (push '(start paragraph nil) events)
+        (setq events (djot--push-inlines text ctx events pos))
+        (cons '(end paragraph) events)))
+     (t (djot--parse-blocks (djot--make-parser lines ctx events) in-container)))))
 
 (defun djot--disambiguate-roman-style (lines start-idx first-lm limit)
   "Resolve Roman or alpha FIRST-LM in LINES at START-IDX before LIMIT."
