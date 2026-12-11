@@ -26,6 +26,24 @@
   (should (equal (djot-render-html "See [Intro][].\n\n# Intro\n\n## Intro\n")
                  "<p>See <a href=\"#Intro\">Intro</a>.</p>\n<section id=\"Intro\">\n<h1>Intro</h1>\n<section id=\"Intro-1\">\n<h2>Intro</h2>\n</section>\n</section>\n")))
 
+(ert-deftest djot-test-heading-id-collisions ()
+  "Skip reserved suffixes and keep empty headings distinct from a literal s."
+  (let ((doc (concat "# A\n\n# A\n\n{#A-1}\n# Fixed\n\n# A\n\n# A-2\n\n"
+                     "# !\n\n# s\n\n# s\n\n# ?\n"))
+        ids)
+    (dolist (ev (djot-parse doc))
+      (when (and (eq (car ev) 'start) (eq (cadr ev) 'section))
+        (push (cdr (assoc "id" (nth 2 ev))) ids)))
+    (should (equal (nreverse ids)
+                   '("A" "A-2" "A-1" "A-3" "A-2-1" "s-1" "s" "s-2" "s-3")))))
+
+(ert-deftest djot-test-line-endings-and-link-continuations ()
+  "Normalize mixed line endings, preserving a bare CR and a final partial line."
+  (should (equal (djot-parse "a\r\nb\n\r\nc\rd")
+                 (djot-parse "a\nb\n\nc\rd")))
+  (should (equal (djot-render-html "[go][a]\r\n\r\n[a]: /one\r\n  /two\n    /three")
+                 "<p><a href=\"/one/two/three\">go</a></p>\n")))
+
 (ert-deftest djot-test-attributes ()
   "Verify class concatenation, last-wins IDs, and inline word wrapping."
   (should (equal (djot-render-html "word{.a #a class=b #b .c}\n")
@@ -63,10 +81,37 @@
   (should (equal (djot-render-html "`<b>ok</b>`{=html} -- --- ...\n")
                  "<p><b>ok</b> \u2013 \u2014 \u2026</p>\n")))
 
+(ert-deftest djot-test-smart-quote-pairs ()
+  "Match nested quotes across inlines and leave unmatched quotes alone."
+  (should (equal (djot-render-html "\"a 'b' c\" \"*inner*\" can't \"unclosed 'x")
+                 "<p>“a ‘b’ c” “<strong>inner</strong>” can’t “unclosed ’x</p>\n")))
+
 (ert-deftest djot-test-footnotes ()
   "Verify footnote numbering, backlinks, and nested footnotes."
   (should (equal (djot-render-html "a[^1] b[^1]\n\n[^1]: note\n")
                  "<p>a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> b<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
+
+(ert-deftest djot-test-nested-footnote-order ()
+  "Keep first-reference order as notes enqueue other notes, even after draining."
+  (let* ((doc (concat "# Notes\n\nN[^a] [^b] [^a]\n\n"
+                      "[^a]: x[^c]\n\n[^b]: y[^a]\n\n[^c]: z[^d]\n"))
+         (parser (djot-parser-create doc))
+         (events (djot-parse doc))
+         ev pulled labels)
+    (while (setq ev (djot-parser-next parser))
+      (push ev pulled)
+      (when (and (eq (car ev) 'start) (eq (cadr ev) 'footnote-item))
+        (push (plist-get (nth 2 ev) :label) labels)))
+    (should (equal (nreverse labels) '("a" "b" "c" "d")))
+    (should (equal (nreverse pulled) events))
+    (should (equal (djot-events-to-html events) (djot-render-html doc)))))
+
+(ert-deftest djot-test-blank-lines-in-containers ()
+  "Retain consecutive blank lines within code in a list and a footnote."
+  (should (member '(str "a\n\n\nb\n")
+                  (djot-parse "- ~~~\n a\n\n\n b\n ~~~\n")))
+  (should (member '(str "a\n\n\nb\n")
+                  (djot-parse "N[^n]\n\n[^n]: ~~~\n  a\n\n\n  b\n  ~~~\n"))))
 
 (ert-deftest djot-test-lazy-pull ()
   "Verify `djot-parser-next' parses blocks lazily on demand."
