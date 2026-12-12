@@ -387,7 +387,9 @@ counts, alignment separators and any caption material intact."
 ;;;###autoload
 (define-minor-mode djot-incremental-mode
   "Cache Djot parsing for repeated queries and previews in this buffer.
-Build the index on the first call to `djot-buffer-events'."
+A whole-buffer call to `djot-buffer-events', `djot-block-at-point' or
+`djot-render-buffer' builds the cache on demand.  Disabling this mode
+releases the buffer's cache without invalidating previous snapshots."
   :lighter " DjotΔ"
   (djot--edit-clear)
   (if djot-incremental-mode
@@ -399,9 +401,10 @@ Build the index on the first call to `djot-buffer-events'."
 
 ;;;###autoload
 (defun djot-buffer-events ()
-  "Return a read-only snapshot of Djot events in the accessible buffer.
-With `djot-incremental-mode' enabled, the whole buffer shares unchanged
-blocks between snapshots.  A narrowed region is parsed independently."
+  "Return read-only Djot events for the accessible text in document order.
+Without `djot-incremental-mode' or while narrowed, parse independently.
+Otherwise unchanged blocks can be shared between snapshots.  A later
+edit does not change the value of a previously returned snapshot."
   (save-match-data
     (if (or (not djot-incremental-mode) (buffer-narrowed-p))
         (djot-parse (buffer-substring-no-properties (point-min) (point-max)))
@@ -427,8 +430,9 @@ blocks between snapshots.  A narrowed region is parsed independently."
 ;;;###autoload
 (defun djot-block-at-point ()
   "Return the top-level Djot block at point as (:type TYPE :beg BEG :end END).
-The half-open range includes attached attributes and the final newline
-when present.  Return nil on separators or after the last character.
+BEG and END are absolute buffer positions, even when narrowed.  The
+half-open range includes attached attributes and the final newline
+when present.  Return nil on separators or at `point-max'.
 A narrowed buffer is an independent document.  With `djot-incremental-mode'
 enabled, the first whole-buffer query builds a reusable block index."
   (save-match-data

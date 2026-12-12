@@ -2525,5 +2525,158 @@
                                  "</div>\n"))))
       (advice-remove 'djot--run-blocks fail))))
 
+(defun djot-test--render-rest (source count)
+  "Pull COUNT events from SOURCE and render the rest exactly once."
+  (let ((parser (djot-parser-create source))
+        prefix saved)
+    (dotimes (_ count)
+      (let ((event (djot-parser-next parser)))
+        (should event)
+        (push event prefix)
+        (push (copy-tree event t) saved)))
+    (prog1 (djot-events-to-html parser)
+      (should (equal prefix saved))
+      (should-not (djot-parser-next parser))
+      (should (equal (djot-events-to-html parser) "")))))
+
+(ert-deftest djot-test-render-partial-containers ()
+  "Keep closing metadata when handing a partially read parser to HTML."
+  (should (equal (djot-test--render-rest "# Title" 2)
+                 "Title</h1>\n</section>\n"))
+  (should (equal (djot-test--render-rest "1. x" 2)
+                 "x\n</li>\n</ol>\n"))
+  (should (equal (djot-test--render-rest "1. x\n\n   - y" 1)
+                 "<li>\nx\n<ul>\n<li>\ny\n</li>\n</ul>\n</li>\n</ol>\n"))
+  (should (equal (djot-test--render-rest "| a |\n|-|" 3)
+                 "a</th>\n</tr>\n</table>\n"))
+  (should (equal (djot-test--render-rest "![a ![b](u) c](v) after" 4)
+                 " after</p>\n")))
+
+(ert-deftest djot-test-render-partial-notes ()
+  "Preserve reference numbering across batches, even inside a note."
+  (let* ((doc (concat "A[^a]\n\nB[^b] again[^a]\n\n"
+                      "[^a]: first[^c]\n[^b]: second\n[^c]: third"))
+         (full (djot-render-html doc)))
+    (should (equal (djot-test--render-rest doc 4)
+                   (substring full (string-search "<p>B" full))))
+    (should (equal (djot-test--render-rest doc 12)
+                   (substring full (string-search "<p>first" full))))
+    ;; A closing paragraph already delivered to the caller cannot be
+    ;; rewritten to insert a backlink.
+    (should (string-prefix-p "<p><a href=\"#fnref1\" role=\"doc-backlink\">"
+                             (djot-test--render-rest doc 16)))))
+
+(ert-deftest djot-test-handoff-at-every-event ()
+  "A parser may be handed off at any event in these complete blocks."
+  (dolist (doc '("# Hi\n\nA *b* c\n\n## After\n\nB\n"
+                 "1. first\n2. next\n\n   - item\n   - item\n"
+                 ": term\n\n  definition\n\n: other\n\n  d"
+                 "::: box\n> # heading\n>\n> |a|b|\n> |-|-|\n> |x|y|\n:::\n"
+                 "a ![x *hi* ![no](pic2)](pic) after"))
+    (let ((full (djot-render-html doc)))
+      (dotimes (n (1+ (length (djot-parse doc))))
+        (should (string-suffix-p (djot-test--render-rest doc n) full))))))
+
+(ert-deftest djot-test-public-entry-points ()
+  "Check the arity and interactive status of each documented entry point."
+  (dolist (entry '((djot-parser-create 1 1)
+                   (djot-parser-next 1 1)
+                   (djot-parse 1 1)
+                   (djot-render-html 1 1)
+                   (djot-events-to-html 1 1)
+                   (djot-render-region 2 2 t)
+                   (djot-render-buffer 0 0 t)
+                   (djot-render-file 1 2 t)
+                   (djot-incremental-mode 0 1 t)
+                   (djot-buffer-events 0 0)
+                   (djot-block-at-point 0 0)))
+    (let ((fn (car entry)))
+      (should (equal (func-arity fn) (cons (nth 1 entry) (nth 2 entry))))
+      (if (nth 3 entry)
+          (should (commandp fn))
+        (should-not (commandp fn))))))
+
+(ert-deftest djot-test-empty-stream ()
+  "Eventless input and repeated reads at EOF produce empty fragments."
+  (dolist (source '("" " \t\n" "[r]: /unused" "^ orphan"))
+    (let ((p (djot-parser-create source)))
+      (should-not (djot-parse source))
+      (should (equal (djot-render-html source) ""))
+      (dotimes (_ 2)
+        (should-not (djot-parser-next p))
+        (should (equal (djot-events-to-html p) "")))))
+  (should (equal (djot-events-to-html nil) "")))
+
+(ert-deftest djot-test-reusable-events ()
+  "Rendering a list twice must not change its structure or metadata."
+  (let* ((text "[x](u){.a} & `<b>raw</b>`{=html} <x>")
+         (events (djot-parse text))
+         (saved (copy-tree events t))
+         (html (concat "<p><a href=\"u\" class=\"a\">x</a> &amp; "
+                       "<b>raw</b> &lt;x&gt;</p>\n")))
+    (dotimes (_ 2)
+      (should (equal (djot-events-to-html events) html))
+      (should (equal events saved)))
+    (should (equal (djot-render-html text) html))))
+
+(ert-deftest djot-test-narrowed-api ()
+  "Use absolute positions and only accessible definitions, cached or not."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  (with-temp-buffer
+    (insert "[r]: /outside\n\n中[x][r]\n\nAfter")
+    (let* ((beg (progn (goto-char (point-min)) (search-forward "\n\n")))
+           (end (1+ (line-end-position)))
+           (range (list :type 'paragraph :beg beg :end end))
+           (expected "<p>中<a>x</a></p>\n")
+           preview)
+      (unwind-protect
+          (dolist (mode '(-1 1))
+            (djot-incremental-mode mode)
+            (goto-char beg)
+            (let ((snapshot (djot-buffer-events)))
+              (should (string-search "/outside" (djot-events-to-html snapshot)))
+              (setq preview (djot-render-region beg end))
+              (should (equal (with-current-buffer preview (buffer-string))
+                             expected))
+              (save-restriction
+                (narrow-to-region beg end)
+                (should (equal (djot-block-at-point) range))
+                (goto-char (1- end))
+                (should (equal (djot-block-at-point) range))
+                (goto-char end)
+                (should-not (djot-block-at-point))
+                (should (equal (djot-events-to-html (djot-buffer-events))
+                               expected))
+                (should (eq preview (djot-render-buffer)))
+                (should (equal (with-current-buffer preview (buffer-string))
+                               expected))
+                (should (equal (list (point-min) (point-max) (point))
+                               (list beg end end))))
+              (should (equal snapshot (djot-buffer-events)))
+              (djot-incremental-mode -1)
+              (should-not djot-incremental-mode)
+              (should (equal snapshot (djot-parse (buffer-string))))))
+        (when (buffer-live-p preview) (kill-buffer preview))))))
+
+(ert-deftest djot-test-render-file-names ()
+  "Keep relative names and use only the last extension for default output."
+  (let* ((dir (make-temp-file "djot-path-" t))
+         (default-directory (file-name-as-directory dir)))
+    (unwind-protect
+        (dolist (case '(("draft" nil "draft.html")
+                        ("draft.en.dj" nil "draft.en.html")
+                        ("page.dj" "custom.htm" "custom.htm")))
+          (let ((coding-system-for-write 'utf-8-unix))
+            (with-temp-file (car case) (insert "世界 & x")))
+          (should (equal (djot-render-file (car case) (cadr case))
+                         (nth 2 case)))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally (nth 2 case))
+            (should (equal (buffer-string)
+                           (encode-coding-string
+                            "<p>世界 &amp; x</p>\n" 'utf-8-unix)))))
+      (delete-directory dir t))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

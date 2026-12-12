@@ -1659,11 +1659,12 @@ Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
 ;;   [4] prescan ctx vector
 ;;   [5] open heading section-stack
 ;;   [6] phase: 'blocks | 'footnotes | 'done
-;;   [7] optional footnote state: [queue seen next-number tail]
+;;   [7] optional footnote state: [queue label-to-number next-number tail]
+;;   [8] head of a partly consumed Pull batch, for HTML handoff
 
 (defun djot--make-parser (lines ctx)
   "Make a parser for LINES with context CTX."
-  (vector 'djot-parser nil lines 0 ctx nil 'blocks nil))
+  (vector 'djot-parser nil lines 0 ctx nil 'blocks nil nil))
 
 (defun djot--scan-div (lines start limit width ends)
   "Find the end of a WIDTH-colon div in LINES at START before LIMIT.
@@ -3667,8 +3668,9 @@ Nested slices share one delimiter index and an explicit stack of frames."
 
 ;;;###autoload
 (defun djot-parser-create (str)
-  "Create a lazy pull-style Djot parser over STR.
-Blocks are parsed on demand as events are pulled via `djot-parser-next'."
+  "Return a fresh Pull parser for the Djot source string STR.
+Scan definitions and heading IDs now, then read whole blocks on demand.
+Pass the parser to `djot-parser-next' or `djot-events-to-html'."
   (let ((lines (djot--split-lines str)))
     (djot--make-parser
      lines (djot--prescan lines (not (string-suffix-p "\n" str))))))
@@ -3720,15 +3722,19 @@ source lines, or up to the end of the body."
       (aset parser 1 (djot--next-footnote parser (aref parser 7))))
      (t (aset parser 6 'done)))))
 
+(defsubst djot--footnote-state (parser)
+  "Return PARSER's footnote queue and numbering state, creating it on demand."
+  (or (aref parser 7)
+      (aset parser 7 (vector nil (make-hash-table :test #'equal :size 8)
+                             1 nil))))
+
 (defun djot--record-footnote-ref (parser label)
   "Record footnote reference LABEL in PARSER if not seen yet."
-  (let* ((fn-state (or (aref parser 7)
-                       (aset parser 7
-                             (vector nil (make-hash-table :test #'equal :size 8)
-                                     1 nil))))
+  (let* ((fn-state (djot--footnote-state parser))
          (seen (aref fn-state 1)))
     (unless (gethash label seen)
-      (puthash label t seen)
+      ;; HTML can take over after any number of references were pulled.
+      (puthash label (1+ (hash-table-count seen)) seen)
       (let ((cell (list label))
             (tail (aref fn-state 3)))
         (if tail
@@ -3736,25 +3742,33 @@ source lines, or up to the end of the body."
           (aset fn-state 0 cell))
         (aset fn-state 3 cell)))))
 
+;;;###autoload
 (defun djot-parser-next (parser)
-  "Consume the next event from PARSER, returning nil at end of stream.
-Treat event payloads as read-only.  Common events share literal lists."
-  (unless (aref parser 1)
-    (let ((case-fold-search nil))
-      (djot--parser-refill parser)))
+  "Consume one read-only event from PARSER, or return nil at EOF.
+PARSER is a cursor returned by `djot-parser-create'.  At EOF, repeated
+calls return nil.  Events and their payloads may share storage."
   (let ((queue (aref parser 1)))
+    (unless queue
+      (let ((case-fold-search nil))
+        (djot--parser-refill parser))
+      ;; Keep only the current batch.  Reconstruct HTML state on demand
+      ;; instead of maintaining a second stack for every Pull consumer.
+      (setq queue (aref parser 1))
+      (aset parser 8 queue))
     (when queue
-      (let ((ev (car queue)))
-        (aset parser 1 (cdr queue))
-        (when (and (consp ev) (eq (car ev) 'footnote-ref))
+      (let ((ev (car queue)) (next (cdr queue)))
+        (aset parser 1 next)
+        (unless next (aset parser 8 nil))
+        (when (eq (car ev) 'footnote-ref)
           (djot--record-footnote-ref parser (cadr ev)))
         ev))))
 
 ;;;###autoload
 (defun djot-parse (str)
-  "Parse Djot STR into a list of events in document order.
+  "Return the read-only events for Djot string STR in document order.
 Container events have the forms (start KIND META) and (end KIND).
-Text is (str TEXT).  Referenced footnotes follow the body."
+Text is (str TEXT).  Referenced notes follow the body in order of
+first reference.  Return nil when the source produces no events."
   (let* ((case-fold-search nil)
          (parser (djot-parser-create str))
          (events (nreverse (djot--parse-blocks parser))))
@@ -3906,10 +3920,10 @@ ID goes on its superscript.  Later anchors need no generated ID."
          (num (or seen (1+ (hash-table-count numbers))))
          (target (format "fnref%d" num))
          user-id)
-    (when parser (djot--record-footnote-ref parser label))
     (insert "<a")
     (unless seen
-      (puthash label num numbers)
+      (if parser (djot--record-footnote-ref parser label)
+        (puthash label num numbers))
       (insert " id=\"" target "\""))
     (insert (format " href=\"#fn%d\" role=\"doc-noteref\"" num))
     (dolist (attr attrs)
@@ -3980,6 +3994,38 @@ Nested images contribute their description to the outer alt text."
        (djot--insert-open-tag "<ul>\n" "<ul" attrs ">\n")
        'ul))))
 
+(defun djot--html-resume (batch cursor)
+  "Recover HTML state for the unread tail CURSOR of Pull BATCH.
+Return [cursor close-stack tight-item-depth].  Whole blocks fit in
+one batch, so the openers needed here all belong to this batch."
+  (let ((tight 0) (images 0) closers)
+    (while (and batch (not (eq batch cursor)))
+      (let* ((ev (pop batch)) (kind (cadr ev)) (meta (nth 2 ev)))
+        (pcase (car ev)
+          ('start
+           (pcase kind
+             ('heading (push (plist-get meta :level) closers))
+             ('footnote-item (push (plist-get meta :num) closers))
+             ('table-cell (push (if (plist-get meta :head) 'th 'td) closers))
+             ('list (push (pcase (plist-get meta :kind)
+                            ('ordered 'ol) ('definition 'dl) (_ 'ul))
+                          closers))
+             ('list-item
+              (when (plist-get meta :tight) (setq tight (1+ tight))))
+             ('image (setq images (1+ images)))))
+          ('end
+           (pcase kind
+             ((or 'heading 'footnote-item 'table-cell 'list) (pop closers))
+             ('list-item (when (> tight 0) (setq tight (1- tight))))
+             ('image (setq images (1- images))))))))
+    ;; An image is emitted at its opener.  Its description contributes
+    ;; only to alt text, including any nested images.
+    (while (and cursor (> images 0))
+      (pcase (pop cursor)
+        (`(start image ,_) (setq images (1+ images)))
+        ('(end image) (setq images (1- images)))))
+    (vector cursor closers tight)))
+
 (defun djot--insert-html (events)
   "Insert HTML for EVENTS, a list or a pull parser, at point.
 Restrict escaping and footnote edits to the newly inserted text."
@@ -3991,13 +4037,19 @@ Restrict escaping and footnote edits to the newly inserted text."
            ;; closers pop a heading level, list or cell tag, or footnote number.
            (close-stack nil)
            (tight-item-depth 0)
-           (fn-nums nil)
            (parser (and (vectorp events) (> (length events) 0)
                         (eq (aref events 0) 'djot-parser) events))
+           fn-nums
            (cursor (if parser
                        (prog1 (aref events 1) (aset events 1 nil))
                      events))
            (ev nil))
+      (when (and parser (aref parser 8))
+        (let ((state (djot--html-resume (aref parser 8) cursor)))
+          (aset parser 8 nil)
+          (setq cursor (aref state 0)
+                close-stack (aref state 1)
+                tight-item-depth (aref state 2))))
       (while (setq ev (djot--next-html-event cursor parser))
         (pcase (car ev)
           ('str (djot--insert-escaped-html (cadr ev)))
@@ -4025,7 +4077,8 @@ Restrict escaping and footnote edits to the newly inserted text."
            (djot--insert-open-tag "<hr>\n" "<hr" (cadr ev) ">\n"))
           ('footnote-ref
            (unless fn-nums
-             (setq fn-nums (make-hash-table :test #'equal :size 8)))
+             (setq fn-nums (if parser (aref (djot--footnote-state parser) 1)
+                             (make-hash-table :test #'equal :size 8))))
            (djot--insert-note-reference ev fn-nums parser))
 
           ;; Container openers (compiled to O(1) Bswitch jump table)
@@ -4209,14 +4262,19 @@ Restrict escaping and footnote edits to the newly inserted text."
 
 ;;;###autoload
 (defun djot-events-to-html (events)
-  "Render Djot EVENTS (an event list or `djot-parser') into an HTML5 string."
+  "Return an HTML5 fragment for a Djot event list or Pull parser EVENTS.
+A list from `djot-parse' is reusable and remains unchanged.  A parser
+from `djot-parser-create' is consumed from its current position to EOF.
+Starting inside a block can produce unmatched closing tags.  An empty
+list or exhausted parser yields the empty string."
   (djot--with-html-buffer
     (djot--insert-html events)
     (buffer-string)))
 
 ;;;###autoload
 (defun djot-render-html (str)
-  "Parse Djot STR and render it to HTML5."
+  "Return the HTML5 fragment for Djot string STR.
+Raw HTML in the input passes through without sanitization."
   (djot-events-to-html (djot-parser-create str)))
 
 ;;;; Interactive Commands
@@ -4257,7 +4315,9 @@ EVENTS is a list or a pull parser."
 
 ;;;###autoload
 (defun djot-render-region (beg end)
-  "Render Djot markup in region BEG..END to HTML in `*djot-html*'."
+  "Display the Djot region from BEG to END and return buffer `*djot-html*'.
+Parse the region as a separate document.  BEG is inclusive and END
+exclusive.  The preview contains an HTML fragment."
   (interactive "r")
   (djot--display-preview
    (djot-parser-create
@@ -4267,7 +4327,8 @@ EVENTS is a list or a pull parser."
 
 ;;;###autoload
 (defun djot-render-buffer ()
-  "Render accessible Djot markup to HTML in `*djot-html*'.
+  "Display the accessible Djot text and return preview buffer `*djot-html*'.
+Render an HTML fragment, treating narrowed text as a separate document.
 Use cached events when `djot-incremental-mode' is active in a full buffer."
   (interactive)
   (if (and (bound-and-true-p djot-incremental-mode) (not (buffer-narrowed-p)))
@@ -4276,8 +4337,10 @@ Use cached events when `djot-incremental-mode' is active in a full buffer."
 
 ;;;###autoload
 (defun djot-render-file (input-file &optional output-file)
-  "Render Djot INPUT-FILE to HTML and write to OUTPUT-FILE.
-When OUTPUT-FILE is nil, default to INPUT-FILE with an `.html' extension."
+  "Render Djot INPUT-FILE to OUTPUT-FILE and return the output file name.
+Read UTF-8 and write an HTML fragment as UTF-8 with LF line endings.
+When OUTPUT-FILE is nil, replace the last extension of INPUT-FILE
+with `.html', or append it if there is no extension."
   (interactive "fDjot file: ")
   (let* ((out (or output-file
                   (concat (file-name-sans-extension input-file) ".html")))

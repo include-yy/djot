@@ -9,7 +9,7 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 ## Features
 
 - **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
-- **True lazy pull-style event stream** — blocks and footnotes are parsed on demand as you pull events via `djot-parser-create` / `djot-parser-next`, or collect all events with `djot-parse`.
+- **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
 - **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
 - **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
@@ -50,7 +50,42 @@ Container events use `(start KIND META)` and `(end KIND)`. Metadata depends
 on the element. For example, a link stores its destination under `:href`,
 and its HTML attributes under `:attrs`. Leaf events include `(str TEXT)`,
 `(softbreak)` and `(footnote-ref LABEL)`. Referenced footnote bodies follow
-the main document in first-reference order. Treat events as read-only.
+the main document in first-reference order. Input with no visible events,
+including a document containing only definitions, yields `nil`.
+
+Treat the list, its events and all nested data as read-only. Events may be
+shared between parses and buffer snapshots. You can render the same list
+repeatedly. If you need a different order, copy the list before rearranging it.
+
+### Switching from Pull to HTML
+
+Each parser is an independent, one-way cursor. Treat its representation as
+private. Pass the parser to `djot-events-to-html` to consume the rest.
+This example skips the first paragraph of a two-paragraph document.
+
+```elisp
+(let ((parser (djot-parser-create "One\n\nTwo")))
+  (dotimes (_ 3) (djot-parser-next parser))  ; Start, text, end.
+  (list (djot-events-to-html parser)
+        (djot-parser-next parser)
+        (djot-events-to-html parser)))
+;; => ("<p>Two</p>\n" nil "")
+```
+
+The renderer does not repeat consumed events. A handoff inside a container
+can therefore produce unmatched closing tags. For example, after the
+opening event for a paragraph, its closing `</p>` is still pending.
+An image is emitted at its opening event. Switching inside its description
+skips the remaining alt text. References already pulled still determine
+footnote numbering and which notes appear at the end. If a footnote's
+last paragraph has already closed, the renderer puts the backlink in
+its own paragraph. The result need not be a byte-for-byte suffix of
+the full document's HTML.
+
+For a complete fragment, render a fresh parser or the full event list.
+A detached tail of a list lacks the parser's context.
+
+### Footnotes and image labels
 
 A footnote reference with attributes has an optional third element.
 For example, `[^n]{.small}` emits `(footnote-ref "n" (("class" . "small")))`.
@@ -157,7 +192,12 @@ the complete HTML preview on request.
 `djot-block-at-point` reports the outermost block, so a point inside a list
 item returns the whole list. Its range includes attached attribute lines
 and the final newline when present. Separators and `point-max` return
-`nil`. Positions are absolute even in a narrowed buffer.
+`nil`. The range `[BEG, END)` uses absolute Emacs character positions,
+even when the buffer is narrowed.
+
+The possible block types are `paragraph`, `heading`, `list`, `blockquote`,
+`div`, `code-block`, `raw-block`, `table`, `thematic-break`, `link-definition`,
+`footnote-definition` and `caption`.
 
 A block starting with `^ ` or a caret followed by a tab is a table
 caption. When attached, it belongs to the table's range. Without a
@@ -190,25 +230,30 @@ flowchart LR
     S -->|djot-render-html| H
 ```
 
-Load the core entry points with `(require 'djot)`. All HTML entry points
-produce a fragment suitable for insertion inside a page's body.
+Load the core entry points with `(require 'djot)`. Rendering a document
+produces an HTML fragment without a page wrapper. Raw HTML passes through.
+Sanitize untrusted output before embedding it in a page.
 
 | Call | Result |
 |---|---|
 | `(djot-render-html str)` | Returns the HTML fragment as a string. |
 | `(djot-parse str)` | Returns the complete, read-only event list in document order. |
 | `(djot-parser-create str)` | Returns a fresh pull parser. It scans for document-wide definitions and heading IDs up front, then reads blocks on demand. |
-| `(djot-parser-next parser)` | Consumes one event. Returns `nil` at end of input. |
-| `(djot-events-to-html events)` | Returns an HTML string. Accepts an event list or a parser. With a parser, consumes the remaining events from its current position. |
-| `(djot-render-region beg end)` | Displays the HTML for the region in `*djot-html*` and returns that preview buffer. |
-| `(djot-render-buffer)` | Displays the HTML for the accessible part of the current buffer and returns the preview buffer. |
-| `(djot-render-file input-file &optional output-file)` | Writes UTF-8 HTML and returns the output path. By default, replaces the input filename's extension with `.html`. |
+| `(djot-parser-next parser)` | Consumes one read-only event. Repeated calls at EOF return `nil`. |
+| `(djot-events-to-html events)` | Renders a reusable event list or [consumes a parser from its current position](#switching-from-pull-to-html). Returns `""` for `nil` or an exhausted parser. |
+| `(djot-render-region beg end)` | Parses `[beg, end)` as a separate document. Displays the fragment in `*djot-html*` and returns that buffer. |
+| `(djot-render-buffer)` | Displays the accessible part of the current buffer in `*djot-html*` and returns that preview buffer. Narrowing excludes definitions outside the restriction. |
+| `(djot-render-file input-file &optional output-file)` | Reads UTF-8, writes a UTF-8 fragment with LF endings and returns the output file name. Relative names stay relative. By default, replaces the last extension with `.html` or appends it if absent. |
+
+The preview commands reuse the same buffer. File rendering replaces the
+destination's contents. Supply a distinct output name if the default
+would coincide with the input file.
 
 Load the editing entry points with `(require 'djot-incremental)`.
 
 | Call | Effect or result |
 |---|---|
-| `(djot-incremental-mode &optional arg)` | Enables the cache in the current buffer with `1`, disables it with `-1`. The first query builds the index. |
+| `(djot-incremental-mode &optional arg)` | Enables the buffer-local cache with `1`, disables it with `-1`. The first whole-buffer query builds the cache. Disabling the mode preserves snapshots already returned. |
 | `(djot-buffer-events)` | Returns a read-only event snapshot of the accessible text. A whole buffer with the mode enabled can reuse unchanged blocks. |
 | `(djot-block-at-point)` | Returns `(:type TYPE :beg BEG :end END)` for the top-level block at point, or `nil`. END is exclusive. |
 
