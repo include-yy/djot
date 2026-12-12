@@ -4,7 +4,7 @@ A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser 
 
 Requires **Emacs 30.1 or later**. Native compilation is optional.
 
-[Public API](#public-api) · [Pinned specification](spec/README.md) · [章节与测试对应表](spec/conformance.zh-CN.md) · [维护者架构指南（中文）](docs/architecture.zh-CN.md) · [Development history and performance chart](docs/history/README.md) · [逐提交改进记录（中文）](docs/history/commit-history.zh-CN.md)
+[Installation](#installation) · [Release notes](CHANGELOG.md) · [Public API](#public-api) · [Pinned specification](spec/README.md) · [章节与测试对应表](spec/conformance.zh-CN.md) · [维护者架构指南（中文）](docs/architecture.zh-CN.md) · [Development history and performance chart](docs/history/README.md) · [逐提交改进记录（中文）](docs/history/commit-history.zh-CN.md)
 
 ## Features
 
@@ -17,6 +17,55 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 The [complexity guide (中文)](docs/complexity.zh-CN.md) explains the cost
 of each entry point. Pull reads whole blocks after a document-wide scan.
 Deep containers and nested references can require quadratic work or space.
+
+## Installation
+
+Use Emacs 30.1 or later. The core requires only `djot.el`. Install
+`djot-incremental.el` from the same revision for buffer snapshots and
+block lookup. The current development tree still reports `0.1.0`, so
+use the Git commit to distinguish builds of that version.
+
+### From a checkout
+
+Clone the repository and put its root on `load-path`. For example, if
+you keep the checkout in `~/.emacs.d/site-lisp/djot/`, add this to your
+init file, adjusting the directory as needed.
+
+```elisp
+(add-to-list 'load-path (expand-file-name "~/.emacs.d/site-lisp/djot/"))
+(require 'djot)
+;; Optional editing support
+(require 'djot-incremental)
+```
+
+To try the parser without changing your init file, run this from the
+repository root. It prints `<p>Hello <strong>world</strong>!</p>`.
+
+```sh
+emacs -Q --batch -l ./djot.el --eval '(princ (djot-render-html "Hello *world*!"))'
+```
+
+### With package.el
+
+Use `M-x package-install-file` and select the built `djot-0.1.0.tar`.
+It contains both modules, package metadata and the MIT license. After
+package activation, try `M-x djot-render-buffer` in a buffer containing
+Djot text. If you installed a previous build with the same version,
+remove that copy first and restart Emacs to avoid mixing loaded code.
+
+To build and test the tar locally, run this from a clean checkout with
+Python 3 and Emacs available.
+
+```sh
+python3 -B test/release.py
+```
+
+The [build script](test/release.py) checks the [snapshot](spec/versions.json),
+installs the tar in a temporary package directory and starts a fresh Emacs
+to [verify the autoloads and examples](test/djot-package.el). It prints a
+SHA-256 digest and writes `scratch/release/djot-0.1.0.tar` only after those
+checks pass. Use `--emacs` to select an executable or `--output` to select
+a different directory. Existing archives are left intact.
 
 ## Usage
 
@@ -398,4 +447,7 @@ The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in o
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+djot.el and the optional editing module are distributed under the
+[MIT license](LICENSE). The repository also includes the original license
+notices for the [Djot specification](spec/djot/LICENSE) and
+[djot.js](spec/djot.js/LICENSE).
