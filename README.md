@@ -225,6 +225,11 @@ by the behavior of controlled input edits. Run
 `python3 test/corpus/triage.py --output scratch/reports/triage` to inspect
 the evidence, unresolved cases and shared reproductions offline.
 
+See the [compatibility decisions (中文)](docs/compatibility.zh-CN.md) for
+the rules behind each group. Run `python3 test/corpus/compat.py --case 92`
+to compare the original and reduced HTML from djot.el, djot.js and jotdown
+[offline](test/corpus/README.md#三方兼容性对照).
+
 To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
 The benchmark includes nested spans, explicit delimiters and incomplete
 destinations. The `mixed-spans` case alternates strong and emphasis inside

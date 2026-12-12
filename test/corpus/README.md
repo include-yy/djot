@@ -231,6 +231,38 @@ python3 test/corpus/triage.py --live ../djot-js-reference/lib --output scratch/r
 每份输入记录规则、改写区间和比较结论。离线模式校验摘要并重新计算分组。
 如果改动规则，先在独立目录比较报告，再审查是否更新归档和测试。
 
+## 三方兼容性对照
+
+[兼容策略](../../docs/compatibility.zh-CN.md)逐类解释判定依据。以下两条命令仅用 Python 标准库，
+既可以看一例，也可以导出到新目录。编号沿用原语料，只接受基线有差异的编号。
+
+```sh
+python3 test/corpus/compat.py --case 92
+python3 test/corpus/compat.py --output scratch/reports/compat
+```
+
+`cases.jsonl` 保留归因、旧版、原文及 `minimal` 短例。`actual`、`reference`、`jotdown`
+分别是 `1fab2fd`、djot.js 和 jotdown 的完整 HTML。`match` 指 jotdown 与哪一方
+逐字相同，`neither` 表示双方都不相同。`boundaries.jsonl` 另列 57 个针对性输入，
+包括已有行为的反例，不加入原文统计。`--case` 的 JSON 可从标准输出读取，摘要写入标准错误。
+
+实时复核需 Git、Emacs、下文的 djot.js 构建、rustc 和本机链接器。这里使用 rustc 1.93.0。
+如果已有包含该提交的 jotdown 仓库，可以跳过克隆。
+
+```sh
+git clone https://github.com/hellux/jotdown.git ../jotdown-reference
+python3 test/corpus/compat.py --jotdown ../jotdown-reference --djot-js ../djot-js-reference/lib --output scratch/reports/compat-live
+```
+
+[脚本](compat.py)从 Git 读取历史 Elisp 和 jotdown `13f17f6db0b259c274781ce6b1b1c20d2a5000a3`
+的 `src/`，在临时目录直接编译启用 `html` 的库和[批处理入口](jotdown.rs)。输入不含 NUL，
+用该字符分隔，保留换行与末尾空格。无需切换分支、下载 Cargo 依赖或安装 jotdown 命令。
+
+[归档](jotdown-13f17f6.json.gz)按去重的原文和短例排序，随后追加 `BOUNDARIES` 的输入，
+保存输入摘要、jotdown 的完整输出和新增边界例的另两份输出。其余两份历史输出复用缩减归档。
+实时模式逐项核对历史输出，并用解压后 JSON 的 SHA-256 验证三方结果，不覆盖存档。
+要验证工作区中的修复，请另跑 `check.py` 和逐例差分。
+
 ## 语料与编号
 
 [generate.py](generate.py) 用种子 `45672` 和同一条随机序列生成两组输入。
