@@ -3,12 +3,18 @@
   "djot": {
     "repository": "https://github.com/jgm/djot",
     "commit": "d77f8a0cbea6785c42b3e2b03463195b5ca6f7c7",
+    "guide_examples": 74,
     "sha256": {
       "LICENSE": "495cf3ae9e9ab900297da44e743db1a1a2edd43f0ef25f0ae5be9402bf9c482b",
+      "Makefile": "622cc97abfeec32dd9e942fc06688485f75415d46102099bd032e2787c4ac9f5",
+      "README.md": "1947abccf35a35c14a39511798622a41b0e775396279b3ff9d4f3d774324050a",
       "changelog.md": "c53d1f60403a5816bf86596384dde60055d27da5f4410fc632b9cea4fb577bb9",
-      "cheatsheet.md": "56f00b9b1ad83f8ea0fe6f535e62528246f9c582c116d9f6fae1e236334fbb0d",
-      "quickstart-for-markdown-users.md": "d281f7bb0ac115b75fcbdac5c177495b162b159811a41edebfd79f2b8f6af121",
-      "syntax.md": "1281342f99547db745976c58d55b19ca4b17f2043bbe66cfed5aa55a6af93254"
+      "doc/cheatsheet.md": "56f00b9b1ad83f8ea0fe6f535e62528246f9c582c116d9f6fae1e236334fbb0d",
+      "doc/code-examples.lua": "fb53052e2974e26a35f0d6cf5626c34da69f8019f5ad38d4d1c40bc78ef6dc01",
+      "doc/quickstart-for-markdown-users.md": "d281f7bb0ac115b75fcbdac5c177495b162b159811a41edebfd79f2b8f6af121",
+      "doc/syntax.css": "370dd7bb6fbac1b454173777ee05b55c9856d6f64a1a59a7cc16c9b005e7547b",
+      "doc/syntax.html": "28b36a03495473bc77367409d1199db212a7231872defe17ccca2f859393b6d5",
+      "doc/syntax.md": "1281342f99547db745976c58d55b19ca4b17f2043bbe66cfed5aa55a6af93254"
     }
   },
   "djot.js": {
@@ -21,9 +27,25 @@
       "html": 311,
       "source_positions": 1
     },
+    "spec_files": 13,
     "sha256": {
+      "CHANGELOG.md": "1e6f9b0e0f04aff19aa01eb13cc950292112bb469e4db8a821710649411b59a9",
       "LICENSE": "495cf3ae9e9ab900297da44e743db1a1a2edd43f0ef25f0ae5be9402bf9c482b",
+      "README.md": "74744c68200ad8d6d6ceed38aebe51a4cce1cd4ff0b062d2113284f211aa2e68",
       "djot-schema.json": "9ff51d3c4640b08ece6e61d868b82c9b3071c7b81386a6fb22f50823bdd85cf2",
+      "src/attributes.spec.ts": "576189da15ee380f4288948e2c14fe72580c8492ba0fb10af15ad34716a75dd8",
+      "src/block.spec.ts": "92819ab4ec60ad40943446857611f20224dbb24c3ce97ab542938327fe1bcbc0",
+      "src/djot-renderer.spec.ts": "b0ccab73b14c8a8cb279f70ec06c9ac9340ef63aba5ff6b197eddf3ac8532755",
+      "src/filter.spec.ts": "92e1d25cc7c00a954e93f5adfce69f5352dcbbd30ba6130890169dc2d740a7c2",
+      "src/find.spec.ts": "b4aad4bf3798f4e43f0d74070b17785e72d0dfac02d09a8aa226def19b59ec99",
+      "src/functional.spec.ts": "06fecb75e9b02796cf79128ba947680a81885636c4f286623e706870fbf8752f",
+      "src/fuzz.spec.ts": "482bc4e8d30760358f2e923a399861123671b5b0bc9b876648ffc1f59fdd463f",
+      "src/html.spec.ts": "68c50551132ef949fc70b11bb55bed69a0b7e272868bb58f03e14ffd56111de9",
+      "src/inline.spec.ts": "37c505ddde0d40bcda0d4c334fc1cba6928df251555427ee4bbcdee9092700e7",
+      "src/meta.spec.ts": "913d34049ba8648cabd88bcf43d384b745333b4a442e1316cddbc4684c5e920b",
+      "src/pandoc.spec.ts": "d643f3e725174b83c8f3867ee432da3e77b83657fcfc117586ae20d9b08fafa0",
+      "src/parse.spec.ts": "58db9d8b70b0d7ca53c96d003260fabf0c0fe48e6fa5826505cc3c00832af19a",
+      "src/pathological.spec.ts": "ad8dc5f2779070583acc730d046886b90fb6193a3d8a528c21297e27021e77ab",
       "test/attributes.test": "38d850b195171c9b5cc8c2cb84daed6a923a81904cfc1f6b44090e79cecc4ce7",
       "test/block_quote.test": "91c4d0d80e59f8e2f84c54a614f1aea6784f6d9f62429c09017b68d939da059d",
       "test/code_blocks.test": "886597279f810dd43b7c6b52c74d6580d217bb64cf371d0a0957023c7945bddf",

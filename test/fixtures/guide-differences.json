@@ -1,0 +1,14 @@
+[
+  {
+    "example": 66,
+    "source": "^ This is the caption.  It can contain _inline formatting_\n  and can extend over multiple lines, provided they are\n  indented relative to the `^`.",
+    "reference": "",
+    "actual": "<p>^ This is the caption.  It can contain <em>inline formatting</em>\nand can extend over multiple lines, provided they are\nindented relative to the <code>^</code>.</p>\n"
+  },
+  {
+    "example": 71,
+    "source": "Here's the reference.[^foo]\n\n[^foo]: This is a note\nwith two paragraphs.\n\n  Second paragraph must\nbe indented, at least in the first line.",
+    "reference": "<p>Here’s the reference.<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>This is a note\nwith two paragraphs.</p>\n<p>Second paragraph must\nbe indented, at least in the first line.<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n",
+    "actual": "<p>Here’s the reference.<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<p>with two paragraphs.</p>\n<p>Second paragraph must\nbe indented, at least in the first line.</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>This is a note<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  }
+]

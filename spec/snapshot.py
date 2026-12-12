@@ -11,14 +11,10 @@ import subprocess
 import sys
 
 SPEC = Path(__file__).resolve().parent
-DOCS = {
-    "LICENSE": "LICENSE",
-    "changelog.md": "changelog.md",
-    "syntax.md": "doc/syntax.md",
-    "quickstart-for-markdown-users.md": "doc/quickstart-for-markdown-users.md",
-    "cheatsheet.md": "doc/cheatsheet.md",
-}
-JS = ("djot-schema.json", "LICENSE")
+DOCS = ("LICENSE", "README.md", "Makefile", "changelog.md", "doc/syntax.md",
+        "doc/syntax.html", "doc/syntax.css", "doc/code-examples.lua",
+        "doc/quickstart-for-markdown-users.md", "doc/cheatsheet.md")
+JS = ("djot-schema.json", "LICENSE", "README.md", "CHANGELOG.md")
 EXAMPLE = re.compile(r"^(`{3,})([^`\n]*)\n(.*?)^\1$", re.M | re.S)
 
 
@@ -28,6 +24,15 @@ def implementation_version():
     if not header:
         raise ValueError("Missing Version header in djot.el")
     return header[1]
+
+
+def guide_count(directory):
+    """Count example containers, independently of the ERT pair extractor."""
+    page = (directory / "doc/syntax.html").read_text(encoding="utf-8")
+    count = page.count('<div class="example">')
+    if not count:
+        raise ValueError("No syntax guide examples found")
+    return count
 
 
 def example_counts(directory):
@@ -84,6 +89,13 @@ def check(root):
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+].+)?", pinned["djot.js"]["version"]):
         raise ValueError("Expected the djot.js package version")
     json.loads((root / "djot.js" / "djot-schema.json").read_bytes())
+    guide = guide_count(root / "djot")
+    specs = len(list((root / "djot.js" / "src").glob("*.spec.ts")))
+    if guide != pinned["djot"]["guide_examples"]:
+        raise ValueError(f"Guide example count differs: {guide}")
+    if not specs or specs != pinned["djot.js"]["spec_files"]:
+        raise ValueError(f"TypeScript test file count differs: {specs}")
+    print(f"Guide: {guide} examples. TypeScript: {specs} test files.")
     counts = example_counts(root / "djot.js" / "test")
     if counts != pinned["djot.js"]["examples"]:
         raise ValueError(f"Example counts differ: {counts}")
@@ -101,26 +113,28 @@ def export_tree(repo, name, dest):
     def blob(path):
         return git("cat-file", "blob", f"{commit}:{path}")
 
-    if name == "djot":
-        paths = DOCS
-    else:
+    paths = list(DOCS if name == "djot" else JS)
+    if name == "djot.js":
         package = json.loads(blob("package.json"))
         if package["name"] != "@djot/djot":
             raise ValueError(f"Unexpected package in {repo}")
         meta["version"] = package["version"]
-        paths = {f: f for f in JS}
-        tests = git("ls-tree", "-r", "--name-only", commit, "test").decode()
-        for path in tests.splitlines():
-            if path.endswith(".test"):
-                if not re.fullmatch(r"test/[A-Za-z0-9_.-]+\.test", path):
+        # Reject unfamiliar paths instead of silently missing nested specs.
+        files = git("ls-tree", "-rz", "--name-only", commit).decode().split("\0")
+        for path in files:
+            if path.endswith((".test", ".spec.ts")):
+                if not re.fullmatch(r"(test/[\w.-]+\.test|src/[\w.-]+\.spec\.ts)", path):
                     raise ValueError(f"Review unexpected test path: {path}")
-                paths[path] = path
-    for local, upstream in paths.items():
-        path = dest / local
+                paths.append(path)
+    for relative in paths:
+        path = dest / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(blob(upstream))
-    if name == "djot.js":
+        path.write_bytes(blob(relative))
+    if name == "djot":
+        meta["guide_examples"] = guide_count(dest)
+    else:
         meta["examples"] = example_counts(dest / "test")
+        meta["spec_files"] = len(list((dest / "src").glob("*.spec.ts")))
     meta["sha256"] = hashes(dest)
     return meta
 

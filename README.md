@@ -10,7 +10,7 @@ A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser 
 - **True lazy pull-style event stream** — blocks and footnotes are parsed on demand as you pull events via `djot-parser-create` / `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
 - **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
-- **Pinned syntax and tests** — The [syntax reference](spec/djot/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
+- **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
 
 ## Usage
 
@@ -194,6 +194,16 @@ DJOT_JS=../djot.js/dist/djot.js \
   emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el -f ert-run-tests-batch-and-exit
 ```
 
+The [rendered guide suite](spec/README.md#语法指南示例) adds 74 individually
+selectable examples. Currently 72 match the published HTML. The default
+checks also pin the two known differences. Set `DJOT_GUIDE_STRICT=1` for a
+direct comparison. The [13 TypeScript suites](spec/typescript-tests.zh-CN.md)
+are included for review and porting. They do not run in the Elisp test job.
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el -f ert-run-tests-batch-and-exit
+```
+
 Run `python3 test/corpus/check.py --baseline` to verify the historical
 14,500-case comparison offline. Omit `--baseline` to measure the current
 `djot.el` against the same djot.js snapshot. See the
@@ -211,6 +221,7 @@ The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in o
 
 - Decide how to render a standalone `^ caption` without a preceding table.
   The parser currently preserves that text as a paragraph.
+- Keep lazy paragraph continuations inside footnote definitions (guide example 71).
 - Explore diagnostics for unresolved references after checking the whole
   document for definitions.
 

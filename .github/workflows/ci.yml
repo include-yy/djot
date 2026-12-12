@@ -33,8 +33,8 @@ jobs:
           emacs -Q --batch -L . \
             --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
             -f batch-byte-compile djot.el djot-incremental.el \
-            test/djot-tests.el test/djot-spec.el test/corpus/render.el \
-            bench/bench-scaling.el
+            test/djot-tests.el test/djot-spec.el test/djot-guide.el \
+            test/corpus/render.el bench/bench-scaling.el
 
       - name: Reproduce the frozen 14,500-case comparison
         if: matrix.emacs_version == '30.1'
@@ -50,11 +50,14 @@ jobs:
           emacs -Q --batch -L . -l test/djot-spec.elc \
             --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries))"
 
+      - name: Check every syntax guide example and known differences
+        run: emacs -Q --batch -L . -l test/djot-guide.elc -f ert-run-tests-batch-and-exit
+
       - name: Check LF line endings
         run: |
           for f in djot.el djot-incremental.el bench/bench-scaling.el \
-            test/djot-tests.el test/djot-spec.el test/differential.cjs \
-            test/fixtures/inline-boundaries.json \
+            test/djot-tests.el test/djot-spec.el test/djot-guide.el \
+            test/differential.cjs test/fixtures/*.json \
             test/corpus/*.py test/corpus/*.el test/corpus/*.cjs \
             README.md LICENSE; do
             cr=$(tr -cd '\r' < "$f" | wc -c)

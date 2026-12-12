@@ -8,8 +8,8 @@
 | 对象 | 当前基准 | 本地内容 |
 |---|---|---|
 | djot.el | `0.1.0` | [核心实现](../djot.el) · [章节、实现与测试对应表](conformance.zh-CN.md) |
-| [jgm/djot](https://github.com/jgm/djot/tree/d77f8a0cbea6785c42b3e2b03463195b5ca6f7c7) | `d77f8a0` | [完整语法参考](djot/syntax.md) · [变更记录](djot/changelog.md) · [速查表](djot/cheatsheet.md) · [Markdown 用户入门](djot/quickstart-for-markdown-users.md) |
-| [jgm/djot.js](https://github.com/jgm/djot.js/tree/f39060e169cb51c8c7e457504e9299583cdb543f) | `0.3.2`，`f39060e` | [全部 .test 文件](djot.js/test/) · [JavaScript AST 的 JSON Schema](djot.js/djot-schema.json) |
+| [jgm/djot](https://github.com/jgm/djot/tree/d77f8a0cbea6785c42b3e2b03463195b5ca6f7c7) | `d77f8a0` | [项目说明](djot/README.md) · [语法正文](djot/doc/syntax.md) · [带 HTML 输出的指南](djot/doc/syntax.html) · [变更记录](djot/changelog.md) · [速查表](djot/doc/cheatsheet.md) · [Markdown 用户入门](djot/doc/quickstart-for-markdown-users.md) |
+| [jgm/djot.js](https://github.com/jgm/djot.js/tree/f39060e169cb51c8c7e457504e9299583cdb543f) | `0.3.2`，`f39060e` | [项目说明](djot.js/README.md) · [变更记录](djot.js/CHANGELOG.md) · [全部 .test 文件](djot.js/test/) · [TypeScript 测试](djot.js/src/) · [JavaScript AST 的 JSON Schema](djot.js/djot-schema.json) |
 
 上游的语法变更记录包含尚未发布的修改。`0.3.2` 是参考实现的包版本。
 判定语法行为时先查同一快照的正文和变更记录，再看对应的测试与实现。
@@ -17,10 +17,15 @@
 Schema 描述 djot.js 的 AST，djot.el 对外提供[事件流](../README.md#public-api)。
 
 两份上游材料均保留原始 MIT 许可及版权声明，见 [djot/LICENSE](djot/LICENSE)
-和 [djot.js/LICENSE](djot.js/LICENSE)。原仓库 `doc/` 下的三个 Markdown 文件
-在本地放在 `spec/djot/` 的第一层。所有上游文件取自 Git 对象，保留行尾空格、
-空白行和示例中的换行。请把项目自己的注释、译文和回归用例放在快照目录之外。
-本仓库不捆绑上游运行时、编辑器插件或生成的网页。
+和 [djot.js/LICENSE](djot.js/LICENSE)。原件沿用上游相对路径，以 Git 对象为准。
+保留行尾空格、空白行和示例中的换行。请把本项目的注释、译文和测试放在这两棵目录之外。
+
+- `djot/` 共 10 个文件，含上游 [Makefile](djot/Makefile)、[Lua 过滤器](djot/doc/code-examples.lua)
+  和[样式表](djot/doc/syntax.css)。上游用 Pandoc 和外部 `djot` 命令生成页面。
+  离线测试直接读取发布的 HTML，无需重建。若要实验生成步骤，请在单独的上游检出中操作。
+- `djot.js/` 共 43 个文件，含 26 份功能样本和 13 个 TypeScript 测试源文件。
+  [移植清单](typescript-tests.zh-CN.md)逐一说明当前验证范围及移植建议。
+  这里只保存测试原件，不包含运行这些测试所需的上游实现或 Jest 环境。
 
 ## 离线验证
 
@@ -35,7 +40,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el \
 ```
 
 第一条命令核对包版本、仓库标识、提交格式、文件集合、SHA-256 和样例分类。
-第二条命令检查语法章节顺序、实现和测试符号、行号以及上游用例链接。
+第二条命令检查语法章节顺序、实现和测试符号、行号、指南示例范围和 TypeScript 清单。
 ERT 默认读取本地快照。复现基准时请清除指向其他目录的 `DJOT_TEST_DIR`。
 上述步骤不需要 Node.js、网络或其他项目的检出。
 
@@ -51,6 +56,40 @@ ERT 默认读取本地快照。复现基准时请清除指向其他目录的 `DJ
 后三类只保存并校验文件完整性。`djot-spec-boundaries` 使用本项目的
 [固定边界样本](../test/fixtures/inline-boundaries.json)，另检查逐事件 Pull 与全量解析的一致性。
 它们不计入上游的 311 例。
+
+## 语法指南示例
+
+[独立测试](../test/djot-guide.el)从 `djot/doc/syntax.html` 中按文档顺序读取每组
+`djot` 和 `html` 代码块。只解码一次实体，保留尾部换行和空字符串。指南 HTML 和
+语法正文可能更新不同步，不能用当前渲染器的输出覆盖上游原件。
+本次 74 组示例中，忽略输入末尾的换行后，有 66 份输入未出现在前述 311 例中。
+
+```sh
+# 运行全部 74 项回归检查
+emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el -f ert-run-tests-batch-and-exit
+
+# 单独复查脚注示例
+emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el \
+  --eval "(ert-run-tests-batch-and-exit 'djot-guide-071)"
+
+# 严格比较上游输出，当前预期退出码为 1
+DJOT_GUIDE_STRICT=1 emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el \
+  -f ert-run-tests-batch-and-exit
+```
+
+当前 **72/74** 与上游逐字一致。另两例有明确差异。
+
+| 编号 | 上游输出 | 当前 djot.el |
+|---|---|---|
+| 066 | 孤立的表格题注输出为空 | 保留为普通段落 |
+| 071 | 两段脚注的无缩进续行留在脚注中 | 过早结束脚注，后续文字落到正文 |
+
+每项测试都比较直接渲染和事件列表渲染。默认模式还要求两例的输入、上游 HTML 和
+当前 HTML 逐字匹配[已知差异记录](../test/fixtures/guide-differences.json)。
+任何变化，包括已经与上游一致，都会让对应回归检查失败并提示复核。确认修复后移除
+对应记录，并同步更新本页和章节表。严格模式跳过差异记录的豁免，逐例对照上游 HTML。
+PowerShell 下先设置 `$env:DJOT_GUIDE_STRICT = '1'`，运行测试后用
+`$env:DJOT_GUIDE_STRICT = $null` 恢复默认模式。
 
 ## 升级流程
 
@@ -76,7 +115,9 @@ git diff --no-index -- spec/djot.js ../djot-candidate/djot.js
 重新从已核对的上游提交导出才能复核来源。
 
 审查变更记录、语法段落、许可证、Schema、增删的测试文件及每个变化的预期值。
-如果出现新的样例标记或路径结构，先更新导出器、统计口径与 ERT 读取规则。
+检查 `doc/syntax.md` 与 `doc/syntax.html` 是否同步变动，逐条核对示例编号和已知差异。
+核对 `src/*.spec.ts` 文件集合和文件内部变更，更新移植清单。如果出现新的样例标记
+或路径结构，先更新导出器、统计口径与 ERT 读取规则。
 
 ### 3. 用当前实现分别跑两份测试
 
@@ -98,7 +139,8 @@ DJOT_TEST_DIR=../djot-candidate/djot.js/test \
 核对被删除的旧文件，保留本项目自己的脚本和文档。同步更新本页版本与计数、根 README
 及章节对应表。只改实现版本时，更新 `djot.el` 文件头和清单的 `djot.el` 字段即可。
 
-符号位置变化时执行 `python3 spec/links.py --refresh`，检查生成的行号差异。
+`DJOT_TEST_DIR` 仅切换功能样本。替换快照后还要运行[语法指南示例](#语法指南示例)的两种模式。
+符号位置或示例范围变化时执行 `python3 spec/links.py --refresh`，检查生成的行号和编号差异。
 章节增删或符号改名时先手工更新对应表。清除候选目录覆盖后，重跑离线验证、
 [源码与字节码测试](../docs/architecture.zh-CN.md#验证修改)，并在干净检出中复核。
 提交时让实现、清单、快照和对应表一起可用。
