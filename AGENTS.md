@@ -8,6 +8,8 @@
 
 追查代码由来时，先看[提交索引](docs/history/provenance.zh-CN.md)和[复核原则](docs/roadmap.zh-CN.md#复核原则)。区分当时的说明、今天复现的行为和对原始动机的推断。
 
+需要复核早、中、晚期代表性改动时，从仓库根目录运行 `python -B test/replay/handoff.py`。参阅[交接走查](docs/history/handoff.zh-CN.md)区分本地实测与历史记录。
+
 ## 目录约定
 
 在仓库根目录运行 `git ls-files --cached --others --exclude-standard` 查看当前文件，结合 `git status --short` 区分已跟踪文件和新文件。移动文件时同步核对 CI、脚本和文档链接。

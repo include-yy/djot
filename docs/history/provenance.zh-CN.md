@@ -16,6 +16,9 @@
 要从第 1 项开始走查，见[首版的 14 个功能单元和历史回放](initial.zh-CN.md)。
 关于 Pull、递归和测试来源，另见[设计决策与后续取舍](decisions.zh-CN.md)。
 
+从干净检出复查第 4、48、84 项，运行 `python3 -B test/replay/handoff.py`。
+[交接走查](handoff.zh-CN.md)记录了测试入口和缺失对象的核对方法。
+
 ## 怎样查一行记录
 
 提交链接打开当次改动。运行时列只统计该提交修改的 `djot.el`（核心）与
@@ -182,7 +185,9 @@ git grep -n djot-test-lazy-pull 009f1c0 -- djot-tests.el
 - **第 16 项之后的实验**。`codex/event-vector` 中的 `c030d8d` 以 `36db552` 为父提交，
   在本地另存，未进入这 97 项。可用 `git cat-file -t c030d8d` 检查本机是否有该对象。
   缺少对象时仍能查看[测量记录](commit-history.zh-CN.md)和 [CSV](throughput.csv) 的实验行，
-  无法据此复原精确补丁。
+  无法据此复原精确补丁。还可[按完整 ID 分开查提交和源码对象](handoff.zh-CN.md#缺少对象向量实验)。
+- **第 48、51 项**。图片描述去掉成对引号的[输出变化发生在第 48 项](handoff.zh-CN.md#中期图片引号与正文的不同规则)。
+  第 51 项的 `djot-test-label-quote-events` 直接检查事件标记，不能用它加入的时间代替行为变化的时间。
 - **第 63、72、79 项**。行内嵌套用显式帧、竞争开头共用配对索引、块读取消除递归
   分属不同提交。第 79 项有第 78 项的旧版失败点可用。研究首版时要回到第 1 项的
   `djot--parse-inlines` 和 `djot--parse-blocks`，避免把后来的栈结构归给首版。

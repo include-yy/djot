@@ -44,6 +44,10 @@ Stefan Monnier 另有 [Emacs 的有序间隙数组实验](https://repo.or.cz/ema
 
 ## 复现
 
+只想核对两版旧索引的释放行为，可以先跑[单份指南的离线检查](handoff.zh-CN.md#晚期重建时还持有多少旧-marker)。
+`d218af4` 的旧基准按记录数乘二推算 marker 数，不能照搬到整数版。
+对照时为两版统一使用 `f7a7f92` 的 `djot-edit-bench--markers`，运行时两模块分别取自各自的提交。
+
 先按[维护者指南](../architecture.zh-CN.md#验证修改)编译，再按[2.6 命令](buffer-edit.zh-CN.md#复现)
 运行编辑、重建及随机回放。编辑 CSV 末列为五次测量的中位数。另运行以下命令。
 

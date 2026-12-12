@@ -8,6 +8,8 @@ The [lazy Pull replay](pull-replay.zh-CN.md) compares a separate implementation 
 
 The [evidence review](evidence.zh-CN.md) records the maintainer's decision to keep the mainline implementation, identifies gaps in the historical record and compares the first measurements with a [second run](pull-audit.csv).
 
+The [handoff review](handoff.zh-CN.md) records what a new agent could reproduce offline from a mainline clone. Run `python3 -B test/replay/handoff.py` from the repository root to repeat the three checks.
+
 [逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
 
 On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to
