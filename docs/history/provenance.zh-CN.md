@@ -206,6 +206,9 @@ git grep -n djot-test-lazy-pull 009f1c0 -- djot-tests.el
 两版创建时均调用 `djot--prescan`。这个实验只说明这份输入的正文工作推迟了，
 不能据此推断首条事件的耗时与文档长度无关，也没有复原作者的选型过程。
 
+**另一种实现。** [惰性 Pull 复现](pull-replay.zh-CN.md)另从父版写了一个实验补丁，
+对照了嵌套脚注的暂停时机、完整事件与 HTML，并分别测量首事件和读完整篇的成本。
+
 **复现。** 在含完整历史的仓库根目录下，将以下代码保存到本地 `scratch/pull.py`
 （需要时先创建 `scratch/`），运行 `python -B scratch/pull.py`。
 脚本分别在两个新的 Emacs 进程加载指定提交的源码，不切换工作区。

@@ -1,0 +1,142 @@
+--- a/djot.el
++++ b/djot.el
+@@ -682,13 +682,15 @@
+ ;;;; Block Parser -> Event List
+
+-(defun djot--parse-blocks (lines ctx &optional in-container)
+-  "Parse LINES vector into a list of Djot events using context CTX.
+-When IN-CONTAINER is non-nil, headings do not wrap in `<section>'."
++(defun djot--parse-blocks (lines ctx &optional in-container cursor)
++  "Read LINES in CTX.  IN-CONTAINER suppresses heading sections.
++A top-level CURSOR stops after the first visible block.  Attributes
++and definitions alone never suspend the scan.  Nested readers and
++note bodies finish in one call, so their indices stay local."
+   (let ((n (length lines))
+-        (i 0)
++        (i (if cursor (aref cursor 3) 0))
+         (events nil)
+         (pending-attrs nil)
+-        (section-stack nil))
+-    (while (< i n)
++        (section-stack (and cursor (aref cursor 5))))
++    (while (and (< i n) (not (and cursor events)))
+       (let ((line (aref lines i)))
+         (cond
+@@ -938,8 +940,11 @@
+                 (push ev events))
+               (push (list 'end 'paragraph) events)))))))
+-    ;; Close any open heading sections
+-    (while section-stack
+-      (push (list 'end 'section) events)
+-      (pop section-stack))
++    (when (= i n)
++      (while section-stack
++        (push (list 'end 'section) events)
++        (pop section-stack)))
++    (when cursor
++      (aset cursor 3 i)
++      (aset cursor 5 section-stack))
+     (nreverse events)))
+
+@@ -1847,50 +1852,59 @@
+ ;;;###autoload
+ (defun djot-parser-create (str)
+-  "Create a pull-style Djot parser over STR.
+-Use `djot-parser-next' to pull events one by one."
+-  (let* ((lines (djot--split-lines str))
+-         (ctx (djot--prescan lines))
+-         (events (djot--parse-blocks lines ctx))
+-         (fn-defs (plist-get ctx :footnotes))
+-         (fn-seen (make-hash-table :test #'equal)))
+-    ;; Collect referenced footnotes recursively in order of first appearance
+-    (let ((queue nil))
+-      (dolist (ev events)
+-        (when (and (consp ev) (eq (car ev) 'footnote-ref))
+-          (let ((label (cadr ev)))
+-            (unless (gethash label fn-seen)
+-              (puthash label t fn-seen)
+-              (setq queue (nconc queue (list label)))))))
+-      (when queue
+-        (let ((fn-events (list (list 'start 'footnote-section nil)))
+-              (num 1))
+-          (while queue
+-            (let* ((label (pop queue))
+-                   (body-lines (gethash label fn-defs))
+-                   (body-evs (and body-lines (djot--parse-blocks body-lines ctx))))
+-              ;; Discover nested footnote refs inside this footnote body
+-              (dolist (ev body-evs)
+-                (when (and (consp ev) (eq (car ev) 'footnote-ref))
+-                  (let ((sub (cadr ev)))
+-                    (unless (gethash sub fn-seen)
+-                      (puthash sub t fn-seen)
+-                      (setq queue (nconc queue (list sub)))))))
+-              (push (list 'start 'footnote-item (list :label label :num num)) fn-events)
+-              (if body-evs
+-                  (dolist (ev body-evs) (push ev fn-events))
+-                (push (list 'start 'paragraph nil) fn-events)
+-                (push (list 'end 'paragraph) fn-events))
+-              (push (list 'end 'footnote-item) fn-events)
+-              (setq num (1+ num))))
+-          (push (list 'end 'footnote-section) fn-events)
+-          (setq events (nconc events (nreverse fn-events))))))
+-    (vector 'djot-parser events)))
++  "Scan STR for definitions and defer event creation until the first pull."
++  (let ((lines (djot--split-lines str)))
++    ;; Tag, unread events, source lines, next line, context, sections, notes.
++    (vector 'djot-parser nil lines 0 (djot--prescan lines) nil nil)))
++
++(defun djot--record-note (parser label)
++  "Queue LABEL when PARSER delivers its first reference.
++Notes hold [seen front back number].  Back is in reverse order."
++  (let ((notes (or (aref parser 6)
++                   (aset parser 6
++                         (vector (make-hash-table :test #'equal) nil nil 0)))))
++    (unless (gethash label (aref notes 0))
++      (puthash label t (aref notes 0))
++      (push label (aref notes 2)))))
++
++(defun djot--read-note (parser notes)
++  "Return a section boundary or one complete item for PARSER from NOTES.
++References found while delivering an item join the back of the queue."
++  (cond
++   ((zerop (aref notes 3))
++    (aset notes 3 1)
++    (list (list 'start 'footnote-section nil)))
++   ((or (aref notes 1) (aref notes 2))
++    (unless (aref notes 1)
++      (aset notes 1 (nreverse (aref notes 2)))
++      (aset notes 2 nil))
++    (let* ((label (pop (aref notes 1)))
++           (number (aref notes 3))
++           (ctx (aref parser 4))
++           (lines (gethash label (plist-get ctx :footnotes)))
++           (body (and lines (djot--parse-blocks lines ctx))))
++      (aset notes 3 (1+ number))
++      (cons (list 'start 'footnote-item (list :label label :num number))
++            (nconc (or body (list (list 'start 'paragraph nil)
++                                  (list 'end 'paragraph)))
++                   (list (list 'end 'footnote-item))))))
++   (t
++    (aset parser 6 nil)
++    (list (list 'end 'footnote-section)))))
+
+ (defun djot-parser-next (parser)
+-  "Pull the next event from PARSER, or nil at end of stream."
++  "Take one event from PARSER, returning nil after the last batch."
+   (let ((queue (aref parser 1)))
++    (unless queue
++      (let ((lines (aref parser 2)))
++        (when (< (aref parser 3) (length lines))
++          (setq queue (djot--parse-blocks lines (aref parser 4) nil parser))))
++      (when (and (not queue) (aref parser 6))
++        (setq queue (djot--read-note parser (aref parser 6)))))
+     (when queue
+-      (aset parser 1 (cdr queue))
+-      (car queue))))
++      (let ((event (car queue)))
++        (aset parser 1 (cdr queue))
++        (when (eq (car event) 'footnote-ref)
++          (djot--record-note parser (cadr event)))
++        event))))
+
+ ;;;###autoload

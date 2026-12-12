@@ -4,6 +4,8 @@ The [commit index (中文)](provenance.zh-CN.md) covers the first 97 mainline co
 
 The [first implementation](initial.zh-CN.md) and [design decisions](decisions.zh-CN.md) trace the original parser, the test cases shared with jotdown and djot.js, and the trade-offs behind later changes.
 
+The [lazy Pull replay](pull-replay.zh-CN.md) compares a separate implementation of the parser change in `009f1c0` with its parent and the historical patch. It includes a [replay script](../../test/replay/pull.py) and [raw measurements](pull-replay.csv).
+
 [逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
 
 On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to
