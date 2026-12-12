@@ -84,6 +84,36 @@
           (should (equal (nreverse events) (djot-parse source))))))
     (message "Checked %d saved boundary examples" (length cases))))
 
+(ert-deftest djot-spec-documents ()
+  "Check full documents from the two snapshots without external tools."
+  (let ((docs (with-temp-buffer
+                (insert-file-contents
+                 (djot-spec--file-name "test/corpus/stage-one.json"))
+                (gethash "documents" (json-parse-buffer :array-type 'list))))
+        (count 0))
+    (dolist (doc docs)
+      (let ((name (gethash "path" doc)))
+        (when (string-suffix-p ".md" name)
+          (ert-info ((format "Document %s" name))
+            (let* ((source (with-temp-buffer
+                             (let ((coding-system-for-read 'utf-8-unix))
+                               (insert-file-contents
+                                (djot-spec--file-name (concat "spec/" name))))
+                             (buffer-string)))
+                   (events (djot-parse source))
+                   (parser (djot-parser-create source))
+                   (html (djot-render-html source))
+                   pulled event)
+              (while (setq event (djot-parser-next parser))
+                (push event pulled))
+              (should (equal (nreverse pulled) events))
+              (should (equal html (djot-events-to-html events)))
+              (let ((encoded (encode-coding-string html 'utf-8-unix)))
+                (should (equal (secure-hash 'sha256 encoded)
+                               (gethash "reference" doc))))
+              (setq count (1+ count)))))))
+    (should (= count 7))))
+
 (ert-deftest djot-spec-differential ()
   "Compare generated inputs with a locally built copy of djot.js."
   (skip-unless (getenv "DJOT_JS"))

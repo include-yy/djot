@@ -1,0 +1,242 @@
+{
+  "baseline": "1fab2fd8ba8a6856aaa8e14f1667385dd3ab3634",
+  "before": "4717f3a99eaf590044bcfa3f4c57b755bfd69a9a57422f755f93ee3c367a2eda",
+  "actual": "e35c5d2b7a0887573a29623e261f33b6756b71429c21c28e8a0f684c6a7fc60b",
+  "groups": {
+    "fixed": {
+      "total": 14500,
+      "inputs": "619e3657ca5741d0cbd131d8d00b155d160466729fbf8b1bb9c9405a255b30b5",
+      "reference": "9d3872656544a3fe2fb0724efaae8a72953339ac66fa6d686b3bdb8677260dfd",
+      "before": "1c38fa13ad46119a87db385efb3ee3fc1a2b2d7c2fd5c9276f55e9bdf7ad6e76",
+      "actual": "c39571de7441ea3b0c973eb2448b6e28e2f95855196c815e200da75a54d1e596",
+      "matches_before": 11840,
+      "matches_after": 14021,
+      "corrected": 2181,
+      "regressions": [],
+      "remaining_changed": 45,
+      "signals": {
+        "bracket": 238,
+        "unresolved": 39,
+        "end-break": 11,
+        "span-brace": 62,
+        "attr-scope": 64,
+        "multiple": 65
+      }
+    },
+    "mixed": {
+      "total": 12000,
+      "inputs": "b02fc33e87ba1856269ca7bbc787e22fe8a4148e32f251093e77d6f7b4911f0a",
+      "reference": "b42e4a3eb6977aaa3ad4e63b1354ed880433125a9f358459b7a3f4defe304282",
+      "before": "a8bb12d1c33953ceb2acc0ee258f5ac4a488c92a49ebb62447648d5fa7095cfb",
+      "actual": "d81a54b19f8f68277850f8de2732886a386a675916c90664329f24dbb3a89b6e",
+      "matches_before": 9064,
+      "matches_after": 11421,
+      "corrected": 2362,
+      "regressions": [
+        2570,
+        3109,
+        6877,
+        8716,
+        9242
+      ],
+      "remaining_changed": 186,
+      "signals": {
+        "unresolved": 356,
+        "attr-scope": 148,
+        "symbol": 25,
+        "end-break": 3,
+        "multiple": 31,
+        "bracket": 3,
+        "span-brace": 13
+      }
+    },
+    "runs": {
+      "total": 9600,
+      "inputs": "cf87f17d42120bec57dcc846f04928c067b81635d5ae61de86153af7962659c9",
+      "reference": "b230e536cb742f212d3f3d9f59ead4ddef8fdab033c0a2146c62081af3d9bdcf",
+      "before": "21df1c652a8031c0b7413e8e2f7bb23f9439dadaf1b40f8f9b45c6dd273d7c71",
+      "actual": "b230e536cb742f212d3f3d9f59ead4ddef8fdab033c0a2146c62081af3d9bdcf",
+      "matches_before": 7492,
+      "matches_after": 9600,
+      "corrected": 2108,
+      "regressions": [],
+      "remaining_changed": 0,
+      "signals": {}
+    },
+    "destinations": {
+      "total": 7000,
+      "inputs": "cc85aee0ab33ed98a10f684c451d7d9e2e29a133769fd66dca29b6df6b5da728",
+      "reference": "fd70a17fbac71eb6bcc99ffafc017da7ec85f4c6963f34e0b0041c4b53b42456",
+      "before": "68af096b4679f0555d8a0bf424cab7bb7a078e79cb73feafda46339097d0dd7b",
+      "actual": "bbecc50866613e231d0ce5b6950d5cd6519e23a003ecdd476f8c98e368ddd667",
+      "matches_before": 3896,
+      "matches_after": 6892,
+      "corrected": 2997,
+      "regressions": [
+        2195
+      ],
+      "remaining_changed": 46,
+      "signals": {
+        "span-brace": 28,
+        "bracket": 42,
+        "attr-scope": 20,
+        "unresolved": 4,
+        "multiple": 14
+      }
+    },
+    "blocks": {
+      "total": 3500,
+      "inputs": "05f34f81b4d23ffac00e0822c39c5c036738c8aa0367899756fe2d0ed0533b5a",
+      "reference": "519924b70c7b81561963b6b5a0622d9fb1ec98f43864377be86fdb7157046271",
+      "before": "96006eb31ecb0477c7701064d7d8a38244f076b6709fddb9843c8d0a9af5d66c",
+      "actual": "e56e668445b1a594f426876b1b8660ba8708b7c046a52c0e3214c4d40c3a200c",
+      "matches_before": 1961,
+      "matches_after": 3474,
+      "corrected": 1513,
+      "regressions": [],
+      "remaining_changed": 26,
+      "signals": {}
+    },
+    "drafts": {
+      "total": 8530,
+      "inputs": "0f08d5805465f3fdea30668e720f3890bfab30e102809d54dd5a9570a15e9163",
+      "reference": "70719dc10eaf613eee1a02aee54d2e78257e33de61b6db83b4d817bd7d5fd4f9",
+      "before": "3d446df61b9335ab27221d3ddb4aebfcf909666be75bd9a43a2a7012f7600af8",
+      "actual": "6fe8262dba7febdf4b96e14fa11b4541e9a8154492420d693adc03f9e47f51db",
+      "matches_before": 4971,
+      "matches_after": 8105,
+      "corrected": 3144,
+      "regressions": [
+        5151,
+        5677,
+        7566,
+        7570,
+        7583,
+        7596,
+        7606,
+        7708,
+        7713,
+        7720
+      ],
+      "remaining_changed": 304,
+      "signals": {
+        "multiple": 6,
+        "empty-attr": 75,
+        "bracket": 291,
+        "unresolved": 46,
+        "attr-scope": 1,
+        "span-brace": 1,
+        "end-break": 5
+      }
+    },
+    "endings": {
+      "total": 2184,
+      "inputs": "630ed1e04f198e7142c977ea7af49e8e4a0e528698a53d397ccf0f1c44960522",
+      "reference": "16e5cdc78604ef39794d144a7b3b8897d91430a0deb752613f90cf1493bcc57d",
+      "before": "579aaacad93ec043bfe4f894a0e70cc1818a32637f14e271e86d19d4f02731be",
+      "actual": "8dc5d9165bf1385810f9386ea905f271dc88fccbc12a34e3c6bde25ad91ca382",
+      "matches_before": 1206,
+      "matches_after": 2112,
+      "corrected": 906,
+      "regressions": [],
+      "remaining_changed": 0,
+      "signals": {
+        "end-break": 72
+      }
+    },
+    "documents": {
+      "total": 11,
+      "inputs": "31e41815fd209e2d6562fd23ecf0e902b478e4d42a61f384479977d4fb433392",
+      "reference": "2025cc04aedcd6e036c6c21444d107fe477069bc3f7ac254064f3ec85de75751",
+      "before": "dcb7fb1b7a6f8ddf39bd66b9452d57afa47f5740fba0992a0768343608c2d466",
+      "actual": "15737c3ac51773189179f1bd2c47f0774a853dfee4414f66efb3edadf0429a66",
+      "matches_before": 8,
+      "matches_after": 10,
+      "corrected": 2,
+      "regressions": [],
+      "remaining_changed": 1,
+      "signals": {}
+    }
+  },
+  "documents": [
+    {
+      "path": "djot/README.md",
+      "bytes": 13338,
+      "input": "1947abccf35a35c14a39511798622a41b0e775396279b3ff9d4f3d774324050a",
+      "reference": "36e929302d3544382082ee577b479c5c424146d9cc52522b3ba3a8428e9ef699",
+      "actual": "36e929302d3544382082ee577b479c5c424146d9cc52522b3ba3a8428e9ef699"
+    },
+    {
+      "path": "djot/changelog.md",
+      "bytes": 3198,
+      "input": "c53d1f60403a5816bf86596384dde60055d27da5f4410fc632b9cea4fb577bb9",
+      "reference": "3918a2ee9758c643963b0def38ffb7f665ccc8abc27c1d9879ba78c449131a8e",
+      "actual": "3918a2ee9758c643963b0def38ffb7f665ccc8abc27c1d9879ba78c449131a8e"
+    },
+    {
+      "path": "djot/doc/cheatsheet.md",
+      "bytes": 5067,
+      "input": "56f00b9b1ad83f8ea0fe6f535e62528246f9c582c116d9f6fae1e236334fbb0d",
+      "reference": "ae9fc493370d3f8750646dbf69e5f1603441784674346ce0c9b1c413c7c16321",
+      "actual": "ae9fc493370d3f8750646dbf69e5f1603441784674346ce0c9b1c413c7c16321"
+    },
+    {
+      "path": "djot/doc/quickstart-for-markdown-users.md",
+      "bytes": 3137,
+      "input": "d281f7bb0ac115b75fcbdac5c177495b162b159811a41edebfd79f2b8f6af121",
+      "reference": "7fd9528aa5aa8d6193caf99af6b4e3a1ef3fbd4b3d339b55dfc8807420a6131a",
+      "actual": "7fd9528aa5aa8d6193caf99af6b4e3a1ef3fbd4b3d339b55dfc8807420a6131a"
+    },
+    {
+      "path": "djot/doc/syntax.md",
+      "bytes": 25518,
+      "input": "1281342f99547db745976c58d55b19ca4b17f2043bbe66cfed5aa55a6af93254",
+      "reference": "050f9d9e2031d60cc533b2a4e71cd1f108ce6073bc477225af95e4639cfbec01",
+      "actual": "050f9d9e2031d60cc533b2a4e71cd1f108ce6073bc477225af95e4639cfbec01"
+    },
+    {
+      "path": "djot.js/CHANGELOG.md",
+      "bytes": 4605,
+      "input": "1e6f9b0e0f04aff19aa01eb13cc950292112bb469e4db8a821710649411b59a9",
+      "reference": "94e4e4d544e1ade4fd2ea7b5a904542a2c008675ab54229681f9dd3678c448af",
+      "actual": "94e4e4d544e1ade4fd2ea7b5a904542a2c008675ab54229681f9dd3678c448af"
+    },
+    {
+      "path": "djot.js/README.md",
+      "bytes": 9775,
+      "input": "74744c68200ad8d6d6ceed38aebe51a4cce1cd4ff0b062d2113284f211aa2e68",
+      "reference": "c13e23931e0bc92c2f2a1d38cdb2b5bdb1c060772832580d5344fb5c768dbecb",
+      "actual": "c13e23931e0bc92c2f2a1d38cdb2b5bdb1c060772832580d5344fb5c768dbecb"
+    },
+    {
+      "path": "djot.js/bench/readme.dj",
+      "bytes": 12601,
+      "input": "04065b1a108edaab92ce92ffb182a6e4e5722386780b330e5c4165cd73aada0e",
+      "reference": "ff034e90886a5e6d4489ce0df62910c09a0ba754f71b5c3210bd787e94e29ff6",
+      "actual": "ff034e90886a5e6d4489ce0df62910c09a0ba754f71b5c3210bd787e94e29ff6"
+    },
+    {
+      "path": "jotdown/bench/input/block_footnotes.dj",
+      "bytes": 696,
+      "input": "9a9ed926f08650cbac06aa033306a5c358ae3c08b34bbe96538df1dcf92af62e",
+      "reference": "162b67ba8c741cbe46e64ee2e3bfe7af2492b889a79a36bc86e90915f46d9076",
+      "actual": "162b67ba8c741cbe46e64ee2e3bfe7af2492b889a79a36bc86e90915f46d9076"
+    },
+    {
+      "path": "jotdown/bench/input/inline_attrs.dj",
+      "bytes": 1005,
+      "input": "123028ffedc644d0d82bd8257cf8fb118a56b6de5ef91d71434e4073c3a668c3",
+      "reference": "bbbd8f3c346187e15170cf060df2102cbb0498599e6aab84b7830c214d37232a",
+      "actual": "eef7d780c51fecaed372f9ceb60615baa8f11e9af03d090791a4a933a7b32dfe"
+    },
+    {
+      "path": "jotdown/tests/afl/in/all.dj",
+      "bytes": 541,
+      "input": "f07312d51ecfd87b17502a0b00fbdf4bdff0b19852018e685b5afd9a9b4768cc",
+      "reference": "46409ecc66ebb9104f55adc7a2594ba3a27185adee383128e8607638920f7556",
+      "actual": "46409ecc66ebb9104f55adc7a2594ba3a27185adee383128e8607638920f7556"
+    }
+  ],
+  "jotdown": "a71aa523620c375d33db7c54b76c2e35522293e9366666f6d86647a0255ae7a7",
+  "regression_sha256": "f4b114b2445c6382bd9e4839323b742b052f7c47b853046da2f21d5302ae9a91"
+}

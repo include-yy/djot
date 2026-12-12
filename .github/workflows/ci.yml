@@ -44,6 +44,7 @@ jobs:
           python3 test/corpus/test_reduce.py
           python3 test/corpus/test_triage.py
           python3 test/corpus/test_compat.py
+          python3 test/corpus/test_review.py
 
       - name: Run ERT tests
         run: |
@@ -53,7 +54,7 @@ jobs:
       - name: Check upstream HTML and saved inline examples
         run: |
           emacs -Q --batch -L . -l test/djot-spec.elc \
-            --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries))"
+            --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
 
       - name: Check every syntax guide example and known differences
         run: emacs -Q --batch -L . -l test/djot-guide.elc -f ert-run-tests-batch-and-exit

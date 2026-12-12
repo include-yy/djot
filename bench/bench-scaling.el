@@ -50,6 +50,8 @@
     (crossing-pairs  100 djot--inline-pairs)
     (quote-labels    100 djot--inline-pairs)
     (nested-simple   100 djot--inline-pairs)
+    (trailing-slashes 250 djot--push-inlines)
+    (draft-labels     100 djot--inline-pairs)
     (unclosed-code   100 djot--find-matching-backticks)
     (delimiter-run    40 djot--inline-pairs)
     (paired-run      500 djot--inline-pairs)
@@ -134,6 +136,8 @@
     ('quote-labels (djot-bench--repeat n " '['](u)'"))
     ('nested-simple
      (concat (djot-bench--repeat n "*a ") "x" (make-string n ?*)))
+    ('trailing-slashes (concat "x" (make-string n ?\\) " "))
+    ('draft-labels (concat (djot-bench--repeat n "[*x*](") "draft\\ \n"))
     ('unclosed-code
      (concat (djot-bench--repeat n "![a ") "`" (djot-bench--repeat n "][]")))
     ('delimiter-run (concat "word " (make-string n ?_) " tail"))
@@ -172,40 +176,58 @@
                         (number-sequence 1 n) "\n\n")))
     ('mixed-quotes (djot-bench--repeat n " \"a b's"))))
 
-(defun djot-bench--elapsed (doc count)
-  "Return milliseconds per parse for COUNT repetitions of DOC."
+(defun djot-bench--elapsed (doc count operation)
+  "Return milliseconds per call for COUNT repetitions of OPERATION on DOC."
   (let ((gcs gcs-done)
         (start (current-time)))
-    (dotimes (_ count) (djot-parse doc))
+    (dotimes (_ count) (funcall operation doc))
     (prog1 (/ (* 1000 (float-time (time-since start))) count)
       (unless (= gcs gcs-done)
         (error "GC during timed sample, reduce input size")))))
 
-(defun djot-bench--measure (doc helper)
-  "Measure time, allocation and HELPER call count separately for DOC."
-  (let ((gc-cons-threshold (* 64 1024 1024))
+(defun djot-bench--measure (doc helper &optional operation)
+  "Time OPERATION on DOC and measure allocation and HELPER calls separately.
+OPERATION defaults to `djot-parse'."
+  (let ((operation (or operation #'djot-parse))
+        (gc-cons-threshold (* 64 1024 1024))
         (calls 0)
         times)
     (garbage-collect)
-    (let* ((warm (djot-bench--elapsed doc 1))
+    (let* ((warm (djot-bench--elapsed doc 1 operation))
            (count (max 1 (min 100 (floor 4.0 (max 0.01 warm))))))
       (dotimes (_ 5)
         (garbage-collect)
-        (push (djot-bench--elapsed doc count) times)))
+        (push (djot-bench--elapsed doc count operation) times)))
     (let ((before (memory-use-counts)))
-      (djot-parse doc)
+      (funcall operation doc)
       (let ((after (memory-use-counts))
             (counter (lambda (&rest _) (setq calls (1+ calls)))))
         (unwind-protect
             (progn
               (advice-add helper :before counter)
-              (djot-parse doc))
+              (funcall operation doc))
           (advice-remove helper counter))
         (list (nth 2 (sort times #'<))
               (- (car after) (car before))
               (- (nth 4 after) (nth 4 before))
               (- (nth 2 after) (nth 2 before))
               calls)))))
+
+(defun djot-bench-documents ()
+  "Measure parsing and end-to-end HTML on the three pinned guide sources.
+Run from the repository root.  File reading is outside timed regions."
+  (princ (format "Emacs %s   %s\n" emacs-version (symbol-file 'djot-parse)))
+  (princ "Document Operation Bytes ms Conses String-chars Vector-cells\n")
+  (dolist (name '("quickstart-for-markdown-users" "cheatsheet" "syntax"))
+    (let ((doc (with-temp-buffer
+                 (let ((coding-system-for-read 'utf-8-unix))
+                   (insert-file-contents (concat "spec/djot/doc/" name ".md")))
+                 (buffer-string))))
+      (dolist (op '(djot-parse djot-render-html))
+        (let ((sample (djot-bench--measure doc 'djot--push-inlines op)))
+          (princ (format "%s %s %d %.4f %d %d %d\n"
+                         name op (string-bytes doc) (car sample)
+                         (nth 1 sample) (nth 2 sample) (nth 3 sample))))))))
 
 (defun djot-bench-scaling ()
   "Print median parse times, doubling ratios, allocations and scan counts."

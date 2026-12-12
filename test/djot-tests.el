@@ -419,7 +419,7 @@
     (should (equal (car (djot-parse doc))
                    '(start paragraph (("id" . "bye") ("x" . "y") ("class" . "z")
                                       ("title"
-                                       . "first\n  second  tail \"ok\""))))))
+                                       . "first second  tail \"ok\""))))))
   (should (equal (djot-render-html "{key=\"a\\a\\*b\\\\z\"}\nx")
                  "<p key=\"a\\a*b\\z\">x</p>\n"))
   (should (equal (djot-render-html "> {.a}\n> {.b}\n> body")
@@ -433,6 +433,68 @@
                  "{.a\n  .b} trailing\nbody" "{.a key=\n  x}\nbody"
                  "{title=\"open\n  still open\nbody"))
     (should (equal (car (djot-parse doc)) '(start paragraph nil)))))
+
+(ert-deftest djot-test-div-indented-fences ()
+  "Respect the open block of a list item or footnote during div lookahead."
+  (dolist (body '("[^n]: note\n  ~~~" "- item\n  ~~~"
+                  "[^n]: note\n  ::: inner" "- item\n  ::: inner"
+                  "[^n]: ~~~\n  :::\n  ~~~" "- ~~~\n  :::\n  ~~~"))
+    (let* ((doc (concat "::: box\n" body "\n:::\nafter"))
+           (html (djot-render-html doc)))
+      (ert-info ((format "Body %S" body))
+        (should (string-suffix-p "</div>\n<p>after</p>\n" html))
+        (should (equal html (djot-events-to-html (djot-parse doc)))))))
+  (should (equal (djot-render-html "::: box\n- text\n  :::\nafter")
+                 (concat "<div class=\"box\">\n<ul>\n<li>\ntext\n</li>\n"
+                         "</ul>\n</div>\n<p>after</p>\n"))))
+
+(ert-deftest djot-test-heading-attribute-owner ()
+  "Keep an explicit heading ID and its accompanying attributes together."
+  (let ((text "{.class}\n{#id}\n{attr=value}\n# heading"))
+    (should (equal (djot-render-html text)
+                   (concat "<section class=\"class\" id=\"id\""
+                           " attr=\"value\">\n"
+                           "<h1>heading</h1>\n</section>\n")))
+    (should (equal (cadr (djot-parse text))
+                   '(start heading (:level 1 :attrs nil)))))
+  (should (equal (djot-render-html "{.blue}\n# H")
+                 "<section id=\"H\">\n<h1 class=\"blue\">H</h1>\n</section>\n"))
+  (should (equal (djot-render-html "::: box\n{.blue #id}\n# H\n:::")
+                 (concat "<div class=\"box\">\n"
+                         "<h1 class=\"blue\" id=\"id\">H</h1>\n</div>\n"))))
+
+(ert-deftest djot-test-quoted-attribute-lines ()
+  "Fold physical newlines in quoted values without trimming other spaces."
+  (should (equal (djot-render-html "x{title=\"a\nb\"}")
+                 "<p><span title=\"a b\">x</span></p>\n"))
+  (should (equal (djot-render-html "{title=\"a\n   b\"}\nx")
+                 "<p title=\"a b\">x</p>\n"))
+  (should (equal (djot-render-html "x{title=\"a  b\"}")
+                 "<p><span title=\"a  b\">x</span></p>\n")))
+
+(ert-deftest djot-test-redefined-links ()
+  "The last explicit definition replaces the URL and attribute set."
+  (dolist (definitions '("{.old}\n[x]: /one\n\n[x]: /two"
+                         "[x]: /one\n\n> [x]: /two"
+                         "> [x]: /one\n\n[x]: /two"
+                         "[x]: /one\n\n- [x]: /two"))
+    (let ((doc (concat "[x][] ![a][x]\n\n" definitions)))
+      (should (string-prefix-p
+               "<p><a href=\"/two\">x</a> <img alt=\"a\" src=\"/two\"></p>\n"
+               (djot-render-html doc)))))
+  ;; An implicit heading target cannot override an explicit reference.
+  (should (string-match-p "href=\"/one\""
+                          (djot-render-html "[x]: /one\n\n# x\n\n[x][]"))))
+
+(ert-deftest djot-test-retained-boundaries ()
+  "Keep non-ASCII IDs literal and close one nested div per fence."
+  (should (equal (djot-render-html "word{#中文}") "<p>word{#中文}</p>\n"))
+  (should (equal (djot-render-html "::: a\n::: b\nx\n:::\ny")
+                 (concat "<div class=\"a\">\n<div class=\"b\">\n"
+                         "<p>x</p>\n</div>\n<p>y</p>\n</div>\n")))
+  (should (equal (djot-render-html "# H\n\n{#H}\nbody")
+                 (concat "<section id=\"H-1\">\n<h1>H</h1>\n"
+                         "<p id=\"H\">body</p>\n</section>\n"))))
 
 (ert-deftest djot-test-attribute-sharing ()
   "Keep per-link overrides local and reserve IDs from earlier attribute rows."
@@ -1337,6 +1399,64 @@
       (should (= (length rest) 6))
       (should (null (djot-parser-next p))))))
 
+(ert-deftest djot-test-escaped-final-space ()
+  "Distinguish a final escaped space from a physical line ending."
+  (dolist (end '("\n" "\r\n" "\n\n" "\n \t"))
+    (dolist (space '(" " "   " "\t" " \t" "\t "))
+      (should (equal (djot-parse (concat "x \t\\" space end))
+                     '((start paragraph nil) (str "x") (hardbreak)
+                       (end paragraph))))))
+  (dolist (end '("" "\n" "\r\n"))
+    (should (equal (djot-render-html (concat "x\\" end))
+                   "<p>x<br>\n</p>\n"))
+    (should (equal (djot-render-html (concat "x\\\\ " end))
+                   "<p>x\\</p>\n")))
+  (should (equal (djot-parse "x\\ ")
+                 '((start paragraph nil) (str "x") (non-breaking-space)
+                   (end paragraph))))
+  (should (equal (djot-render-html "x\\\\\\ ") "<p>x\\&nbsp;</p>\n"))
+  (should (equal (djot-render-html "x\\\\\\ \n") "<p>x\\<br>\n</p>\n"))
+  (should (equal (djot-render-html "x\\\\ \ny") "<p>x\\ \ny</p>\n"))
+  (should (equal (djot-render-html "x\\ \ny") "<p>x<br>\ny</p>\n"))
+  (should (equal (djot-render-html "x\\ \r") "<p>x&nbsp;\r</p>\n"))
+  (should (equal (djot-render-html "x\\\\ \t\n") "<p>x\\ \t</p>\n"))
+  (should (equal (djot-render-html "x\\ \t") "<p>x&nbsp;\t</p>\n"))
+  (should (equal (djot-render-html "x`a\\ \t\n")
+                 "<p>x<code>a\\ \t</code></p>\n")))
+
+(ert-deftest djot-test-incomplete-inline-endings ()
+  "Apply final-line rules to drafts and containers without leaking markup."
+  (dolist (start '("x" "a\nb" "x *a" "x [a](b" "x [a][b" "x {+draft"
+                   "x [a]{.open" "x [^n" "x <https://example"))
+    (should (string-suffix-p "&nbsp;</p>\n"
+                             (djot-render-html (concat start "\\ "))))
+    (should (string-suffix-p "<br>\n</p>\n"
+                             (djot-render-html (concat start "\\ \n")))))
+  (dolist (prefix '("> x" "- x" "- - x" "> - x" "::: box\nx" "|t|\n^ x"
+                    "x[^n]\n\n[^n]: x" "{.red}\nx"
+                    "t[^b]\n\n[^a]: [^b]: x" "t[^b]\n\n[^a]: a\n\n  [^b]: x"
+                    "t[^b]\n\n> [^b]: x" "t[^b]\n\n- [^b]: x"
+                    "t[^b]\n\n[^a]: a\n\n  [^b]: b\n  more\n  x"))
+    (ert-info ((format "Prefix %S" prefix))
+      (should (string-search "x&nbsp;"
+                             (djot-render-html (concat prefix "\\ "))))
+      (should (string-search "x<br>"
+                             (djot-render-html (concat prefix "\\ \n"))))))
+  (should (equal (djot-render-html "x `a\\ \n") "<p>x <code>a\\</code></p>\n"))
+  (should (equal (djot-render-html "x [a](u\\") "<p>x [a](u<br>\n</p>\n")))
+
+(ert-deftest djot-test-incomplete-label-ownership ()
+  "Balanced inner brackets survive a later suffix, even if it fails."
+  (dolist (pair '(("[[x]][r]" . "<a>[x]</a>")
+                  ("[[x]][r" . "[[x]][r")
+                  ("[*[a]]{x*" . "[*[a]]{x*")
+                  ("[*[a]]{.x}*" . "<span class=\"x\">*[a]</span>*")
+                  ("[*^[]]{]^" . "[*^[]]{]^")
+                  ("[x_y](x_" . "[x_y](x_")
+                  ("[x_y]x_" . "[x<em>y]x</em>")))
+    (should (equal (djot-render-html (car pair))
+                   (concat "<p>" (cdr pair) "</p>\n")))))
+
 (ert-deftest djot-test-paragraph-separators ()
   "Preserve the pull cursor and keep following block attributes separate."
   (let* ((doc "   text\\ \n\n{.x}\n next\nline two\n\nlast")
@@ -1344,7 +1464,7 @@
     (should (equal (djot-parser-next parser) '(start paragraph nil)))
     (should (= (aref parser 3) 1))
     (should (equal (djot-events-to-html parser)
-                   (concat "text&nbsp;</p>\n"
+                   (concat "text<br>\n</p>\n"
                            "<p class=\"x\">next\nline two</p>\n"
                            "<p>last</p>\n")))
     (should (equal (djot-events-to-html (djot-parse doc))
@@ -1541,6 +1661,62 @@
     (should (equal events (djot-parse source)))
     (should (equal (djot-events-to-html events) (djot-render-html source)))
     events))
+
+(defun djot-test--check-draft ()
+  "Compare every reader and the current editing snapshot for a draft."
+  (let ((doc (buffer-string)) (snapshot (djot-test--check-buffer-events))
+        pulled ev)
+    (let ((p (djot-parser-create doc)))
+      (while (setq ev (djot-parser-next p)) (push ev pulled)))
+    (should (equal (nreverse pulled) snapshot))
+    snapshot))
+
+(defun djot-test--exercise-draft (text)
+  "Type TEXT, remove and restore each character, then backspace to empty."
+  (with-temp-buffer
+    (djot-incremental-mode 1)
+    (djot-test--check-draft)
+    (dotimes (i (length text))
+      (insert (aref text i))
+      (ert-info ((format "Prefix %S" (buffer-string)))
+        (djot-test--check-draft)))
+    (let* ((snapshot (djot-buffer-events))
+           (saved (copy-tree snapshot)))
+      (dotimes (i (length text))
+        (goto-char (1+ i))
+        (delete-char 1)
+        (ert-info ((format "Deletion %d from %S" i text))
+          (djot-test--check-draft))
+        (insert (aref text i))
+        (should (equal (djot-test--check-draft) saved)))
+      (goto-char (point-max))
+      (while (> (point) (point-min))
+        (delete-char -1)
+        (djot-test--check-draft))
+      (should (equal saved snapshot)))))
+
+(ert-deftest djot-test-incremental-drafts ()
+  "Check insertion, deletion and undo-like restoration at every boundary."
+  (dolist (text '("a [*b*](u(v)){.x}" "a ![alt][r]\n\n[r]: /u"
+                  "x\\ \n" "x\\\\ \r\ny" "x\\  \n\nnext" "a\nb\\ \r\n"
+                  "x `open\\ `{=html}" "a {+[*b*]{.s}+}" "~~~\nabc\n~~~"
+                  "中 [文](u) 🙂" "x[^a]\n\n[^a]: body\ncontinued"
+                  "x [*^[]]{]^" "x [[x]][r]" "x {%draft%} *end*"))
+    (djot-test--exercise-draft text)))
+
+(defun djot-test-draft-batch ()
+  "Read a JSON array of source strings for the full draft stress test."
+  (let* ((gc-cons-threshold (* 64 1024 1024))
+         (file (pop command-line-args-left))
+         (coding-system-for-read 'utf-8-unix)
+         (texts (with-temp-buffer
+                  (insert-file-contents file)
+                  (json-parse-buffer :array-type 'list)))
+         (edits 0))
+    (dolist (text texts)
+      (djot-test--exercise-draft text)
+      (setq edits (+ edits (* 4 (length text)))))
+    (message "Checked %d edits to %d documents" edits (length texts))))
 
 (ert-deftest djot-test-block-at-point ()
   "Report top-level ranges, including definitions and attached attributes."

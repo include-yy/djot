@@ -76,7 +76,8 @@ flowchart TD
 只解析最终内容的行内事件。没有所属表格时，预扫描记录跳过位置，块读取器不产生事件，
 编辑器仍用 `caption` 标出这段源文。段落内部的 `^ caption` 仍是普通续行。
 
-解析上下文第 6 号槽记录哪一个行向量到达了没有换行符的文件末尾。
+解析上下文第 6 号槽记录实际拥有无换行末行的源对象。通常是行向量，单行列表项也可能是字符串。
+`djot--partial-end-p` 同时检查对象和结束位置。若有嵌套脚注，末行属于最内层实际持有它的正文。
 `djot--child-context` 只在子容器确实到达末尾时传递该信息。解析围栏时以此区分
 “父容器先结束”和“源文件最后一行没有换行”，避免误删或补写行尾。
 `djot-test-caption-block-edits` 和 `djot-test-definition-block-edits` 检查编辑后归属变化及快照稳定性。
@@ -197,6 +198,20 @@ flowchart TD
   `djot--insert-note-reference` 在渲染各次引用时才决定 ID 归属。图片描述中跳过引用及其属性。
   具体冲突策略见[兼容策略](compatibility.zh-CN.md#属性恢复与脚注锚点)。
 
+### 段落末尾的转义
+
+`djot--split-lines` 先拆掉 LF 或 CRLF。段落读取器在跳过空白分隔行之前判断段落末行是否有物理换行，
+再把结果交给 `djot--paragraph-last-line` 和 `djot--push-inlines`。普通尾随空格会被去掉。
+若文件直接结束，最后一串反斜杠的奇偶数决定紧随其后的空格是否被转义。
+行内读取器仍需要看到制表符，以区分字面空白和硬换行前的空白。
+
+`djot--hardbreak-end` 只在最外层使用段落的终止信息。闭合标签或强调的子区间不能借用段尾的换行。
+未闭合的反引号延伸到段尾，其中反斜杠是字面字符。局部重读 `djot--edit-paragraph` 时，
+末尾的 LF 可能刚被添加或删除，须检查当前缓冲区切片，不复用旧上下文中的标记。
+
+`djot-test-incremental-drafts` 检查逐字输入、删除和恢复。完整的[编辑回放](../test/corpus/README.md#残缺输入与编辑回放)
+还核对 3331、13552 的原文与短例，具体取舍见[残缺标签](compatibility.zh-CN.md#残缺标签与失效后缀)。
+
 ## 编辑缓存
 
 开启 `djot-incremental-mode` 后，变更钩子仅记录范围。下次查询由
@@ -221,7 +236,7 @@ emacs -Q --batch -L . \
   bench/bench-scaling.el test/djot-spec.el test/djot-guide.el test/corpus/render.el
 emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
-  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries))"
+  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
 emacs -Q --batch -L . -l test/djot-guide.elc -f ert-run-tests-batch-and-exit
 python3 spec/snapshot.py
 python3 spec/links.py
@@ -242,7 +257,24 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 [配对索引测量](history/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
 这组测试不能证明所有输入都具有线性复杂度。
 
-## 已知差异
+## 整篇文档与保留的实现差异
+
+[阶段复核](history/stage-one.zh-CN.md)给出了每个回退的编号和对照输入位置。
+执行[复核命令](../test/corpus/README.md#第一阶段复核)时先看 `regressions.jsonl`，再按集合查找
+`cases.jsonl`。新版本输出如有变化，需要重新验证对照，不要直接沿用历史归因。
+
+- 同名显式引用取文档中最后一条完整定义，网址和属性一起替换。容器预扫描共享显式引用表。
+  标题隐式引用只填补空缺。顶层标题有显式 ID 时，属性组随 ID 放在 `section` 上。自动 ID 时其余属性留在标题。
+  嵌套标题没有 section，保留自身属性。编辑定义后用全量解析核对前向引用。
+- 引号属性值中的普通换行和相邻缩进合并为一个空格。保留同一行内的连续空格以及反斜杠显式连接的行为。
+  ID 和类名仍采用上游功能样例中的 ASCII 范围，`word{#中文}` 保留字面文本。
+- 生成标题 ID 前预留显式 ID，包括在后面出现的属性行，避免输出重复锚点。
+  等宽嵌套 div 每个结束围栏关闭一层，跨实现写作建议外层围栏更长。代码内的冒号和列表或脚注段落里的围栏形文字
+  不能改变外层边界。独立定义阻断题注回挂。
+- 嵌套标签中的平衡方括号可保留为文字。残缺属性中的 `:x_y:` 保留完整符号。
+  段尾转义空格的读法取决于文件是否有物理换行。判断它们的回归时，同时看源文和事件，见[兼容策略](compatibility.zh-CN.md)。
+- 继续保留 jotdown 两项已知差异。图片描述去掉配对引号，带空格的 `| :-: |` 作为数据行。
+  本地以 `djot-test-image-string-content` 和 `djot-test-table-alignment-changes` 验证。
 
 `[a]{*b*}` 当前保留方括号并渲染后面的强调。
 djot.js 0.3.2 会暂时将前一段识别为 span，后续属性解析失败时还可能撤销该判断。

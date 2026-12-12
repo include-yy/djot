@@ -137,6 +137,19 @@ for (const source of [
   "# H\n^ cap", "# H\n|a|", "# H\n- item", "# H\n[r]: /u\n\n[r][]",
   "[r]:/url\n\n[r][]", "[r]: /u\n\tmore\n\n[r][]", "[r]: /u\n  - b\n\n[r][]"
 ]) inputs.add(source);
+// Stage review: whole-document and block differences reduced to one rule.
+for (const source of [
+  "[x][]\n\n[x]: /one\n\n[x]: /two", "{.old}\n[x]: /one\n\n[x]: /two\n\n[x][]",
+  "[x]: /one\n\n> [x]: /two\n\n[x][]", "[x]: /one\n\n- [x]: /two\n\n[x][]",
+  '> {key="bar\n>    a\\$bim"}\n> ou', 'x{title="a\nb"}',
+  '{\n attr="long\n value\n spanning\n multiple\n lines"\n }\n> a',
+  "{.class}\n{#id}\n{attr=value}\n# heading", "{.blue}\n# H",
+  "::: box\n{.blue #id}\n# H\n:::"
+]) inputs.add(source);
+for (const body of [
+  "[^n]: note\n  ~~~", "- item\n  ~~~", "[^n]: note\n  ::: inner",
+  "- item\n  ::: inner", "[^n]: ~~~\n  :::\n  ~~~", "- ~~~\n  :::\n  ~~~"
+]) inputs.add("::: box\n" + body + "\n:::\nafter");
 // Crossing delimiters, delayed label suffixes and open verbatim spans.
 for (const { source } of require("./fixtures/inline-boundaries.json")) inputs.add(source);
 process.stdout.write(JSON.stringify(Array.from(inputs, source =>

@@ -300,6 +300,62 @@ python3 test/corpus/block_stress.py --djot-js ../djot-js-reference/lib --output 
 `tests/html-ut/ut/*.test`，检查 Rust 实现自身的 52 例，再分别核对 Elisp 与 JS 的差异清单。
 这一步需要 rustc 和链接器。解释见[块结构复核](../../docs/compatibility.zh-CN.md#块结构复核)。
 
+## 残缺输入与编辑回放
+
+[drafts.py](drafts.py) 需要 Git 历史、Emacs 和下文的 djot.js 构建。用新的输出文件运行。
+
+```sh
+python3 test/corpus/drafts.py --djot-js ../djot-js-reference/lib --output scratch/reports/drafts.jsonl
+```
+
+脚本从 `9114caf` 读取当时的 160 份固定边界输入，加入 3331、13552 原文和 24 份编辑样本。
+后续扩充固定用例不会改变这里的输入顺序。`--previous REV` 可以更换作为对照的解析器，默认同样是 `9114caf`。
+
+- `drafts` 按首次出现顺序保留每份输入的全部前缀和逐个删除一个字符后的不同文本，共 8,530 份。
+- `endings` 枚举 13 种上下文、1 至 4 个反斜杠、6 种水平空白及 7 种结束方式，共 2,184 份。
+  保留重复输入，并与前一组连续编号。两组的输入和参考 HTML 都有摘要校验。
+- 脚本另从[缩减归档](reduced-1fab2fd.json.gz)恢复两份争议样本，按[括号归属对照](../../docs/compatibility.zh-CN.md#残缺标签与失效后缀)
+  复核原文和短例。编辑回放在 186 个临时缓冲区逐字输入、逐个删除再恢复，最后逐字退格。
+  每步对照当前全量事件、Pull、增量快照和 HTML，最后检查旧快照未被改写。
+
+JSONL 的 `family` 区分两组，其他字段沿用[逐例差分](#逐例差分报告)。新增回退会在写完报告后返回非零状态。
+`remaining` 可能包括有意保留的差异，特别是[末尾转义空格](../../docs/compatibility.zh-CN.md#文件结束与实际换行)。
+
+## 第一阶段复核
+
+[复核工具](review.py)固定比较 `1fab2fd` 与工作区的 `djot.el`。需要完整 Git 历史、
+上文的 Emacs 和 jotdown 仓库、Rust 编译器与链接器，以及下文的 djot.js 仓库和 CommonJS 构建。
+按[阶段清单](stage-one.json)核对结果时运行以下命令，输出目录须为新路径。
+
+```sh
+python3 test/corpus/review.py --djot-js ../djot-js-reference/lib \
+  --js-repo ../djot-js-reference --jotdown ../jotdown-reference \
+  --verify --output scratch/reports/stage-one
+```
+
+工具读取两个外部仓库的固定 Git 对象，不切换分支。7 个集合和整篇文档分别输出 `index.html` 与
+`cases.jsonl`，汇总见 `summary.json`，所有相对阶段起点的回退见 `regressions.jsonl`。
+`drafts` 使用 1 至 8,530，`endings` 沿用原报告的 8,531 至 10,714。其余集合均从 1 开始。
+整篇文档的 JSONL 还包含相对路径和 jotdown 输出。仓库内 Markdown 文件按 Djot 处理，
+不能用发布页面的整篇 HTML 代替相同输入的参考渲染。
+
+`signal` 为当前差异的对照信号。以括号为例，`controls.bracket.actual` 和 `controls.bracket.reference` 分别保留对应改写，
+表示两端对改写后输入的完整输出都等于原来这一方的 HTML。符号对照在渲染后把占位词还原成
+`:x_y:`。多个机制命中计为 `multiple`。`unresolved` 表示这批改写尚未给出证据。
+非 BMP 文本跳过基于 JS 事件偏移的对照。块结构和整篇文档采用[逐例核对](../../docs/history/stage-one.zh-CN.md)。
+
+`--verify` 同时比较解析器源码、各组紧凑 UTF-8 JSON 的输入与三份输出摘要、分类计数、
+回退编号及回退证据摘要。阶段清单固定不变。新提交去掉 `--verify` 即可生成候选报告，
+与旧清单分别核对。`test_review.py` 检查编号、摘要及对照选择，离线运行只需 Python 和完整 Git 历史。
+历史缩减、归因、三方回放及逐字编辑沿用前面的独立命令。
+
+复测整篇文档性能时，分别用 Git 的 `1fab2fd:djot.el` 和已验证的工作区源码生成字节码，
+在不同批处理进程显式加载每份 `.elc`，保持工作目录为仓库根目录。两个版本使用同一份基准文件。
+
+```sh
+emacs -Q --batch -L . -l ./djot.elc -l ./bench/bench-scaling.elc -f djot-bench-documents
+```
+
 ## 语料与编号
 
 [generate.py](generate.py) 用种子 `45672` 和同一条随机序列生成两组输入。

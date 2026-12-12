@@ -251,7 +251,10 @@ LINK-COUNT records how many links were visible at this paragraph."
           (push (djot--trim-left-hws (aref lines i)) parts))
         (setq events
               (nreverse
-               (djot--push-paragraph parts nil djot--edit-context nil)))
+               ;; The buffer may have gained or lost its final LF
+               ;; since the last full parse.  Use the current text.
+               (djot--push-paragraph parts nil djot--edit-context nil
+                                     (not (string-suffix-p "\n" text)))))
         (when (equal (djot--edit-note-labels old-events)
                      (djot--edit-note-labels events))
           events)))))

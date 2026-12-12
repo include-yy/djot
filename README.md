@@ -69,6 +69,11 @@ a new paragraph inside the note by indenting beyond the definition marker.
 Further lines of that paragraph may omit the indentation. A blank line
 followed by unindented text returns to the main document.
 
+At the end of a paragraph, a backslash followed by spaces or tabs and
+a physical newline produces a hard break. A backslash escaping a space
+at the end of the file produces a nonbreaking space. A bare final
+backslash keeps the hard-break behavior of djot.js.
+
 ### Nested inline markup
 
 The inline reader uses an explicit stack for emphasis, spans, links and
@@ -88,6 +93,12 @@ line with indented continuation paragraphs. It removes their shared
 indentation once. More complex block containers can still use recursion.
 
 ### Generated IDs and links
+
+The last explicit definition of a reference replaces earlier definitions,
+including their attributes. An explicit heading ID moves its whole attribute
+group to the enclosing section. With an automatic ID, other attributes stay
+on the heading. Unescaped line breaks in quoted attribute values and their
+surrounding indentation fold to a single space.
 
 Generated section IDs now use the djot.js punctuation separators. For
 example, `# A/B` creates `A-B`, and `# That's all!` creates `That's-all`.
@@ -200,7 +211,7 @@ from the repository root. The two Python checks use the standard library.
 python3 spec/snapshot.py
 python3 spec/links.py
 emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el \
-  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries))"
+  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
 ```
 
 The current snapshot has 311 unflagged HTML examples. CI also runs the
@@ -214,6 +225,11 @@ tests, set `DJOT_JS` to a local CommonJS build of djot.js.
 DJOT_JS=../djot.js/dist/djot.js \
   emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el -f ert-run-tests-batch-and-exit
 ```
+
+The [stage-one review](docs/history/stage-one.zh-CN.md) covers seven
+independently numbered stress sets and 11 complete inputs. The offline
+`djot-spec-documents` test compares seven repository documents with pinned
+djot.js output digests and checks the pull and full event streams.
 
 The [rendered guide suite](spec/README.md#语法指南示例) adds 74 individually
 selectable examples. All 74 match the published HTML, including the
@@ -253,6 +269,14 @@ to compare the original and reduced HTML from djot.el, djot.js and jotdown
 
 The [block comparison](test/corpus/README.md#块结构差分) checks 3,500 mixed
 documents and can also verify the pinned jotdown HTML examples.
+
+The [draft comparison](test/corpus/README.md#残缺输入与编辑回放) checks
+truncated input, single-character deletions and line endings. It replays
+edits against full parsing and verifies that old snapshots stay unchanged.
+
+Run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-documents`
+from the repository root to measure parsing and full rendering on the
+three guide sources. See the [comparison procedure](test/corpus/README.md#第一阶段复核).
 
 To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
 The benchmark includes nested spans, explicit delimiters and incomplete
