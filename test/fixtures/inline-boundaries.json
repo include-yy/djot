@@ -342,5 +342,85 @@
   {
     "source": "p [a]foo *bar*](u)",
     "html": "<p>p <a href=\"u\">a]foo <strong>bar</strong></a></p>\n"
+  },
+  {
+    "source": "p [^n]**![{+'{'<x:a[b]>![{+{%{%[x](u){.s} !}!_}**--{%",
+    "html": "<p>p <a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a><strong><strong>![{+’‘<a href=\"x:a[b]\">x:a[b]</a>![{+{%{%<a href=\"u\" class=\"s\">x</a> !}!_}</strong></strong>–{%</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p +}%}``  {*}:x_y:}___``[x][]-- a{%a{%{+[x](u)\\*+}a{+![{+ ![]",
+    "html": "<p>p +}%}<code>  {*}:x_y:}___</code><a>x</a>– a{%a{%<ins><a href=\"u\">x</a>*</ins>a{+![{+ ![]</p>\n"
+  },
+  {
+    "source": "p **[x]{.q} +}\"\"{%{%<x:a[b]>[^n]`a`}![^n]{{}",
+    "html": "<p>p **<span class=\"q\">x</span> +}““{%{%<a href=\"x:a[b]\">x:a[b]</a><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a><code>a</code>}!<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>{</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p **![![%}{*'_*{%~{%[^n]*}\" '}'____\\[x]{.q}~[x]{.q}:x_y:`a`}",
+    "html": "<p>p *<strong>![![%}{*’_</strong>{%<sub>{%<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>*}“ ’’____<span class=\"q\">[x]</span></sub><span class=\"q\">x</span>:x_y:<code>a</code>}</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p <x:a[b]>![--]\n<x:a[b]> _{_}--{%^a](x)[!",
+    "html": "<p>p <a href=\"x:a[b]\">x:a[b]</a>![–]\n<a href=\"x:a[b]\">x:a[b]</a> _{_}–{%^a](x)[!</p>\n"
+  },
+  {
+    "source": "p ![[a][]))*)}[a]-[a][][^n]{.x}~*}[a][]\\]*}[} ~\\)a![^_[a](u)",
+    "html": "<p>p ![<a>a</a>))*)}[a]-<a>a</a><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\" class=\"x\"><sup>1</sup></a>~*}<a>a</a>]*}[} ~)a![^_<a href=\"u\">a</a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "[^]{.x}",
+    "html": "<p><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\" class=\"x\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p {}{}\\",
+    "html": "<p>p <br>\n</p>\n"
+  },
+  {
+    "source": "a {%a%}  \\",
+    "html": "<p>a <br>\n</p>\n"
+  },
+  {
+    "source": "a{% .aa % #x}b",
+    "html": "<p><span id=\"x\">a</span>b</p>\n"
+  },
+  {
+    "source": "p [a]{.x}{bad}{.y}",
+    "html": "<p>p <span class=\"x\">a</span><span class=\"y\">{bad}</span></p>\n"
+  },
+  {
+    "source": "p [a]{*b*}{bad}{.x}",
+    "html": "<p>p [a]<strong>b</strong><span class=\"x\">{bad}</span></p>\n"
+  },
+  {
+    "source": "p [a]{.a}{k=\"bad{.y}",
+    "html": "<p>p <span class=\"a\">a</span>{k=“bad{.y}</p>\n"
+  },
+  {
+    "source": "p [a]{.a}{k=\"hello{.b}\"}",
+    "html": "<p>p <span class=\"a\" k=\"hello{.b}\">a</span></p>\n"
+  },
+  {
+    "source": "p *x*{.a}{k=\"bad{.y}",
+    "html": "<p>p <strong class=\"a\">x</strong>{k=“bad{.y}</p>\n"
+  },
+  {
+    "source": "p a[link](u){.a}{.b}{bad}",
+    "html": "<p>p a<a href=\"u\" class=\"a b\">link</a>{bad}</p>\n"
+  },
+  {
+    "source": "p x[^n]{.a}{.b}y[^n]{.c}\n\n[^n]: note",
+    "html": "<p>p x<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\" class=\"a b\"><sup>1</sup></a>y<a href=\"#fn1\" role=\"doc-noteref\" class=\"c\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p a[^n]{.a}{bad}",
+    "html": "<p>p a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\" class=\"a\"><sup>1</sup></a>{bad}</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p x{.a}{-k=v-}",
+    "html": "<p>p <span class=\"a\">x</span><del>k=v</del></p>\n"
+  },
+  {
+    "source": "p x[^n]{.a} and ![xx[^n]{.b}](url)\n\n[^n]: hi",
+    "html": "<p>p x<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\" class=\"a\"><sup>1</sup></a> and <img alt=\"xx\" src=\"url\"></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>hi<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
   }
 ]

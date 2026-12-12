@@ -26,6 +26,8 @@
     (late-markup     160 djot--push-inlines)
     (attribute-keys  200 djot--parse-attrs-at)
     (attribute-sets  200 djot--parse-attrs-at)
+    (note-attrs      100 djot--parse-attrs-at)
+    (bad-comments    100 djot--parse-attrs-at)
     (attribute-rows  100 djot--parse-attrs-at)
     (classes         400 djot--parse-attrs-at)
     (quoted-lines     60 djot--parse-attrs-at)
@@ -85,6 +87,8 @@
              (if (eq family 'late-markup) "Last *line*." "Last line.")))
     ('attribute-keys (concat "x{" (djot-bench--keys n " k%04d=x") "}"))
     ('attribute-sets (concat "x" (djot-bench--keys n "{k%04d=x}")))
+    ('note-attrs (djot-bench--repeat n "x[^n]{.a}{.b} "))
+    ('bad-comments (djot-bench--repeat n "x{%{%[a](u)} "))
     ('attribute-rows (concat (djot-bench--keys n "{k%04d=x}\n") "text\n"))
     ('classes (concat "x{" (djot-bench--repeat n " .chapter") "}"))
     ('quoted-lines

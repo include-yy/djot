@@ -253,6 +253,85 @@
     (should (equal (djot-render-html (car pair))
                    (concat "<p>" (cdr pair) "</p>\n")))))
 
+(ert-deftest djot-test-inline-attribute-ownership ()
+  "Only valid adjacent groups establish spans.  Preserve earlier groups."
+  (dolist (pair '(("[a]{*b*}" . "[a]<strong>b</strong>")
+                  ("[a]{*b*}{bad}" . "[a]<strong>b</strong>{bad}")
+                  ("[a]{*b*}{.x}" . "[a]<strong class=\"x\">b</strong>")
+                  ("[a]{.x}{bad}" . "<span class=\"x\">a</span>{bad}")
+                  ("!{*{.x}" . "<span class=\"x\">!{*</span>")
+                  ("x{*a*}{.x}" . "x<strong class=\"x\">a</strong>")
+                  ("[a]{_k=v_}" . "[a]<em>k=v</em>")
+                  ("[a]{-a=b-}" . "[a]<del>a=b</del>")
+                  ("[a]{#}" . "[a]{#}")
+                  ("[a]{.}" . "[a]{.}")
+                  ("[a]{}" . "<span>a</span>")))
+    (should (equal (djot-render-html (car pair))
+                   (concat "<p>" (cdr pair) "</p>\n")))))
+
+(ert-deftest djot-test-inline-attribute-recovery ()
+  "A failed group must not consume subsequent links, notes or symbols."
+  (should (equal (djot-render-html "a{%a}b{%c%}d") "<p>abd</p>\n"))
+  (should (equal (djot-render-html "x{%{%[x](u)}")
+                 "<p>x{%{%<a href=\"u\">x</a>}</p>\n"))
+  (should (member '(footnote-ref "n") (djot-parse "x{%a{%[^n]}")))
+  (should (equal (djot-render-html "![a] b{%x](u)")
+                 "<p>![a] b{%x](u)</p>\n"))
+  (dolist (prefix '("_a " "_a { " "_a {%"))
+    (should (equal (djot-parse (concat prefix ":x_y:"))
+                   (list '(start paragraph nil) (list 'str prefix)
+                         '(symbol "x_y") '(end paragraph)))))
+  (should (equal (djot-render-html "_a {%:x_y:}z_")
+                 "<p><em>a z</em></p>\n")))
+
+(ert-deftest djot-test-note-reference-attrs ()
+  "Keep attributes local to one reference and preserve backlink identity."
+  (let* ((doc (concat "a[^n]{.x}{.y title=\"a&b\"} b[^n]{.z} c[^n]"
+                      "\n\n[^n]: hello"))
+         (events (djot-parse doc))
+         (html (djot-render-html doc)))
+    (should (member '(footnote-ref "n" (("class" . "x y") ("title" . "a&b")))
+                    events))
+    (should (member '(footnote-ref "n" (("class" . "z"))) events))
+    (should (member '(footnote-ref "n") events))
+    (should (equal (djot-events-to-html events) html))
+    (should (equal (djot-events-to-html (djot-parser-create doc)) html))
+    (should (string-prefix-p
+             (concat "<p>a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\""
+                     " class=\"x y\" title=\"a&amp;b\"><sup>1</sup></a>"
+                     " b<a href=\"#fn1\" role=\"doc-noteref\" class=\"z\">"
+                     "<sup>1</sup></a> c<a href=\"#fn1\" role=\"doc-noteref\">"
+                     "<sup>1</sup></a></p>\n")
+             html)))
+  (let* ((doc "[^n]{#user HREF=bad role=bad .x} [^n]{#again}\n\n[^n]: note")
+         (html (djot-render-html doc)))
+    (should (string-prefix-p
+             (concat "<p><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\""
+                     " class=\"x\"><sup id=\"user\">1</sup></a> "
+                     "<a href=\"#fn1\" role=\"doc-noteref\" id=\"again\">"
+                     "<sup>1</sup></a></p>")
+             html))
+    (should (string-search "href=\"#fnref1\"" html)))
+  (should (equal (djot-render-html "![x[^n]{.x}](u)")
+                 "<p><img alt=\"x\" src=\"u\"></p>\n")))
+
+(ert-deftest djot-test-note-attribute-edits ()
+  "An edit changes its own reference without mutating prior snapshots."
+  (with-temp-buffer
+    (insert "a[^n]{.old} b[^n]\n\n[^n]: Note.\n")
+    (djot-incremental-mode 1)
+    (let* ((before (djot-buffer-events))
+           (html (djot-events-to-html before)))
+      (goto-char (point-min))
+      (search-forward "old")
+      (replace-match "new")
+      (let ((after (djot-buffer-events)))
+        (should (equal after (djot-parse (buffer-string))))
+        (should (member '(footnote-ref "n" (("class" . "new"))) after))
+        (should (member '(footnote-ref "n") after))
+        (should (equal (djot-events-to-html before) html))
+        (should (string-search "class=\"old\"" html))))))
+
 (ert-deftest djot-test-attribute-order-and-overrides ()
   "Preserve order and duplicates when the alist gains a hash index."
   (let* ((keys (mapconcat (lambda (i) (format "k%d=old" i))
@@ -524,7 +603,9 @@
                  (concat "<p><mark class=\"a\">one</mark> <mark>two</mark> "
                          "<mark class=\"b\">three</mark>"
                          " <mark>four</mark></p>\n")))
-  ;; The first failed search for _} also covers the second attribute group.
+  ;; A complete pair overrides an apparent attribute key.
+  (should (equal (djot-render-html "a{_k=v}z_}") "<p>a<em>k=v}z</em></p>\n"))
+  ;; Without a matching closer, _ may begin an attribute name.
   (should (equal (djot-render-html "a{_k=v} b{_k=w}")
                  "<p><span _k=\"v\">a</span> <span _k=\"w\">b</span></p>\n")))
 

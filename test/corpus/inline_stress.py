@@ -40,6 +40,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--djot-js", required=True, help="pinned CommonJS build")
     parser.add_argument("--emacs")
+    parser.add_argument("--previous", default=check.BASELINE, metavar="REV",
+                        help="compare with djot.el from this revision (default 1fab2fd)")
     parser.add_argument("--output", required=True, type=Path, help="new regression JSONL file")
     args = parser.parse_args()
     if args.output.exists():
@@ -56,7 +58,9 @@ def main():
                  "Extra reference HTML")
     reference = json.loads(raw)
     emacs = check.find_emacs(args.emacs)
-    before = check.render(data, emacs, check.git_source(check.BASELINE)[1])
+    previous, source = check.git_source(args.previous)
+    print(f"Before: {previous}")
+    before = check.render(data, emacs, source)
     actual = check.render(data, emacs, (check.ROOT / "djot.el").read_bytes())
     if len(inputs) != len(before) or len(inputs) != len(actual):
         raise ValueError("Missing renderer output")

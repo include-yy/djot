@@ -133,6 +133,21 @@ flowchart TD
 不要无条件写入共享表。相关用例见 `djot-test-balanced-slice-bounds` 和
 `djot-test-braced-search-context`。
 
+### 属性归属与失败恢复
+
+- `djot--parse-attrs-at` 同时识别注释的两种结束方式，即下一个 `%` 或属性组的 `}`。
+  `djot--parse-consecutive-attrs` 合并连续的有效组，后续组出错时保留已经完整的部分。
+  `{_k=v}` 可以作为属性，`{_k=v_}` 则优先解释为显式强调。块属性独立处理。
+- 已有配对索引时，`djot--inline-attrs` 读取其中的属性和结束位置。没有竞争开头的简单文字可以直接读属性。
+  `djot--index-inline-attrs` 用 `replay` 保存候选起点和已经检查过的注释或带引号的值的结束位置。
+  如果解析失败，这段原文仍可形成符号、链接或脚注，里面的左花括号不再开启另一个属性组。
+  位于失败范围内的后缀不能向前抓取范围外的标签。
+- 纯文字上的属性修饰最后一段可见文字中的末词。转义和注释能把几个源片段合并成同一条 `str` 事件，
+  需要用最后一个片段的长度限制 `djot--wrap-last-word` 的搜索。空组或注释前的空格不紧邻其后的硬换行。
+- `(footnote-ref LABEL)` 有属性时追加第三项属性表。收集和增量更新继续按第二项识别脚注，
+  `djot--insert-note-reference` 在渲染各次引用时才决定 ID 归属。图片描述中跳过引用及其属性。
+  具体冲突策略见[兼容策略](compatibility.zh-CN.md#属性恢复与脚注锚点)。
+
 ## 编辑缓存
 
 开启 `djot-incremental-mode` 后，变更钩子仅记录范围。下次查询由

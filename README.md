@@ -46,6 +46,14 @@ and its HTML attributes under `:attrs`. Leaf events include `(str TEXT)`,
 `(softbreak)` and `(footnote-ref LABEL)`. Referenced footnote bodies follow
 the main document in first-reference order. Treat events as read-only.
 
+A footnote reference with attributes has an optional third element.
+For example, `[^n]{.small}` emits `(footnote-ref "n" (("class" . "small")))`.
+Attributes belong to that occurrence. The HTML renderer reserves `href` and
+`role` and keeps the first anchor's generated backlink ID. A distinct user
+ID appears on the first reference's `<sup>` or on a subsequent reference's
+anchor. A supplied ID matching that note's `fnN` or `fnrefN` is omitted
+from the HTML. The original attributes remain in the event.
+
 A complete image reference with a missing definition still produces an
 image. For example, `![alt][missing]` carries `:src nil` and
 `:reference "missing"` on its opening event and renders as `<img>`.

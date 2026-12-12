@@ -296,10 +296,13 @@ with POS after the closing quote in the final line, or nil on failure."
     (setq pos (1+ pos)))
   pos)
 
-(defun djot--parse-attrs-at (str pos &optional lim source)
+(defun djot--parse-attrs-at (str pos &optional lim source replay)
   "Parse one attribute group at POS in STR, bounded by LIM.
-For block attributes SOURCE supplies continuation lines.  Return
-(ATTRS . END-POS) on success, or nil for an incomplete or invalid group."
+For block attributes SOURCE supplies continuation lines.  For inline
+attributes REPLAY can record the region already scanned inside a
+comment or quoted value.  If parsing fails, do not reinterpret braces
+in that region as new attributes.
+Return (ATTRS . END-POS) on success or nil on failure."
   (let ((len (or lim (length str))))
     (when (and (< pos len) (= (aref str pos) ?\{))
       (let ((i (1+ pos)) attrs comment done)
@@ -313,6 +316,7 @@ For block attributes SOURCE supplies continuation lines.  Return
            (comment
             (while (and (< i len) (/= (aref str i) ?%) (/= (aref str i) ?\}))
               (setq i (1+ i)))
+            (when replay (setcdr replay (min len (1+ i))))
             (when (< i len)
               (setq comment nil)
               (when (= (aref str i) ?%) (setq i (1+ i)))))
@@ -339,6 +343,7 @@ For block attributes SOURCE supplies continuation lines.  Return
                 (if (= (aref str (1+ stop)) ?\")
                     (let ((quoted
                            (djot--quoted-attr str (+ stop 2) len source)))
+                      (when replay (setcdr replay (or (cdr quoted) len)))
                       (when quoted
                         (when source
                           (setq str (aref source 2) len (length str)))
@@ -352,25 +357,56 @@ For block attributes SOURCE supplies continuation lines.  Return
         (when done
           (cons (djot--attrs-alist attrs) i))))))
 
-(defun djot--more-attrs (str first end)
-  "Extend FIRST with complete adjacent attribute groups in STR up to END."
+(defsubst djot--explicit-group-p (str pos group)
+  "Does attribute candidate GROUP at POS in STR form an explicit pair?
+A key may start with _ or -, but {_a=b_} and {-a=b-} are markup."
+  (let ((first (aref str (1+ pos))))
+    (and (memq first '(?_ ?-))
+         (= first (aref str (- (cdr group) 2))))))
+
+(defun djot--more-attrs (str first end &optional block)
+  "Extend FIRST with adjacent attributes in STR up to END.
+Only a BLOCK can take an explicit delimiter pair as attributes."
   (let ((groups (list (car first)))
         (pos (cdr first))
         next)
     (while (and (< pos end) (= (aref str pos) ?\{)
-                (setq next (djot--parse-attrs-at str pos end)))
+                (setq next (djot--parse-attrs-at str pos end))
+                (or block (not (djot--explicit-group-p str pos next))))
       (push (car next) groups)
       (setq pos (cdr next)))
     (cons (djot--finish-attrs groups) pos)))
 
-(defsubst djot--parse-consecutive-attrs (str pos &optional lim)
-  "Parse adjacent attribute groups at POS in STR up to LIM."
+(defsubst djot--parse-consecutive-attrs (str pos &optional lim replay)
+  "Parse adjacent groups at POS in STR up to LIM.
+Pass REPLAY to the first attempt.  A later invalid group is tried
+separately after the valid prefix has been consumed."
   (let ((end (or lim (length str))))
     (when (and (< pos end) (= (aref str pos) ?\{))
-      (let ((first (djot--parse-attrs-at str pos end)))
-        (if (and first (< (cdr first) end) (= (aref str (cdr first)) ?\{))
-            (djot--more-attrs str first end)
-          first)))))
+      (let ((first (djot--parse-attrs-at str pos end nil replay)))
+        (when (and first (not (djot--explicit-group-p str pos first)))
+          (if (and (< (cdr first) end) (= (aref str (cdr first)) ?\{))
+              (djot--more-attrs str first end)
+            first))))))
+
+(defun djot--index-inline-attrs (str pos end pairs replay)
+  "Try the groups at POS in STR up to END, storing a success in PAIRS.
+REPLAY is the half-open region (START . LIMIT) of an earlier candidate.
+During recovery the scanner still sees ordinary inline syntax but
+cannot begin another attribute inside the failed comment or value."
+  (when (>= pos (cdr replay))
+    (setcar replay pos)
+    (let ((group (djot--parse-consecutive-attrs str pos end replay)))
+      (when group (puthash pos group pairs)))))
+
+(defsubst djot--inline-attrs (str pos end pairs)
+  "Read adjacent attributes at POS in STR before END.
+If PAIRS exists, it already contains all valid groups in this slice."
+  (when (and (< pos end) (= (aref str pos) ?\{))
+    (if pairs
+        (let ((entry (gethash pos pairs)))
+          (and (consp entry) (<= (cdr entry) end) entry))
+      (djot--parse-consecutive-attrs str pos end))))
 
 ;;;; Line & Block Helpers
 
@@ -422,16 +458,6 @@ For block attributes SOURCE supplies continuation lines.  Return
           (while (and (< i len) (djot--hspace-p (aref str i)))
             (setq i (1+ i)))
           (substring str i))
-      str)))
-
-(defsubst djot--trim-right-hws (str)
-  "Strip trailing spaces and tabs from STR without allocating when clean."
-  (let ((len (length str)))
-    (if (and (> len 0) (djot--hspace-p (aref str (1- len))))
-        (let ((e (1- len)))
-          (while (and (> e 0) (djot--hspace-p (aref str (1- e))))
-            (setq e (1- e)))
-          (substring str 0 e))
       str)))
 
 (defsubst djot--paragraph-last-line (line)
@@ -1245,7 +1271,7 @@ Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
         (setq next (aref source 1) line (aref source 2)))
       ;; Once a group closes, all adjacent groups must fit on this line.
       (when (< (cdr res) (length line))
-        (setq res (djot--more-attrs line res (length line))))
+        (setq res (djot--more-attrs line res (length line) t)))
       (when (= (cdr res) (length line))
         ;; Reuse the fresh result pair, replacing its column with a line index.
         (setcdr res next)
@@ -2477,19 +2503,14 @@ DISPLAY selects display math.  Attach ATTRS to its opener."
 
 (defun djot--hardbreak-chunks (str start end chunks)
   "Add STR[START..END) to reversed CHUNKS, trimming before a hard break.
-START can be nil.  A preceding escape may have split trailing whitespace
-across several fragments."
+Only the final source fragment touches the break.  Whitespace before
+an intervening comment or empty attribute group stays in CHUNKS."
   (when start
     (while (and (> end start) (djot--hspace-p (aref str (1- end))))
-      (setq end (1- end))))
-  (if (and start (< start end))
-      (cons (substring str start end) chunks)
-    (let (text)
-      (while (and chunks (string-empty-p
-                          (setq text (djot--trim-right-hws (car chunks)))))
-        (pop chunks))
-      (when chunks (setcar chunks text))
-      chunks)))
+      (setq end (1- end)))
+    (when (< start end)
+      (push (substring str start end) chunks)))
+  chunks)
 
 (defsubst djot--raw-format-end (str pos limit)
   "Return the position after a {=format} suffix at POS in STR before LIMIT."
@@ -2500,8 +2521,8 @@ across several fragments."
         (setq i (1+ i)))
       (and (> i (+ pos 2)) (< i limit) (= (aref str i) ?\}) (1+ i)))))
 
-(defsubst djot--read-verbatim (str open limit events)
-  "Read backticks at OPEN in STR and return (EVENTS . NEXT).
+(defsubst djot--read-verbatim (str open limit events pairs)
+  "Read backticks at OPEN in STR using PAIRS and return (EVENTS . NEXT).
 Only a closed run can carry a raw format or attributes.  An unmatched
 opener consumes the remainder of the slice up to LIMIT."
   (let ((body (1+ open)))
@@ -2516,7 +2537,7 @@ opener consumes the remainder of the slice up to LIMIT."
           (let ((name (substring str (+ next 2) (1- format-end))))
             (push (list 'raw-inline name raw) events)
             (setq next format-end))
-        (let ((group (djot--parse-consecutive-attrs str next limit)))
+        (let ((group (djot--inline-attrs str next limit pairs)))
           (push (if (car group) (list 'start 'code (car group))
                   '(start code nil))
                 events)
@@ -2545,12 +2566,12 @@ a nil target until its label is parsed.  An IMAGE cannot be a span."
       (?\(
        (when-let* ((dest (gethash after pairs)))
          (let* ((next (cdr dest))
-                (group (djot--parse-consecutive-attrs str next end)))
+                (group (djot--inline-attrs str next end pairs)))
            (vector 'inline (car dest) (car group) (or (cdr group) next)))))
       (?\[
        (when-let* ((close (gethash after pairs)))
          (let* ((next (1+ close))
-                (group (djot--parse-consecutive-attrs str next end))
+                (group (djot--inline-attrs str next end pairs))
                 (key (and (> close (1+ after))
                           (substring str (1+ after) close))))
            (vector 'reference key (car group) (or (cdr group) next)))))
@@ -2594,7 +2615,7 @@ EVENTS, child bounds and any gaps to parse between successive closers."
     (while (and (< start close) (= (aref str start) marker)
                 (setq inner (gethash start pairs)))
       (let* ((after (1+ inner))
-             (group (djot--parse-consecutive-attrs str after close))
+             (group (djot--inline-attrs str after close pairs))
              (gap (or (cdr group) after)))
         (push (if (car group) (list 'start (cadr opener) (car group)) opener)
               events)
@@ -2611,8 +2632,9 @@ A backslash at the slice boundary also produces a hard break."
         (setq i (1+ i)))
       (and (< i end) (= (aref str i) ?\n) (1+ i)))))
 
-(defun djot--read-math (str pos end)
-  "Read math at POS in STR before END, returning [text display attrs next].
+(defun djot--read-math (str pos end pairs)
+  "Read math at POS in STR before END, consulting PAIRS for attributes.
+Return [text display attrs next].
 An unmatched run leaves the dollar sign literal and the backticks free
 to start a separate verbatim span."
   (let* ((next (1+ pos))
@@ -2626,7 +2648,7 @@ to start a separate verbatim span."
                        (djot--find-matching-backticks str body width end))))
       (when close
         (let* ((after (+ close width))
-               (group (djot--parse-consecutive-attrs str after end)))
+               (group (djot--inline-attrs str after end pairs)))
           (vector (djot--slice-verbatim str body close) display
                   (car group) (or (cdr group) after)))))))
 
@@ -2691,11 +2713,13 @@ Keep any unclosed prefix on OPEN for later, staggered closers."
 Each opener maps to its closer.  Quote closers also map to t since
 they emit separate events.  No match means literal text.  A single
 pass serves all child slices, including failed outer containers.
-A suffix opener maps to the key end or the decoded destination."
+A suffix opener maps to the key end or the decoded destination.
+An attribute opener maps to (ATTRS . END-POS), shared by all readers."
   (let ((pairs (make-hash-table :test #'eql :size 8))
         ;; ASCII markers use their character code.  Bit 7 distinguishes
         ;; explicit pairs, e.g. {_ can only be closed by _}.
         (heads (make-vector 256 nil))
+        (replay (cons start start))
         ;; Bracket balance is independent of opener eligibility.  A
         ;; quote can invalidate [ without deleting its literal ].
         (i start) stack brackets destination)
@@ -2735,7 +2759,10 @@ A suffix opener maps to the key end or the decoded destination."
               (when ref (puthash (1+ ref) i pairs))
               (puthash pos (or ref i) pairs)
               (setq stack (djot--pop-through heads stack open)))
-             ((and open (djot--label-suffix-p str i end))
+             ((and open (djot--label-suffix-p str i end)
+                   ;; A suffix inside an unfinished comment cannot
+                   ;; reach back to a label preceding the comment.
+                   (or (>= i (cdr replay)) (> pos (car replay))))
               (setq stack (djot--pop-through heads stack open))
               (cond
                ((eq next ?\[)
@@ -2756,23 +2783,29 @@ A suffix opener maps to the key end or the decoded destination."
                     ;; but cannot close a marker outside the link.
                     (setq destination i))))
                (t
-                (let ((group (djot--parse-consecutive-attrs str after end)))
-                  (when group
-                    (puthash pos i pairs)
-                    (puthash after group pairs)
-                    (setq after (cdr group)))))))
+                (when-let* ((group (djot--index-inline-attrs
+                                    str after end pairs replay)))
+                  (puthash pos i pairs)
+                  (setq after (cdr group))))))
              ;; [a[b]c](u) keeps its inner brackets as text, whereas
              ;; [a]b](u) can still acquire the later suffix.
              ((and open (eq raw pos) brackets (aref open 2)
                    (eq (car brackets) (aref (aref open 2) 1)))
               (aset heads ?\[ (aref open 2))))))
          ((= c ?\{)
-          (if (or (assq next djot--delimiter-events) (memq next '(?' ?\")))
+          ;; _ and - can also begin keys, as in a{_lang=en}.  Keep
+          ;; the marker pending, but skip the complete group once.
+          (let* ((marker (or (assq next djot--delimiter-events)
+                             (memq next '(?' ?\"))))
+                 (group (and (or (not marker) (memq next '(?_ ?-)))
+                             (djot--index-inline-attrs
+                              str i end pairs replay))))
+            (when marker
               (let ((key (+ 128 next)))
                 (setq stack (vector key i (aref heads key) stack)
                       after (+ i 2))
-                (aset heads key stack))
-            (setq after (or (cdr (djot--parse-attrs-at str i end)) after))))
+                (aset heads key stack)))
+            (when group (setq after (cdr group)))))
          (t
           (let* ((explicit (eq next ?\}))
                  (key (if explicit (+ 128 c) c))
@@ -2850,7 +2883,6 @@ Nested slices share one delimiter index and an explicit stack of frames."
             (chunks nil)
             (memo (list nil))
             pairs
-            (fail-comment nil)
             ;; A child is [start end closing-event resume-position].
             ;; Deferred references and gaps in runs need extra work at exit.
             continuation active-gaps run-gaps
@@ -2895,7 +2927,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
 
               (?`
                (djot--flush-text run-start i str full-len chunks events)
-               (let ((result (djot--read-verbatim str i len events)))
+               (let ((result (djot--read-verbatim str i len events pairs)))
                  (setq events (car result) i (cdr result))))
 
               ;; Standard delimiters: _em_, *strong*, ^sup^, ~sub~
@@ -2922,8 +2954,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                  (when close
                    (djot--flush-text run-start i str full-len chunks events)
                    (let* ((end-pos (1+ close))
-                          (group (djot--parse-consecutive-attrs
-                                  str end-pos len))
+                          (group (djot--inline-attrs str end-pos len pairs))
                           (resume (or (cdr group) end-pos))
                           (pair (cdr (assq c djot--delimiter-events)))
                           (opener (car pair))
@@ -2963,11 +2994,15 @@ Nested slices share one delimiter index and an explicit stack of frames."
                  (cond
                   ((and note (not image))
                    (djot--flush-text run-start i str full-len chunks events)
-                   (unless (eq label-kind 'image)
-                     (let ((key (djot--normalize-ref
-                                 (substring str (1+ start) close))))
-                       (push (list 'footnote-ref key) events)))
-                   (setq i after))
+                   (let ((group (djot--inline-attrs str after len pairs)))
+                     (unless (eq label-kind 'image)
+                       (let ((key (djot--normalize-ref
+                                   (substring str (1+ start) close))))
+                         (push (if (car group)
+                                   (list 'footnote-ref key (car group))
+                                 (list 'footnote-ref key))
+                               events)))
+                     (setq i (or (cdr group) after))))
                   (suffix
                    (djot--flush-text run-start i str full-len chunks events)
                    (pcase-let* ((`[,kind ,target ,attrs ,resume] suffix)
@@ -2997,34 +3032,28 @@ Nested slices share one delimiter index and an explicit stack of frames."
               (?\{
                (let* ((marker (and (< (1+ i) len) (aref str (1+ i))))
                       (pair (cdr (assq marker djot--delimiter-events)))
-                      (braced-close
-                       (and pair (djot--pair-at pairs str i beg len memo)))
-                      trailing-attrs)
+                      (entry (or (and (not pairs) (not pair)
+                                      (djot--parse-consecutive-attrs str i len))
+                                 (djot--pair-at pairs str i beg len memo)))
+                      (braced-close (and pair (integerp entry) entry))
+                      (trailing-attrs (and (consp entry) entry)))
                  (cond
-                  ((eq marker ?%)
-                   (let ((start (+ i 2)) close)
-                     (unless (and fail-comment (>= start fail-comment))
-                       (setq close (string-search "%}" str start))
-                       (unless (and close (<= (+ close 2) len))
-                         (setq fail-comment start close nil)))
-                     ;; Reject a whole-slice multiline comment.
-                     (if (or (null close)
-                             (and (not continuation) (= i beg)
-                                  (= (+ close 2) len)
-                                  (let ((nl (string-search "\n" str start)))
-                                    (and nl (< nl close)))))
-                         (progn
-                           (unless run-start (setq run-start i))
-                           (setq i (1+ i)))
-                       ;; Join the text before and after the comment.
-                       (when (and run-start (< run-start i))
-                         (push (substring str run-start i) chunks))
-                       (setq run-start nil i (+ close 2)))))
+                  ;; A whole multiline comment without block indentation
+                  ;; remains literal.  Other comments end at % or }.
+                  ((and trailing-attrs (eq marker ?%) (not continuation)
+                        (= i beg) (= (cdr entry) len)
+                        (let ((nl (string-search "\n" str i)))
+                          (and nl (< nl len))))
+                   (setq run-start i i (1+ i)))
+                  ((and trailing-attrs (not (car entry)))
+                   ;; Join text across an empty group or comment.
+                   (when (and run-start (< run-start i))
+                     (push (substring str run-start i) chunks))
+                   (setq run-start nil i (cdr entry)))
                   (braced-close
                    (djot--flush-text run-start i str full-len chunks events)
                    (let* ((next (+ braced-close 2))
-                          (attr-res (djot--parse-consecutive-attrs
-                                     str next len))
+                          (attr-res (djot--inline-attrs str next len pairs))
                           (attrs (car attr-res))
                           (opener (car pair)))
                      (push (if attrs
@@ -3036,13 +3065,11 @@ Nested slices share one delimiter index and an explicit stack of frames."
                   ;; Braced smart quote opener: {' or {"
                   ((memq marker '(?' ?\"))
                    (djot--flush-text run-start i str full-len chunks events)
-                   (let ((match (djot--pair-at pairs str i beg len memo)))
-                     (push (djot--quote-event (= marker ?\") t
-                                              (and label-kind match))
-                           events))
+                   (push (djot--quote-event (= marker ?\") t
+                                            (and label-kind entry))
+                         events)
                    (setq i (+ i 2)))
-                  ((setq trailing-attrs
-                         (djot--parse-consecutive-attrs str i len))
+                  (trailing-attrs
                    ;; Escapes and comments can join several fragments
                    ;; in one str event.  Only the last can own attributes.
                    (let ((tail
@@ -3102,7 +3129,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (setq i (1+ i)))))
 
               (?$
-               (let ((math (djot--read-math str i len)))
+               (let ((math (djot--read-math str i len pairs)))
                  (if math
                      (pcase-let ((`[,text ,display ,attrs ,resume] math))
                        (djot--flush-text run-start i str full-len chunks events)
@@ -3135,15 +3162,14 @@ Nested slices share one delimiter index and an explicit stack of frames."
           (when child
             (pcase-let ((`[,start ,finish ,closer ,resume] child))
               (push (vector closer resume beg len continuation
-                            fail-comment label-kind
-                            deferred active-gaps)
+                            label-kind deferred active-gaps)
                     frames)
               (cond ((eq (cadr closer) 'image) (setq label-kind 'image))
                     ((and deferred (not label-kind))
                      (setq label-kind 'reference)))
               (setq beg start i start len finish child nil
                     active-gaps run-gaps run-gaps nil deferred nil
-                    continuation nil fail-comment nil)))
+                    continuation nil)))
           ;; Skip plain text, finishing as many enclosing slices as end
           ;; here.  The parent's next trigger can be past the child limit.
           (while (progn
@@ -3155,8 +3181,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (and frames (>= i len)))
             (djot--flush-text run-start len str full-len chunks events)
             (pcase-let ((`[,closer ,resume ,from ,limit ,continued
-                           ,comment ,kind
-                           ,pending ,outer-gaps] (car frames)))
+                           ,kind ,pending ,outer-gaps] (car frames)))
               (push closer events)
               (when pending
                 (setq ref-depth (1- ref-depth)
@@ -3169,11 +3194,9 @@ Nested slices share one delimiter index and an explicit stack of frames."
                 (pop active-gaps))
               (if active-gaps
                   (let ((gap (pop active-gaps)))
-                    (setq beg (car gap) i beg len (cdr gap) continuation t
-                          fail-comment nil))
+                    (setq beg (car gap) i beg len (cdr gap) continuation t))
                 (pop frames)
                 (setq i resume beg from len limit continuation continued
-                      fail-comment comment
                       label-kind kind active-gaps outer-gaps)))))
         (djot--flush-text run-start len str full-len chunks events)
         events)))))
@@ -3340,14 +3363,15 @@ not force a full translation scan of a long plain suffix."
                       ((= c ?>) "&gt;")
                       (t "&quot;")))))))
 
+(defsubst djot--insert-attr (attr)
+  "Insert one HTML attribute ATTR, escaping its value."
+  (insert " " (car attr) "=\"")
+  (djot--insert-escaped-attr (cdr attr))
+  (insert "\""))
+
 (defun djot--insert-attrs (attrs)
   "Insert attribute alist ATTRS as HTML attributes into the current buffer."
-  (while attrs
-    (let ((kv (car attrs)))
-      (insert " " (car kv) "=\"")
-      (djot--insert-escaped-attr (cdr kv))
-      (insert "\""))
-    (setq attrs (cdr attrs))))
+  (dolist (attr attrs) (djot--insert-attr attr)))
 
 (defvar djot--html-work-buffer nil
   "Reusable hidden scratch buffer for `djot-events-to-html'.")
@@ -3407,20 +3431,34 @@ Batches amortize setup across short blocks in a streaming render.")
            (setq ,cursor (cdr queue))
            (car queue))))))
 
-(defun djot--html-note-reference (label numbers parser)
-  "Format the reference to LABEL using the first-use order in NUMBERS.
-When rendering a live PARSER, also enqueue the note for the footer."
-  (when parser (djot--record-footnote-ref parser label))
-  (let ((num (gethash label numbers)))
-    (if num
-        (format
-         "<a href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
-         num num)
-      (setq num (1+ (hash-table-count numbers)))
+(defun djot--insert-note-reference (event numbers parser)
+  "Render a reference EVENT, numbering by first use in NUMBERS.
+When rendering a live PARSER, also enqueue the note for the footer.
+Keep the first anchor's generated ID for backlinks.  A separate user
+ID goes on its superscript.  Later anchors need no generated ID."
+  (let* ((label (cadr event))
+         (attrs (nth 2 event))
+         (seen (gethash label numbers))
+         (num (or seen (1+ (hash-table-count numbers))))
+         (target (format "fnref%d" num))
+         user-id)
+    (when parser (djot--record-footnote-ref parser label))
+    (insert "<a")
+    (unless seen
       (puthash label num numbers)
-      (format
-       "<a id=\"fnref%d\" href=\"#fn%d\" role=\"doc-noteref\"><sup>%d</sup></a>"
-       num num num))))
+      (insert " id=\"" target "\""))
+    (insert (format " href=\"#fn%d\" role=\"doc-noteref\"" num))
+    (dolist (attr attrs)
+      (pcase (downcase (car attr))
+        ((or "href" "role") nil)
+        ("id"
+         (unless (or (equal (cdr attr) target)
+                     (equal (cdr attr) (format "fn%d" num)))
+           (if seen (djot--insert-attr attr) (setq user-id attr))))
+        (_ (djot--insert-attr attr))))
+    (insert "><sup")
+    (when (and (not seen) user-id) (djot--insert-attr user-id))
+    (insert ">" (number-to-string num) "</sup></a>")))
 
 (defun djot--insert-image (meta cursor parser)
   "Insert an img tag for META and return CURSOR after its closing event.
@@ -3524,7 +3562,7 @@ Restrict escaping and footnote edits to the newly inserted text."
           ('footnote-ref
            (unless fn-nums
              (setq fn-nums (make-hash-table :test #'equal :size 8)))
-           (insert (djot--html-note-reference (cadr ev) fn-nums parser)))
+           (djot--insert-note-reference ev fn-nums parser))
 
           ;; Container openers (compiled to O(1) Bswitch jump table)
           ('start
