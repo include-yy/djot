@@ -2,6 +2,7 @@
 """Compare trusted Git revisions with one byte-compiled guide benchmark."""
 
 import argparse
+from contextlib import ExitStack
 import csv
 import hashlib
 import json
@@ -14,6 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "test/corpus"))
 import check
+from reduce import worker
 
 
 REVISIONS = ("1fab2fd", "0aa2630", "158c831", "8365859",
@@ -23,7 +25,7 @@ OPERATIONS = ("djot-parse", "djot-render-html")
 
 
 def orders(size):
-    """Balance positions and adjacent pairs within an even-sized cycle."""
+    """Balance positions and neighbors. Reverse a second cycle for odd sizes."""
     base = [0]
     for i in range(1, size):
         base.append((i + 1) // 2 if i % 2 else -(i // 2))
@@ -90,7 +92,42 @@ def sample(emacs, work, parser, docs, phases=False):
     return rows
 
 
-def measure(emacs, work, revisions, cycles, phases=False):
+def interleaved(emacs, work, parsers, docs, cycles):
+    """Keep revisions isolated, taking one timed sample at a time."""
+    jobs = [(g, op) for g in GUIDES for op in OPERATIONS]
+    results = {}
+    with ExitStack() as stack:
+        runners = []
+        for commit, parser in parsers.items():
+            run = stack.enter_context(worker([
+                emacs, "-Q", "--batch", "-l", parser, "-l", work / "bench-scaling.elc",
+                "-f", "djot-bench-document-stream", work / "docs.json",
+            ], stop=b"\n"))
+            runners.append((commit, run))
+            # Warm the whole sequence before recording counters.  The
+            # first guide will follow the last guide in measured rounds.
+            for index in range(len(jobs)):
+                run([index])
+        for cycle in range(cycles):
+            for order in orders(len(runners)):
+                if cycle % 2:
+                    order.reverse()
+                for index, (name, op) in enumerate(jobs):
+                    for i in order:
+                        commit, run = runners[i]
+                        ms, *meta = run([index])[0]
+                        expected, times = results.setdefault(
+                            (commit, name, op), (meta, []))
+                        if (meta != expected or meta[1] != len(docs[name])
+                                or ms <= 0):
+                            raise ValueError(
+                                f"Unstable sample for {commit} {name} {op}")
+                        times.append(ms)
+            print(f"Cycle {cycle + 1}/{cycles}", file=sys.stderr, flush=True)
+    return results
+
+
+def measure(emacs, work, revisions, cycles, phases=False, interleave=False):
     """Return stable metadata and all timing samples in round order."""
     manifest = json.loads((ROOT / "test/corpus/stage-one.json").read_bytes())
     inputs = {entry["path"]: entry["input"] for entry in manifest["documents"]}
@@ -102,6 +139,8 @@ def measure(emacs, work, revisions, cycles, phases=False):
     inputs_json = check.compact([s.decode() for s in docs.values()])
     (work / "docs.json").write_bytes(inputs_json)
     parsers = prepare(emacs, work, revisions, phases)
+    if interleave:
+        return interleaved(emacs, work, parsers, docs, cycles)
     commits = list(parsers)
     results = {}
     for cycle in range(cycles):
@@ -167,18 +206,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emacs")
     parser.add_argument("--cycles", type=int, default=2)
-    parser.add_argument("--phases", action="store_true",
-                        help="split rendering time; --output names a new directory")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--interleave", action="store_true",
+                      help="alternate warm processes for each individual operation")
+    mode.add_argument("--phases", action="store_true",
+                      help="split rendering time; --output names a new directory")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("revisions", nargs="*", default=REVISIONS)
     args = parser.parse_args()
-    if args.cycles < 1 or not args.revisions or len(args.revisions) % 2:
-        parser.error("Use a positive cycle count and an even number of revisions")
+    if args.cycles < 1 or len(args.revisions) < 2:
+        parser.error("Use a positive cycle count and at least two revisions")
+    if len(args.revisions) % 2 and not (args.interleave and args.cycles % 2 == 0):
+        parser.error("Odd revision counts require --interleave and even cycles")
     if args.output.exists():
         parser.error("Choose a new output path")
     with tempfile.TemporaryDirectory(prefix="djot-guides-") as directory:
         results = measure(check.find_emacs(args.emacs), Path(directory),
-                          args.revisions, args.cycles, args.phases)
+                          args.revisions, args.cycles, args.phases, args.interleave)
     if args.phases:
         write_phases(args.output, results)
         return

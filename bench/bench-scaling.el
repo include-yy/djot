@@ -527,6 +527,32 @@ largest batch and all block reads, including those yielding no events."
             (- (nth 4 after) (nth 4 before))
             (- (nth 2 after) (nth 2 before))))))
 
+(defun djot-bench-document-stream ()
+  "Time individual guide operations requested by guide_history.py.
+Read the document array once.  Each request contains one job index,
+alternating parse and HTML for each document.  A blank line ends the run."
+  (let* ((gc-cons-threshold (* 64 1024 1024))
+         (coding-system-for-read 'utf-8-unix)
+         (docs (with-temp-buffer
+                 (insert-file-contents (pop command-line-args-left))
+                 (json-parse-buffer)))
+         line)
+    (while (not (string-empty-p (setq line (read-string ""))))
+      (let* ((job (aref (json-parse-string line) 0))
+             (doc (aref docs (/ job 2)))
+             (op (if (zerop (% job 2)) #'djot-parse #'djot-render-html))
+             (bytes (string-bytes doc))
+             (count (max 2 (/ 300000 bytes)))
+             (ms (djot-bench--elapsed doc count op nil))
+             (alloc (djot-bench--event-allocations doc op))
+             (html (djot-render-html doc)))
+        (unless (equal html (djot-events-to-html (djot-parse doc)))
+          (error "Rendering paths disagree for job %d" job))
+        (princ (json-serialize
+                (vector (vconcat (list ms emacs-version bytes) alloc
+                                 (list (secure-hash 'sha256 html))))))
+        (terpri)))))
+
 (defun djot-bench--gc-sample (doc operation count high)
   "Measure COUNT calls to OPERATION on DOC, including automatic collections.
 HIGH selects the local 64 MiB control.  Leave the percentage unchanged."

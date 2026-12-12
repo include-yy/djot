@@ -334,6 +334,8 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 比较普通文档的历史版本时，按[性能基线的复现步骤](history/guide-history.zh-CN.md#复现)
 运行 [guide_history.py](../bench/guide_history.py)。各版本在新进程中使用同一份指南和计时函数，
 计时后核对两条 HTML 路径。对照相邻提交时按轮次配对，同时检查输出摘要和分配量。
+短计时波动明显时，加 `--interleave` 按单项交替运行各版的独立进程。
+奇数个版本需要偶数个循环，让每个顺序都有反向对照，见[三版验收](history/guide-acceptance.zh-CN.md#复现)。
 
 定位耗时时，加 `--phases` 运行[分阶段测量](history/guide-phases.zh-CN.md)。
 [阶段计时脚本](../bench/bench-phases.el)从直接渲染中分离预扫描、块读取、行内处理和写出，
