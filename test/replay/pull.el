@@ -31,17 +31,20 @@
             (append (list created started calls) (nreverse notes))))
       (advice-remove 'djot--parse-inlines count))))
 
-(defun djot-replay-probe (eager)
-  "Assert the old EAGER behavior or the required lazy block boundaries."
+(defun djot-replay-probe (version)
+  "Check the block boundaries and observed note timing for VERSION."
   (let ((flat (djot-replay--trace "First para.\n\nSecond para.\n\nThird para."))
         (notes (djot-replay--trace "A[^a]\n\n[^a]: B[^b]\n[^b]: C")))
     (message "Inline calls (create, first, EOF, then note opens): %S %S"
              flat notes)
-    (should (equal flat (if eager '(3 3 3) '(0 1 3))))
-    ;; The section opener may be delivered alone or with the first note.
-    (if eager
-        (should (equal notes '(3 3 3 3 3 3)))
-      (should (member notes '((0 1 3 1 2 3) (0 1 3 2 2 3))))))
+    (should (equal flat (if (eq version 'parent) '(3 3 3) '(0 1 3))))
+    ;; Preserve the recorded difference between the two lazy readers.
+    ;; This is an observation about these revisions, not a public contract.
+    (should (equal notes (pcase version
+                           ('parent   '(3 3 3 3 3 3))
+                           ('replay   '(0 1 3 1 2 3))
+                           ('original '(0 1 3 2 2 3))
+                           (_ (error "Unknown reader %S" version))))))
   (let ((a (djot-parser-create "[x][r]\n\n[r]: /u"))
         (b (djot-parser-create "[x][r]\n\n[r]: /v")))
     (dolist (p (list a b))

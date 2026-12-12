@@ -22,6 +22,9 @@ from reduce import worker
 
 PARENT = "b56a149bc79bbbe8104681a040f50c2d374d39ad"
 TARGET = "009f1c059816f86a1ad9ec077a68e540ccf994dd"
+# Archived in docs/history/pull-replay.zh-CN.md.  The order includes duplicates.
+INPUT_SHA256 = "e551ebbf50a435a911550f04029ad452aefabe9acc7a4bac7d60519608d1ec5a"
+OUTPUT_SHA256 = "0e9acb6775e470e85ca9fea45346655e617dc5cf802377a2b10d7c51317aebaf"
 FLAGS = ["-Q", "--batch", "--eval", "(setq native-comp-jit-compilation nil)"]
 STRICT = "(setq byte-compile-warnings t byte-compile-error-on-warn t)"
 
@@ -76,7 +79,8 @@ def prepare(work, emacs):
 def compare(work, emacs, libs, full_source):
     samples = cases(emacs)
     docs = samples + json.loads(generate.corpus_bytes())
-    print("Input SHA-256:", hashlib.sha256(check.compact(docs)).hexdigest())
+    check.verify(check.compact(docs), INPUT_SHA256, "Ordered replay inputs")
+    print("Input SHA-256:", INPUT_SHA256)
     reference = None
     for name, lib in libs.items():
         parent = name == "parent"
@@ -93,18 +97,20 @@ def compare(work, emacs, libs, full_source):
             path.write_bytes(check.compact(inputs))
             print("Checking", name, ext, len(inputs), flush=True)
             cmd = [emacs, *FLAGS, "-l", lib.with_suffix(ext), "-l", HERE / "pull.el"]
-            subprocess.run([*cmd, "--eval", f"(djot-replay-probe {'t' if parent else 'nil'})",
+            subprocess.run([*cmd, "--eval", f"(djot-replay-probe '{name})",
                             "-l", suite, "--eval", f"(ert-run-tests-batch-and-exit {selector})"],
                            cwd=work, check=True, timeout=90)
             result = work / "output.jsonl"
             subprocess.run([*cmd, "-f", "djot-replay-dump", path, result],
                            cwd=work, check=True, timeout=600)
-            rows = result.read_bytes().splitlines()
+            raw = result.read_bytes()
+            rows = raw.splitlines()
             if len(rows) != len(inputs):
                 raise ValueError(f"Incomplete dump for {name} {ext}")
             if reference is None:
+                check.verify(raw, OUTPUT_SHA256, "Parent events and HTML")
                 reference = rows
-                print("Output SHA-256:", hashlib.sha256(result.read_bytes()).hexdigest())
+                print("Output SHA-256:", OUTPUT_SHA256)
             for i, (expected, actual) in enumerate(zip(reference, rows), 1):
                 if expected != actual:
                     raise ValueError(f"{name} {ext}, input {i}: {docs[i-1]!r}\n"

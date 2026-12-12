@@ -6,6 +6,8 @@ The [first implementation](initial.zh-CN.md) and [design decisions](decisions.zh
 
 The [lazy Pull replay](pull-replay.zh-CN.md) compares a separate implementation of the parser change in `009f1c0` with its parent and the historical patch. It includes a [replay script](../../test/replay/pull.py) and [raw measurements](pull-replay.csv).
 
+The [evidence review](evidence.zh-CN.md) records the maintainer's decision to keep the mainline implementation, identifies gaps in the historical record and compares the first measurements with a [second run](pull-audit.csv).
+
 [逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
 
 On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to
