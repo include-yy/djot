@@ -131,6 +131,7 @@ flowchart TD
 | `active-gaps` | 一串连续定界符 | 连续的关闭标记可以直接输出。两个关闭标记之间有文字时继续读取 |
 | `deferred`、`labels` | 尚未解析完的隐式引用 | 在开头预留事件位置，子层结束后填入目标。最外层隐式引用结束即可丢弃缓存 |
 | `pending` | 正在检查的链接或图片目标 | 配对阶段暂存标签开头、结束位置和进入目标前的方括号栈 |
+| `replay` | 当前行内输入的属性恢复区间 | 用一对位置跳过区间内的属性候选，仍允许其他行内规则处理文字 |
 
 ### 跟踪一次嵌套
 
@@ -237,6 +238,11 @@ flowchart TD
 用标记跟踪位置。索引刷新后的二分查找成本与块数的对数成正比。
 缩窄缓冲区时把可见文本当成独立文档，返回的缓冲区位置仍然是绝对位置。
 
+局部替换更新事件组，保留最近一次完整重建的上下文及其行向量。因此某行修改后，
+仍可能从 `djot--edit-context` 找到建索引时的原文。读取当前文本应使用缓冲区位置。
+结构重建时，新条目与旧索引会短暂共存。`djot--edit-clear` 解除旧标记并清空缓存变量。
+外部调用者自行保存的快照仍然有效。
+
 ## 验证修改
 
 从仓库根目录运行。先确认源码和字节码分别通过，避免旧的 `.elc` 掩盖改动。
@@ -247,8 +253,8 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
   -f batch-byte-compile djot.el djot-incremental.el test/djot-tests.el \
-  bench/bench-scaling.el bench/bench-depth.el test/djot-spec.el \
-  test/djot-guide.el test/corpus/render.el
+  bench/bench-scaling.el bench/bench-depth.el bench/bench-memory.el \
+  test/djot-spec.el test/djot-guide.el test/corpus/render.el
 emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
   --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
@@ -277,6 +283,10 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 后续 Pull，后者用源码统计实际跳过的空白和去前缀后的字符数。对照同字节数的
 `scan-lists` 与 `plain-tail`、`list-code` 与 `plain-code`，可以区分定义预扫描和块读取。
 `djot-bench-pathological` 另按上游 20 组构造做缩放测量。
+
+[缓存测量](history/cache-space.zh-CN.md)分开检查累计向量分配、行内临时结构的峰值和
+编辑后旧对象的存活情况。[测量脚本](../bench/bench-memory.el)在内存中的函数副本插入采样点。
+更改行内循环或编辑索引结构时须核对插入位置。弱引用检查会主动触发 GC，应单独运行。
 
 [深度基准](../bench/bench-depth.el)分开检查预扫描与完整解析。下面两条命令在上限 400 下，
 分别复测[历史失败点](history/block-depth.zh-CN.md)、每组的 N = 256 和对照组的 N = 1,024。

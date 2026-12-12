@@ -34,7 +34,8 @@ jobs:
             --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
             -f batch-byte-compile djot.el djot-incremental.el \
             test/djot-tests.el test/djot-spec.el test/djot-guide.el \
-            test/corpus/render.el bench/bench-scaling.el bench/bench-depth.el
+            test/corpus/render.el bench/bench-scaling.el bench/bench-depth.el \
+            bench/bench-memory.el
 
       - name: Reproduce the frozen 14,500-case comparison
         if: matrix.emacs_version == '30.1'
