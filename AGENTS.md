@@ -12,6 +12,7 @@
 
 - 根目录放运行时模块 [djot.el](djot.el) 和 [djot-incremental.el](djot-incremental.el)，直接用 `-L .` 加载。
 - [test/](test/) 放 ERT 和差分测试，入口为 [djot-tests.el](test/djot-tests.el) 和 [djot-spec.el](test/djot-spec.el)。`test/fixtures/` 放固定样本，`test/corpus/` 放大规模差分工具和快照。
+- [spec/](spec/README.md) 保存当前语法快照、许可和[章节对应表](spec/conformance.zh-CN.md)。上游原件逐字节保存，保留行尾空格。升级时按[升级流程](spec/README.md#升级流程)生成候选快照。
 - [bench/](bench/) 放性能基准。[docs/](docs/) 放架构指南与开发清单，`docs/history/` 放历史记录、数据和图表。
 - `scratch/` 放本地实验和预览，已被 Git 忽略。新检出可能没有这个目录。
 
@@ -28,6 +29,7 @@
 - **Lisp 代码**　从仓库根目录按[验证命令](docs/architecture.zh-CN.md#验证修改)分别加载源码和字节码跑 ERT，并严格编译。显式指定 `.el` 或 `.elc`，避免读到旧字节码。
 - **语法与渲染**　跑相关回归用例，再用 `python test/corpus/check.py` 检查工作区。`--baseline` 从 Git 读取历史版本 `1fab2fd`，不能验证当前修改。保留固定种子、输入顺序和重复项。参考[语料复现指南](test/corpus/README.md)和[上游测试说明](README.md#running-tests)。
 - **性能与复杂度**　使用 [bench-scaling.el](bench/bench-scaling.el)。可比计时局部设置 64 MiB GC 阈值，核对计时期间没有 GC。不要修改调用者的运行时 GC 策略。报告输入规模、耗时、分配量和对照版本。
+- **规范与索引**　运行 `python spec/snapshot.py` 和 `python spec/links.py`。定义行号变动时运行 `python spec/links.py --refresh` 并检查差异。符号改名和规范章节变动需手工审查映射。
 - **文档**　核对本地链接、命令和引用的符号。提交前检查 `git diff --check` 和暂存区。
 
 ## 定位 Emacs

@@ -2,15 +2,15 @@
 
 A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser and HTML5 renderer, inspired by [hellux/jotdown](https://github.com/hellux/jotdown).
 
-[Public API](#public-api) · [维护者架构指南（中文）](docs/architecture.zh-CN.md) · [Development history and performance chart](docs/history/README.md) · [逐提交改进记录（中文）](docs/history/commit-history.zh-CN.md)
+[Public API](#public-api) · [Pinned specification](spec/README.md) · [章节与测试对应表](spec/conformance.zh-CN.md) · [维护者架构指南（中文）](docs/architecture.zh-CN.md) · [Development history and performance chart](docs/history/README.md) · [逐提交改进记录（中文）](docs/history/commit-history.zh-CN.md)
 
 ## Features
 
 - **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
 - **True lazy pull-style event stream** — blocks and footnotes are parsed on demand as you pull events via `djot-parser-create` / `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
-- **Full Djot syntax** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
-- **Spec-verified** — passes **311 / 311 (100%)** of the pure Djot-to-HTML test cases in the official [jgm/djot.js](https://github.com/jgm/djot.js) specification test suite.
+- **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
+- **Pinned syntax and tests** — The [syntax reference](spec/djot/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
 
 ## Usage
 
@@ -172,19 +172,26 @@ Load the editing entry points with `(require 'djot-incremental)`.
 emacs -Q --batch -L . -l test/djot-tests.el -f ert-run-tests-batch-and-exit
 ```
 
-CI also runs the 311 unflagged HTML examples from
-[djot.js at f39060e](https://github.com/jgm/djot.js/tree/f39060e169cb51c8c7e457504e9299583cdb543f/test).
-Lua filters and AST or source-position expectations are outside that suite.
-The saved [inline boundary cases](test/fixtures/inline-boundaries.json) exercise
-full parsing, one-event pull and HTML output in CI without Node.js.
-To reproduce it locally, point `DJOT_TEST_DIR` at that checkout's `test`
-directory. Set `DJOT_JS` to a local CommonJS build of djot.js to also run
-the generated comparisons with Node.js. These suites compare direct HTML
-output and HTML produced from the event list.
+Run the pinned upstream HTML examples and saved local boundary cases offline
+from the repository root. The two Python checks use the standard library.
 
-```bash
-DJOT_TEST_DIR=../djot.js/test DJOT_JS=../djot.js/dist/djot.js \
-  emacs -Q --batch -L . -l test/djot-spec.el -f ert-run-tests-batch-and-exit
+```sh
+python3 spec/snapshot.py
+python3 spec/links.py
+emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el \
+  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries))"
+```
+
+The current snapshot has 311 unflagged HTML examples. CI also runs the
+[saved boundary cases](test/fixtures/inline-boundaries.json) without Node.js.
+AST, source-position and Lua filter examples are preserved separately from
+the HTML count. The [upgrade guide](spec/README.md#升级流程) explains how
+to test a candidate with `DJOT_TEST_DIR`. To also run live differential
+tests, set `DJOT_JS` to a local CommonJS build of djot.js.
+
+```sh
+DJOT_JS=../djot.js/dist/djot.js \
+  emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el -f ert-run-tests-batch-and-exit
 ```
 
 Run `python3 test/corpus/check.py --baseline` to verify the historical

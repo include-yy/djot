@@ -7,6 +7,15 @@
 (require 'ert)
 (require 'djot)
 
+(defconst djot-spec--root
+  (expand-file-name ".." (file-name-directory
+                          (or load-file-name buffer-file-name)))
+  "Repository root relative to this test file.")
+
+(defun djot-spec--file-name (relative)
+  "Resolve RELATIVE against the checkout containing this test suite."
+  (expand-file-name relative djot-spec--root))
+
 (defun djot-spec--check (source html)
   "Compare SOURCE to HTML using both render paths."
   (should (equal (djot-render-html source) html))
@@ -34,21 +43,35 @@
               (setq count (1+ count))))))
       count)))
 
+(defun djot-spec--html-count (dir)
+  "Use the snapshot manifest for DIR, defaulting to the pinned count."
+  (let ((candidate (expand-file-name "../../versions.json"
+                                     (file-name-as-directory dir))))
+    (with-temp-buffer
+      (insert-file-contents (if (file-exists-p candidate) candidate
+                              (djot-spec--file-name "spec/versions.json")))
+      (let* ((version (gethash "djot.js" (json-parse-buffer)))
+             (examples (gethash "examples" version)))
+        (gethash "html" examples)))))
+
 (ert-deftest djot-spec-upstream ()
   "Exercise the pinned djot.js test directory, excluding Lua filters."
-  (let ((dir (or (getenv "DJOT_TEST_DIR") ".djot-js/test"))
+  (let ((dir (or (getenv "DJOT_TEST_DIR")
+                 (djot-spec--file-name "spec/djot.js/test")))
         (total 0))
     (dolist (file (directory-files dir t "\\.test\\'"))
       (unless (equal (file-name-nondirectory file) "filters.test")
         (setq total (+ total (djot-spec--file file)))))
     (message "Checked %d upstream HTML examples" total)
-    (should (= total 311))))
+    (should (= total (djot-spec--html-count dir)))))
 
 (ert-deftest djot-spec-boundaries ()
   "Check saved djot.js HTML and agreement between pull and full parsing."
   (let ((cases (with-temp-buffer
                  (let ((coding-system-for-read 'utf-8))
-                   (insert-file-contents "test/fixtures/inline-boundaries.json"))
+                   (insert-file-contents
+                    (djot-spec--file-name
+                     "test/fixtures/inline-boundaries.json")))
                  (json-parse-buffer :object-type 'alist :array-type 'list))))
     (should cases)
     (dolist (fixture cases)
@@ -66,7 +89,9 @@
   (skip-unless (getenv "DJOT_JS"))
   (with-temp-buffer
     (let ((coding-system-for-read 'utf-8-unix))
-      (unless (zerop (call-process "node" nil t nil "test/differential.cjs"))
+      (unless (zerop (call-process
+                      "node" nil t nil
+                      (djot-spec--file-name "test/differential.cjs")))
         (error "Reference renderer failed: %s" (buffer-string))))
     (goto-char (point-min))
     (let ((cases (json-parse-buffer :array-type 'list)))

@@ -1,0 +1,3 @@
+# Vendored bytes include intentional trailing spaces and blank lines.
+spec/djot/** -text -whitespace
+spec/djot.js/** -text -whitespace

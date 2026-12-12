@@ -1,5 +1,8 @@
 # djot.el 维护者架构指南
 
+按语法章节定位实现和测试时，先看[章节对应表](../spec/conformance.zh-CN.md)。
+当前实现的规范版本和上游升级方法见[规范快照](../spec/README.md)。
+
 从一个症状定位代码时，先看事件，再看 HTML。用同一份输入分别调用
 `djot-parse` 和 `djot-render-html`。如果事件已经错位，先检查块边界和行内配对。
 如果只有 HTML 不符合预期，先看渲染器怎样消费这些事件。
@@ -146,7 +149,9 @@ emacs -Q --batch -L . \
   bench/bench-scaling.el test/djot-spec.el test/corpus/render.el
 emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
-  --eval "(ert-run-tests-batch-and-exit 'djot-spec-boundaries)"
+  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries))"
+python3 spec/snapshot.py
+python3 spec/links.py
 emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 ```
 

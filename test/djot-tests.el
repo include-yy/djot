@@ -1408,5 +1408,45 @@
                              (with-current-buffer preview (buffer-string))))))
         (kill-buffer preview)))))
 
+;;;; Syntax reference examples
+
+(ert-deftest djot-test-spec-symbols ()
+  "Keep symbol events distinct even when HTML looks like ordinary text."
+  (should (equal (djot-parse ":+1: :scream:")
+                 '((start paragraph nil) (symbol "+1") (str " ")
+                   (symbol "scream") (end paragraph))))
+  (should (equal (djot-parse ":ice:scream:")
+                 '((start paragraph nil) (symbol "ice") (str "scream:")
+                   (end paragraph))))
+  (should (equal (djot-render-html ":+1: :scream:")
+                 "<p>:+1: :scream:</p>\n")))
+
+(ert-deftest djot-test-spec-line-breaks ()
+  "Distinguish soft breaks, escaped spaces and hard breaks."
+  (should (equal (djot-parse "A\nB\\\nC\\ D")
+                 '((start paragraph nil) (str "A") (softbreak)
+                   (str "B") (hardbreak) (str "C")
+                   (non-breaking-space) (str "D") (end paragraph))))
+  (should (equal (djot-render-html "A\nB  \\\t\nC\\ D")
+                 "<p>A\nB<br>\nC&nbsp;D</p>\n")))
+
+(ert-deftest djot-test-spec-comments ()
+  "Ignore an inline comment without losing spaces on either side."
+  (should (equal (djot-render-html "Foo {% comment\ncontinued %} bar.")
+                 "<p>Foo  bar.</p>\n")))
+
+(ert-deftest djot-test-spec-raw-content ()
+  "Escape ordinary code and pass through only raw HTML."
+  (should (equal (djot-render-html "`<b>` `<b>`{=html}")
+                 "<p><code>&lt;b&gt;</code> <b></p>\n"))
+  (should (equal (djot-render-html "~~~ =html\n<em>ok</em>\n~~~")
+                 "<em>ok</em>\n"))
+  (should (equal (djot-render-html "~~~ =latex\ntext\n~~~") "")))
+
+(ert-deftest djot-test-spec-thematic-break ()
+  "Three spaced markers start a break instead of a list."
+  (should (equal (djot-parse "* * *") '((thematic-break nil))))
+  (should (equal (djot-render-html "- - -") "<hr>\n")))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
