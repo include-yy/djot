@@ -676,7 +676,7 @@
 (ert-deftest djot-test-delimiter-runs ()
   "Preserve literal prefixes and staggered or attributed closing delimiters."
   (dolist (pair '(("_____a__" . "___<em><em>a</em></em>")
-                  ("____ a_" . "_<em>__ a</em>")
+                  ("____ a_" . "__<em>_ a</em>")
                   ("___}a_" . "_<em>_}a</em>")
                   ("___a__ b_" . "<em><em><em>a</em></em> b</em>")
                   ("___a_b_c_" . "<em><em><em>a</em>b</em>c</em>")
@@ -693,6 +693,42 @@
                   ("~~a~~" . "<sub><sub>a</sub></sub>")))
     (should (equal (djot-render-html (concat "p " (car pair)))
                    (concat "<p>p " (cdr pair) "</p>\n")))))
+
+(ert-deftest djot-test-inline-pair-invalidation ()
+  "A closer drops younger candidates, keeping completed inner pairs."
+  (should (equal (djot-parse "'['](u)'")
+                 '((start paragraph nil)
+                   (left-single-quote) (str "[") (right-single-quote)
+                   (str "](u)") (right-single-quote) (end paragraph))))
+  (should (equal (djot-parse "'[a](u)'")
+                 '((start paragraph nil) (left-single-quote)
+                   (start link (:href "u" :attrs nil)) (str "a") (end link)
+                   (right-single-quote) (end paragraph))))
+  (should (equal (djot-parse "*a *b**")
+                 '((start paragraph nil) (start strong nil) (str "a ")
+                   (start strong nil) (str "b") (end strong)
+                   (end strong) (end paragraph))))
+  (should (equal (djot-parse "![`][]")
+                 '((start paragraph nil) (str "![") (start code nil)
+                   (str "][]") (end code) (end paragraph)))))
+
+(ert-deftest djot-test-inline-index-reuse ()
+  "Index all children once, including deep nonconsecutive openers."
+  (let* ((max-lisp-eval-depth 400) (n 2048) (calls 0)
+         (count (lambda (&rest _) (setq calls (1+ calls))))
+         (doc (concat (apply #'concat (make-list n "*a "))
+                      "x" (make-string n ?*))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--inline-pairs :before count)
+          (should (equal (djot-render-html "*plain*")
+                         "<p><strong>plain</strong></p>\n"))
+          (should (zerop calls))
+          (let ((events (djot-parse doc)))
+            (should (= (length events) (+ 2 (* n 3))))
+            (should (equal (nth (* 2 n) events) '(str "a x"))))
+          (should (= calls 1)))
+      (advice-remove 'djot--inline-pairs count))))
 
 (ert-deftest djot-test-long-delimiter-runs ()
   "Parse long literal and paired runs without recursing once per marker."
@@ -750,7 +786,7 @@
                          (list 'str doc) '(end paragraph))))))
 
 (ert-deftest djot-test-braced-search-context ()
-  "Share only misses that remain valid under different inline lookahead."
+  "Preserve escapes, opaque attributes and crossings in explicit pairs."
   ;; Backticks in an attribute or comment are literal.  In the second
   ;; case the underscore pair consumes the nested insertion opener.
   (should (equal (djot-render-html "{*{t=\"`\"}\\\\{**}`")
@@ -812,13 +848,13 @@
                   " can’t “unclosed ’x</p>\n"))))
 
 (ert-deftest djot-test-quote-stack-restoration ()
-  "Closing an outer quote discards inner openers and skips adjacent ones."
+  "Closing an outer quote discards inner openers.  Never skip an adjacent one."
   (should (equal (djot-render-html "'a \"b' c\"")
                  "<p>‘a “b’ c“</p>\n"))
   (should (equal (djot-render-html "\"a 'b\" c'")
                  "<p>“a ’b” c’</p>\n"))
   (should (equal (djot-render-html "\"a \"\" b\"")
-                 "<p>“a “” b“</p>\n"))
+                 "<p>“a ““ b”</p>\n"))
   (should (equal (djot-render-html "''a'' and \"\"b\"\"")
                  "<p>‘‘a’’ and ““b””</p>\n")))
 

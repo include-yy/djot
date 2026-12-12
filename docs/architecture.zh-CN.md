@@ -11,7 +11,7 @@
 |---|---|---|
 | 标题 ID 或前向链接错误 | `djot--prescan`、`djot--push-heading` | `djot-test-heading-punctuation` |
 | 列表续行掉到外面 | `djot--parse-list`、`djot--chain-continuations` | `djot-test-indented-list-prefixes` |
-| 引号、强调穿过标签边界 | `djot--find-simple-delim-close`、`djot--push-quote` | `djot-test-crossing-quote-boundaries`、`djot-test-label-scope` |
+| 引号、强调穿过标签边界 | `djot--inline-pairs`、`djot--pop-through` | `djot-test-crossing-quote-boundaries`、`djot-test-label-scope` |
 | 图片描述或隐式引用丢字 | `djot--label-piece`、`djot--finish-reference`、`djot--insert-image` | `djot-test-nested-implicit-labels` |
 | 脚注顺序不一致 | `djot--record-footnote-ref`、`djot--next-footnote` | `djot-test-nested-footnote-order`、`djot-test-image-note-numbering` |
 | 只在编辑之后出错 | `djot--edit-before`、`djot--edit-after`、`djot--edit-refresh` | `djot-test-incremental-local-edits`、`djot-test-block-index-edits` |
@@ -74,16 +74,20 @@ flowchart TD
 | 状态 | 作用范围 | 维护时要注意 |
 |---|---|---|
 | `run-start`、`chunks` | 尚未输出的文本 | 转义和注释可能断开源字符串。进入子层前用 `djot--flush-text` 合并片段 |
-| `scope` | 当前区间 | 遇到引号或仍可能接后缀的标签时才分配。子层从空状态开始 |
+| `pairs` | 同一行内字符串 | 按需建立的配对索引。进入子层时继续使用，不重复猜测外层边界 |
 | `child`、`frames` | 当前嵌套路径 | 子层指定开始、结束、关闭事件和父层恢复位置。退出时恢复父层的局部状态 |
 | `active-gaps` | 一串连续定界符 | 连续的关闭标记可以直接输出。两个关闭标记之间有文字时继续读取 |
 | `deferred`、`labels` | 尚未解析完的隐式引用 | 在开头预留事件位置，子层结束后填入目标。最外层隐式引用结束即可丢弃缓存 |
-| `memo` | 同一行内字符串 | 共享已确认的配对、搜索范围和跳过条件。切换字符串时重新建立 |
+| `memo` | 同一行内字符串 | 缓存目标圆括号与已知失败范围。切换字符串时重新建立 |
 
 ### 跟踪一次嵌套
 
-输入 `*[a *b*](u)*` 时，外层 `*` 的搜索需要知道标签内的两个 `*` 已经互相配对。
-随后进入链接标签区间，独立处理其中的强调。输出顺序如下。
+遇到 `*plain*` 这样的简单叶节点，主循环可以直接输出。第一次需要处理竞争的开头时，
+`djot--pair-at` 调用 `djot--inline-pairs`，沿当前行内输入从左向右确定配对。
+此后主循环和所有子层只读这份索引。纯文字、转义符或简单强调可以完全跳过建表。
+
+输入 `*[a *b*](u)*` 时，先确定内层 `*b*`，再确定链接和外层强调。
+发出事件时仍按源码顺序，先输出外层开头。
 
 ```elisp
 ((start paragraph nil)
@@ -97,8 +101,9 @@ flowchart TD
 ```
 
 另一个方向也要测。`_[bar_](url)` 中的 `_` 可以关闭先前的强调。
-只有在确认某个标签内部没有消耗外层标记时，后续查找才可以跳过它。
+此时 `[` 失去开启链接的资格。已完成的配对仍保存在索引中。
 
+同字符连续开头共用一个栈帧，`djot--pair-run` 从最近的位置依次向外配对。
 对 `___a_b_c_`，`djot--open-run` 一次压入各层开始事件。先读 `a`，关闭最内层，
 再依次读 `b`、`c`。每个间隔上的属性属于它前面的那一对标记。
 该路径能处理很长的连续标记，不需要为每个标记调用一次 Lisp 函数。
@@ -106,19 +111,22 @@ flowchart TD
 ### 引号、方括号与隐式引用
 
 - `"a *b" c*` 的双引号先闭合，后一个星号无法越过它与前面的星号配对。
-  `djot--quote-frame` 保存引号打开时的状态，关闭时一并丢弃内部未配对的开头。
-  这让恢复只需固定次数的字段访问。只在引号尚未闭合时，定界符搜索才额外检查引号。
-- `[a]b](x)` 中的第一个 `]` 是标签文字。`djot--plain-label-close` 会继续寻找
-  带后缀的结束位置。`[x_y](x_` 虽然没有完整目标，`](` 仍会截断标签内部的配对。
+  `heads` 按 ASCII 标记定位最近开头，显式标记单独占一组。`stack` 按打开顺序链接所有未完成的开头。
+  `djot--pop-through` 从栈顶退到配对位置，依次恢复各类开头。相邻引号不得越过栈顶凑出空配对。
+  配对的引号两端各自输出事件，标签中标记为 `paired`，不修改已有事件。
+- `brackets` 单独跟踪方括号的字面平衡。`[a[b]c](u)` 中内层括号保留为文字，
+  `[a]b](x)` 则允许后面的 `]` 接上后缀。`[x_y](x_` 虽然没有完整目标，`](` 仍会截断标签内部的配对。
+  `][` 会暂存标签末尾，引用名中若有定界符先闭合到外层，暂存的标签也会失效。
 - `[a *word*][]` 必须拿到子事件才能确定引用名 `a word`。`djot--finish-reference`
   将结果写回预留节点。嵌套标签先复用原始文字，再对完整引用名做空白归一化。
   图片描述中的脚注不参与正文编号。
 
 ### 哪些结果可以复用
 
-`memo` 的 `car` 按需建立哈希表。非负位置可以记录配对、失败边界或标签结束标志。
-负的标记字符编码索引各自的安全跳过表，避免交替嵌套的 `*` 与 `_` 互相覆盖。
-`cdr` 保存指定范围内确实没有字面关闭串的记录。
+`pairs` 用源码位置查找结果。普通开头映射到闭合位置，引号结尾映射到 `t`。
+后缀的 `(`、`[`、`{` 分别映射到解码后的目标、引用键的末尾和已解析的属性组。
+这样未闭合的反引号可一直延伸到行内输入末尾，标签及目标不会事先截短它。
+`memo` 的 `car` 按需记录平衡扫描结果，`cdr` 保存指定范围内确实没有字面关闭串的记录。
 
 **失败也有边界。** 短区间中未闭合的反引号，在更长区间里可能找到配对。
 一次失败不能推断其他区间也失败。与注释和属性上下文有关的失败留在当前层，
@@ -157,7 +165,8 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 ```
 
 [固定边界样本](../test/fixtures/inline-boundaries.json) 同时检查 HTML 和逐事件读取的一致性。
-其中包括早期差分测试的 11 个回退及其简化形式。上游规范和实时差分的运行方法见
+其中包括早期的 11 个回退和另一批 9 个交叉配对回退的原文与短例。
+上游规范和实时差分的运行方法见
 [测试说明](../README.md#running-tests)。新增语义用例时先核对参考输出，再把最短复现
 加入 [ERT](../test/djot-tests.el)，保留能触发不同上下文的完整样本。
 
@@ -165,6 +174,8 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 出现 GC 就中止该次测试。分配量和函数调用次数在计时之外采集。先看输入字节数、
 倍增比和分配量，再判断是哪条路径重复扫描。`mixed-spans` 检查交替标记，
 `delayed-label` 检查连续右方括号，`quoted-pairs` 和 `crossing-pairs` 检查作用域交叉。
+`nested-simple` 检查分散开头，`unclosed-code` 检查多层未完成图片与反引号交叉。
+[配对索引测量](history/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
 这组测试不能证明所有输入都具有线性复杂度。
 
 ## 已知差异

@@ -263,6 +263,22 @@ python3 test/corpus/compat.py --jotdown ../jotdown-reference --djot-js ../djot-j
 实时模式逐项核对历史输出，并用解压后 JSON 的 SHA-256 验证三方结果，不覆盖存档。
 要验证工作区中的修复，请另跑 `check.py` 和逐例差分。
 
+## 额外行内压力测试
+
+[inline_stress.py](inline_stress.py) 使用与前文相同的 Emacs 和 djot.js 构建。
+这两个集合独立编号，不改变 14,500 份基线输入。输出路径应为新文件。
+
+```sh
+python3 test/corpus/inline_stress.py --djot-js ../djot-js-reference/lib --output scratch/reports/inline-extra.jsonl
+```
+
+- `mixed` 用种子 1717 组合 12,000 份输入，覆盖残缺属性、注释、标签和引号。
+- `runs` 穷举四种普通定界符各 1 至 10 个左右标记、六种中间内容和四种后缀，共 9,600 份。
+
+脚本校验输入和参考输出摘要，再分别加载 `1fab2fd` 与工作区源码，检查两条渲染路径。
+每组统计新增一致和回退。JSONL 只列从与 djot.js 相同变成不同的输入，`case` 从 1 开始，
+`reference` 也是旧版本的输出。空文件表示没有新增回退，未必全部相同。
+
 ## 语料与编号
 
 [generate.py](generate.py) 用种子 `45672` 和同一条随机序列生成两组输入。

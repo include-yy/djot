@@ -154,5 +154,193 @@
   {
     "source": "\"a *`\"` x*\"",
     "html": "<p>“a <strong><code>\"</code> x</strong>”</p>\n"
+  },
+  {
+    "source": "pre {*__x {*'__x ~[^n] y~{.foo} z_ x_{#a}*}{.foo}'_ x_ y*} [^n]\n\n[r]: /url\n[x]: /ok\n[^n]: note",
+    "html": "<p>pre <strong class=\"foo\"><em><em>x {*’</em></em>x <sub class=\"foo\"><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> y</sub> z_ <span id=\"a\">x_</span></strong>’_ x_ y*} <a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "{*__{*_*}{.f}*}",
+    "html": "<p><strong class=\"f\">_<em>{*</em></strong>*}</p>\n"
+  },
+  {
+    "source": "pre {*x [x 'x {*'['中文'] y*}{.foo} y' z]{.s}*}{.foo} [^n]\n\n[r]: /url\n[x]: /ok\n[^n]: note",
+    "html": "<p>pre <strong class=\"foo\">x [x ‘x {*’[‘中文’] y</strong> y’ <span class=\"s\">z]</span><span class=\"foo\">*}</span> <a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "{*['{*'[]*}{.foo}]{}*}{.foo}",
+    "html": "<p><strong class=\"foo\">[‘{*’[]</strong>]<span class=\"foo\">*}</span></p>\n"
+  },
+  {
+    "source": "pre {+x 'x {+'abc+} y''+}{#a} 中文\n\n[r]: /url\n[x]: /ok\n[^n]: note",
+    "html": "<p>pre <ins>x ‘x {+’abc</ins> y’’<span id=\"a\">+}</span> 中文</p>\n"
+  },
+  {
+    "source": "{+ '{+'+}+}{#a}",
+    "html": "<p><ins> ‘{+’</ins><span id=\"a\">+}</span></p>\n"
+  },
+  {
+    "source": "pre _a {*{+''!x {+\"a's z\" y+}{.foo}'' y+}*}{.foo}'_{#a} a  b\n\n[r]: /url\n[x]: /ok\n[^n]: note",
+    "html": "<p>pre <em id=\"a\">a <strong class=\"foo\"><ins class=\"foo\">’‘!x {+“a’s z“ y</ins>’’ y+}</strong>’</em> a  b</p>\n"
+  },
+  {
+    "source": "{+''{+'+}{.o}+}",
+    "html": "<p><ins class=\"o\">’‘{+’</ins>+}</p>\n"
+  },
+  {
+    "source": "pre {*[x ____~!['{*'abc*}][r]{.foo} z~ y_ x_{#a}_ x_ y]{.s}{#a} z*} {.a}\n\n[r]: /url\n[x]: /ok\n[^n]: note",
+    "html": "<p>pre <strong>[x ____~![‘{*’abc</strong>]<span class=\"foo\">r</span> z~ y_ x<em></em> x_ <span class=\"s\" id=\"a\">y]</span> z*} </p>\n"
+  },
+  {
+    "source": "{*['{*'*}[]{]{.s}*}",
+    "html": "<p><strong>[‘{*’</strong><span class=\"s\">[]{]</span>*}</p>\n"
+  },
+  {
+    "source": "pre {*['~a {*a [^n]'*}{#a} z~ y][]*} 中文\n\n[r]: /url\n[x]: /ok\n[^n]: note",
+    "html": "<p>pre <strong id=\"a\">[‘~a {*a <a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>’</strong> z~ y][]*} 中文</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "{*['{*'*}{#a}*}",
+    "html": "<p><strong id=\"a\">[‘{*’</strong>*}</p>\n"
+  },
+  {
+    "source": "pre {+x ~![\"'{+~a !!!~{#a}'+}{.foo}\"{.foo} y](img){#a}~{#a} z+}{.foo} x--y\n\n[r]: /url\n[x]: /ok\n[^n]: note",
+    "html": "<p>pre <ins class=\"foo\">x <sub>![“’{+</sub>a <span id=\"a\">!!!~</span>’</ins>“ <span id=\"a\">y](img)</span><span id=\"a\">~</span> <span class=\"foo\">z+}</span> x–y</p>\n"
+  },
+  {
+    "source": "{+~[{+~!~{#a}+}{.foo}~+}{.foo}",
+    "html": "<p><ins class=\"foo\"><sub>[{+</sub><span id=\"a\">!~</span></ins><span class=\"foo\">~+}</span></p>\n"
+  },
+  {
+    "source": "p {*[^n]\"-     x![^{*[a](u)\"'x)*}{.x}[^n] ]\"",
+    "html": "<p>p <strong class=\"x\"><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>“-     x![^{*<a href=\"u\">a</a>”’x)</strong><a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> ]“</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "{*\"{*\"*}",
+    "html": "<p><strong>“{*”</strong></p>\n"
+  },
+  {
+    "source": "p [a][]~a[x~({*![_{*(^[a]_{-_)*}![a\"",
+    "html": "<p>p <a>a</a><sub>a[x</sub>(<strong>![<em>{*(^[a]</em>{-_)</strong>![a“</p>\n"
+  },
+  {
+    "source": "{*[_{*_*}",
+    "html": "<p><strong>[<em>{*</em></strong></p>\n"
+  },
+  {
+    "source": "'['](u)'",
+    "html": "<p>‘[’](u)’</p>\n"
+  },
+  {
+    "source": "'[a](u)'",
+    "html": "<p>‘<a href=\"u\">a</a>’</p>\n"
+  },
+  {
+    "source": "*a *b**",
+    "html": "<p><strong>a <strong>b</strong></strong></p>\n"
+  },
+  {
+    "source": "*a *b*",
+    "html": "<p>*a <strong>b</strong></p>\n"
+  },
+  {
+    "source": "___ x_",
+    "html": "<p>_<em>_ x</em></p>\n"
+  },
+  {
+    "source": "'''",
+    "html": "<p>’’’</p>\n"
+  },
+  {
+    "source": "'''a'''",
+    "html": "<p>‘‘‘a’’’</p>\n"
+  },
+  {
+    "source": "![`][]",
+    "html": "<p>![<code>][]</code></p>\n"
+  },
+  {
+    "source": "![`x`](u)",
+    "html": "<p><img alt=\"x\" src=\"u\"></p>\n"
+  },
+  {
+    "source": "_\"x _\"_",
+    "html": "<p><em>“x _”</em></p>\n"
+  },
+  {
+    "source": "_^a _^_",
+    "html": "<p><em><sup>a _</sup></em></p>\n"
+  },
+  {
+    "source": "'a{+b'c+}",
+    "html": "<p>‘a{+b’c+}</p>\n"
+  },
+  {
+    "source": "![*[*][r]][]\n\n[r]:",
+    "html": "<p><img alt=\"[\" src=\"\">][]</p>\n"
+  },
+  {
+    "source": "p ____ a_",
+    "html": "<p>p __<em>_ a</em></p>\n"
+  },
+  {
+    "source": "p \"a \"\" b\"",
+    "html": "<p>p “a ““ b”</p>\n"
+  },
+  {
+    "source": "p ['['](u)'",
+    "html": "<p>p <a href=\"u\">‘[’</a>’</p>\n"
+  },
+  {
+    "source": "p 'a\\[b' c](u)",
+    "html": "<p>p ‘a[b’ c](u)</p>\n"
+  },
+  {
+    "source": "p *x \\*y*",
+    "html": "<p>p <strong>x *y</strong></p>\n"
+  },
+  {
+    "source": "p 'a{+b\\'c+}'",
+    "html": "<p>p ‘a<ins>b'c</ins>’</p>\n"
+  },
+  {
+    "source": "p *a ![`](img)*",
+    "html": "<p>p *a ![<code>](img)*</code></p>\n"
+  },
+  {
+    "source": "p _[a](`x)_",
+    "html": "<p>p _[a](<code>x)_</code></p>\n"
+  },
+  {
+    "source": "p _a `x_",
+    "html": "<p>p _a <code>x_</code></p>\n"
+  },
+  {
+    "source": "p _a {+b _c_ d+} e_",
+    "html": "<p>p <em>a <ins>b <em>c</em> d</ins> e</em></p>\n"
+  },
+  {
+    "source": "p 'a *b* c'",
+    "html": "<p>p ‘a <strong>b</strong> c’</p>\n"
+  },
+  {
+    "source": "p ^[a][^n]",
+    "html": "<p>p <sup>[a][</sup>n]</p>\n"
+  },
+  {
+    "source": "p [unclosed](hello *a\nb*",
+    "html": "<p>p [unclosed](hello <strong>a\nb</strong></p>\n"
+  },
+  {
+    "source": "p _a :x_y: b_",
+    "html": "<p>p <em>a :x_y: b</em></p>\n"
+  },
+  {
+    "source": "p [a]-[a]ax ]{.x}",
+    "html": "<p>p [a]-<span class=\"x\">a]ax </span></p>\n"
+  },
+  {
+    "source": "p [a]foo *bar*](u)",
+    "html": "<p>p <a href=\"u\">a]foo <strong>bar</strong></a></p>\n"
   }
 ]
