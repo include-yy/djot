@@ -2382,5 +2382,95 @@
       (while (setq event (djot-parser-next parser)) (push event events))
       (should (equal (djot-parse doc) (nreverse events))))))
 
+(ert-deftest djot-test-consume-nested-labels ()
+  "Consume a nested label once, leaving siblings outside the slice intact."
+  (let* ((stop (list '(start link nil)))
+         (child (cons '(end link) stop))
+         (labels (make-hash-table :test #'eq)))
+    (puthash child (cons "a  b" stop) labels)
+    (puthash stop (cons "other" nil) labels)
+    (should (equal (djot--label-content child stop labels) "a  b"))
+    (should-not (gethash child labels))
+    (should (equal (gethash stop labels) '("other"))))
+  (let ((doc (concat "[left [*a*][] and ![_b_][]][]\n\n"
+                     "[left a and b]: /all\n[a]: /a\n[b]: /b")))
+    (should (equal (djot-render-html doc)
+                   (concat "<p><a href=\"/all\">left <a href=\"/a\">"
+                           "<strong>a</strong></a> and "
+                           "<img alt=\"b\" src=\"/b\"></a></p>\n"))))
+  (let ((events (djot-parse "![x ![a *b*][] [c *d*][]][]")))
+    (should (equal (plist-get (nth 2 (nth 1 events)) :reference) "x a b c d"))
+    (should (equal (plist-get (nth 2 (nth 3 events)) :reference) "a b"))))
+
+(ert-deftest djot-test-shared-list-prefix ()
+  "Peel only markers whose item contains the full continuation."
+  (let* ((n 64)
+         (prefix (apply #'concat (make-list n "- ")))
+         (pad (make-string n ?\s))
+         (text (concat prefix "a\n\n" pad "[r]: /u\n\n[x][r]"))
+         (events (djot-parse text))
+         (parser (djot-parser-create text))
+         (lists 0))
+    (dolist (event events)
+      (when (and (eq (cadr event) 'list) (eq (car event) 'start))
+        (setq lists (1+ lists))
+        (should-not (plist-get (nth 2 event) :tight)))
+      (should (equal (djot-parser-next parser) event)))
+    (should (= lists n))
+    (should-not (djot-parser-next parser))
+    (should (member '(start link (:href "/u" :attrs nil)) events))
+    (dolist (tail '("x\n" "x\n\n" "[r]: /u\n"))
+      (let ((doc (concat prefix "~~~\n" pad tail pad "~~~")))
+        (should (member (list 'str tail) (djot-parse doc)))))
+    (should (member '(str "x")
+                    (djot-parse (concat prefix "~~~\n" pad "x")))))
+  (should (string-search "a\nlazy\n</li>"
+                         (djot-render-html "- - - a\nlazy\n- sibling")))
+  (should (string-search
+           "</div>\n<p><a href=\"/u\">x</a></p>"
+           (djot-render-html
+            "::: box\n- - - a\n\n      [r]: /u\n:::\n\n[x][r]")))
+  ;; Preserve the loose outer lists when a quoted blank ends the body.
+  (let* ((doc "> 1. - - + abc\n>             x\n>              ")
+         (first (cadr (djot-parse doc))))
+    (should (eq (cadr first) 'list))
+    (should-not (plist-get (nth 2 first) :tight))))
+
+(ert-deftest djot-test-prescan-paragraph-positions ()
+  "Reuse continuation offsets without consuming the next Pull separator."
+  (let* ((doc "List\n\t second\n[r]: /hidden\n\nLast\n\n[x][r]")
+         (parser (djot-parser-create doc))
+         (ctx (aref parser 4))
+         (positions (djot--ctx-fpos ctx)))
+    (should (eq (aref (djot--ctx-pre ctx) 0) 'paragraph))
+    (should (equal (substring positions 0 6) [0 2 0 nil 0 nil]))
+    (should (equal (djot-parser-next parser) '(start paragraph nil)))
+    (should (= (aref parser 3) 3))
+    (should (equal (djot-render-html doc)
+                   (concat "<p>List\nsecond\n[r]: /hidden</p>\n"
+                           "<p>Last</p>\n<p><a>x</a></p>\n")))))
+
+(ert-deftest djot-test-ordered-marker-lookahead ()
+  "Reject ordinary words without changing list styles or EOF trimming."
+  (dolist (line '("List" "Mark" "1st" "C" "v"))
+    (should-not (djot--list-plausible-p line 0)))
+  (dolist (line '("IX. item" "vi) item" "12. item" "m. item" "(iii) item"))
+    (should (djot--list-plausible-p line 0))
+    (should (eq (djot--lm-kind (djot--list-marker-match line)) 'ordered)))
+  (dolist (line '("Line" "1st"))
+    (should (string-search (concat line "&nbsp; \n")
+                           (djot-render-html (concat "- " line "\\  "))))))
+
+(ert-deftest djot-test-single-item-lookahead ()
+  "Prove simple sibling boundaries without dropping first-line definitions."
+  (dolist (lines '(["- a" "- b"] ["- a" "" "text"] ["- a" ""]))
+    (should (djot--item-ends-here-p lines 1 (length lines) 1)))
+  (dolist (lines '(["- a" "lazy"] ["- a" " - b"] ["- a" "" "  body"]
+                   ["- a" "1st"] ["- a" "" "" "   tail"]))
+    (should-not (djot--item-ends-here-p lines 1 (length lines) 1)))
+  (should (string-search
+           "href=\"/u\""
+           (djot-render-html "- [r]: /u\n- second\n\n[x][r]"))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

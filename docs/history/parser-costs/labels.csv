@@ -1,0 +1,7 @@
+stage,input,bytes,peak_entries,peak_chars,retained
+base,references-128,771,126,16380,0
+base,references-256,1539,254,65532,0
+base,references-512,3075,510,262140,0
+a,references-128,771,1,255,0
+a,references-256,1539,1,511,0
+a,references-512,3075,1,1023,0

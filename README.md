@@ -2,6 +2,8 @@
 
 A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser and HTML5 renderer, inspired by [hellux/jotdown](https://github.com/hellux/jotdown).
 
+Requires **Emacs 30.1 or later**. Native compilation is optional.
+
 [Public API](#public-api) · [Pinned specification](spec/README.md) · [章节与测试对应表](spec/conformance.zh-CN.md) · [维护者架构指南（中文）](docs/architecture.zh-CN.md) · [Development history and performance chart](docs/history/README.md) · [逐提交改进记录（中文）](docs/history/commit-history.zh-CN.md)
 
 ## Features
@@ -304,6 +306,10 @@ versions of all 20 upstream pathological inputs.
 Run `djot-bench-events` from the same benchmark file to compare full
 parsing, Pull and direct HTML with the caller's GC settings and a local
 64 MiB threshold. See [event allocation and GC measurements (中文)](docs/history/event-gc.zh-CN.md).
+
+For native builds, see the [bytecode comparison (中文)](docs/history/native-comp.zh-CN.md)
+and [compiler settings study (中文)](docs/history/native-study.zh-CN.md).
+The parser leaves native compilation settings at the caller's defaults.
 
 ## Remaining work
 

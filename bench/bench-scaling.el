@@ -527,11 +527,15 @@ largest batch and all block reads, including those yielding no events."
             (- (nth 4 after) (nth 4 before))
             (- (nth 2 after) (nth 2 before))))))
 
-(defun djot-bench-document-stream ()
+(defun djot-bench-document-stream (&optional include-create)
   "Time individual guide operations requested by guide_history.py.
-Read the document array once.  Each request contains one job index,
-alternating parse and HTML for each document.  A blank line ends the run."
-  (let* ((gc-cons-threshold (* 64 1024 1024))
+Read the document array once.  A job index selects a document and
+operation.  INCLUDE-CREATE adds parser creation before parse and HTML.
+A blank line ends the run."
+  (let* ((ops (if include-create
+                  [djot-parser-create djot-parse djot-render-html]
+                [djot-parse djot-render-html]))
+         (gc-cons-threshold (* 64 1024 1024))
          (coding-system-for-read 'utf-8-unix)
          (docs (with-temp-buffer
                  (insert-file-contents (pop command-line-args-left))
@@ -539,8 +543,8 @@ alternating parse and HTML for each document.  A blank line ends the run."
          line)
     (while (not (string-empty-p (setq line (read-string ""))))
       (let* ((job (aref (json-parse-string line) 0))
-             (doc (aref docs (/ job 2)))
-             (op (if (zerop (% job 2)) #'djot-parse #'djot-render-html))
+             (doc (aref docs (/ job (length ops))))
+             (op (aref ops (% job (length ops))))
              (bytes (string-bytes doc))
              (count (max 2 (/ 300000 bytes)))
              (ms (djot-bench--elapsed doc count op nil))

@@ -5,7 +5,7 @@
 ;; Author: include-yy <yy@egh0bww1.com>
 ;; Maintainer: include-yy <yy@egh0bww1.com>
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "29.1"))
+;; Package-Requires: ((emacs "30.1"))
 ;; Keywords: hypermedia, markup, text, tools
 ;; URL: https://github.com/include-yy/djot
 
@@ -435,11 +435,10 @@ If PAIRS exists, it already contains all valid groups in this slice."
 
 (defsubst djot--first-nonblank-pos (line)
   "Return index of the first non-space/tab character in LINE, or nil if blank."
-  (let ((len (length line))
-        (i 0))
-    (while (and (< i len) (djot--hspace-p (aref line i)))
-      (setq i (1+ i)))
-    (and (< i len) i)))
+  (when (> (length line) 0)
+    (if (djot--hspace-p (aref line 0))
+        (string-match-p "[^ \t]" line 1)
+      0)))
 
 (defsubst djot--first-nonblank-char (line)
   "Return the first non-space/tab character in LINE, or nil if blank."
@@ -687,21 +686,21 @@ prefix or lazy continuation goes through normal block parsing."
 (defsubst djot--lm-task (lm)       (aref lm 6))
 (defsubst djot--lm-inner (lm)      (aref lm 7))
 
-(defsubst djot--list-plausible-p (line fpos)
-  "Can LINE start a list item at its first nonblank position FPOS?"
-  (let* ((fc (aref line fpos))
-         (cls (aref djot--list-fc-table fc)))
+(defsubst djot--list-plausible-p (line fpos &optional item)
+  "Can LINE start a list item at its first nonblank position FPOS?
+In a single-line ITEM, keep possible numbers on the block path so
+that escaped spaces at EOF retain their original trimming rule."
+  (let ((cls (aref djot--list-fc-table (aref line fpos))))
     (when cls
-      (let ((len (length line))
-            (p1 (1+ fpos)))
+      (let* ((p1 (1+ fpos))
+             (next (and (< p1 (length line)) (aref line p1))))
         (cond
-         ((eq cls 'bullet)
-          (or (= p1 len) (= (aref line p1) ?\s)))
-         ((memq cls '(lower-alpha upper-alpha))
-          (and (< p1 len)
-               (let ((c1 (aref line p1)))
-                 (or (= c1 ?.) (= c1 ?\))))))
-         (t t))))))
+         ((eq cls 'bullet) (or (null next) (eq next ?\s)))
+         ((eq cls 'paren) t)
+         ((or (eq next ?.) (eq next ?\))) t)
+         ;; Reject words like "List" before scanning an ordered token.
+         ((memq cls '(lower-roman upper-roman decimal))
+          (or item (and next (eq (aref djot--list-fc-table next) cls)))))))))
 
 (defsubst djot--ordered-marker-match (line pos indent pred-only)
   "Read an ordered list marker at POS in LINE with indentation INDENT.
@@ -1011,7 +1010,7 @@ definitions replace earlier entries, nested ones only fill missing keys."
 ;;   [4] first text position by line (nil for blank, t until computed)
 ;;   [5] pre-vec: nil, a definition or caption skip index, an
 ;;       (attrs . next-index) pair, a tagged heading or code vector,
-;;       or the symbol single-item for a one-line non-fenced item
+;;       or the symbols paragraph and single-item for known text blocks
 ;;   [6] source containing the unterminated final line, or nil
 
 (defsubst djot--ctx-links (ctx)     (aref ctx 0))
@@ -1222,15 +1221,17 @@ continuation in LINES, cache its first text position in FPOS-VEC."
        (let ((fence (djot--div-fence-match line)))
          (and fence (string-empty-p (cadr fence)) (>= (car fence) width)))))
 
-(defun djot--text-end (lines start limit &optional width used-ids)
+(defun djot--text-end (lines start limit &optional width used-ids positions)
   "Return the end of a paragraph or caption at START in LINES.
 Only a blank line, LIMIT or a closing div of sufficient WIDTH ends it.
-Reserve IDs on attribute lines in USED-IDS without starting a block."
+Reserve IDs on attribute lines in USED-IDS without starting a block.
+Cache indentation of continuation lines in POSITIONS when supplied."
   (let ((i (1+ start)) line pos)
     (while (and (< i limit)
                 (setq line (aref lines i))
                 (setq pos (djot--first-nonblank-pos line))
                 (not (djot--div-closer-p line pos width)))
+      (when positions (aset positions i pos))
       (when (and used-ids (= (aref line pos) ?\{))
         (when-let* ((group (djot--parse-consecutive-attrs line pos))
                     (id (cdr (assoc "id" (car group)))))
@@ -1361,17 +1362,42 @@ distinguishes a declaration from a continuation or fenced code."
                           (djot--footnote-def-match line)))))
       (setq i (1+ i)))
     (when found
-      (let ((partial (djot--partial-end-p ctx (djot--ctx-lines ctx) end)))
+      (let* ((partial (djot--partial-end-p ctx (djot--ctx-lines ctx) end))
+             (first (aref lines 0))
+             (pos (djot--first-nonblank-pos first)))
+        ;; A chain of single-child lists has no definitions of its own.
+        ;; Only peel levels that include *every* following line by indent.
+        (when (and pos (djot--list-plausible-p first pos))
+          (let ((tail (djot--chain-continuations lines t)))
+            (when (consp tail)
+              (setq lines (djot--peel-container-chain lines tail)))))
         (djot--scan-frame lines partial (djot--ctx-links ctx))))))
+
+(defsubst djot--item-ends-here-p (lines next limit indent)
+  "Can the list item before NEXT end without inspecting its first line?
+In LINES up to LIMIT, a marker outside the required INDENT cannot
+continue lazily.  After a blank, no unindented line can continue."
+  (or (= next limit)
+      (let* ((line (aref lines next))
+             (pos (djot--first-nonblank-pos line)))
+        (if pos
+            (and (< pos indent)
+                 (djot--list-plausible-p line pos)
+                 (djot--list-marker-match line t pos))
+          (or (= (1+ next) limit)
+              (let ((after (djot--first-nonblank-pos (aref lines (1+ next)))))
+                (and after (< after indent))))))))
 
 (defun djot--prescan-item (lines start limit marker ctx width)
   "Return the next index or (INDEX . FRAME) for an item at START before LIMIT.
 MARKER supplies the indent and body offset in LINES.  Only allocate
 a separate body for potential keys in CTX.  WIDTH bounds it in a div."
   (let* ((first (substring (aref lines start) (djot--lm-body-start marker)))
-         (end (djot--indented-end lines start limit first width))
          (i (1+ start))
          (indent (1+ (djot--lm-indent marker)))
+         (end (if (djot--item-ends-here-p lines i limit indent)
+                  i
+                (djot--indented-end lines start limit first width)))
          (ch (djot--first-nonblank-char first)) child)
     (while (and (< i end)
                 (not (eq (djot--first-nonblank-char (aref lines i)) ?\[)))
@@ -1477,8 +1503,15 @@ Return the child frame, or nil after resolving this source's headings."
                 (when (consp next) (setq child (cdr next) next (car next)))
                 (setq i next attr-groups nil)))
              (t
-              (setq attr-groups nil
-                    i (djot--text-end lines i n (car widths) used-ids))))))))
+              ;; Only the scan consumes the empty separator here.  Pull
+              ;; still stops exactly at the end of the paragraph.
+              (aset pre-vec i 'paragraph)
+              (setq attr-groups nil)
+              (let ((next (1+ i)))
+                (if (and (< next n) (string-empty-p (aref lines next)))
+                    (progn (aset fpos-vec next nil) (setq i (1+ next)))
+                  (setq i (djot--text-end
+                           lines i n (car widths) used-ids fpos-vec))))))))))
     (if child
         (progn
           (aset frame 1 i)
@@ -1857,10 +1890,13 @@ FRAME holds [blocks parser stop limit outer-limits div-ends]."
           (setq attr-groups nil i (1+ i)))
 
          ;; An isolated paragraph needs no continuation scan or line list.
-         ((and (not pre) (not attr-groups)
+         ((and (not attr-groups)
                (or (= (1+ i) n) (and fpos-vec (null (aref fpos-vec (1+ i)))))
-               (not (aref djot--subblock-starter-table (aref line fpos)))
-               (not (djot--list-plausible-p line fpos)))
+               (or (eq pre 'paragraph)
+                   (and (not pre)
+                        (not (aref djot--subblock-starter-table
+                                   (aref line fpos)))
+                        (not (djot--list-plausible-p line fpos)))))
           (setq i (1+ i)
                 events (djot--push-paragraph-line
                         line fpos ctx events (djot--partial-end-p ctx lines i)))
@@ -1980,7 +2016,8 @@ FRAME holds [blocks parser stop limit outer-limits div-ends]."
                                     (djot--child-context
                                      ctx lines i (car quote))))))
 
-             ((and (djot--list-plausible-p line fpos)
+             ((and (not (eq pre 'paragraph))
+                   (djot--list-plausible-p line fpos)
                    (setq match (djot--list-marker-match line)))
               (let ((res (djot--parse-list lines i match pending-attrs ctx n)))
                 (setq i (car res) child (cdr res))))
@@ -2051,26 +2088,37 @@ FRAME holds [blocks parser stop limit outer-limits div-ends]."
 Return t for ordinary lazy continuations.  For a list (LIST-P), return
 (INDENT . TIGHT) when all paragraphs share positive indentation.  Leave
 ambiguous lines and potential sibling items to the full block reader."
-  (let ((i 1) (n (length lines)) (tight t) indent)
+  (let ((i 1) (n (length lines)) (tight t) indent special fence)
     (catch 'stop
       (while (< i n)
         (let* ((line (aref lines i)) (pos (djot--first-nonblank-pos line)))
           (cond
-           ((not pos) (setq tight nil))
-           ((or (aref djot--subblock-starter-table (aref line pos))
+           ;; Blanks inside code do not loosen a list.  With block
+           ;; starts, leave trailing separators to the full reader.
+           ((not pos)
+            (when (or fence (and special (= (1+ i) n)))
+              (throw 'stop nil))
+            (setq tight nil))
+           ((or (and indent (not (eq (zerop indent) (zerop pos))))
                 (and (djot--list-plausible-p line pos)
-                     (djot--list-marker-match line t))
+                     (djot--list-marker-match line t pos))
                 (/= (djot--leading-spaces line) pos))
             (throw 'stop nil))
-           ((and indent (not (eq (zerop indent) (zerop pos))))
-            (throw 'stop nil))
-           (t (setq indent (if indent (min pos indent) pos)))))
+           (t
+            ;; A definition or fence cannot interrupt a list ancestor
+            ;; while the line is still indented under that marker.
+            (let ((ch (aref line pos)))
+              (when (aref djot--subblock-starter-table ch)
+                (unless (and list-p (> pos 0)) (throw 'stop nil))
+                (setq special t)
+                (when (memq ch '(?` ?~)) (setq fence t))))
+            (setq indent (if indent (min pos indent) pos)))))
         (setq i (1+ i)))
       (cond ((or (null indent) (zerop indent)) tight)
             (list-p (cons indent tight))))))
 
-(defun djot--push-container-chain (lines ctx stack continuation)
-  "Schedule a container prefix in LINES with CTX on STACK.
+(defun djot--peel-container-chain (lines continuation &optional stack)
+  "Return the inner body of LINES, wrapping it in events if STACK is given.
 CONTINUATION is the result of `djot--chain-continuations'.  Each list
 level consumes its own indent plus one space, regardless of marker width.
 Keep the last marker for normal parsing, including item whitespace rules."
@@ -2104,18 +2152,17 @@ Keep the last marker for normal parsing, including item whitespace rules."
        (pending
         (when indent
           (setq consumed (+ consumed 1 (djot--lm-indent pending))))
-        (push (djot--list-start-event pending tight nil) events)
-        (push (djot--list-item-start-event (djot--lm-task pending) tight)
-              events)
-        (push '(end list) closers)
-        (push '(end list-item) closers)))
+        (when stack
+          (push (djot--list-start-event pending tight nil) events)
+          (push (djot--list-item-start-event (djot--lm-task pending) tight)
+                events)
+          (push '(end list) closers)
+          (push '(end list-item) closers))))
       (setq pending next
             last-start pos
             pos (if (integerp next) next (djot--lm-body-start next))))
     (when (> last-start 0)
-      (let ((copy (copy-sequence lines)))
-        (setq ctx (djot--child-context ctx lines (length lines) copy)
-              lines copy))
+      (setq lines (copy-sequence lines))
       (aset lines 0 (substring line last-start))
       ;; Remove the shared indentation once, after counting all levels.
       (when (> consumed 0)
@@ -2123,9 +2170,10 @@ Keep the last marker for normal parsing, including item whitespace rules."
           (let ((text (aref lines (1+ i))))
             (aset lines (1+ i) (if (djot--blank-line-p text) ""
                                  (substring text consumed)))))))
-    (setcar stack events)
-    (setcdr stack (nconc closers (cdr stack)))
-    (djot--schedule-blocks lines ctx stack)))
+    (when stack
+      (setcar stack events)
+      (setcdr stack (nconc closers (cdr stack))))
+    lines))
 
 (defun djot--schedule-blocks (lines ctx stack)
   "Schedule an entire child source LINES with CTX on STACK."
@@ -2150,7 +2198,10 @@ Keep the last marker for normal parsing, including item whitespace rules."
      ((and (or quoted list-p)
            (setq continuation (or (= (length lines) 1)
                                   (djot--chain-continuations lines list-p))))
-      (djot--push-container-chain lines ctx stack continuation))
+      (let ((body (djot--peel-container-chain lines continuation stack)))
+        (unless (eq body lines)
+          (setq ctx (djot--child-context ctx lines (length lines) body)))
+        (djot--schedule-blocks body ctx stack)))
      ((and pos (= (length lines) 1)
            (not (aref djot--subblock-starter-table (aref first pos))))
       (setcar stack (djot--push-paragraph-line
@@ -2223,7 +2274,7 @@ ITEM-BODY is a single line or a vector of lines in source order."
   (let ((start (djot--first-nonblank-pos line)))
     (when start
       (if (or (aref djot--subblock-starter-table (aref line start))
-              (djot--list-plausible-p line start))
+              (djot--list-plausible-p line start t))
           (vector line)
         (setcar stack (djot--push-paragraph-line
                        line start ctx (car stack) (eq line (aref ctx 6)) t))
@@ -2339,7 +2390,8 @@ Return (NEXT-IDX . FRAME) with ATTRS and CTX for emission in source order."
                         (if (let ((jfp (djot--line-fpos lines fpos-vec j)))
                               (and jfp
                                    (djot--list-plausible-p (aref lines j) jfp)
-                                   (djot--list-marker-match (aref lines j) t)))
+                                   (djot--list-marker-match
+                                    (aref lines j) t jfp)))
                             (setq ended-with-sublist t)
                           (setq item-saw-internal-blank t)))
                       (setq state (djot--container-state state cur nil)
@@ -2491,12 +2543,17 @@ EVENTS and return (EVENTS . NEXT-IDX)."
 (defun djot--label-content (children &optional stop labels)
   "Read reversed CHILDREN up to STOP, reusing nested text from LABELS.
 A cached end cell maps to (TEXT . REST), skipping the entire nested
-reference.  Keep the raw text until the outer label is complete."
+reference.  Consume only entries inside this label."
   (let (parts)
     (while (not (eq children stop))
       (let ((cached (and labels (gethash children labels))))
         (if cached
-            (progn (push (car cached) parts) (setq children (cdr cached)))
+            (progn
+              ;; The parent will cache its own text for the next level.
+              ;; Siblings outside this slice still need their entries.
+              (remhash children labels)
+              (push (car cached) parts)
+              (setq children (cdr cached)))
           (let ((piece (djot--label-piece (pop children))))
             (when piece (push piece parts))))))
     (if (cdr parts) (apply #'concat parts) (or (car parts) ""))))

@@ -92,16 +92,19 @@ def sample(emacs, work, parser, docs, phases=False):
     return rows
 
 
-def interleaved(emacs, work, parsers, docs, cycles):
+def interleaved(emacs, work, parsers, docs, cycles, include_create=False):
     """Keep revisions isolated, taking one timed sample at a time."""
-    jobs = [(g, op) for g in GUIDES for op in OPERATIONS]
+    ops = ("djot-parser-create", *OPERATIONS) if include_create else OPERATIONS
+    driver = (["--eval", "(djot-bench-document-stream t)"] if include_create
+              else ["-f", "djot-bench-document-stream"])
+    jobs = [(g, op) for g in GUIDES for op in ops]
     results = {}
     with ExitStack() as stack:
         runners = []
         for commit, parser in parsers.items():
             run = stack.enter_context(worker([
                 emacs, "-Q", "--batch", "-l", parser, "-l", work / "bench-scaling.elc",
-                "-f", "djot-bench-document-stream", work / "docs.json",
+                *driver, work / "docs.json",
             ], stop=b"\n"))
             runners.append((commit, run))
             # Warm the whole sequence before recording counters.  The
@@ -127,8 +130,8 @@ def interleaved(emacs, work, parsers, docs, cycles):
     return results
 
 
-def measure(emacs, work, revisions, cycles, phases=False, interleave=False):
-    """Return stable metadata and all timing samples in round order."""
+def read_guides(work):
+    """Verify the pinned guide bytes and stage the worker input."""
     manifest = json.loads((ROOT / "test/corpus/stage-one.json").read_bytes())
     inputs = {entry["path"]: entry["input"] for entry in manifest["documents"]}
     docs = {}
@@ -138,9 +141,16 @@ def measure(emacs, work, revisions, cycles, phases=False, interleave=False):
         check.verify(docs[name], inputs[path], path)
     inputs_json = check.compact([s.decode() for s in docs.values()])
     (work / "docs.json").write_bytes(inputs_json)
+    return docs
+
+
+def measure(emacs, work, revisions, cycles, phases=False, interleave=False,
+            include_create=False):
+    """Return stable metadata and all timing samples in round order."""
+    docs = read_guides(work)
     parsers = prepare(emacs, work, revisions, phases)
     if interleave:
-        return interleaved(emacs, work, parsers, docs, cycles)
+        return interleaved(emacs, work, parsers, docs, cycles, include_create)
     commits = list(parsers)
     results = {}
     for cycle in range(cycles):
@@ -211,9 +221,13 @@ def main():
                       help="alternate warm processes for each individual operation")
     mode.add_argument("--phases", action="store_true",
                       help="split rendering time; --output names a new directory")
+    parser.add_argument("--include-create", action="store_true",
+                        help="time parser creation as well with --interleave")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("revisions", nargs="*", default=REVISIONS)
     args = parser.parse_args()
+    if args.include_create and not args.interleave:
+        parser.error("--include-create requires --interleave")
     if args.cycles < 1 or len(args.revisions) < 2:
         parser.error("Use a positive cycle count and at least two revisions")
     if len(args.revisions) % 2 and not (args.interleave and args.cycles % 2 == 0):
@@ -222,7 +236,8 @@ def main():
         parser.error("Choose a new output path")
     with tempfile.TemporaryDirectory(prefix="djot-guides-") as directory:
         results = measure(check.find_emacs(args.emacs), Path(directory),
-                          args.revisions, args.cycles, args.phases, args.interleave)
+                          args.revisions, args.cycles, args.phases, args.interleave,
+                          args.include_create)
     if args.phases:
         write_phases(args.output, results)
         return
