@@ -143,7 +143,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
   -f batch-byte-compile djot.el djot-incremental.el test/djot-tests.el \
-  bench/bench-scaling.el test/djot-spec.el
+  bench/bench-scaling.el test/djot-spec.el test/corpus/render.el
 emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
   --eval "(ert-run-tests-batch-and-exit 'djot-spec-boundaries)"

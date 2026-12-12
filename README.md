@@ -187,6 +187,11 @@ DJOT_TEST_DIR=../djot.js/test DJOT_JS=../djot.js/dist/djot.js \
   emacs -Q --batch -L . -l test/djot-spec.el -f ert-run-tests-batch-and-exit
 ```
 
+Run `python3 test/corpus/check.py --baseline` to verify the historical
+14,500-case comparison offline. Omit `--baseline` to measure the current
+`djot.el` against the same djot.js snapshot. See the
+[corpus guide (中文)](test/corpus/README.md) for prerequisites and regeneration.
+
 To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
 The benchmark includes nested spans, explicit delimiters and incomplete
 destinations. The `mixed-spans` case alternates strong and emphasis inside
@@ -194,6 +199,8 @@ spans. Each step doubles the number of pairs. Compare elapsed time and
 allocations across steps to detect repeated scans.
 
 ## Remaining work
+
+The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in order and lists verification steps for each item.
 
 - Decide how to render a standalone `^ caption` without a preceding table.
   The parser currently preserves that text as a paragraph.

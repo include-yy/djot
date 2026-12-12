@@ -1,0 +1,35 @@
+;;; render.el --- Compare Djot renderers -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: MIT
+
+;;; Commentary:
+;; check.py loads the selected djot.el source before this file.
+
+;;; Code:
+
+(require 'djot)
+
+(defun djot-corpus-render ()
+  "Read input and output paths from the remaining batch arguments.
+Replace each input string with the HTML agreed on by both renderers."
+  (let* ((input (pop command-line-args-left))
+         (output (pop command-line-args-left))
+         (coding-system-for-read 'utf-8-unix)
+         (coding-system-for-write 'utf-8-unix)
+         (gc-cons-threshold (* 64 1024 1024))
+         (docs (with-temp-buffer
+                 (insert-file-contents input)
+                 (json-parse-buffer :array-type 'array))))
+    (dotimes (i (length docs))
+      (let* ((source (aref docs i))
+             (html (djot-render-html source)))
+        (unless (equal html (djot-events-to-html (djot-parse source)))
+          (error "Rendering paths disagree on case %d" (1+ i)))
+        (aset docs i html)))
+    (with-temp-file output
+      (insert (json-serialize docs)))
+    (message "Emacs %s: both paths agree on %d cases"
+             emacs-version (length docs))))
+
+(provide 'djot-corpus-render)
+;;; render.el ends here
