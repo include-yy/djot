@@ -4,81 +4,39 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         emacs_version: ['30.1', '30.2']
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          # The historical corpus check reads djot.el from 1fab2fd.
+          # Offline comparisons read 1fab2fd and 86b0e07 from Git.
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: purcell/setup-emacs@master
+      - uses: purcell/setup-emacs@34c6ded44899fd1bf74d2889558befd1750e61a7
         with:
           version: ${{ matrix.emacs_version }}
 
-      - name: Verify pinned syntax, schema and test fixtures
-        run: |
-          python3 spec/snapshot.py
-          python3 spec/links.py
+      - name: Run offline checks on source and bytecode
+        run: python3 -B test/ci.py --expect-version "${{ matrix.emacs_version }}" --output scratch/ci
 
-      - name: Strict byte-compile
-        run: |
-          emacs -Q --batch -L . \
-            --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
-            -f batch-byte-compile djot.el djot-incremental.el \
-            test/djot-tests.el test/djot-spec.el test/djot-guide.el \
-            test/corpus/render.el bench/bench-scaling.el bench/bench-depth.el \
-            bench/bench-memory.el bench/bench-edit.el bench/bench-phases.el \
-            bench/bench-isolate.el
-
-      - name: Reproduce the frozen 14,500-case comparison
-        if: matrix.emacs_version == '30.1'
-        run: |
-          python3 test/corpus/check.py --baseline
-          python3 test/corpus/test_report.py
-          python3 test/corpus/test_reduce.py
-          python3 test/corpus/test_triage.py
-          python3 test/corpus/test_compat.py
-          python3 test/corpus/test_review.py
-
-      - name: Run ERT tests
-        run: |
-          emacs -Q --batch -L . -l test/djot-tests.elc \
-            -f ert-run-tests-batch-and-exit
-
-      - name: Check nested blocks with bounded evaluation depth
-        run: |
-          emacs -Q --batch -L . -l ./djot.elc -l bench/bench-depth.el \
-            -f djot-bench-depth-check
-
-      - name: Replay individual and batched buffer edits
-        run: |
-          emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc \
-            -l bench/bench-edit.elc --eval "(djot-bench-edit-check '((1 32 2601)))" \
-            -f djot-bench-edit-bursts -f djot-bench-edit-tables
-
-      - name: Check upstream HTML and saved inline examples
-        run: |
-          emacs -Q --batch -L . -l test/djot-spec.elc \
-            --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
-
-      - name: Check every syntax guide example and known differences
-        run: emacs -Q --batch -L . -l test/djot-guide.elc -f ert-run-tests-batch-and-exit
-
-      - name: Check LF line endings
-        run: |
-          for f in djot.el djot-incremental.el bench/*.el \
-            test/djot-tests.el test/djot-spec.el test/djot-guide.el \
-            test/differential.cjs test/fixtures/*.json \
-            test/corpus/*.py test/corpus/*.el test/corpus/*.cjs test/corpus/*.rs test/corpus/*.html \
-            README.md LICENSE; do
-            cr=$(tr -cd '\r' < "$f" | wc -c)
-            test "$cr" -eq 0 || { echo "$f contains CR bytes"; exit 1; }
-          done
+      - name: Save log and per-case report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: djot-ci-${{ matrix.emacs_version }}
+          path: scratch/ci/
+          retention-days: 14
+          if-no-files-found: warn

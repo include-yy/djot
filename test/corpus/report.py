@@ -158,6 +158,8 @@ def main():
     print(f"Changed but still different: {summary['remaining_changed']}")
     print(args.output / "index.html")
     if args.fail_on_regression and summary["counts"]["regressions"]:
+        ids = [str(row["case"]) for row in rows if row["status"] == "regressions"]
+        print("Regression IDs (first 20): " + ", ".join(ids[:20]), file=sys.stderr)
         return 2
     return 0
 

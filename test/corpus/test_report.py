@@ -67,6 +67,7 @@ class ReportTests(unittest.TestCase):
             "--replay", "--fail-on-regression",
         ], cwd=self.dest.parent, capture_output=True)
         self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(b"Regression IDs (first 20): 3131, 8632", result.stderr)
         summary = json.loads((self.dest / "summary.json").read_bytes())
         self.assertEqual(summary["counts"], {
             "matched": 10984, "corrected": 523, "regressions": 11, "remaining": 2982,

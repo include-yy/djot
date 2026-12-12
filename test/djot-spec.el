@@ -73,7 +73,7 @@
                     (djot-spec--file-name
                      "test/fixtures/inline-boundaries.json")))
                  (json-parse-buffer :object-type 'alist :array-type 'list))))
-    (should cases)
+    (should (= (length cases) 194))
     (dolist (fixture cases)
       (let* ((source (alist-get 'source fixture))
              (parser (djot-parser-create source))

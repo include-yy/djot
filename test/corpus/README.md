@@ -51,6 +51,34 @@ Verified 1fab2fd HTML and difference IDs.
 报告样本编号并以非零状态退出。当前版本允许与 djot.js 有差异，这样可以观察修复后的变化。
 历史版本还要通过输出和差异编号的精确校验，只有总数相同也会报错。
 
+## 持续集成
+
+[工作流](../../.github/workflows/ci.yml)在 Emacs 30.1、30.2 上分别调用同一份
+[离线脚本](../ci.py)。从仓库根目录运行以下命令，按失败作业选择 Emacs，
+把 `--expect-version` 换成相应版本。省略该选项也可测试其他本机版本。
+
+```sh
+python3 -B test/ci.py --expect-version 30.1
+```
+
+脚本会编译工作区中的 Lisp 文件，显式加载源码和字节码分别跑 ERT。
+它忽略 `DJOT_TEST_DIR` 和 `DJOT_JS`，从 [versions.json](../../spec/versions.json)
+读取锁定的语法和 djot.js 测试版本。上游 HTML 数量和指南示例数量跟随清单，
+指南启用严格比较。本地边界样本有独立的数量检查，新增样本时同步更新
+`djot-spec-boundaries`。需要 Node.js 的实时差分另按[测试说明](../../README.md#running-tests)运行。
+
+- `check.py --baseline` 核对 `1fab2fd` 的历史输出和差异编号。
+- `report.py --previous 86b0e07 --fail-on-regression` 对比第一阶段验收版本和工作区。
+  两边都使用固定的 14,500 份输入和相同的 djot.js 参考输出。原先匹配的 14,021 例中，
+  任一例变为不匹配都会导致失败，即使其他例子同时修好。原有 479 项差异本身不阻塞 CI。
+  `remaining_changed` 单列两版都与参考不同、但输出有变化的数量。
+
+本地默认输出到新建的 `scratch/ci-…/`，也可以用 `--output` 指定尚不存在的目录。
+GitHub 的 `djot-ci-30.1` 和 `djot-ci-30.2` 附件保留 14 天。先看 `ci.log` 的失败步骤、
+执行参数和 ERT 回溯。报告生成后，即使有回退也会写出 `report/regressions.jsonl`，
+日志列出前 20 个编号。解压后可在 `report/index.html` 按编号核对输入和三份输出。
+如果渲染本身中断，报告可能尚未生成，应先看日志中的错误。用同一提交和同一 Emacs 版本复测。
+
 ## 逐例差分报告
 
 [report.py](report.py) 比较前一版和工作区的 `djot.el`，两者共用固定的 djot.js

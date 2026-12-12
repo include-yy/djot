@@ -274,8 +274,26 @@ Load the editing entry points with `(require 'djot-incremental)`.
 
 ## Running Tests
 
-```bash
-emacs -Q --batch -L . -l test/djot-tests.el -f ert-run-tests-batch-and-exit
+Run a single [CI job](.github/workflows/ci.yml) offline with Python 3,
+Emacs and a Git checkout containing `1fab2fd` and `86b0e07`. The matrix
+runs the same [driver](test/ci.py) on Emacs 30.1 and 30.2. Use `--emacs`
+to select an executable and `--expect-version 30.1` to check its version.
+
+```sh
+python3 -B test/ci.py
+```
+
+The driver prints a new directory under `scratch/`. It records commands
+and output in `ci.log` and writes the [per-case comparison](test/corpus/README.md#持续集成)
+to `report/`. Each GitHub job uploads these files for 14 days, including
+on test failure. The offline job ignores `DJOT_JS` and `DJOT_TEST_DIR`,
+uses strict guide comparisons, and runs ERT on both source and bytecode.
+
+For a quick source-only check of the core and editing tests, run
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
+  -l ./test/djot-tests.el -f ert-run-tests-batch-and-exit
 ```
 
 Run the pinned upstream HTML examples and saved local boundary cases offline
