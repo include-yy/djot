@@ -31,9 +31,86 @@
 (defvar-local djot--edit-pending nil)
 (defvar-local djot--edit-owner nil)
 
+;;;; Deferred invalidation of source-based highlighting
+
+;; A consumer starts tracking on its first read.  Keep this independent
+;; of the dirty queue, which a preview or point query may drain first.
+;; [tick beg end shift] uses post-edit coordinates.  SHIFT counts only
+;; length changes not already applied to the old block index.
+(defvar-local djot--edit-damage nil)
+
+(defun djot--edit-note-change (beg end delta block)
+  "Merge a change at BEG..END with length difference DELTA.
+Include the entire shifted BLOCK when the local edit has a valid slot."
+  (let ((state djot--edit-damage))
+    (if (aref state 0)
+        ;; No corresponding before-change notification.
+        (setq djot--edit-damage nil)
+      (when (and djot--edit-tick block)
+        (let* ((entry (aref djot--edit-blocks block))
+               (offset (cdr (djot--edit-locate djot--edit-blocks block t))))
+          (setq beg (+ offset (aref entry 0))
+                end (+ offset (aref entry 1)))))
+      (aset state 0 (buffer-chars-modified-tick))
+      (aset state 1 (min beg (or (aref state 1) beg)))
+      (aset state 2 (max end (+ (or (aref state 2) 0) delta)))
+      (unless djot--edit-tick
+        (aset state 3 (+ (aref state 3) delta))))))
+
+(defun djot--edit-expand-offsets (offsets lo hi offset)
+  "Fill OFFSETS[LO..HI) with the pending shifts in the old block index.
+Descend the same balanced partitions as `djot--edit-locate'.  Stack
+depth depends on the logarithm of the block count, not document nesting."
+  (when (< lo hi)
+    (let* ((mid (/ (+ lo hi) 2))
+           (shift (aref (aref djot--edit-blocks mid) 2)))
+      (aset offsets mid offset)
+      (djot--edit-expand-offsets offsets lo mid offset)
+      (djot--edit-expand-offsets offsets (1+ mid) hi (+ offset shift)))))
+
+(defun djot--edit-same-block-p (old new delta)
+  "Do OLD shifted by DELTA and NEW have the same bounds and type?"
+  (and (eq (aref old 3) (aref new 3))
+       (= (+ delta (aref old 0)) (aref new 0))
+       (= (+ delta (aref old 1)) (aref new 1))))
+
+(defun djot--edit-rebuilt-damage (new)
+  "Exclude intact blocks outside the edits when replacing the index by NEW.
+A changed fence can absorb following blocks or expose their former text.
+Check both ends against the old index before discarding it."
+  (when-let* ((state djot--edit-damage)
+              (beg (aref state 1))
+              (end (aref state 2)))
+    (when (and (eq (current-buffer) djot--edit-owner)
+               (eq (aref state 0) (buffer-chars-modified-tick)))
+      (let* ((old djot--edit-blocks)
+             (i (length old)) (j (length new)) (first 0)
+             (offsets (make-vector i 0))
+             (shift (aref state 3)))
+        (djot--edit-expand-offsets offsets 0 i 0)
+        (while (and (< first i) (< first j)
+                    (<= (aref (aref new first) 1) beg)
+                    (djot--edit-same-block-p (aref old first)
+                                             (aref new first)
+                                             (aref offsets first)))
+          (setq first (1+ first)))
+        (while (and (> i first) (> j first)
+                    (>= (aref (aref new (1- j)) 0) end)
+                    (djot--edit-same-block-p
+                     (aref old (1- i)) (aref new (1- j))
+                     (+ shift (aref offsets (1- i)))))
+          (setq i (1- i) j (1- j)))
+        (vector (aref state 0)
+                (if (zerop first) (point-min) (aref (aref new (1- first)) 1))
+                (if (= j (length new)) (point-max) (aref (aref new j) 0))
+                0)))))
+
+;;;; Building the editing indexes
+
 (defun djot--edit-clear ()
   "Release the current buffer's ranges and cached events."
-  (setq djot--edit-blocks nil djot--edit-paths nil djot--edit-groups nil
+  (setq djot--edit-damage nil djot--edit-blocks nil
+        djot--edit-paths nil djot--edit-groups nil
         djot--edit-index nil djot--edit-context nil
         djot--edit-tick nil djot--edit-result nil djot--edit-dirty nil
         djot--edit-pending nil djot--edit-owner nil))
@@ -185,11 +262,15 @@ A pull can consume several definitions before the first visible event."
     ;; reader.  A footnote may itself enqueue another referenced note.
     (while (progn (djot--parser-refill parser) (aref parser 1))
       (push (djot--edit-take-events parser) groups))
-    (djot--edit-clear)
-    (setq djot--edit-owner (current-buffer)
-          djot--edit-blocks (and index-blocks (vconcat (nreverse blocks)))
-          djot--edit-groups groups djot--edit-index (vconcat (nreverse ranges))
-          djot--edit-context ctx djot--edit-tick (buffer-chars-modified-tick))))
+    (let* ((new (and index-blocks (vconcat (nreverse blocks))))
+           (damage (and new (djot--edit-rebuilt-damage new))))
+      (djot--edit-clear)
+      (setq djot--edit-owner (current-buffer)
+            djot--edit-blocks new djot--edit-damage damage
+            djot--edit-groups groups
+            djot--edit-index (vconcat (nreverse ranges))
+            djot--edit-context ctx
+            djot--edit-tick (buffer-chars-modified-tick)))))
 
 (defun djot--edit-locate (index key &optional by-slot)
   "Return (SLOT . OFFSET) for KEY in INDEX, or nil if past the last entry.
@@ -238,6 +319,11 @@ Only pivots strictly after SLOT need their start moved as well."
 (defun djot--edit-before (beg end)
   "Remember the pre-edit slots containing BEG..END."
   (setq djot--edit-pending nil)
+  (when djot--edit-damage
+    (if (and (eq djot--edit-owner (current-buffer))
+             (eq (aref djot--edit-damage 0) (buffer-chars-modified-tick)))
+        (aset djot--edit-damage 0 nil)
+      (setq djot--edit-damage nil)))
   (when (and (eq djot--edit-owner (current-buffer))
              (eq djot--edit-tick (buffer-chars-modified-tick)))
     (when-let* ((slot (djot--edit-containing djot--edit-index beg end)))
@@ -265,7 +351,9 @@ Only pivots strictly after SLOT need their start moved as well."
         (unless (aref range 5)
           (aset range 5 t)
           (push slot djot--edit-dirty)))
-      (setq djot--edit-tick (buffer-chars-modified-tick)))))
+      (setq djot--edit-tick (buffer-chars-modified-tick)))
+    (when djot--edit-damage
+      (djot--edit-note-change beg end delta block))))
 
 (defun djot--edit-note-labels (events)
   "Collect the footnote reference labels in EVENTS for comparison."
@@ -401,6 +489,26 @@ releases the buffer's cache without invalidating previous snapshots."
         (add-hook 'after-change-functions #'djot--edit-after nil t))
     (remove-hook 'before-change-functions #'djot--edit-before t)
     (remove-hook 'after-change-functions #'djot--edit-after t)))
+
+(defun djot--edit-take-damage ()
+  "Consume the pending half-open source interval, or nil if unchanged.
+Call outside change hooks.  The first read or a missed edit covers the
+accessible buffer.  A narrowed read never consumes whole-buffer changes."
+  (save-match-data
+    (if (or (not djot-incremental-mode) (buffer-narrowed-p))
+        (cons (point-min) (point-max))
+      (let ((case-fold-search nil))
+        (if djot--edit-blocks (djot--edit-refresh)
+          (djot--edit-rebuild t)))
+      (let ((state djot--edit-damage))
+        (unless state
+          (setq djot--edit-damage
+                (vector (buffer-chars-modified-tick) nil nil 0)))
+        (cond ((not state) (cons (point-min) (point-max)))
+              ((aref state 1)
+               (prog1 (cons (aref state 1) (aref state 2))
+                 (aset state 1 nil)
+                 (aset state 2 nil))))))))
 
 ;;;###autoload
 (defun djot-buffer-events ()

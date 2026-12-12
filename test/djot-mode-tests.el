@@ -85,7 +85,8 @@
   (should-not djot-incremental-mode)
   (should-not (memq #'djot--edit-before before-change-functions))
   (should-not (memq #'djot--edit-after after-change-functions))
-  (should-not (or djot--edit-owner djot--edit-blocks djot--edit-paths
+  (should-not (or djot--edit-owner djot--edit-damage
+                  djot--edit-blocks djot--edit-paths
                   djot--edit-groups
                   djot--edit-index djot--edit-context djot--edit-tick
                   djot--edit-result djot--edit-dirty djot--edit-pending)))
@@ -99,6 +100,7 @@
     (should-not djot--edit-index)
     (djot-mark-block)
     (should (eq djot--edit-owner (current-buffer)))
+    (djot--edit-take-damage)
     (should-not djot--edit-paths)
     (djot-source-path-at-point)
     (should djot--edit-paths)
@@ -123,6 +125,7 @@
           (djot-mode)
           (djot-mark-block)
           (should djot--edit-blocks)
+          (djot--edit-take-damage)
           (djot-source-path-at-point)
           (should djot--edit-paths)
           (add-hook 'kill-buffer-hook

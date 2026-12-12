@@ -3098,5 +3098,233 @@
         (error (error "Source check %d: %S" number err))))
     (message "Checked %d source blocks in %d documents" blocks number)))
 
+;;;; Source invalidation after edits
+
+(defun djot-test--source-state ()
+  "Read every path, including separators and the end of the buffer."
+  (save-excursion
+    (let ((paths (make-vector (1+ (buffer-size)) nil)))
+      (dotimes (i (length paths))
+        (goto-char (1+ i))
+        (aset paths i (djot-source-path-at-point)))
+      (cons (djot-buffer-events) paths))))
+
+(defun djot-test--check-shifted-path (before after shift)
+  "Compare all bounds in BEFORE and AFTER outside a repaint interval."
+  (unless (= (length before) (length after))
+    (error "Changed path outside invalidation: %S -> %S" before after))
+  (while before
+    (let ((old (pop before)) (new (pop after)))
+      (unless (and (eq (plist-get old :type) (plist-get new :type))
+                   (= (+ shift (plist-get old :beg)) (plist-get new :beg))
+                   (= (+ shift (plist-get old :end)) (plist-get new :end)))
+        (error "Changed bounds outside invalidation: %S -> %S" old new))
+      (dolist (key '(:open :close))
+        (let ((a (plist-get old key)) (b (plist-get new key)))
+          (unless (or (not (or a b))
+                      (and a b (= (+ shift (car a)) (car b))
+                           (= (+ shift (cdr a)) (cdr b))))
+            (error "Changed %s outside invalidation: %S -> %S" key a b)))))))
+
+(defun djot-test--source-edit (action)
+  "Run ACTION and check the new state against a separate full parse.
+Every character left outside the reported interval must retain its text
+and complete source path, allowing for the shift of the suffix."
+  (let* ((text (buffer-string))
+         (before (djot-test--source-state))
+         (saved (copy-tree before t)))
+    (funcall action)
+    ;; An unrelated query is allowed to refresh before the consumer reads.
+    (let* ((after (djot-test--source-state))
+           (damage (djot--edit-take-damage))
+           (now (buffer-string))
+           (delta (- (length now) (length text)))
+           (fresh (with-temp-buffer
+                    (insert now)
+                    (djot-incremental-mode 1)
+                    (djot-test--source-state))))
+      (unless (and (equal (car after) (djot-parse now)) (equal after fresh))
+        (error "Incremental result differs for %S -> %S" text now))
+      (unless (equal before saved) (error "Changed a previous snapshot"))
+      (unless (and damage (<= 1 (car damage) (cdr damage) (point-max))
+                   (not (djot--edit-take-damage)))
+        (error "Invalid or repeated repaint interval %S" damage))
+      (dotimes (i (length now))
+        (unless (<= (car damage) (1+ i) (1- (cdr damage)))
+          (let* ((shift (if (< i (1- (car damage))) 0 delta))
+                 (j (- i shift)))
+            (unless (= (aref text j) (aref now i))
+              (error "Changed text outside %S at %d" damage (1+ i)))
+            (djot-test--check-shifted-path
+             (aref (cdr before) j) (aref (cdr after) i) shift))))
+      damage)))
+
+(ert-deftest djot-test-source-local-damage ()
+  "A closing delimiter affects earlier text but not adjacent paragraphs."
+  (with-temp-buffer
+    (insert "before\n\np *word*\n\nafter")
+    (djot-incremental-mode 1)
+    (should (equal (djot--edit-take-damage) (cons 1 (point-max))))
+    (should-not (djot--edit-take-damage))
+    (goto-char 9)
+    (search-forward "word")
+    (should (equal (djot-test--source-edit (lambda () (delete-char 1)))
+                   '(9 . 17)))
+    (should (equal (djot-test--source-edit (lambda () (insert "*")))
+                   '(9 . 18)))
+    (should (equal (djot-test--source-edit
+                    (lambda () (subst-char-in-region 11 12 ?* ?!)))
+                   '(9 . 18)))))
+
+(ert-deftest djot-test-source-structural-damage ()
+  "Invalidate the old extent on splits, joins and changes to code fences."
+  (dolist (body '("a *one two*" "~~~\na\n~~~\n\n# Heading\n\n*word*"
+                  "p\n\n~~~\n*text*\n~~~\n\n# After"))
+    (with-temp-buffer
+      (insert "before\n\n" body "\n\nend")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (goto-char 9)
+      (cond
+       ((string-prefix-p "a " body)
+        (search-forward "one")
+        (let ((region (djot-test--source-edit (lambda () (insert "\n\n")))))
+          (should (<= 7 (car region) 9))
+          (should (<= (- (point-max) 5) (cdr region) (- (point-max) 3))))
+        (djot-test--source-edit (lambda () (delete-char -2))))
+       (t
+        (search-forward "~~~\n")
+        (when (string-prefix-p "~~~" body) (search-forward "a\n"))
+        (let ((region (djot-test--source-edit (lambda () (insert "~\n")))))
+          (should (> (car region) 1)))
+        (djot-test--source-edit (lambda () (delete-char -2)))
+        (search-forward "~~~")
+        (let ((region (djot-test--source-edit (lambda () (delete-char -1)))))
+          (should (> (car region) 1))
+          (should (= (cdr region) (point-max))))
+        (should (= (cdr (djot-test--source-edit (lambda () (insert "~"))))
+                   (point-max))))))))
+
+(ert-deftest djot-test-source-pending-damage ()
+  "Coalesce disjoint changes and keep pending work past preview and narrowing."
+  (with-temp-buffer
+    (insert "intro\n\nfirst\n\nmiddle\n\nlast\n\nend")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (let ((region
+           (djot-test--source-edit
+            (lambda ()
+              (goto-char 1)
+              (search-forward "last")
+              (insert "🙂")
+              (djot-buffer-events)
+              (goto-char 8)
+              (insert "中")
+              (save-restriction
+                (narrow-to-region 1 6)
+                (should (equal (djot--edit-take-damage) '(1 . 6))))
+              (search-forward "middle")
+              (insert "\n\n# New")
+              (djot-block-at-point)
+              (insert " text")))))
+      (should (> (car region) 1))
+      (should (< (cdr region) (point-max))))
+    (let ((inhibit-modification-hooks t)) (insert "?"))
+    (should (equal (djot--edit-take-damage) (cons 1 (point-max))))
+    (djot-incremental-mode -1)
+    (should-not djot--edit-damage)))
+
+(ert-deftest djot-test-source-damage-first-reader ()
+  "Consume a batch before any path query, then recheck the affected text."
+  (with-temp-buffer
+    (insert "lead\n\n~~~\nx\n~~~\n\n# B\n\nend")
+    (djot-incremental-mode 1)
+    (djot-buffer-events)
+    (should-not djot--edit-damage)
+    (djot--edit-take-damage)
+    (goto-char 1)
+    (search-forward "x\n~~~")
+    (let ((old djot--edit-context))
+      (delete-char -1)
+      (should (eq old djot--edit-context))
+      (should (equal (djot--edit-take-damage) (cons 6 (point-max))))
+      (should-not (eq old djot--edit-context)))
+    (save-excursion
+      (search-forward "#")
+      (should (eq (plist-get (djot-block-at-point) :type) 'code-block)))
+    (insert "~")
+    (should (equal (djot--edit-take-damage) (cons 6 (point-max))))
+    (search-forward "#")
+    (should (eq (plist-get (djot-block-at-point) :type) 'heading))
+    (should-not (djot--edit-take-damage))))
+
+(defun djot-test--source-bursts (individual)
+  "Check the same stream after INDIVIDUAL edits or at batch boundaries."
+  (let* ((seed 1729) (total 0)
+         (pick (lambda (limit)
+                 (setq seed (% (* seed 48271) 2147483647))
+                 (% seed limit)))
+         (docs ["first\n\nL *xy*\n\n~~~\nabc\n~~~\n\nlast"
+                "x\n\ny\n\nz\n\nq\n\ns\n\nt\n\nu\n\nv\n\nw"
+                "[abc][x]\n\n[x]: /t\n\n# Head\n\nbody\n"
+                "x\n\n|t|\n|-|\n|c|\n\n^ title\n\nend"
+                "q\n\n# A\n\n- x\n- y\n\nend" ""])
+         (pieces ["x" "*" "[" "]" "\n" " " "~~~\n" "\n\n"
+                  "🙂" "## " "\r" "\t"])
+         (edit
+          (lambda ()
+            (goto-char (1+ (funcall pick (point-max))))
+            (if (and (not (eobp)) (< (funcall pick 10) 4))
+                (delete-char (min (- (point-max) (point))
+                                  (1+ (funcall pick 4))))
+              (insert (aref pieces (funcall pick (length pieces)))))
+            (setq total (1+ total))
+            (pcase (funcall pick 4)
+              (1 (djot-buffer-events))
+              (2 (djot-source-path-at-point))))))
+    (dotimes (trial 80)
+      (with-temp-buffer
+        (insert (aref docs (% trial (length docs))))
+        (djot-incremental-mode 1)
+        (djot--edit-take-damage)
+        (dotimes (batch 35)
+          (ert-info ((format "Trial %d batch %d seed %d" trial batch seed))
+            (let ((count (1+ (funcall pick 5))))
+              (if individual
+                  (dotimes (_ count) (djot-test--source-edit edit))
+                (djot-test--source-edit
+                 (lambda () (dotimes (_ count) (funcall edit))))))))))
+    (message "Checked %d source edits %s" total
+             (if individual "individually" "in 2800 batches"))))
+
+(defun djot-test-source-edits ()
+  "Replay edits at all boundaries of representative Djot fragments."
+  (let ((gc-cons-threshold (* 64 1024 1024)) (edits 0))
+    (dolist (fragment '("a *中文* [x _y_](u) 🙂" "a *line\nnext*"
+                        "x ``a`` and _b_" "> - *abc*\n>   d\n> - e"
+                        "one\n\ntwo" "x\n\n# Head\n\nbody"
+                        "~~~\nx\n~~~\n\n*after*" "::: note\n*abc*\n:::"
+                        "|a|b|\n|-|-|\n|x|y|\n\n^ cap"
+                        "note[^n]\n\n[^n]: *body*" "end\r\n\r\np *x*"))
+      (with-temp-buffer
+        (insert "start\n\n" fragment "\n\ntail")
+        (djot-incremental-mode 1)
+        (djot--edit-take-damage)
+        (dotimes (i (1+ (length fragment)))
+          (goto-char (+ 8 i))
+          (dolist (piece '("中" "*" "`" "\n" "\n\n" "~~~\n"))
+            (djot-test--source-edit (lambda () (insert piece)))
+            (djot-test--source-edit
+             (lambda () (delete-char (- (length piece)))))
+            (setq edits (+ edits 2)))
+          (when (< i (length fragment))
+            (let ((ch (char-after)))
+              (djot-test--source-edit (lambda () (delete-char 1)))
+              (djot-test--source-edit (lambda () (insert ch)))
+              (setq edits (+ edits 2)))))))
+    (message "Checked %d source path edits and repaint intervals" edits)
+    (djot-test--source-bursts t)
+    (djot-test--source-bursts nil)))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

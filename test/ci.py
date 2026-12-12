@@ -98,7 +98,8 @@ def main():
             sources.write_bytes(check.corpus_bytes())
             run("source paths", [*emacs, "-l", "./djot.elc", "-l",
                                  "./djot-incremental.elc", "-l", "./test/djot-tests.elc",
-                                 "-f", "djot-test-source-batch", sources])
+                                 "-f", "djot-test-source-batch", sources,
+                                 "-f", "djot-test-source-edits"])
             run("depth", [*emacs, "-l", "./djot.elc", "-l", "./bench/bench-depth.el",
                           "-f", "djot-bench-depth-check"])
             run("edits", [*emacs, "-l", "./djot.elc", "-l", "./djot-incremental.elc",
