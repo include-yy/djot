@@ -486,6 +486,10 @@ Observe the original helper results in a separate, untimed source run."
   "Read DOC to EOF without accumulating a second event list."
   (djot-bench--drain (djot-parser-create doc)))
 
+(defun djot-bench--pull-first (doc)
+  "Read through the first event of DOC, including parser creation."
+  (djot-parser-next (djot-parser-create doc)))
+
 (defun djot-bench--batches (doc operation)
   "Check OPERATION against full parsing of DOC, outside the measurements.
 Count shared event objects at corresponding positions, nonempty batches,
@@ -513,7 +517,9 @@ largest batch and all block reads, including those yielding no events."
               (when (and (eq operation 'djot-render-html)
                          (not (equal result (djot-events-to-html events))))
                 (error "HTML mismatch"))))
-          (when remaining (error "Missing events in %s" operation)))
+          (if (eq operation 'djot-bench--pull-first)
+              (unless (= batches 1) (error "Expected one nonempty batch"))
+            (when remaining (error "Missing events in %s" operation))))
       (advice-remove 'djot--parser-refill inspect)
       (advice-remove 'djot--parse-block-batch count-read))
     (list (length events) shared batches peak reads)))
@@ -619,5 +625,71 @@ Times and GC counts cover the whole sample.  Allocations are per call."
     (unless (and (= gc-cons-threshold threshold)
                  (equal gc-cons-percentage percentage))
       (error "GC settings changed"))))
+
+(defun djot-bench--frame-counts (doc op)
+  "Count parser vectors, root frames, child block frames and stacks.
+Observe OP on DOC outside timing, supporting both batch implementations."
+  (let* ((parsers 0) (roots 0) (children 0) (stacks 0)
+         (parser (lambda (&rest _) (setq parsers (1+ parsers))))
+         (child (lambda (&rest _) (setq children (1+ children))))
+         (run
+          (lambda (initial &rest _)
+            (setq stacks (1+ stacks))
+            ;; Older drivers pass an initial frame.  The lazy driver
+            ;; starts with a stack that may contain a suspended root.
+            (dolist (frame (if (vectorp initial) (list initial) (cdr initial)))
+              (when (and (vectorp frame) (eq (aref frame 0) 'blocks)
+                         (aref frame 1))
+                (setq roots (1+ roots)))))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--make-parser :before parser)
+          (advice-add 'djot--schedule-blocks :before child)
+          (advice-add 'djot--run-blocks :before run)
+          (funcall op doc)
+          (unless (> parsers 0) (error "Parser probe was bypassed"))
+          (list parsers roots children stacks))
+      (advice-remove 'djot--run-blocks run)
+      (advice-remove 'djot--schedule-blocks child)
+      (advice-remove 'djot--make-parser parser))))
+
+(defun djot-bench-frames (&optional reverse-order)
+  "Compare initial delivery, full Pull and full parse with frame counts.
+Load bench-depth.el first.  REVERSE-ORDER swaps the two GC policies.
+The first-event rows report the full document's event count but only
+the first batch's peak, reads and allocations."
+  (let ((policies (if reverse-order '(t nil) '(nil t))))
+    (princ (format "Emacs %s %s\n" emacs-version (symbol-file 'djot-parse)))
+    (princ (concat "Input Operation Parsers Roots Children Stacks Bytes Events "
+                   "Batches Peak Reads Conses Chars Cells Policy Count "
+                   "Total-ms First-GCs GCs GC-ms\n"))
+    ;; Warm the timer before recording even the first default-GC sample.
+    (djot-bench--gc-sample "warm" #'djot-parse 1 t)
+    (dolist (spec '((flat 8) (quoted 8) (nested 4) (paragraphs 4) (div 4)
+                    ("syntax" 8) (markup 1)))
+      (let* ((name (car spec))
+             (count (cadr spec))
+             (doc (pcase name
+                    ('flat (djot-bench--repeat 256 "first\nsecond\n\n"))
+                    ('quoted (djot-bench--repeat 256 "> first\n> second\n\n"))
+                    ('nested (djot-bench-depth-input 'mixed-blocks 32))
+                    (_ (djot-bench--event-input name)))))
+        (dolist (op '(djot-parse djot-bench--pull-first djot-bench--pull-all
+                      djot-render-html))
+          (let* ((counts (djot-bench--frame-counts doc op))
+                 (batches (djot-bench--batches doc op))
+                 (alloc (let ((gc-cons-threshold (* 64 1024 1024)))
+                          (djot-bench--event-allocations doc op))))
+            (dolist (high policies)
+              (princ
+               (apply #'format
+                      (concat "%s %s %d %d %d %d %d %d %d %d %d %d %d %d "
+                              "%s %d %.5f %d %d %.5f\n")
+                      name op
+                      (append counts (list (string-bytes doc) (car batches))
+                              (cddr batches) alloc
+                              (list (if high "64MiB" "default") count)
+                              (djot-bench--gc-sample doc op count high)))))))))
+    (garbage-collect)))
 
 ;;; bench-scaling.el ends here

@@ -2472,5 +2472,58 @@
            "href=\"/u\""
            (djot-render-html "- [r]: /u\n- second\n\n[x][r]"))))
 
+(ert-deftest djot-test-resume-child-heading-context ()
+  "Resume an outer div and an inner quote without sharing section state."
+  (let* ((doc (concat "# Root\n\n::: box\n> # Inner\n>\n> - first\n"
+                      "> - second\n>\n> ## Last\n:::\n\n## Tail\n\n"
+                      "x[^a] y[^b]\n\n[^a]: See [^c]\n[^b]: B\n[^c]: C"))
+         (events (djot-parse doc))
+         (p (djot-parser-create doc))
+         (other (djot-parser-create doc))
+         (rest events)
+         delivered frozen notes)
+    (should (member '(start heading (:level 2 :attrs (("id" . "Last"))))
+                    events))
+    (should (equal (cadr (member '(end div) events))
+                   '(start section (("id" . "Tail")))))
+    ;; The first parser pulls whole blocks.  Drain the second parser in
+    ;; one HTML pass while the first still owns an open section.
+    (dolist (boundary '((1 4) (10 22) (12 4) (14 6) (18 2)
+                        (18 7) (18 5) (18 5) (18 1)))
+      (should-not (aref p 1))
+      (let ((event (djot-parser-next p)))
+        (should (= (car boundary) (aref p 3)))
+        (should (= (cadr boundary) (1+ (length (aref p 1)))))
+        (while event
+          (should (equal event (pop rest)))
+          (when (and (eq (car event) 'start) (eq (cadr event) 'footnote-item))
+            (push (plist-get (nth 2 event) :label) notes))
+          (push event delivered)
+          (push (copy-tree event t) frozen)
+          (setq event (and (aref p 1) (djot-parser-next p)))))
+      (when (= (car boundary) 10)
+        (should (equal (djot-events-to-html other)
+                       (djot-events-to-html events)))))
+    (should-not rest)
+    (should-not (djot-parser-next p))
+    (should-not (djot-parser-next other))
+    (should (equal (nreverse notes) '("a" "b" "c")))
+    (should (equal delivered frozen))))
+
+(ert-deftest djot-test-flat-batches-skip-work-stack ()
+  "Ordinary blocks can deliver events without scheduling child work."
+  (let ((p (djot-parser-create "one\n\ntwo\n\n::: box\nthree\n:::\n"))
+        (fail (lambda (&rest _) (ert-fail "Unexpected work stack"))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--run-blocks :before fail)
+          (should (equal (djot-parser-next p) '(start paragraph nil)))
+          (should (= (aref p 3) 1))
+          (should (equal (djot-events-to-html p)
+                         (concat "one</p>\n<p>two</p>\n"
+                                 "<div class=\"box\">\n<p>three</p>\n"
+                                 "</div>\n"))))
+      (advice-remove 'djot--run-blocks fail))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

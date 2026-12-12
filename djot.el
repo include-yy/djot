@@ -1762,11 +1762,11 @@ CTX distinguishes an unterminated final line from a container boundary."
         (push (list 'str body) events))
       (cons '(end code-block) events))))
 
-(defun djot--push-heading (parser heading attrs events nested)
-  "Push HEADING and its section boundaries onto reversed EVENTS.
-Use PARSER's reference and section state.  A NESTED heading carries
-its own ID, while a top-level heading puts the ID on its section."
-  (let* ((ctx (aref parser 4))
+(defun djot--push-heading (ctx heading attrs events section-owner)
+  "Push HEADING with ATTRS onto reversed EVENTS using CTX.
+Only top-level headings have a SECTION-OWNER parser.  Nested headings
+carry their own ID instead of putting it on a section."
+  (let* ((nested (not section-owner))
          (level (aref heading 1))
          (inlines (djot--parse-inlines (aref heading 3) ctx))
          (explicit-id (cdr (assoc "id" attrs)))
@@ -1788,14 +1788,14 @@ its own ID, while a top-level heading puts the ID on its section."
         (unless (or (string-empty-p label) (gethash label links))
           (puthash label (cons (concat "#" id) nil) links))))
     (unless nested
-      (let ((sections (aref parser 5)))
+      (let ((sections (aref section-owner 5)))
         (while (and sections (>= (car sections) level))
           (push '(end section) events)
           (pop sections))
         (push (list 'start 'section
                     (if explicit-id attrs (list (cons "id" id))))
               events)
-        (aset parser 5 (cons level sections))))
+        (aset section-owner 5 (cons level sections))))
     (push (if (and (null heading-attrs) (<= level 6))
               (aref djot--bare-heading-starts level)
             (list 'start 'heading (list :level level :attrs heading-attrs)))
@@ -1830,40 +1830,41 @@ Return its unprefixed lines and the next line index."
 (defun djot--parse-block-batch (parser stop)
   "Push complete blocks onto PARSER's reversed events until line STOP.
 STOP is a soft, zero-based limit.  Use zero for the next block only."
-  (let ((frame (vector 'blocks parser stop (length (aref parser 2)) nil nil)))
-    (aset parser 1 (djot--run-blocks frame (aref parser 1)))))
+  ;; Start without a work stack.  Most Pull batches finish in this call.
+  (let ((stack (djot--read-blocks parser stop)))
+    (when stack (aset parser 1 (djot--run-blocks stack)))))
 
 ;; The stack's car is the reversed event list.  Its cdr contains frames
 ;; and closing events in execution order.  Only the root has a soft stop.
-(defun djot--run-blocks (initial events)
-  "Run INITIAL and its children, returning the extended reversed EVENTS."
-  (let ((stack (list events initial)))
-    (while (cdr stack)
-      (let ((frame (pop (cdr stack))))
-        (cond
-         ((consp frame) (push frame (car stack)))
-         ((eq (aref frame 0) 'blocks) (djot--read-blocks frame stack))
-         ((eq (aref frame 0) 'list) (djot--push-list frame stack))
-         ((eq (aref frame 0) 'body)
-          (djot--push-blocks (aref frame 1) (aref frame 2) stack))
-         (t (error "Unknown block frame %S" (aref frame 0))))))
-    (car stack)))
+(defun djot--run-blocks (stack)
+  "Drain STACK iteratively and return the extended reversed events."
+  (while (cdr stack)
+    (let ((frame (pop (cdr stack))))
+      (cond
+       ((consp frame) (push frame (car stack)))
+       ((eq (aref frame 0) 'blocks)
+        (djot--read-blocks (aref frame 1) (aref frame 2) stack frame))
+       ((eq (aref frame 0) 'list) (djot--push-list frame stack))
+       ((eq (aref frame 0) 'body)
+        (djot--push-blocks (aref frame 1) (aref frame 2) stack))
+       (t (error "Unknown block frame %S" (aref frame 0))))))
+  (car stack))
 
-(defun djot--read-blocks (frame stack)
-  "Read FRAME until a child must run on STACK or the batch is complete.
-FRAME holds [blocks parser stop limit outer-limits div-ends]."
-  (let* ((parser (aref frame 1))
-         (lines (aref parser 2))
-         (i (aref parser 3))
-         (ctx (aref parser 4))
-         (in-container (null (aref frame 2)))
-         (stop (or (aref frame 2) (length lines)))
-         (n (aref frame 3))
-         (outer-limits (aref frame 4))
-         (div-ends (aref frame 5))
-         (events (car stack))
-         (before (aref parser 1))
-         (top-p (and (not in-container) (eq lines (djot--ctx-lines ctx))))
+(defun djot--read-blocks (parser stop &optional stack frame)
+  "Read PARSER up to STOP or resume a suspended FRAME on STACK.
+Return nil for a completed root batch, or the stack of pending work.
+FRAME holds [blocks parser stop limit outer-limits div-ends].
+A child has no parser and stores [lines index context] at the end."
+  (let* ((lines (if parser (aref parser 2) (aref frame 6)))
+         (i (if parser (aref parser 3) (aref frame 7)))
+         (ctx (if parser (aref parser 4) (aref frame 8)))
+         (stop (or stop (length lines)))
+         (n (if frame (aref frame 3) (length lines)))
+         (outer-limits (and frame (aref frame 4)))
+         (div-ends (and frame (aref frame 5)))
+         (before (and parser (aref parser 1)))
+         (events (if stack (car stack) before))
+         (top-p (and parser (eq lines (djot--ctx-lines ctx))))
          (fpos-vec (and top-p (djot--ctx-fpos ctx)))
          (pre-vec (and top-p (not outer-limits) (djot--ctx-pre ctx)))
          attr-groups child)
@@ -1970,8 +1971,8 @@ FRAME holds [blocks parser stop limit outer-limits div-ends]."
                                     (djot--read-heading lines i n match))))))
               (setq events
                     (djot--push-heading
-                     parser heading pending-attrs events
-                     (or in-container outer-limits))
+                     ctx heading pending-attrs events
+                     (unless outer-limits parser))
                     i (aref heading 2)))
 
              ;; Fenced code and raw blocks inside containers.
@@ -2044,17 +2045,24 @@ FRAME holds [blocks parser stop limit outer-limits div-ends]."
                 ;; Decide whether the last line was terminated before
                 ;; consuming the separator in a multi-block batch.
                 (when (and (< i n) (< i stop)) (setq i (1+ i)))))))))))
-    (aset parser 3 i)
-    (setcar stack events)
+    (when parser (aset parser 3 i))
+    (cond (stack (setcar stack events))
+          (child (setq stack (list events)))
+          (t (aset parser 1 events)))
     (when child
       (when (or outer-limits (and (< i n) (< i stop)))
-        (aset frame 3 n)
-        (aset frame 4 outer-limits)
-        (aset frame 5 div-ends)
+        ;; Save the root only if it has work left after the child.
+        (if (not frame)
+            (setq frame (vector 'blocks parser stop n outer-limits div-ends))
+          (unless parser (aset frame 7 i))
+          (aset frame 3 n)
+          (aset frame 4 outer-limits)
+          (aset frame 5 div-ends))
         (push frame (cdr stack)))
       (when (eq (aref child 0) 'body)
         (push '(end blockquote) (cdr stack)))
-      (push child (cdr stack)))))
+      (push child (cdr stack)))
+    stack))
 
 (defun djot--close-sections (parser)
   "Push closing events for open sections onto PARSER's reversed events."
@@ -2177,8 +2185,7 @@ Keep the last marker for normal parsing, including item whitespace rules."
 
 (defun djot--schedule-blocks (lines ctx stack)
   "Schedule an entire child source LINES with CTX on STACK."
-  (push (vector 'blocks (djot--make-parser lines ctx) nil
-                (length lines) nil nil)
+  (push (vector 'blocks nil nil (length lines) nil nil lines 0 ctx)
         (cdr stack)))
 
 (defun djot--push-blocks (lines ctx stack)
@@ -3686,7 +3693,8 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
         (push (list 'start 'footnote-item (list :label label :num num)) events)
         (let ((before events))
           (when body
-            (setq events (djot--run-blocks (vector 'body body ctx) events)))
+            (setq events
+                  (djot--run-blocks (list events (vector 'body body ctx)))))
           (when (eq before events)
             (push '(start paragraph nil) events)
             (push '(end paragraph) events)))
