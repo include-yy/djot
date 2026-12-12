@@ -34,7 +34,7 @@ jobs:
             --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
             -f batch-byte-compile djot.el djot-incremental.el \
             test/djot-tests.el test/djot-spec.el test/djot-guide.el \
-            test/corpus/render.el bench/bench-scaling.el
+            test/corpus/render.el bench/bench-scaling.el bench/bench-depth.el
 
       - name: Reproduce the frozen 14,500-case comparison
         if: matrix.emacs_version == '30.1'
@@ -61,7 +61,7 @@ jobs:
 
       - name: Check LF line endings
         run: |
-          for f in djot.el djot-incremental.el bench/bench-scaling.el \
+          for f in djot.el djot-incremental.el bench/*.el \
             test/djot-tests.el test/djot-spec.el test/djot-guide.el \
             test/differential.cjs test/fixtures/*.json \
             test/corpus/*.py test/corpus/*.el test/corpus/*.cjs test/corpus/*.rs test/corpus/*.html \

@@ -233,7 +233,8 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
   -f batch-byte-compile djot.el djot-incremental.el test/djot-tests.el \
-  bench/bench-scaling.el test/djot-spec.el test/djot-guide.el test/corpus/render.el
+  bench/bench-scaling.el bench/bench-depth.el test/djot-spec.el \
+  test/djot-guide.el test/corpus/render.el
 emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
   --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
@@ -256,6 +257,10 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 `nested-simple` 检查分散开头，`unclosed-code` 检查多层未完成图片与反引号交叉。
 [配对索引测量](history/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
 这组测试不能证明所有输入都具有线性复杂度。
+
+排查块级递归时，按[首次失败深度记录](history/block-depth.zh-CN.md)运行
+[深度基准](../bench/bench-depth.el)。预扫描与完整解析分开测量。
+保持基准脚本为源码，只切换解析器的加载方式，避免额外调用改变测得的深度。
 
 ## 整篇文档与保留的实现差异
 
