@@ -6,7 +6,7 @@
 
 ;; Load this file to register one ERT test per upstream HTML example.
 ;; Set DJOT_GUIDE_STRICT=1 to compare every case with the upstream output.
-;; Otherwise the two documented differences must reproduce exactly.
+;; Otherwise each documented difference must reproduce exactly.
 
 ;;; Code:
 

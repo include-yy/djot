@@ -65,7 +65,9 @@
     (list-indented   250 djot--parse-block-batch)
     (list-paragraphs 250 djot--parse-block-batch)
     (mixed-prefixes   20 djot--parse-block-batch)
+    (lazy-notes      100 djot--note-end)
     (nested-notes     20 djot--prescan)
+    (nested-note-tail 20 djot--prescan)
     (indented-notes   20 djot--prescan)
     (mixed-quotes    160 djot--push-inlines))
   "Each case gives a family, a starting size, and a helper to count.")
@@ -151,6 +153,11 @@
              (when (eq family 'list-paragraphs) "\n")
              (make-string (* 2 n) ?\s) "continued"))
     ('mixed-prefixes (concat (djot-bench--repeat n "- > ") "text"))
+    ('lazy-notes
+     (concat "A[^n]\n\n[^n]: first\n"
+             (djot-bench--repeat n "continued\n\n next\n")))
+    ('nested-note-tail
+     (concat "A[^n0001]\n\n" (djot-bench--keys n "[^n%04d]: ") "text\nlazy"))
     ('nested-notes
      (concat "A[^n0001]\n\n" (djot-bench--keys n "[^n%04d]: ") "text"))
     ('indented-notes
@@ -158,7 +165,7 @@
              (mapconcat (lambda (i)
                           (concat (make-string (* 2 (1- i)) ?\s)
                                   (format "[^n%04d]: text" i)))
-                        (number-sequence 1 n) "\n")))
+                        (number-sequence 1 n) "\n\n")))
     ('mixed-quotes (djot-bench--repeat n " \"a b's"))))
 
 (defun djot-bench--elapsed (doc count)

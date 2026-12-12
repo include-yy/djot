@@ -64,6 +64,11 @@ For example, `![a *word*...](url)` has the alt text `a word...`.
 Inside these labels, paired quote events may carry a second element,
 `paired`, so consumers can distinguish quotation delimiters from apostrophes.
 
+Footnote paragraphs allow lazy continuation. After a blank line, start
+a new paragraph inside the note by indenting beyond the definition marker.
+Further lines of that paragraph may omit the indentation. A blank line
+followed by unindented text returns to the main document.
+
 ### Nested inline markup
 
 The inline reader uses an explicit stack for emphasis, spans, links and
@@ -205,9 +210,9 @@ DJOT_JS=../djot.js/dist/djot.js \
 ```
 
 The [rendered guide suite](spec/README.md#语法指南示例) adds 74 individually
-selectable examples. Currently 72 match the published HTML. The default
-checks also pin the two known differences. Set `DJOT_GUIDE_STRICT=1` for a
-direct comparison. The [13 TypeScript suites](spec/typescript-tests.zh-CN.md)
+selectable examples. Currently 73 match the published HTML. The default
+checks also pin the standalone caption in example 66. Set
+`DJOT_GUIDE_STRICT=1` for a direct comparison. The [13 TypeScript suites](spec/typescript-tests.zh-CN.md)
 are included for review and porting. They do not run in the Elisp test job.
 
 ```sh
@@ -252,7 +257,6 @@ The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in o
 
 - Decide how to render a standalone `^ caption` without a preceding table.
   The parser currently preserves that text as a paragraph.
-- Keep lazy paragraph continuations inside footnote definitions (guide example 71).
 - Explore diagnostics for unresolved references after checking the whole
   document for definitions.
 

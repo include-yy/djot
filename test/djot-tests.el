@@ -1020,6 +1020,73 @@
                   " role=\"doc-backlink\">\u21a9\ufe0e</a></p>\n"
                   "</li>\n</ol>\n</section>\n"))))
 
+(ert-deftest djot-test-footnote-lazy-continuations ()
+  "Only the first line of a later paragraph needs explicit indentation."
+  (dolist (indent '(" " "  " "\t"))
+    (let* ((doc (concat "t[^a]\n\n[^a]: *first*\nmore\n\n"
+                        indent "second\n[link](u)\n\noutside"))
+           (events (djot-parse doc)))
+      (should (equal (nthcdr 5 events)
+                     '((str "outside") (end paragraph)
+                       (start footnote-section nil)
+                       (start footnote-item (:label "a" :num 1))
+                       (start paragraph nil)
+                       (start strong nil) (str "first") (end strong)
+                       (softbreak) (str "more") (end paragraph)
+                       (start paragraph nil) (str "second") (softbreak)
+                       (start link (:href "u" :attrs nil)) (str "link")
+                       (end link) (end paragraph) (end footnote-item)
+                       (end footnote-section))))))
+  (let ((html (djot-render-html
+               "t[^a]\n\n  [^a]: first\n\n   second\nmore\n\n  outside")))
+    (should (string-search "<p>outside</p>\n<section" html))
+    (should (string-search "<p>second\nmore<a" html))))
+
+(ert-deftest djot-test-footnote-block-boundaries ()
+  "New blocks, blank lines and closed fences end lazy continuation."
+  (dolist (next '("# head" "- item" "1. item" "> quote" "---" "|a|"
+                  "~~~\ncode\n~~~" "::: box\ninside\n:::" "{.x}\ntext"
+                  "[^b]: sibling" "[r]: /url"))
+    (let* ((doc (concat "t[^a]\n\n[^a]: text\n" next))
+           (html (djot-render-html doc)))
+      (ert-info ((format "Next block: %S" next))
+        (should (string-search "<li id=\"fn1\">\n<p>text<a" html)))))
+  (dolist (body '("" "first\n" "---" "|a|" "~~~\n  a\n  ~~~"
+                  "first\n\n  ~~~\n  a\n\n  b\n  ~~~"))
+    (let ((html (djot-render-html (concat "t[^a]\n\n[^a]: " body "\nbody"))))
+      (should (string-search "<p>body</p>\n<section" html))))
+  (should (string-search
+           "<blockquote>\n<p>a\ncontinued</p>\n</blockquote>\n<p><a"
+           (djot-render-html "t[^a]\n\n[^a]: text\n\n  > a\ncontinued"))))
+
+(ert-deftest djot-test-footnote-queue-and-backlinks ()
+  "Skip image notes, number missing notes and stop cycles in all readers."
+  (let* ((doc (concat "![x[^b]](u) [^a] [^a] [^m]\n\n"
+                      "[^a]: A[^b]\nmore\n\n[^b]: B[^a]"))
+         (events (djot-parse doc))
+         (parser (djot-parser-create doc))
+         (html (djot-render-html doc))
+         pulled ev refs items)
+    (while (setq ev (djot-parser-next parser))
+      (push ev pulled)
+      (when (eq (car ev) 'footnote-ref) (push (cadr ev) refs))
+      (when (and (eq (car ev) 'start) (eq (cadr ev) 'footnote-item))
+        (push (nth 2 ev) items)))
+    (should (equal (nreverse refs) '("a" "a" "m" "b" "a")))
+    (should (equal (nreverse items)
+                   '((:label "a" :num 1) (:label "m" :num 2)
+                     (:label "b" :num 3))))
+    (should (equal (nreverse pulled) events))
+    (should (equal (djot-events-to-html events) html))
+    (should (equal (djot-events-to-html (djot-parser-create doc)) html))
+    (dolist (n '(1 2 3))
+      (dolist (key '("id=\"fnref%d\"" "id=\"fn%d\"" "href=\"#fnref%d\""))
+        (let* ((part (format key n)) (pos (string-search part html)))
+          (should pos)
+          (should-not (string-search part html (1+ pos))))))
+    (should (string-search "<li id=\"fn2\">\n<p><a href=\"#fnref2\"" html))
+    (should (string-search "\nmore<a href=\"#fnref1\"" html))))
+
 (ert-deftest djot-test-image-note-numbering ()
   "Only visible footnote references start or advance numbering."
   (let* ((doc "![alt[^b]](x) then [^a] and [^b].\n\n[^a]: One\n[^b]: Two")
@@ -1093,10 +1160,17 @@
 
 (ert-deftest djot-test-indented-note-definitions ()
   "Distinguish a child owning the remaining lines from siblings and dedents."
-  (dolist (case '(("outer\n\n  [^b]: middle\n    [^c]: inner\n      more"
+  (dolist (case '(("outer\n\n  [^b]: middle\n\n    [^c]: inner\n      more"
                    "outer" "middle" "inner" "more")
-                  ("outer\n  [^b]: middle\n  [^c]: inner\n  final"
+                  ("outer\n\n  [^b]: middle\n  [^c]: inner\n\n  final"
                    "outer" "final" "middle" "inner")
+                  ("outer\n\n  [^b]: middle\n  [^c]: inner\n  final"
+                   "outer" "middle" "inner" "final")
+                  ;; Without the blank, the first paragraph is still open.
+                  ("outer\n  [^b]: middle\n  [^c]: inner\n  final"
+                   "outer" ": middle" ": inner" "final")
+                  ("outer\n\n  [^b]: middle\n    [^c]: inner\n      more"
+                   "outer" "middle" ": inner" "more")
                   ("~~~\n  [^b]: code\n  ~~~" "[^b]: code\n")))
     (let ((doc (concat "[^a][^b][^c]\n\n[^a]: " (car case))) text)
       (dolist (ev (djot-parse doc))
@@ -1109,6 +1183,33 @@
                      (apply #'concat (make-list 2000 "[^a]: "))
                      "[^last]: final")))
     (should (member '(str "final") (djot-parse doc)))))
+
+(ert-deftest djot-test-deep-lazy-notes ()
+  "Deep definitions with lazy final text must not recurse per level."
+  (let* ((max-lisp-eval-depth 400)
+         (prefix "t[^last]\n\n")
+         (chain (mapconcat (lambda (i)
+                             (concat (make-string i ?\s) "[^a]: text"))
+                           (number-sequence 0 99) "\n\n")))
+    (dolist (head (list (apply #'concat (make-list 100 "[^a]: "))
+                        (concat chain "\n\n" (make-string 100 ?\s))))
+      (let ((events (djot-parse (concat prefix head "[^last]: last\nlazy"))))
+        (should (member '(str "last") events))
+        (should (member '(str "lazy") events))))
+    ;; Indented text exercises the worklist instead of the lazy shortcut.
+    (let* ((head (apply #'concat (make-list 100 "[^a]: ")))
+           (events (djot-parse (concat prefix head "[^last]: last\n other"))))
+      (should (member '(str "other") events)))))
+
+(ert-deftest djot-test-note-label-brackets ()
+  "A bare inner bracket is not part of the footnote key."
+  (dolist (text '("x[^a[b]c]" "x[^a[b"))
+    (should (equal (djot-parse text)
+                   (list '(start paragraph nil) (list 'str text)
+                         '(end paragraph)))))
+  (let ((events (djot-parse "x[^a\\[b]\n\n[^a\\[b]: note")))
+    (should (member '(footnote-ref "a\\[b") events))
+    (should (member '(str "note") events))))
 
 (ert-deftest djot-test-nested-footnote-order ()
   "Keep first-reference order when draining notes enqueues more notes."
@@ -1383,6 +1484,33 @@
             (should (equal (djot-block-at-point) expected))
             (goto-char end)))
         (should-not (djot-block-at-point))))))
+
+(ert-deftest djot-test-lazy-note-edits ()
+  "Reclassify the continuation after a separator or indentation edit."
+  (with-temp-buffer
+    (insert "t[^a]\n\n[^a]: first\nmore\n\n second\nlast\n\noutside")
+    (djot-incremental-mode 1)
+    (goto-char (point-min))
+    (search-forward "first\n")
+    (let* ((snapshot (djot-test--check-buffer-events))
+           (html (djot-events-to-html snapshot)))
+      (should (eq (plist-get (djot-block-at-point) :type)
+                  'footnote-definition))
+      (insert "\n")
+      (should (eq (plist-get (djot-block-at-point) :type) 'paragraph))
+      (djot-test--check-buffer-events)
+      (delete-char -1)
+      (search-forward " second")
+      (beginning-of-line)
+      (delete-char 1)
+      (should (eq (plist-get (djot-block-at-point) :type) 'paragraph))
+      (djot-test--check-buffer-events)
+      (insert " ")
+      (search-forward "last")
+      (should (eq (plist-get (djot-block-at-point) :type)
+                  'footnote-definition))
+      (should (equal (djot-test--check-buffer-events) snapshot))
+      (should (equal (djot-events-to-html snapshot) html)))))
 
 (ert-deftest djot-test-block-index-edits ()
   "Shift ranges on local edits and reclassify after structural edits."

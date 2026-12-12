@@ -82,6 +82,30 @@ for (const s of ["*a]b* *c*} *d *", "*[a](x*", "*[a](x\\[y*", "*[a](x[y*z",
                  "p x*^{*", "p ax*{*^", "*a[b][](x*", "*a](x*"]) {
   inputs.add(s);
 }
+// A blank line resets lazy paragraph continuation. Check the same
+// tails after open paragraphs, nested text, and non-paragraph blocks.
+const noteHeads = [
+  "one", "*first*", "[link](url)", "[^other]", "", "---",
+  "~~~\n  x\n  ~~~", "|a|", "> q", "- item", "# head", "one\n\n  two",
+  "one\n\n  ---", "one\n\n  ~~~\n  y\n  ~~~"
+];
+const noteTails = [
+  "end", " a\nend", "  a\nend", "  a\n\nend", "  *outer*\nend",
+  "\nend", "\n x\ny", "\n  two\nend", "# next", "---", "> quote",
+  "- next", "~~~\ncode\n~~~", "|x|", "[r]: /url", "[^b]: next",
+  "[other](u)", "[^b]", "{.x}\nend"
+];
+for (const head of noteHeads) {
+  for (const tail of noteTails) inputs.add("t[^a]\n\n[^a]: " + head + "\n" + tail);
+}
+for (const source of [
+  "![x[^b]](u) [^a] [^a] [^m]\n\n[^a]: A[^b]\nmore\n\n[^b]: B[^a]",
+  "x[^a]\n\n[^a]: ![foo[^b]](u) [^c]\n\n[^b]: hidden\n[^c]: shown",
+  "t[^a][^b]\n\n[^a]: x\n\n  [^b]: child\nmore",
+  "t[^a]\n\n[^a]: first\n\n[^a]: second",
+  "t[^a] [^b]\n\n[^a]: first\n[^b]: second",
+  "x[^a[b]c]", "x[^a\\[b]\n\n[^a\\[b]: note", "x[^a[b"
+]) inputs.add(source);
 // Crossing delimiters, delayed label suffixes and open verbatim spans.
 for (const { source } of require("./fixtures/inline-boundaries.json")) inputs.add(source);
 process.stdout.write(JSON.stringify(Array.from(inputs, source =>

@@ -938,8 +938,9 @@ Return (LABEL . BODY-START) without copying the body, or nil."
               (cons (djot--normalize-ref (substring line (+ i 2) close))
                     body))))))))
 
-(defun djot--register-note-line (line def notes)
-  "Register DEF and any nested definitions on a single LINE in NOTES.
+(defun djot--register-note-line (line def notes &optional tail)
+  "Register DEF and its nested definitions beginning on LINE in NOTES.
+TAIL contains ordinary lazy lines belonging to the innermost paragraph.
 A note containing only another definition has no visible body.  Direct
 definitions replace earlier entries, nested ones only fill missing keys."
   (let ((direct t) child)
@@ -950,7 +951,9 @@ definitions replace earlier entries, nested ones only fill missing keys."
         (puthash (car def) [] notes))
       (setq direct nil def child))
     (when (or direct (not (gethash (car def) notes)))
-      (puthash (car def) (vector (substring line (cdr def))) notes))))
+      (let ((first (substring line (cdr def))))
+        (puthash (car def) (if tail (vconcat (cons first tail)) (vector first))
+                 notes)))))
 
 (defsubst djot--strip-indent (line n)
   "Strip up to N leading spaces from LINE without allocating when unindented."
@@ -1017,14 +1020,33 @@ remains, all subsequent openers belong to the literal suffix."
       (push (substring text start) parts)
       (apply #'concat (nreverse parts)))))
 
+(defun djot--note-before-lazy-tail (reversed)
+  "Skip a final run of ordinary unindented lines in REVERSED.
+Stop before a blank, a possible new block or an indented line."
+  (while (and reversed
+              (eq (djot--first-nonblank-pos (car reversed)) 0)
+              (eq (djot--note-line-kind (car reversed) 0) 'paragraph))
+    (setq reversed (cdr reversed)))
+  reversed)
+
 (defun djot--note-child-limits (reversed)
   "For each nonblank line of REVERSED, give the minimum indentation after it.
 Return the limits in document order.  Blank lines do not end a note."
-  (let ((limit most-positive-fixnum) limits)
+  (let* ((limit most-positive-fixnum)
+         (head (djot--note-before-lazy-tail reversed))
+         (def (and head (not (eq head reversed))
+                   (djot--footnote-def-match (car head))))
+         limits)
+    ;; Lazy text after a child's paragraph belongs to that child.
+    ;; It must not force a separate prescan at every earlier depth.
+    (when (and def (< (cdr def) (length (car head)))
+               (eq (djot--note-line-kind (substring (car head) (cdr def)) 0)
+                   'paragraph))
+      (setq reversed head))
     (dolist (line reversed limits)
       (unless (string-empty-p line)
         (push limit limits)
-        (setq limit (min limit (djot--leading-spaces line)))))))
+        (setq limit (min limit (djot--first-nonblank-pos line)))))))
 
 (defun djot--note-content (lines)
   "Return the tail of LINES starting at the next nonblank continuation."
@@ -1039,38 +1061,64 @@ Return the limits in document order.  Blank lines do not end a note."
            (not (and (djot--list-plausible-p text 0)
                      (djot--list-marker-match text t))))))
 
-(defun djot--register-note-body (label first reversed notes)
+(defun djot--register-note-body (label first reversed notes indent column)
   "Register LABEL with FIRST and its REVERSED continuation lines in NOTES.
+INDENT is the minimum indentation of an explicit continuation.
+COLUMN is the position of the first character after the marker.
 Peel complete child definitions together.  Leave siblings, dedented
-continuations and complex leading blocks to the ordinary prescan."
-  (let ((limits (djot--note-child-limits reversed))
+continuations and complex leading blocks to the ordinary prescan.
+Return the remaining body if it may contain nested definitions."
+  (let ((limits (and (djot--plain-note-head-p first)
+                     (or (string-empty-p first)
+                         (string-empty-p (car (last reversed))))
+                     (djot--note-child-limits reversed)))
         (lines (nreverse reversed))
-        (indent 2)
         (direct t)
         next child)
     ;; Each child must own every following line.  Otherwise the parent
     ;; has more content and cannot be reduced to its first line.
-    (while (and limits (>= (car limits) (+ indent 2))
-                (djot--plain-note-head-p first)
+    (while (and limits (djot--plain-note-head-p first)
+                (or (string-empty-p first) (string-empty-p (car lines)))
                 (setq next (djot--note-content lines))
-                (setq child (djot--footnote-def-match (car next) indent)))
+                (setq child (djot--footnote-def-match (car next) indent))
+                (> (car limits) (djot--first-nonblank-pos (car next))))
       (when (or direct (not (gethash label notes)))
         (puthash label (vector first) notes))
       (setq direct nil label (car child)
-            first (substring (car next) (cdr child)) lines (cdr next)
-            limits (cdr limits) indent (+ indent 2)))
+            column (cdr child) first (substring (car next) column)
+            lines (cdr next) limits (cdr limits)
+            indent (1+ (djot--first-nonblank-pos (car next)))))
+    ;; Preserve the marker-line column for indent-sensitive blocks.
+    ;; Later lines have only the note's own indentation removed.
+    (when (and (not (string-empty-p first))
+               (or (djot--code-fence-match first)
+                   (and (djot--list-plausible-p first 0)
+                        (djot--list-marker-match first t))))
+      (setq first (concat (make-string (- column indent) ?\s) first)))
     (let ((nested (eq (djot--first-nonblank-char first) ?\[))
           (body (vconcat (cons first lines))))
       (dotimes (i (1- (length body)))
-        (let ((text (djot--strip-indent (aref body (1+ i)) indent)))
-          (when (eq (djot--first-nonblank-char text) ?\[) (setq nested t))
-          (aset body (1+ i) text)))
+        (let* ((line (aref body (1+ i)))
+               (pos (djot--first-nonblank-pos line)))
+          (when (and pos (= (aref line pos) ?\[)) (setq nested t))
+          (when (and pos (> pos 0))
+            (aset body (1+ i) (substring line (min pos indent))))))
       (when (or direct (not (gethash label notes)))
         (puthash label body notes))
-      (when nested
-        (maphash (lambda (k v)
-                   (unless (gethash k notes) (puthash k v notes)))
-                 (djot--ctx-footnotes (djot--prescan body)))))))
+      (and nested body))))
+
+(defun djot--collect-note-children (body notes)
+  "Register nested definitions from BODY in NOTES in source order.
+A lazy dedent may prevent the fast path from peeling a chain.  Keep
+pending bodies on an explicit worklist instead of nesting prescans."
+  (let ((pending (list body)))
+    (while pending
+      (let* ((children (list nil))
+             (ctx (djot--prescan (pop pending) children)))
+        (maphash (lambda (key value)
+                   (unless (gethash key notes) (puthash key value notes)))
+                 (djot--ctx-footnotes ctx))
+        (setq pending (nconc (nreverse (car children)) pending))))))
 
 (defun djot--heading-continuation-text (line level)
   "If LINE continues a heading of LEVEL, return its trimmed text; else nil."
@@ -1141,33 +1189,91 @@ continuation in LINES, cache its first text position in FPOS-VEC."
       (puthash label (cons url (djot--finish-attrs attr-groups)) links))
     i))
 
-(defun djot--prescan-footnote (lines start match footnotes)
-  "Register the footnote MATCH at START in FOOTNOTES and return the next line.
-Keep blank lines within an indented body and consume trailing blanks."
-  (let ((line (aref lines start)) (i (1+ start)) (n (length lines))
-        body-lines done)
-    (while (and (< i n) (not done))
-      (cond
-       ((djot--blank-line-p (aref lines i))
-        (let ((blank-start i))
-          (setq i (1+ i))
-          (while (and (< i n) (djot--blank-line-p (aref lines i)))
-            (setq i (1+ i)))
-          (when (and (< i n) (>= (djot--leading-spaces (aref lines i)) 2))
-            (setq body-lines (nconc (make-list (- i blank-start) "")
-                                    body-lines)))))
-       ((>= (djot--leading-spaces (aref lines i)) 2)
-        (push (aref lines i) body-lines)
-        (setq i (1+ i)))
-       (t (setq done t))))
-    (if body-lines
-        (djot--register-note-body (car match) (substring line (cdr match))
-                                  body-lines footnotes)
-      (djot--register-note-line line match footnotes))
-    i))
+(defun djot--note-line-kind (line pos)
+  "Classify a nonblank LINE at POS for footnote continuation.
+Only ordinary text may start an unindented continuation.  Headings,
+lists and quotes can themselves contain text that continues lazily.
+Return a fence match for code, nil for other non-text blocks."
+  (let ((ch (aref line pos)) match)
+    (cond
+     ((and (memq ch '(?` ?~)) (setq match (djot--code-fence-match line)))
+      match)
+     ((or (and (memq ch '(?- ?*)) (djot--thematic-break-p line))
+          (and (= ch ?:) (djot--div-fence-match line))
+          (and (= ch ?|) (djot--table-row line pos))
+          (and (= ch ?\{) (djot--try-block-attrs (vector line) 0))
+          (and (= ch ?\[) (djot--link-def-match line)))
+      nil)
+     ((and (= ch ?#) (djot--heading-match line)) 'container)
+     ((and (= ch ?>) (setq match (djot--quote-content-start line pos)))
+      (and (< match (length line)) 'container))
+     ((and (= ch ?\[) (setq match (djot--footnote-def-match line pos)))
+      (and (< (cdr match) (length line)) 'container))
+     ((and (djot--list-plausible-p line pos)
+           (setq match (djot--list-marker-match line)))
+      (and (< (djot--lm-body-start match) (length line)) 'container))
+     (t 'paragraph))))
 
-(defun djot--prescan (lines)
+(defun djot--note-end (lines start limit first)
+  "Find the exclusive end of the note at START in LINES before LIMIT.
+FIRST is the text after the definition marker.  Use the same bounds
+when registering notes and when skipping definitions inside a body."
+  (let* ((base (djot--first-nonblank-pos (aref lines start)))
+         (i (1+ start))
+         (end i)
+         (state (and (not (string-empty-p first))
+                     (djot--note-line-kind first 0)))
+         done)
+    (while (and (< i limit) (not done))
+      (let* ((line (aref lines i))
+             (pos (djot--first-nonblank-pos line)))
+        (cond
+         ((not pos)
+          ;; Blank lines separate paragraphs but are literal in code.
+          (unless (consp state) (setq state nil)))
+         ((<= pos base)
+          (unless (and (memq state '(paragraph container))
+                       (eq (djot--note-line-kind line pos) 'paragraph))
+            (setq done t)))
+         ((consp state)
+          (when (djot--code-fence-close-p line (car state) (cadr state))
+            (setq state nil)))
+         ((not (eq state 'paragraph))
+          (setq state (djot--note-line-kind line pos))))
+        (setq i (1+ i))
+        (when (and pos (not done)) (setq end i))))
+    end))
+
+(defun djot--prescan-footnote (lines start match footnotes children)
+  "Register MATCH at START in FOOTNOTES and return the next line in LINES.
+During a nested scan, queue unprocessed bodies in the car of CHILDREN."
+  (let* ((line (aref lines start))
+         (first (and (< (1+ start) (length lines))
+                     (substring line (cdr match))))
+         (end (if first (djot--note-end lines start (length lines) first)
+                (1+ start))))
+    (if (= end (1+ start))
+        (djot--register-note-line line match footnotes)
+      (let (body)
+        (dotimes (offset (- end start 1))
+          (let ((text (aref lines (+ start 1 offset))))
+            (push (if (djot--blank-line-p text) "" text) body)))
+        (if (and (string-prefix-p "[^" first)
+                 (not (djot--note-before-lazy-tail body)))
+            (djot--register-note-line line match footnotes (nreverse body))
+          (let* ((indent (1+ (djot--first-nonblank-pos line)))
+                 (nested (djot--register-note-body
+                          (car match) first body footnotes indent (cdr match))))
+            (when nested
+              (if children
+                  (push nested (car children))
+                (djot--collect-note-children nested footnotes)))))))
+    end))
+
+(defun djot--prescan (lines &optional children)
   "Pre-scan LINES for defs, footnotes, heading IDs, and top-level block bounds.
+CHILDREN, when non-nil, collects nested note bodies in its car.
+In such a body a paragraph shields indented definition-like text.
 Return a 6-slot context vector."
   (let* ((case-fold-search nil)
          (n (length lines))
@@ -1221,11 +1327,18 @@ Return a 6-slot context vector."
                 (aset pre-vec i next)
                 (setq i next attr-groups nil)))
              ((and (= fc ?\[) (setq match (djot--footnote-def-match line)))
-              (let ((next (djot--prescan-footnote lines i match footnotes)))
+              (let ((next (djot--prescan-footnote
+                           lines i match footnotes children)))
                 (aset pre-vec i next)
                 (setq i next attr-groups nil)))
              (t
-              (setq attr-groups nil i (1+ i))))))))
+              (setq attr-groups nil i (1+ i))
+              ;; Match the paragraph reader inside footnotes.  A line
+              ;; like [^b]: text can be part of a continuing paragraph.
+              (when (and children
+                         (eq (djot--note-line-kind line fpos) 'paragraph))
+                (while (and (< i n) (not (djot--blank-line-p (aref lines i))))
+                  (setq i (1+ i))))))))))
     ;; Markup delimiters have no width in an ID.  Use the label reader
     ;; for formatted titles, retaining literal punctuation in plain ones.
     (dolist (hf (nreverse headings-found))
@@ -1466,7 +1579,8 @@ requires a nonblank PREVIOUS line and an ordinary text line."
 (defun djot--parse-block-batch (parser stop &optional in-container)
   "Push complete blocks onto PARSER's reversed events until line STOP.
 STOP is a soft, zero-based limit.  Use zero for the next block only.
-IN-CONTAINER suppresses section wrappers around headings."
+IN-CONTAINER suppresses section wrappers around headings.  In a
+`footnote' paragraph, definition markers are inline content."
   (let* ((events (aref parser 1))
          (before events)
          (lines (aref parser 2))
@@ -1539,22 +1653,9 @@ IN-CONTAINER suppresses section wrappers around headings."
                 (setq i (1+ i))))
 
              ;; Footnote definition (inside containers)
-             ((and (= fc ?\[) (not pre-vec) (djot--footnote-def-match line))
-              (setq i (1+ i))
-              (let ((cont t))
-                (while (and cont (< i n))
-                  (cond
-                   ((>= (djot--leading-spaces (aref lines i)) 2)
-                    (setq i (1+ i)))
-                   ((djot--blank-line-p (aref lines i))
-                    (let ((j (1+ i)))
-                      (while (and (< j n) (djot--blank-line-p (aref lines j)))
-                        (setq j (1+ j)))
-                      (if (and (< j n)
-                               (>= (djot--leading-spaces (aref lines j)) 2))
-                          (setq i j)
-                        (setq cont nil))))
-                   (t (setq cont nil))))))
+             ((and (= fc ?\[) (not pre-vec)
+                   (setq match (djot--footnote-def-match line)))
+              (setq i (djot--note-end lines i n (substring line (cdr match)))))
 
              ;; Thematic break
              ((and (or (= fc ?-) (= fc ?*)) (djot--thematic-break-p line))
@@ -1650,7 +1751,8 @@ IN-CONTAINER suppresses section wrappers around headings."
                       (setq done t))
                      ((if pre-vec
                           (integerp (aref pre-vec i))
-                        (and (= (aref cur cfp) ?\[)
+                        (and (not (eq in-container 'footnote))
+                             (= (aref cur cfp) ?\[)
                              (or (djot--link-def-match cur)
                                  (djot--footnote-def-match cur))))
                       ;; Leave the definition for the next block.
@@ -2744,8 +2846,11 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                   (setq after (cdr group))))))
              ;; [a[b]c](u) keeps its inner brackets as text, whereas
              ;; [a]b](u) can still acquire the later suffix.
+             ;; A footnote key, unlike link text, cannot absorb a
+             ;; bare bracket pair.  Leave the inner opener eligible.
              ((and open (eq raw pos) brackets (aref open 2)
-                   (eq (car brackets) (aref (aref open 2) 1)))
+                   (eq (car brackets) (aref (aref open 2) 1))
+                   (/= (aref str (1+ (car brackets))) ?^))
               (aset heads ?\[ (aref open 2))))))
          ((= c ?\{)
           ;; _ and - can also begin keys, as in a{_lang=en}.  Keep
@@ -3189,7 +3294,7 @@ Blocks are parsed on demand as events are pulled via `djot-parser-next'."
         (push (list 'start 'footnote-item (list :label label :num num)) events)
         (let ((before events))
           (when body
-            (setq events (djot--push-blocks body ctx events)))
+            (setq events (djot--push-blocks body ctx events 'footnote)))
           (when (eq before events)
             (push '(start paragraph nil) events)
             (push '(end paragraph) events)))
