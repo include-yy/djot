@@ -51,6 +51,11 @@ jobs:
           emacs -Q --batch -L . -l test/djot-tests.elc \
             -f ert-run-tests-batch-and-exit
 
+      - name: Check nested blocks with bounded evaluation depth
+        run: |
+          emacs -Q --batch -L . -l ./djot.elc -l bench/bench-depth.el \
+            -f djot-bench-depth-check
+
       - name: Check upstream HTML and saved inline examples
         run: |
           emacs -Q --batch -L . -l test/djot-spec.elc \

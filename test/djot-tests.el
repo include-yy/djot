@@ -2052,5 +2052,71 @@
   (should (equal (djot-parse "* * *") '((thematic-break nil))))
   (should (equal (djot-render-html "- - -") "<hr>\n")))
 
+(ert-deftest djot-test-container-scan-order ()
+  "Merge nested notes after direct definitions and transfer the final line."
+  (let* ((doc (concat "[r][] a[^x] b[^y]\n\n"
+                      "> [r]: /one\n> > [r]: /two\n\n[r]: /last\n\n"
+                      "[^x]: root\n\n[^a]:\n - a\n\n"
+                      "  [^x]: inner\n\n  [^y]: last\\ "))
+         (events (djot-parse doc)))
+    (should (member '(start link (:href "/last" :attrs nil)) events))
+    (should (member '(str "root") events))
+    (should-not (member '(str "inner") events))
+    (should (equal (member '(str "last") events)
+                   '((str "last") (non-breaking-space) (end paragraph)
+                     (end footnote-item) (end footnote-section))))
+    (should (equal (djot-events-to-html events) (djot-render-html doc)))))
+
+(ert-deftest djot-test-block-resume-order ()
+  "Close the child, item, list and div before pulling the next block."
+  (let* ((doc (concat "::: box\n- a\n\n  > : t\n  >\n  >   b\n"
+                      "- c\n:::\n\nafter"))
+         (parser (djot-parser-create doc))
+         (expected
+          '((start div (("class" . "box")))
+            (start list (:kind bullet :tight nil :style nil
+                               :start nil :attrs nil))
+            (start list-item (:task nil :tight nil))
+            (start paragraph nil) (str "a") (end paragraph)
+            (start blockquote nil)
+            (start list (:kind definition :tight nil :style nil
+                               :start nil :attrs nil))
+            (start term nil) (str "t") (end term)
+            (start definition nil)
+            (start paragraph nil) (str "b") (end paragraph)
+            (end definition) (end list) (end blockquote) (end list-item)
+            (start list-item (:task nil :tight nil))
+            (start paragraph nil) (str "c") (end paragraph)
+            (end list-item) (end list) (end div)
+            (start paragraph nil) (str "after") (end paragraph))))
+    (should (equal (djot-parse doc) expected))
+    (dolist (event expected)
+      (should (equal (djot-parser-next parser) event))
+      (when (equal event '(end div))
+        (should (= (aref parser 3) 8))
+        (should-not (aref parser 1))))
+    (should-not (djot-parser-next parser))
+    (should (equal (djot-events-to-html expected) (djot-render-html doc)))))
+
+(ert-deftest djot-test-deep-block-containers ()
+  "Read a link definition and a fenced block under deep list prefixes."
+  (let* ((max-lisp-eval-depth 400)
+         (n 160)
+         (prefix (apply #'concat (make-list n "- ")))
+         (pad (make-string n ?\s))
+         (doc (concat "[r][]\n\n" prefix "~~~\n" pad "x\n" pad "~~~\n\n"
+                      pad "[r]: /deep"))
+         (events (djot-parse doc))
+         (parser (djot-parser-create doc))
+         (closed 0))
+    (should (member '(start link (:href "/deep" :attrs nil)) events))
+    (should (member '(str "x\n") events))
+    (dolist (ev events)
+      (when (equal ev '(end list)) (setq closed (1+ closed)))
+      (should (equal (djot-parser-next parser) ev)))
+    (should (= closed n))
+    (should-not (djot-parser-next parser))
+    (should (equal (djot-events-to-html events) (djot-render-html doc)))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

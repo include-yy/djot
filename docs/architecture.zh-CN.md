@@ -62,7 +62,20 @@ flowchart TD
 连续列表标记、引用前缀和共享缩进有专门的处理路径。`djot--chain-continuations`
 先判断后续行是否安全。`djot--push-container-chain` 逐层计算已经消耗的缩进，
 一次剥离公共部分，把最后一层交给普通块读取器。每一层消耗该层前导空格数加一。
-遇到兄弟列表项、含混的缩进或其他块标记时，普通读取器接管。复杂块容器仍可能递归。
+遇到兄弟列表项、含混的缩进或其他块标记时，普通读取器接管。
+
+### 两个阶段的容器栈
+
+`djot--prescan` 在完整块边界暂停 `djot--scan-definitions`，保存父容器的上下文、
+下一行、div 围栏宽度栈、待处理的标题、脚注队列和末行状态。列表和引用中出现可能的定义时，
+`djot--container-definitions` 返回子扫描帧。子容器共享链接表，扫描结束后先解析本层的
+标题，再由 `djot--finish-scan` 把脚注合并到父层。这样父层后面的显式定义仍可覆盖前面的定义。
+
+`djot--run-blocks` 在一次批次内维护另一套栈。表头是逆序事件，表尾按执行顺序存放三种帧和
+待输出的结束事件。`blocks` 保存读取位置和 div 边界，`list` 保存剩余兄弟项及松紧状态，
+`body` 持有要读取的子正文。以列表项中的引用为例，引用正文先于引用结束事件执行，
+然后关闭列表项，再读取下一项。末项恰好到达 div 边界时，父读取器恢复后才关闭 div。
+只有根帧接受批次行数限制，子帧读完自己的全部内容。每次返回给 Pull 或编辑缓存的仍是完整块。
 
 ### 段落、容器与题注
 
@@ -92,7 +105,8 @@ flowchart TD
 
 脚注正文中的 `[^b]: text` 若仍在前一个段落内，按行内引用和文字处理。
 若要在段落后开启子定义，先留空行再缩进。`djot--register-note-body` 逐层处理完整的子定义链，
-其余候选正文由 `djot--collect-note-children` 按源码顺序处理，避免逐层嵌套预扫描。
+其余候选正文由 `djot--finish-scan` 按源码顺序处理。脚注正文的扫描帧使用独立链接表，
+同一正文中的直接定义登记完毕后才处理更深层的脚注。合并到外层时只补缺失的脚注键。
 这是定义的查找顺序。输出编号由 `djot--record-footnote-ref` 按首次可见引用分配。
 图片描述中的引用不入队，重复引用复用编号。`djot--next-footnote` 逐项读取正文，
 新发现的引用排在已入队项之后。缺失定义保留空段落，HTML 渲染器在其中插入回链。
@@ -258,9 +272,14 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 [配对索引测量](history/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
 这组测试不能证明所有输入都具有线性复杂度。
 
-排查块级递归时，按[首次失败深度记录](history/block-depth.zh-CN.md)运行
-[深度基准](../bench/bench-depth.el)。预扫描与完整解析分开测量。
-保持基准脚本为源码，只切换解析器的加载方式，避免额外调用改变测得的深度。
+[深度基准](../bench/bench-depth.el)分开检查预扫描与完整解析。下面两条命令在上限 400 下，
+分别复测[历史失败点](history/block-depth.zh-CN.md)、每组的 N = 256 和对照组的 N = 1,024。
+始终加载基准源码，只切换解析器。要从 1 逐一查找失败点，可改用较慢的 `djot-bench-depth`。
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l bench/bench-depth.el -f djot-bench-depth-check
+emacs -Q --batch -L . -l ./djot.elc -l bench/bench-depth.el -f djot-bench-depth-check
+```
 
 ## 整篇文档与保留的实现差异
 

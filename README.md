@@ -90,7 +90,9 @@ label's delimiters from the destination.
 
 The block reader can also process a chain of nested list markers on one
 line with indented continuation paragraphs. It removes their shared
-indentation once. More complex block containers can still use recursion.
+indentation once. Definition scanning and block emission each use an
+explicit stack for nested lists, quotes and footnote bodies. Deep inputs
+can still take substantial time and memory to strip and scan.
 
 ### Generated IDs and links
 

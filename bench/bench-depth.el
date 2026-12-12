@@ -125,6 +125,26 @@
           (scan (djot-bench-depth--check-scan family n result))
           (t (djot-bench-depth--check-blocks family n result)))))
 
+(defconst djot-bench-depth--cases
+  '((scan-lists 19 126) (scan-quotes 27 189) (scan-note-lists 10 63)
+    (mixed-lists 15 95) (definitions 13 95) (quotes 26 126)
+    (mixed-blocks 13 76) (note-body 15 94) (list-code 15 95)
+    (scan-notes) (div-code) (mixed-prefixes))
+  "First source and bytecode failures at limit 400 on a9f4d77.
+Controls have no recorded failures.")
+
+(defun djot-bench-depth-check ()
+  "Require old failures and larger inputs to pass at limit 400.
+Probe selected depths to keep the exhaustive sweep out of CI."
+  (princ (format "Emacs %s  %s  limit=400\n"
+                 emacs-version (symbol-file 'djot-parse)))
+  (dolist (spec djot-bench-depth--cases)
+    (let ((depths (if (cdr spec) (append (cdr spec) '(256)) '(1024))))
+      (dolist (n depths)
+        (when (djot-bench-depth--probe (car spec) n 400)
+          (error "Evaluation depth exceeded for %s at %d" (car spec) n)))
+      (princ (format "%-18s passed %S\n" (car spec) depths)))))
+
 (defun djot-bench-depth (&optional limit)
   "Report first failures with evaluation depth LIMIT, default 400.
 Sweep by one for recursive paths.  Sample controls at powers of two."
@@ -132,10 +152,8 @@ Sweep by one for recursive paths.  Sample controls at powers of two."
   (princ (format "Emacs %s  %s  limit=%d\n"
                  emacs-version (symbol-file 'djot-parse) limit))
   (princ "Family              Last-ok  Failed  Condition\n")
-  (dolist (family '(scan-lists scan-quotes scan-note-lists
-                    mixed-lists definitions quotes mixed-blocks
-                    note-body list-code scan-notes div-code mixed-prefixes))
-    (let ((control (memq family '(scan-notes div-code mixed-prefixes)))
+  (dolist (spec djot-bench-depth--cases)
+    (let ((family (car spec)) (control (null (cdr spec)))
           (n 1) (last-ok 0) failure)
       (while (and (<= n (if control 1024 256))
                   (not (setq failure (djot-bench-depth--probe family n limit))))
