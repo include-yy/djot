@@ -51,6 +51,73 @@ Verified 1fab2fd HTML and difference IDs.
 报告样本编号并以非零状态退出。当前版本允许与 djot.js 有差异，这样可以观察修复后的变化。
 历史版本还要通过输出和差异编号的精确校验，只有总数相同也会报错。
 
+## 逐例差分报告
+
+[report.py](report.py) 比较前一版和工作区的 `djot.el`，两者共用固定的 djot.js
+参考输出。在仓库根目录运行，Windows 下可将 `python3` 换成 `python`。
+使用新的输出目录，避免覆盖以前的证据。生成的报告放在 Git 忽略的 `scratch/` 中。
+
+```sh
+# 比较已提交版本与工作区。省略 --previous 时使用 1fab2fd。
+python3 test/corpus/report.py --previous HEAD --output scratch/reports/review
+
+# 上一次工作区没有提交时，直接复用报告里的 actual。
+python3 test/corpus/report.py --previous-report scratch/reports/review --output scratch/reports/next
+```
+
+`--previous` 接受能解析到提交的分支、标签、提交号或 `HEAD~1` 等表达式。
+只选择可信版本，脚本会执行其中的 `djot.el`。脚本以源码字节为准，保存完整提交号
+和源码 SHA-256。两份源码完全一致时只渲染一次。工作区即使有未提交的修改也会被纳入。
+`--previous-report` 会校验语料、参考版本、每行的编号与输入、参考 HTML 以及整批当前
+输出摘要。它与 `--previous`、`--replay` 互斥。
+
+打开 `index.html` 可离线查看全部样本。按分类筛选，输入编号直接定位（如 `#3131`），
+输入其他文字搜索当前分类中的源码和三份 HTML。勾选“只看前后输出有变化的样本”可检查
+仍未对齐但行为改变的输入。页面按文本显示 HTML，不执行样本内容。高亮取首个至末个差异，
+精确比较仍保留每个字符，包括最后的换行。
+
+每个编号只属于以下一类。这里的“一致”专指 HTML 与冻结参考逐字一致。
+
+| `status` | 前一版 | 当前版 | 独立文件 |
+|---|---|---|---|
+| `matched` | 一致 | 一致 | 仅在全量文件中 |
+| `corrected` | 有差异 | 一致 | `corrected.jsonl` |
+| `regressions` | 一致 | 有差异 | `regressions.jsonl` |
+| `remaining` | 有差异 | 有差异 | `remaining.jsonl` |
+
+`cases.jsonl` 按原始编号保存全量数据。每行包含 `case`（从 1 开始）、`source`、
+`reference`、`before`、`actual`、`status` 和 `changed`。`changed` 只比较前后两版。
+空分类对应空文件。`summary.json` 保存版本、校验摘要、分类计数及 `remaining_changed`。
+当前与参考有差异的总数等于 `regressions + remaining`，后续缩减时两类都要保留。
+例如，查询某次报告的第 3131 例可用以下 PowerShell 命令。
+
+```powershell
+Get-Content scratch/reports/review/cases.jsonl -Encoding utf8 -TotalCount 3131 |
+    Select-Object -Last 1 | ConvertFrom-Json
+```
+
+默认成功生成报告后退出码为 0。加上 `--fail-on-regression` 时，只要有回退就会在
+写完报告后退出 2，即使总体一致数增加。不要用净增量替代逐例检查。
+
+### 重放历史回退
+
+```sh
+python3 test/corpus/report.py --replay --output scratch/reports/history
+python3 test/corpus/report.py --previous-report scratch/reports/history --output scratch/reports/fixes
+python3 test/corpus/test_report.py
+```
+
+`--replay` 使用两份提交前的中间输出，无需 Emacs 或旧工作区。这两次运行没有独立的
+Git 提交。它们各自的源码 SHA-256 和输出摘要随报告保存。`transition.json.gz` 是从两次
+运行的原始输出按编号提取的紧凑 JSON，每条为 `[编号, 修改前 HTML, 修改后 HTML]`。
+仅保留至少一版不同于参考的 3,516 行，其他 10,984 行两版均取冻结参考值。
+测试会校验还原后的完整输出摘要、分类和已保存的 11 份原始输入。
+
+历史回放从 10,995 例一致变为 11,507 例一致。新增一致 523 例，回退 11 例，
+两版都不同于参考的有 2,982 例，其中 222 例的输出发生变化。以这次回放的结果为前一版，
+再对比 `1fab2fd` 的解析器，可见新增一致 333 例，回退 0 例，仍有差异 2,660 例。
+后续工作区的结果可能变化。
+
 ## 语料与编号
 
 [generate.py](generate.py) 用种子 `45672` 和同一条随机序列生成两组输入。

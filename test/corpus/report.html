@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>djot.el · 逐例差分报告</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#18283c;background:#f4f6f9;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{width:min(1440px,96%);margin:auto;padding:24px 0}
+header,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:18px}
+h1{font-size:21px;letter-spacing:.02em;margin:0}
+h1 b{color:#2157aa;font:700 23px monospace;margin-right:15px}
+small,summary{color:#53667d;font-size:13px}
+button,input{font:inherit;color:inherit;border:1px solid #d4dce6;border-radius:6px;background:white;padding:6px 11px}
+button,summary{cursor:pointer}
+button:hover{background:#eef4ff}
+:focus-visible{outline:3px solid #549af0;outline-offset:-2px}
+button:disabled{opacity:.4;cursor:default}
+nav{display:grid;grid-template-columns:repeat(5,1fr);gap:9px}
+nav button{display:flex;align-items:center;justify-content:space-between;padding:10px 15px;font-weight:500}
+nav b{font:600 21px monospace}
+nav [aria-pressed=true]{background:#183b68;color:#fff;border-color:#183b68}
+.workspace{display:grid;grid-template-columns:295px minmax(0,1fr);margin-top:16px;background:white;border:1px solid #d4dce6;border-radius:10px;overflow:hidden}
+aside{min-width:0;border-right:1px solid #dde3eb;display:flex;flex-direction:column}
+.search{padding:14px;display:grid;gap:8px}
+.pages{display:flex;align-items:center;justify-content:space-between}
+.pages button{font-size:12px;padding:3px 8px}
+input[type=search]{width:100%;min-width:0}
+#list{overflow:auto;height:clamp(410px,60vh,820px);border-top:1px solid #e2e7ef}
+#list button{display:block;width:100%;border:0;border-bottom:1px solid #e7edf3;border-radius:0;text-align:left;padding:10px 15px}
+#list button[aria-current=true]{background:#e8f1ff;box-shadow:inset 4px 0 #2964ba}
+#list code{display:block;padding-top:3px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:#314863}
+#list b{margin-right:10px;font:600 14px monospace}
+.regressions{color:#ba3225}.corrected{color:#077658}.remaining{color:#905200}.matched{color:#52657b}
+article{min-width:0;padding:19px 22px}
+.row strong{font:700 21px monospace}
+.row label{margin-left:auto;white-space:nowrap}
+h2{font-size:13px;margin:18px 0 6px;display:flex;gap:10px;align-items:center}
+h2 small{font-weight:400}
+pre{margin:0;padding:13px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;font:14px/1.65 Consolas,monospace;background:#f4f6f9;min-height:54px}
+#source{background:#162d47;color:#f4f8ff}
+mark{background:#ffdfad;color:#66320c;border-radius:2px}
+.columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#empty{text-align:center;padding:80px 10px;color:#52657b}
+details{margin:15px 3px 0;overflow-wrap:anywhere}
+details code{font-size:12px}
+@media(max-width:950px){nav button{display:block;padding:7px;font-size:12px}nav b{display:block;font-size:17px}.columns{display:block}.workspace{grid-template-columns:240px minmax(0,1fr)}}
+@media(max-width:680px){main{padding:12px 0}nav{gap:4px}nav button{padding:6px 1px}.workspace{display:block}#list{height:145px}aside{border:0;border-bottom:1px solid #dde3eb}article{padding:14px}.row{gap:7px}.row label{margin-left:0}}
+</style>
+<main>
+  <header>
+    <div><h1><b>djot.el</b>逐例差分报告</h1><small id="versions"></small></div>
+    <div id="totals"></div>
+  </header>
+  <nav aria-label="按比较结果筛选"></nav>
+  <div class="workspace">
+    <aside>
+      <div class="search">
+        <input type="search" id="query" placeholder="输入编号或搜索源码、HTML" aria-label="输入编号或搜索源码、HTML">
+        <label><input type="checkbox" id="changed"> 只看前后输出有变化的样本</label>
+        <div class="pages">
+          <button id="back">上一页</button>
+          <small id="count" aria-live="polite"></small>
+          <button id="forward">下一页</button>
+        </div>
+      </div>
+      <div id="list"></div>
+    </aside>
+    <article>
+      <div id="empty" hidden>没有符合条件的样本</div>
+      <div id="detail">
+        <div class="row">
+          <strong id="id"></strong><span id="status"></span>
+          <label><input type="checkbox" id="spaces"> 显示空白</label>
+          <button id="prev">上一例</button><button id="next">下一例</button>
+        </div>
+        <h2>Djot 源码</h2><pre id="source"></pre>
+        <div class="columns">
+          <section><h2>参考输出 <small>djot.js</small></h2><pre id="reference"></pre></section>
+          <section><h2>当前输出 <small id="result"></small></h2><pre id="actual"></pre></section>
+        </div>
+        <h2>前一版输出 <small id="prior"></small></h2><pre id="before"></pre>
+        <p><small>橙色标出与参考输出不同的区间，从首个差异到末个差异。∅ 表示缺少文字。空白模式用 ·、⇥、↵ 标记空格、制表和换行。</small></p>
+      </div>
+    </article>
+  </div>
+  <details><summary>版本与校验值</summary><code id="meta"></code></details>
+</main>
+<script type="application/json" id="data"><!--CORPUS_DATA--></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const {summary:s, cases} = JSON.parse($("data").textContent);
+const labels = {regressions:"回退", corrected:"新增一致", remaining:"仍有差异", matched:"持续一致", all:"全部"};
+const num = n => n.toLocaleString("en-US");
+const short = v => v.label.slice(0,10) + " · " + v.source_sha256.slice(0,8);
+$("versions").textContent = short(s.before) + "  →  " + short(s.actual);
+$("totals").textContent = "与参考一致  " + num(s.matches_before) + "  →  " + num(s.matches_after) + "  /  " + num(s.total);
+$("meta").style.whiteSpace = "pre-wrap";
+$("meta").textContent = JSON.stringify(s,null,2);
+let filter = s.counts.regressions ? "regressions" : s.counts.remaining ? "remaining" : "all";
+let selected = 0, rows = [];
+const pageSize = 100;
+for (const [key,title] of Object.entries(labels)) {
+  const btn = document.createElement("button");
+  btn.dataset.key = key;
+  btn.append(title);
+  const n = document.createElement("b");
+  n.textContent = num(key === "all" ? s.total : s.counts[key]);
+  btn.append(n);
+  btn.onclick = () => { filter = key; $("query").value = ""; $("changed").checked = false; search(); };
+  document.querySelector("nav").append(btn);
+}
+function visible(text) {
+  if (!$("spaces").checked) return text;
+  return text.replaceAll(" ","·").replaceAll("\t","⇥").replaceAll("\r","␍").replaceAll("\n","↵\n");
+}
+function show(id, text, ref) {
+  const el = $(id);
+  el.textContent = visible(text) || "（空字符串）";
+  if (ref === undefined || text === ref || !text) return;
+  const a = Array.from(text), b = Array.from(ref);
+  let start = 0, end = 0;
+  const limit = Math.min(a.length,b.length);
+  while (start < limit && a[start] === b[start]) start++;
+  while (end < limit-start && a[a.length-1-end] === b[b.length-1-end]) end++;
+  const mark = document.createElement("mark");
+  mark.textContent = visible(a.slice(start,a.length-end).join("")) || "∅";
+  el.replaceChildren(visible(a.slice(0,start).join("")),mark,visible(a.slice(a.length-end).join("")));
+}
+function select(i) {
+  selected = i;
+  const item = rows[i];
+  $("detail").hidden = !item;
+  $("empty").hidden = !!item;
+  $("count").textContent = (item ? num(i+1) : 0) + " / " + num(rows.length);
+  const first = Math.floor(i/pageSize)*pageSize, list = $("list");
+  $("back").disabled = first === 0;
+  $("forward").disabled = first+pageSize >= rows.length;
+  $("back").onclick = () => select(first-pageSize);
+  $("forward").onclick = () => select(first+pageSize);
+  if (!item) { $("list").replaceChildren(); return; }
+  $("prev").disabled = i === 0;
+  $("next").disabled = i === rows.length-1;
+  $("id").textContent = "#" + item.case;
+  $("status").textContent = labels[item.status] + (item.changed ? " · 输出已变" : "");
+  $("status").className = item.status;
+  $("result").textContent = item.actual === item.reference ? "一致" : "有差异";
+  $("prior").textContent = item.before === item.reference ? "一致" : "有差异";
+  show("source",item.source);
+  show("reference",item.reference,item.actual);
+  show("actual",item.actual,item.reference);
+  show("before",item.before,item.reference);
+  // Materialize a single page, even for the 14,500-case view.
+  if (!list.children[i-first] || list.children[i-first].dataset.id !== String(item.case)) {
+    list.replaceChildren();
+    rows.slice(first,first+pageSize).forEach((row,j)=>{
+      const btn = document.createElement("button");
+      btn.dataset.id = row.case;
+      const number = document.createElement("b"), code = document.createElement("code");
+      number.textContent = "#" + row.case;
+      code.textContent = row.source.split("\n")[0];
+      btn.className = row.status;
+      btn.append(number,labels[row.status],code);
+      btn.onclick = () => select(first+j);
+      list.append(btn);
+    });
+  }
+  list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  const current = list.children[i-first];
+  current.setAttribute("aria-current","true");
+  const offset = current.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  if (offset < 0) list.scrollTop += offset;
+  else if (offset + current.offsetHeight > list.clientHeight)
+    list.scrollTop += offset + current.offsetHeight - list.clientHeight;
+}
+function search() {
+  const q = $("query").value.trim(), id = /^#?\d+$/.test(q) ? Number(q.replace("#","")) : null;
+  const active = id === null ? filter : "all";
+  $("changed").disabled = id !== null;
+  document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.key === active));
+  rows = cases.filter(row => {
+    if (id !== null) return id === row.case;
+    if (active !== "all" && row.status !== active) return false;
+    if ($("changed").checked && !row.changed) return false;
+    return !q || [row.source,row.reference,row.before,row.actual].some(t=>t.includes(q));
+  });
+  $("list").replaceChildren();
+  select(0);
+}
+$("query").oninput = search;
+$("changed").onchange = search;
+$("spaces").onchange = () => select(selected);
+$("prev").onclick = () => select(selected-1);
+$("next").onclick = () => select(selected+1);
+search();
+</script>
+</html>

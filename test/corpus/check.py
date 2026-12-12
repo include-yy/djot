@@ -66,15 +66,22 @@ def find_emacs(explicit):
     raise ValueError("Emacs not found. Use --emacs, EMACS, PATH or local djot.emacs.")
 
 
-def render(data, emacs, baseline):
+def git_source(revision):
+    """Resolve a revision once, without changing the index or checkout."""
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options",
+         revision + "^{commit}"], cwd=ROOT
+    ).decode("ascii").strip()
+    return commit, subprocess.check_output(
+        ["git", "show", f"{commit}:djot.el"], cwd=ROOT
+    )
+
+
+def render(data, emacs, source_bytes):
     with tempfile.TemporaryDirectory(prefix="djot-corpus-") as directory:
         work = Path(directory)
-        source = ROOT / "djot.el"
-        if baseline:
-            source = work / "djot.el"
-            source.write_bytes(subprocess.check_output(
-                ["git", "show", f"{BASELINE}:djot.el"], cwd=ROOT
-            ))
+        source = work / "djot.el"
+        source.write_bytes(source_bytes)
         inputs, output = work / "docs.json", work / "html.json"
         inputs.write_bytes(data)
         # Explicit .el paths prevent stale bytecode from changing the result.
@@ -98,7 +105,8 @@ def main():
     data = corpus_bytes()
     docs = json.loads(data)
     expected = reference(data, args.rebuild_reference)
-    actual = render(data, emacs, args.baseline)
+    source = git_source(BASELINE)[1] if args.baseline else (ROOT / "djot.el").read_bytes()
+    actual = render(data, emacs, source)
     if len(actual) != len(docs) or len(expected) != len(docs):
         raise ValueError("Renderer output count differs from input count")
     different = [i for i, (a, b) in enumerate(zip(actual, expected), 1) if a != b]

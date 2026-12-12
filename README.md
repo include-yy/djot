@@ -209,6 +209,12 @@ Run `python3 test/corpus/check.py --baseline` to verify the historical
 `djot.el` against the same djot.js snapshot. See the
 [corpus guide (中文)](test/corpus/README.md) for prerequisites and regeneration.
 
+To compare your working tree with a trusted revision, run
+`python3 test/corpus/report.py --previous HEAD --output scratch/reports/review`
+and open `index.html` in the new directory. The [per-case report](test/corpus/README.md#逐例差分报告)
+keeps the source and all three HTML strings, with separate JSONL files for
+regressions, new matches and persistent differences.
+
 To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
 The benchmark includes nested spans, explicit delimiters and incomplete
 destinations. The `mixed-spans` case alternates strong and emphasis inside

@@ -38,7 +38,9 @@ jobs:
 
       - name: Reproduce the frozen 14,500-case comparison
         if: matrix.emacs_version == '30.1'
-        run: python3 test/corpus/check.py --baseline
+        run: |
+          python3 test/corpus/check.py --baseline
+          python3 test/corpus/test_report.py
 
       - name: Run ERT tests
         run: |
@@ -58,7 +60,7 @@ jobs:
           for f in djot.el djot-incremental.el bench/bench-scaling.el \
             test/djot-tests.el test/djot-spec.el test/djot-guide.el \
             test/differential.cjs test/fixtures/*.json \
-            test/corpus/*.py test/corpus/*.el test/corpus/*.cjs \
+            test/corpus/*.py test/corpus/*.el test/corpus/*.cjs test/corpus/*.html \
             README.md LICENSE; do
             cr=$(tr -cd '\r' < "$f" | wc -c)
             test "$cr" -eq 0 || { echo "$f contains CR bytes"; exit 1; }
