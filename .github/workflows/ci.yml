@@ -35,7 +35,7 @@ jobs:
             -f batch-byte-compile djot.el djot-incremental.el \
             test/djot-tests.el test/djot-spec.el test/djot-guide.el \
             test/corpus/render.el bench/bench-scaling.el bench/bench-depth.el \
-            bench/bench-memory.el
+            bench/bench-memory.el bench/bench-edit.el
 
       - name: Reproduce the frozen 14,500-case comparison
         if: matrix.emacs_version == '30.1'
@@ -56,6 +56,11 @@ jobs:
         run: |
           emacs -Q --batch -L . -l ./djot.elc -l bench/bench-depth.el \
             -f djot-bench-depth-check
+
+      - name: Replay a short sequence of buffer edits
+        run: |
+          emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc \
+            -l bench/bench-edit.elc --eval "(djot-bench-edit-check '((1 32 2601)))"
 
       - name: Check upstream HTML and saved inline examples
         run: |

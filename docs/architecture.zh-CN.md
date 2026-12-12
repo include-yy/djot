@@ -254,7 +254,7 @@ emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
   -f batch-byte-compile djot.el djot-incremental.el test/djot-tests.el \
   bench/bench-scaling.el bench/bench-depth.el bench/bench-memory.el \
-  test/djot-spec.el test/djot-guide.el test/corpus/render.el
+  bench/bench-edit.el test/djot-spec.el test/djot-guide.el test/corpus/render.el
 emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
   --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
@@ -292,6 +292,11 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 `djot-bench-events`。每条路径都从原文开始。默认设置下保留自动 GC，并分别记录首次调用
 和整轮的回收次数。64 MiB 对照要求计时期间没有 GC。修改分批策略时，核对事件顺序、
 非空批次数和最大批，尤其要比较多个独立段落与同一份内容放入一个 div 的结果。
+
+修改编辑缓存时，按[大文档编辑与索引重建](history/buffer-edit.zh-CN.md#复现)运行
+[编辑基准](../bench/bench-edit.el)。`djot-bench-edit` 分离首次建索引、重复查询、编辑和完整预览。
+`djot-bench-edit-rebuild` 分别在有无块位置索引时统计清理旧标记的耗时。
+`djot-bench-edit-check` 用固定种子回放修改，检查事件、块位置、HTML 和旧快照。
 
 [深度基准](../bench/bench-depth.el)分开检查预扫描与完整解析。下面两条命令在上限 400 下，
 分别复测[历史失败点](history/block-depth.zh-CN.md)、每组的 N = 256 和对照组的 N = 1,024。
