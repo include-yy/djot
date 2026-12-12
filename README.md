@@ -12,6 +12,10 @@ A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser 
 - **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
 - **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
 
+The [complexity guide (中文)](docs/complexity.zh-CN.md) explains the cost
+of each entry point. Pull reads whole blocks after a document-wide scan.
+Deep containers and nested references can require quadratic work or space.
+
 ## Usage
 
 ```elisp

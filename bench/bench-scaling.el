@@ -260,6 +260,47 @@ Run from the repository root.  File reading is outside timed regions."
                          (nth 3 sample) (nth 4 sample) helper))
           (setq previous ms n (* 2 n)))))))
 
+;;;; Event payloads and output growth
+
+(defun djot-bench--output-input (family n)
+  "Build a document with N links or images for FAMILY."
+  (if (eq family 'shared-url)
+      (concat (djot-bench--repeat n "[x][r]") "\n\n[r]: /" (make-string n ?a))
+    (concat (djot-bench--repeat n (if (eq family 'images) "![a " "[a "))
+            "x" (djot-bench--repeat n "][]"))))
+
+(defun djot-bench-output-sizes ()
+  "Compare event counts, retained reference text and rendered characters.
+Count distinct href strings by identity.  Check both readers and renderers
+outside the timing and allocation samples."
+  (princ (format "Emacs %s   %s\n" emacs-version (symbol-file 'djot-parse)))
+  (princ (concat "Family N Bytes Events Ref-chars Hrefs HTML-chars Operation "
+                 "ms Conses String-chars Vector-cells Pair-calls\n"))
+  (dolist (family '(links images shared-url))
+    (dolist (n '(128 256 512))
+      (let* ((doc (djot-bench--output-input family n))
+             (events (djot-parse doc))
+             (parser (djot-parser-create doc))
+             (html (djot-render-html doc))
+             (urls (make-hash-table :test 'eq))
+             (chars 0))
+        (dolist (event events)
+          (unless (equal event (djot-parser-next parser))
+            (error "Pull mismatch in %s at %d" family n))
+          (when (eq (car event) 'start)
+            (let ((meta (nth 2 event)))
+              (setq chars (+ chars (length (plist-get meta :reference))))
+              (when-let* ((url (plist-get meta :href)))
+                (puthash url t urls)))))
+        (when (or (djot-parser-next parser)
+                  (not (equal html (djot-events-to-html events))))
+          (error "Unexpected output in %s at %d" family n))
+        (dolist (op '(djot-parse djot-render-html))
+          (princ (apply #'format "%s %d %d %d %d %d %d %s %.4f %d %d %d %d\n"
+                        family n (string-bytes doc) (length events) chars
+                        (hash-table-count urls) (length html) op
+                        (djot-bench--measure doc 'djot--inline-pairs op))))))))
+
 ;;;; Scaled inputs from spec/djot.js/src/pathological.spec.ts
 
 (defconst djot-bench--pathological

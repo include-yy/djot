@@ -2,6 +2,7 @@
 
 按语法章节定位实现和测试时，先看[章节对应表](../spec/conformance.zh-CN.md)。
 当前实现的规范版本和上游升级方法见[规范快照](../spec/README.md)。
+选择读取接口或评估优化时，参阅[时间与空间复杂度](complexity.zh-CN.md)。
 
 从一个症状定位代码时，先看事件，再看 HTML。用同一份输入分别调用
 `djot-parse` 和 `djot-render-html`。如果事件已经错位，先检查块边界和行内配对。
@@ -313,6 +314,10 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 `nested-simple` 检查分散开头，`unclosed-code` 检查多层未完成图片与反引号交叉。
 [配对索引测量](history/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
 这组测试不能证明所有输入都具有线性复杂度。
+
+改动引用名缓存或图片事件时，运行 `djot-bench-output-sizes`。
+[等事件数的三组输入](complexity.zh-CN.md#隐式引用事件载荷与-html-展开)分别检查临时字符串、
+事件中保留的引用名和 HTML 中重复写出的网址。
 
 定位多行容器的重复扫描时，按[块级测量](history/block-scans.zh-CN.md)运行
 `djot-bench-block-scans` 和 `djot-bench-block-visits`。前者分开测量解析器创建和
