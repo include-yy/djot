@@ -16,6 +16,7 @@
 | 图片描述或隐式引用丢字 | `djot--label-piece`、`djot--finish-reference`、`djot--insert-image` | `djot-test-nested-implicit-labels` |
 | 脚注顺序不一致 | `djot--record-footnote-ref`、`djot--next-footnote` | `djot-test-nested-footnote-order`、`djot-test-image-note-numbering` |
 | 只在编辑之后出错 | `djot--edit-before`、`djot--edit-after`、`djot--edit-refresh` | `djot-test-incremental-local-edits`、`djot-test-block-index-edits` |
+| 选区或模式切换异常 | `djot--current-block`、`djot--mode-cleanup` | `djot-mode-test-mark-and-narrow`、`djot-mode-test-switch`、`djot-mode-test-kill` |
 
 核心代码见 [djot.el](../djot.el)，编辑缓存见 [djot-incremental.el](../djot-incremental.el)。
 在 Emacs 中用 `M-x imenu` 跳转到符号。公开调用约定见 [README](../README.md#public-api)。
@@ -367,20 +368,36 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 且重读的文本含有 `][`，需按文档顺序重建。脚注引用顺序也须与原事件组一致。
 一处检查失败就丢弃整批待替换结果。参见[表格编辑测量](history/table-edit.zh-CN.md)。
 
+## 主模式
+
+[djot-mode.el](../djot-mode.el) 从 `text-mode` 派生。加载主模式会加载编辑缓存和核心，
+单独加载核心或缓存不会注册文件关联。安装包通过自动加载声明关联 `.dj` 和 `.djot`。
+进入模式时只启用 `djot-incremental-mode`，首次查询才建立索引。
+
+`djot-mark-block` 和 `djot-narrow-to-block` 调用 `djot-block-at-point`，共用顶层块的半开区间。
+光标在无末尾换行的文末时，命令向前取一个字符查询，底层接口在 `point-max` 仍返回 `nil`。
+缩窄后预览只解析可访问的正文。快捷键见 [README](../README.md#editing-djot-files)。
+
+切换主模式和关闭缓冲区共用 `djot--mode-cleanup`，移除本地钩子并关闭增量缓存。
+[主模式测试](../test/djot-mode-tests.el) 用普通缓冲区验证关闭时的状态，
+因为 `with-temp-buffer` 会抑制关闭钩子。
+
 ## 验证修改
 
 从仓库根目录运行。先确认源码和字节码分别通过，避免旧的 `.elc` 掩盖改动。
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
-  -l ./test/djot-tests.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
+  -l ./test/djot-tests.el -l ./test/djot-mode-tests.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
-  -f batch-byte-compile djot.el djot-incremental.el test/djot-tests.el \
+  -f batch-byte-compile djot.el djot-incremental.el djot-mode.el \
+  test/djot-tests.el test/djot-mode-tests.el test/djot-package.el \
   bench/bench-scaling.el bench/bench-depth.el bench/bench-memory.el \
   bench/bench-edit.el bench/bench-phases.el bench/bench-isolate.el test/djot-spec.el \
   test/djot-guide.el test/corpus/render.el
-emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc -l ./djot-mode.elc \
+  -l ./test/djot-tests.elc -l ./test/djot-mode-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
   --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
 emacs -Q --batch -L . -l test/djot-guide.elc -f ert-run-tests-batch-and-exit

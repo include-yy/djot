@@ -15,8 +15,8 @@ import check
 
 # The stage-one review froze 14,021 matches, including fixes after 1fab2fd.
 REVIEW = "86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1"
-SUITES = ("djot", "djot-incremental", "test/djot-tests", "test/djot-spec",
-          "test/djot-guide")
+SUITES = ("djot", "djot-incremental", "djot-mode", "test/djot-tests",
+          "test/djot-mode-tests", "test/djot-spec", "test/djot-guide")
 
 
 def main():

@@ -51,14 +51,14 @@
   "Verify autoloads and examples in a new process using the installed copy."
   (djot-package-initialize)
   (let ((dir (expand-file-name (getenv "DJOT_PACKAGE") package-user-dir)))
-    (dolist (lib '("djot" "djot-incremental"))
+    (dolist (lib '("djot" "djot-incremental" "djot-mode"))
       (should (file-equal-p (locate-library lib)
                             (expand-file-name (concat lib ".elc") dir))))
     (should (file-exists-p (expand-file-name "LICENSE" dir))))
   (dolist (fn '(djot-parse djot-parser-create djot-parser-next
                 djot-events-to-html djot-render-html djot-render-buffer
                 djot-render-region djot-render-file djot-incremental-mode
-                djot-buffer-events djot-block-at-point))
+                djot-buffer-events djot-block-at-point djot-mode))
     (should (autoloadp (symbol-function fn))))
   (should (equal (djot-render-html "Hello *world*!")
                  "<p>Hello <strong>world</strong>!</p>\n"))
@@ -76,6 +76,14 @@
       (insert "New ")
       (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
       (should (equal before (djot-parse "# A\n\nBody\n")))))
+  (should-not (featurep 'djot-mode))
+  (dolist (file '("example.dj" "example.djot"))
+    (let ((buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (should (eq major-mode 'djot-mode))
+            (should (bound-and-true-p djot-incremental-mode)))
+        (kill-buffer buffer))))
   (message "Emacs %s verified %s" emacs-version (getenv "DJOT_PACKAGE")))
 
 ;;; djot-package.el ends here

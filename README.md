@@ -11,6 +11,7 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 - **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
 - **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
+- **Optional [Djot major mode](#editing-djot-files)** — select or narrow to a top-level block and preview the accessible text.
 - **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
 - **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
 
@@ -22,7 +23,8 @@ Deep containers and nested references can require quadratic work or space.
 
 Use Emacs 30.1 or later. The core requires only `djot.el`. Install
 `djot-incremental.el` from the same revision for buffer snapshots and
-block lookup. The current development tree still reports `0.1.0`, so
+block lookup. The optional `djot-mode.el` uses both libraries.
+The current development tree still reports `0.1.0`, so
 use the Git commit to distinguish builds of that version.
 
 ### From a checkout
@@ -34,8 +36,8 @@ init file, adjusting the directory as needed.
 ```elisp
 (add-to-list 'load-path (expand-file-name "~/.emacs.d/site-lisp/djot/"))
 (require 'djot)
-;; Optional editing support
-(require 'djot-incremental)
+;; Optional major mode, including the buffer cache
+(require 'djot-mode)
 ```
 
 To try the parser without changing your init file, run this from the
@@ -48,7 +50,7 @@ emacs -Q --batch -l ./djot.el --eval '(princ (djot-render-html "Hello *world*!")
 ### With package.el
 
 Use `M-x package-install-file` and select the built `djot-0.1.0.tar`.
-It contains both modules, package metadata and the MIT license. After
+It contains all three modules, package metadata and the MIT license. After
 package activation, try `M-x djot-render-buffer` in a buffer containing
 Djot text. If you installed a previous build with the same version,
 remove that copy first and restart Emacs to avoid mixing loaded code.
@@ -202,9 +204,30 @@ In `[x](a[^n])` the destination is `a[^n]`. It creates no footnote.
 In `[x](a[b](u))` the inner link wins and the rest stays literal.
 Escape literal brackets in URLs, for example `[local](http://\[::1\]/)`.
 
+### Editing Djot files
+
+After package activation or loading `djot-mode.el`, open a `.dj` or
+`.djot` file, or run `M-x djot-mode` in an existing buffer. The mode
+derives from `text-mode` and inherits its `RET` and `TAB` bindings.
+It enables `djot-incremental-mode` locally. The first whole-buffer query
+builds the cache. Switching modes or killing the buffer releases it.
+
+| Key | Command | Action |
+|---|---|---|
+| `C-c C-SPC` or `C-c C-@` | `djot-mark-block` | Select the outermost block at point, including attached attributes and any final newline. |
+| `C-c C-n` | `djot-narrow-to-block` | Restrict the buffer to that block. Use `C-x n w` to widen. |
+| `C-c C-p` | `djot-render-buffer` | Preview the accessible text as an HTML fragment. |
+
+For example, inside a list item, marking selects the whole list.
+On a separator, both block commands signal a user error. At the end of
+a file without a final newline, they use the last character. A narrowed
+preview treats the visible text as a separate document, so definitions
+outside the restriction are unavailable.
+
 ### Repeated parsing in an editing buffer
 
-Load the optional buffer cache and enable it in the Djot source buffer.
+To use the buffer cache independently of the major mode, load it and
+enable it in the Djot source buffer.
 
 ```elisp
 (require 'djot-incremental)
@@ -341,8 +364,8 @@ uses strict guide comparisons, and runs ERT on both source and bytecode.
 For a quick source-only check of the core and editing tests, run
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
-  -l ./test/djot-tests.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
+  -l ./test/djot-tests.el -l ./test/djot-mode-tests.el -f ert-run-tests-batch-and-exit
 ```
 
 Run the pinned upstream HTML examples and saved local boundary cases offline
@@ -447,7 +470,7 @@ The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in o
 
 ## License
 
-djot.el and the optional editing module are distributed under the
+djot.el and the optional editing modules are distributed under the
 [MIT license](LICENSE). The repository also includes the original license
 notices for the [Djot specification](spec/djot/LICENSE) and
 [djot.js](spec/djot.js/LICENSE).

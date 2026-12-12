@@ -3,8 +3,7 @@
 ## Unreleased
 
 This draft covers changes since the initial `0.1.0` implementation.
-The package header still reads `0.1.0`. The runtime files in this draft
-match [commit 6bebb4a](https://github.com/include-yy/djot/commit/6bebb4a7d92482c4618c9dde54752a0d9ecd9cde).
+The package header still reads `0.1.0`.
 Identify a checkout with `git rev-parse HEAD` and a locally built tar by
 its SHA-256 digest.
 
@@ -24,6 +23,9 @@ writes a UTF-8 fragment with LF line endings.
 - The optional `djot-incremental` module provides read-only event snapshots
   and top-level block lookup. Eligible edits reparse a paragraph, table
   or fenced code body. Structural edits can rebuild the whole document.
+- The new [Djot major mode](README.md#editing-djot-files) opens `.dj`
+  and `.djot` files, enables the local cache and provides commands to
+  select or narrow to the current block.
 - Failed or interrupted previews restore the previous text, point and
   restriction. File rendering rejects an output that names the input
   and stages a complete file before replacing an existing destination.
@@ -57,8 +59,7 @@ incomplete markup and do not measure compatibility on typical documents.
   A footnote backlink can occupy a separate paragraph.
 - Pull still reads the entire source during setup. Deep containers and
   nested references can require [quadratic work or space](docs/complexity.zh-CN.md).
-- This package provides a parser and optional buffer cache. A Djot major
-  mode, syntax highlighting and live preview are still planned.
+- Syntax highlighting and live preview are still planned.
 
 ## 0.1.0 — initial implementation
 
