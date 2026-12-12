@@ -294,6 +294,27 @@ flowchart TD
 `djot-test-incremental-drafts` 检查逐字输入、删除和恢复。完整的[编辑回放](../test/corpus/README.md#残缺输入与编辑回放)
 还核对 3331、13552 的原文与短例，具体取舍见[残缺标签](compatibility.zh-CN.md#残缺标签与失效后缀)。
 
+## 预览和文件输出的失败处理
+
+`djot--display-preview` 在写入前检查预览缓冲区与源缓冲区是否共用正文。
+只读源可以正常预览。目标只读、正在访问文件或是间接缓冲区时拒绝替换。
+预览内容、光标和缩窄范围要一起恢复，因此 `save-excursion` 和 `save-restriction`
+包住整个 `atomic-change-group`。先撤销更改，再恢复原有位置。
+`djot--replace-preview` 合并 HTML 插入产生的撤销记录。切换 HTML 模式和调用
+`display-buffer` 也在更改组内，显示动作仍在源缓冲区中调用。
+模式钩子的其他副作用和窗口布局不受文本撤销保护。
+
+`djot-render-file` 先读源文件。`djot--write-output` 解析目标的符号链接，
+用 `file-equal-p` 拒绝覆盖输入，检查写权限，然后在目标目录下创建临时子目录。
+使用原文件名写出，保留按文件名选择处理程序的行为。已有目标沿用普通权限位。
+替换会改变文件身份，其他硬链接仍指向旧文件。
+
+`djot--install-output` 在 Windows 上先移开旧文件，避免覆盖式重命名失败时丢失原件。
+安装失败时尝试移回，若恢复也失败，错误信息会指向保留下来的原件。
+`djot--cleanup-output` 只删除临时文件和空目录。Windows 上两次移动之间目标名可能暂时不存在，
+这套处理不保证断电恢复或并发写入隔离。`djot-test-render-file-interrupted-write`
+通过文件名处理程序模拟读取错误、部分写入、重命名和恢复失败。
+
 ## 编辑缓存
 
 开启 `djot-incremental-mode` 后，变更钩子仅记录范围。下次查询由

@@ -2678,5 +2678,187 @@
                             "<p>世界 &amp; x</p>\n" 'utf-8-unix)))))
       (delete-directory dir t))))
 
+(ert-deftest djot-test-preview-protected-buffers ()
+  "Allow read-only input, but never erase the source or a locked preview."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  (let ((buf (get-buffer-create "*djot-html*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (insert "old preview")
+            (should-error (djot-render-buffer) :type 'user-error)
+            (should (equal (buffer-string) "old preview"))
+            (setq buffer-read-only t))
+          (with-temp-buffer
+            (insert "prefix *ok* suffix")
+            (narrow-to-region 8 12)
+            (goto-char 10)
+            (setq buffer-read-only t)
+            (should-error (djot-render-buffer) :type 'buffer-read-only)
+            (should-error (djot-render-region 1 12) :type 'args-out-of-range)
+            (with-current-buffer buf
+              (should (equal (buffer-string) "old preview"))
+              (setq buffer-read-only nil)
+              (setq buffer-file-name (expand-file-name "preview.html")))
+            (should-error (djot-render-buffer) :type 'user-error)
+            (with-current-buffer buf
+              (setq buffer-file-name nil)
+              (should (equal (buffer-string) "old preview")))
+            (should (eq (djot-render-buffer) buf))
+            (should (equal (with-current-buffer buf (buffer-string))
+                           "<p><strong>ok</strong></p>\n"))
+            (should buffer-read-only)
+            (should (equal (list (point-min) (point-max) (point)) '(8 12 10)))
+            (widen)
+            (should (equal (buffer-string) "prefix *ok* suffix"))))
+      (with-current-buffer buf (setq buffer-file-name nil))
+      (kill-buffer buf))))
+
+(ert-deftest djot-test-preview-display-abort ()
+  "Keep the previous preview if display quits after rendering succeeds."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  (let* ((buf (get-buffer-create "*djot-html*"))
+         (display-buffer-alist
+          '(("\\`\\*djot-html\\*\\'" (djot-test--interrupt-display)))))
+    (unwind-protect
+        (dolist (undo '(nil t))
+          (with-current-buffer buf
+            (erase-buffer)
+            (insert "old preview")
+            (narrow-to-region 2 7)
+            (goto-char 4)
+            (set-buffer-modified-p nil)
+            (setq buffer-undo-list undo))
+          (with-temp-buffer
+            (insert "new")
+            (should (eq 'quit (condition-case nil (djot-render-buffer)
+                                (quit 'quit)))))
+          (with-current-buffer buf
+            (should (eq undo buffer-undo-list))
+            (should-not (buffer-modified-p))
+            (should (equal (list (point-min) (point-max) (point)) '(2 7 4)))
+            (widen)
+            (should (equal (buffer-string) "old preview"))))
+      (kill-buffer buf))))
+
+(defun djot-test--interrupt-display (_buffer _alist)
+  "Simulate C-g during preview display."
+  (signal 'quit nil))
+
+(ert-deftest djot-test-render-file-protected-paths ()
+  "Preserve the source, previous output and directory on invalid paths."
+  (let* ((dir (make-temp-file "djot-path-" t))
+         (default-directory (file-name-as-directory dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file "page.html" (insert "original"))
+          (should-error (djot-render-file "missing.dj" "page.html")
+                        :type 'file-error)
+          (should-error (djot-render-file "page.html") :type 'user-error)
+          (should-error (djot-render-file "page.html" "./page.html")
+                        :type 'user-error)
+          (with-temp-file "source.dj" (insert "new"))
+          (unwind-protect
+              (progn
+                (set-file-modes "page.html" #o444)
+                ;; A privileged test process may still have write access.
+                (unless (file-writable-p "page.html")
+                  (should-error (djot-render-file "source.dj" "page.html")
+                                :type 'file-error)))
+            (set-file-modes "page.html" #o600))
+          (should-error (djot-render-file "page.html" default-directory)
+                        :type 'file-error)
+          (should-error (djot-render-file "page.html" "absent/out.html")
+                        :type 'file-error)
+          (should (equal (directory-files
+                          dir nil directory-files-no-dot-files-regexp)
+                         '("page.html" "source.dj")))
+          (with-temp-buffer
+            (insert-file-contents "page.html")
+            (should (equal (buffer-string) "original"))))
+      (delete-directory dir t))))
+
+(ert-deftest djot-test-render-file-links ()
+  "Protect a hard-linked input and keep a symlink to a distinct output."
+  (let* ((dir (make-temp-file "djot-links-" t))
+         (default-directory (file-name-as-directory dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file "in.dj" (insert "source"))
+          (with-temp-file "out.html" (insert "old"))
+          ;; Link creation can be unavailable on the test filesystem.
+          (when (ignore-errors (add-name-to-file "in.dj" "alias.dj") t)
+            (should-error (djot-render-file "in.dj" "alias.dj")
+                          :type 'user-error)
+            (should (file-equal-p "in.dj" "alias.dj")))
+          (when (ignore-errors (make-symbolic-link "out.html" "link.html") t)
+            (should (equal (djot-render-file "in.dj" "link.html") "link.html"))
+            (should (file-symlink-p "link.html"))
+            (with-temp-buffer
+              (insert-file-contents "out.html")
+              (should (equal (buffer-string) "<p>source</p>\n")))))
+      (delete-directory dir t))))
+
+(ert-deftest djot-test-render-file-interrupted-write ()
+  "Simulate read, write and rename failures for an existing output."
+  (let* ((dir (file-truename (make-temp-file "djot-write-" t)))
+         (default-directory (file-name-as-directory dir))
+         (dst (expand-file-name "out.html"))
+         (handlers file-name-handler-alist)
+         failure
+         (handler
+          (lambda (op &rest args)
+            (let ((file-name-handler-alist handlers))
+              (cond
+               ((and (eq failure 'read) (eq op 'insert-file-contents))
+                (setq failure nil)
+                (signal 'file-error '("Cannot read input")))
+               ((and (eq failure 'write) (eq op 'write-region))
+                (setq failure nil)
+                (write-region "partial" nil (nth 2 args) nil 'silent)
+                (signal 'file-error '("Short write")))
+               ((and (memq failure '(rename restore)) (eq op 'rename-file)
+                     (equal (expand-file-name (nth 1 args)) dst))
+                (when (eq failure 'rename) (setq failure nil))
+                (signal 'file-error '("Rename failed")))
+               (t (apply op args)))))))
+    (unwind-protect
+        (progn
+          (with-temp-file "in.dj" (insert "new"))
+          (with-temp-file dst (insert "old"))
+          (dolist (stage '(read write rename))
+            (setq failure stage)
+            (let ((file-name-handler-alist
+                   (cons (cons (regexp-quote default-directory) handler)
+                         handlers)))
+              (should-error (djot-render-file "in.dj" dst) :type 'file-error))
+            (should-not failure)
+            (with-temp-buffer
+              (insert-file-contents dst)
+              (should (equal (buffer-string) "old")))
+            (should (equal (directory-files
+                            dir nil directory-files-no-dot-files-regexp)
+                           '("in.dj" "out.html"))))
+          (should (equal (djot-render-file "in.dj" dst) dst))
+          (with-temp-buffer
+            (insert-file-contents dst)
+            (should (equal (buffer-string) "<p>new</p>\n")))
+          ;; Windows moves the old file aside first.  If neither rename
+          ;; back to DST succeeds, the error must locate the original.
+          (when (eq system-type 'windows-nt)
+            (with-temp-file "in.dj" (insert "changed"))
+            (setq failure 'restore)
+            (let* ((file-name-handler-alist
+                    (cons (cons (regexp-quote default-directory) handler)
+                          handlers))
+                   (err (should-error (djot-render-file "in.dj" dst)
+                                      :type 'file-error))
+                   (backup (nth 2 err)))
+              (should (file-in-directory-p backup dir))
+              (with-temp-buffer
+                (insert-file-contents backup)
+                (should (equal (buffer-string) "<p>new</p>\n"))))))
+      (delete-directory dir t))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

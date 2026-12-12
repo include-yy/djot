@@ -245,9 +245,24 @@ Sanitize untrusted output before embedding it in a page.
 | `(djot-render-buffer)` | Displays the accessible part of the current buffer in `*djot-html*` and returns that preview buffer. Narrowing excludes definitions outside the restriction. |
 | `(djot-render-file input-file &optional output-file)` | Reads UTF-8, writes a UTF-8 fragment with LF endings and returns the output file name. Relative names stay relative. By default, replaces the last extension with `.html` or appends it if absent. |
 
-The preview commands reuse the same buffer. File rendering replaces the
-destination's contents. Supply a distinct output name if the default
-would coincide with the input file.
+The preview commands accept read-only source buffers and respect narrowing.
+They reuse `*djot-html*` and refuse to replace it if it is read-only,
+visits a file, is indirect, or shares its text with the source. An error
+or quit during rendering or display restores the previous preview text,
+point and restriction. Side effects of mode hooks and window changes can
+persist.
+
+`djot-render-file` signals `user-error` if the output names the input.
+For instance, pass a distinct output name when rendering `page.html`.
+A different, existing output is still replaced. The command needs write
+access to the destination directory to stage the complete HTML before
+renaming it into place. It follows destination symlinks. Other hard links
+to the previous output keep their old contents.
+
+On Windows, replacement temporarily moves the old file aside. If installation
+fails, the command tries to restore it. If that also fails, the error gives
+the path to the preserved original. The destination can be briefly absent
+during replacement.
 
 Load the editing entry points with `(require 'djot-incremental)`.
 
