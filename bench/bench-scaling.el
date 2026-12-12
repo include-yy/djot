@@ -419,4 +419,134 @@ Observe the original helper results in a separate, untimed source run."
        (princ (apply #'format "%s %d %s %d %d %d %d %d\n"
                      family n phase (djot-bench--block-visits doc phase)))))))
 
+;;;; Event batches, allocation and collection
+
+(defconst djot-bench--event-cases
+  '(("quickstart-for-markdown-users" 256) ("cheatsheet" 128) ("syntax" 32)
+    (text 16) (paragraphs 16) (div 16) (markup 4))
+  "Guide sources or synthetic workloads and calls per timed sample.")
+
+(defun djot-bench--event-input (name)
+  "Build the event workload NAME outside the measured region."
+  (if (stringp name)
+      (with-temp-buffer
+        (let ((coding-system-for-read 'utf-8-unix))
+          (insert-file-contents (concat "spec/djot/doc/" name ".md")))
+        (buffer-string))
+    (let ((line (make-string 30 ?a)))
+      (pcase name
+        ('text (make-string 65536 ?a))
+        ('markup (djot-bench--repeat 2048 "*a* _b_ [c](u) [d]{.s} *e* _f_\n\n"))
+        ('paragraphs (djot-bench--repeat 2048 (concat line "\n\n")))
+        ('div (concat "::: box\n" (djot-bench--event-input 'paragraphs)
+                      ":::\n"))))))
+
+(defun djot-bench--pull-all (doc)
+  "Read DOC to EOF without accumulating a second event list."
+  (djot-bench--drain (djot-parser-create doc)))
+
+(defun djot-bench--batches (doc operation)
+  "Check OPERATION against full parsing of DOC, outside the measurements.
+Count shared event objects at corresponding positions, nonempty batches,
+largest batch and all block reads, including those yielding no events."
+  (let* ((events (djot-parse doc))
+         (remaining events)
+         (shared 0) (batches 0) (peak 0) (reads 0)
+         (count-read (lambda (&rest _) (setq reads (1+ reads))))
+         (check
+          (lambda (queue)
+            (when queue
+              (setq batches (1+ batches) peak (max peak (length queue)))
+              (dolist (event queue)
+                (unless (and remaining (equal event (car remaining)))
+                  (error "Event mismatch in %s" operation))
+                (when (eq event (pop remaining)) (setq shared (1+ shared)))))))
+         (inspect (lambda (parser &rest _) (funcall check (aref parser 1)))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--parse-block-batch :before count-read)
+          (if (eq operation 'djot-parse)
+              (funcall check (djot-parse doc))
+            (advice-add 'djot--parser-refill :after inspect)
+            (let ((result (funcall operation doc)))
+              (when (and (eq operation 'djot-render-html)
+                         (not (equal result (djot-events-to-html events))))
+                (error "HTML mismatch"))))
+          (when remaining (error "Missing events in %s" operation)))
+      (advice-remove 'djot--parser-refill inspect)
+      (advice-remove 'djot--parse-block-batch count-read))
+    (list (length events) shared batches peak reads)))
+
+(defun djot-bench--event-allocations (doc operation)
+  "Count conses, string characters and vector cells in one OPERATION on DOC."
+  (let ((before (memory-use-counts)))
+    (funcall operation doc)
+    (let ((after (memory-use-counts)))
+      (list (- (car after) (car before))
+            (- (nth 4 after) (nth 4 before))
+            (- (nth 2 after) (nth 2 before))))))
+
+(defun djot-bench--gc-sample (doc operation count high)
+  "Measure COUNT calls to OPERATION on DOC, including automatic collections.
+HIGH selects the local 64 MiB control.  Leave the percentage unchanged."
+  (let ((gc-cons-threshold (if high (* 64 1024 1024) gc-cons-threshold)))
+    (garbage-collect)
+    (let ((collections gcs-done)
+          (elapsed gc-elapsed)
+          (start (current-time))
+          first)
+      (funcall operation doc)
+      (setq first (- gcs-done collections))
+      (dotimes (_ (1- count)) (funcall operation doc))
+      (let ((ms (* 1000 (float-time (time-since start))))
+            (gc-ms (* 1000 (- gc-elapsed elapsed)))
+            (gcs (- gcs-done collections)))
+        (when (and high (> gcs 0))
+          (error "GC in 64 MiB control for %s, reduce repetitions" operation))
+        (list ms first gcs gc-ms)))))
+
+(defun djot-bench--event-rows (name doc count operation policies)
+  "Print two rows for NAME, testing OPERATION on DOC COUNT times per policy.
+POLICIES gives the order of the default and high threshold samples."
+  (let* ((batches (djot-bench--batches doc operation))
+         (allocation
+          (let ((gc-cons-threshold (* 64 1024 1024)))
+            (funcall operation doc)
+            ;; Subtract the cost of reading the allocation counters.
+            (let ((base (djot-bench--event-allocations doc #'ignore)))
+              (mapcar (lambda (n) (- n (pop base)))
+                      (djot-bench--event-allocations doc operation))))))
+    (dolist (high policies)
+      (let ((sample (djot-bench--gc-sample doc operation count high)))
+        (princ
+         (apply #'format (concat "%s %s %d %d %d %d %d %d %d %d %d "
+                                 "%s %d %.4f %d %d %.4f\n")
+                name operation (string-bytes doc)
+                (append batches allocation
+                        (list (if high "64MiB" "default") count) sample)))))))
+
+(defun djot-bench-events (&optional reverse-order)
+  "Compare full parsing, Pull and direct HTML from the same input.
+Run in fresh batch processes, alternating REVERSE-ORDER for the GC policies.
+Times and GC counts cover the whole sample.  Allocations are per call."
+  (let ((threshold gc-cons-threshold)
+        (percentage gc-cons-percentage)
+        (policies (if reverse-order '(t nil) '(nil t))))
+    (princ (format "Emacs %s %s threshold=%d percentage=%s\n"
+                   emacs-version (symbol-file 'djot-parse)
+                   threshold percentage))
+    (princ (concat "Input Operation Bytes Events Shared Batches Peak Reads "
+                   "Conses String-chars Vector-cells Policy Count Total-ms "
+                   "First-GCs GCs GC-ms\n"))
+    (unwind-protect
+        (dolist (spec djot-bench--event-cases)
+          (let ((doc (djot-bench--event-input (car spec))))
+            (dolist (op '(djot-parse djot-bench--pull-all djot-render-html))
+              (djot-bench--event-rows (car spec) doc (cadr spec) op policies))))
+      ;; Recompute the next collection limit under the caller's settings.
+      (garbage-collect))
+    (unless (and (= gc-cons-threshold threshold)
+                 (equal gc-cons-percentage percentage))
+      (error "GC settings changed"))))
+
 ;;; bench-scaling.el ends here

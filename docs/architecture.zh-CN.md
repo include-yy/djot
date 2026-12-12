@@ -288,6 +288,11 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 编辑后旧对象的存活情况。[测量脚本](../bench/bench-memory.el)在内存中的函数副本插入采样点。
 更改行内循环或编辑索引结构时须核对插入位置。弱引用检查会主动触发 GC，应单独运行。
 
+比较全量、Pull 和直接渲染时，按[事件分配与垃圾回收](history/event-gc.zh-CN.md)运行
+`djot-bench-events`。每条路径都从原文开始。默认设置下保留自动 GC，并分别记录首次调用
+和整轮的回收次数。64 MiB 对照要求计时期间没有 GC。修改分批策略时，核对事件顺序、
+非空批次数和最大批，尤其要比较多个独立段落与同一份内容放入一个 div 的结果。
+
 [深度基准](../bench/bench-depth.el)分开检查预扫描与完整解析。下面两条命令在上限 400 下，
 分别复测[历史失败点](history/block-depth.zh-CN.md)、每组的 N = 256 和对照组的 N = 1,024。
 始终加载基准源码，只切换解析器。要从 1 逐一查找失败点，可改用较慢的 `djot-bench-depth`。

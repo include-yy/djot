@@ -291,6 +291,10 @@ measure parser creation and Pull separately, including equal-size inputs
 with and without definitions or code fences. The same guide covers scaled
 versions of all 20 upstream pathological inputs.
 
+Run `djot-bench-events` from the same benchmark file to compare full
+parsing, Pull and direct HTML with the caller's GC settings and a local
+64 MiB threshold. See [event allocation and GC measurements (中文)](docs/history/event-gc.zh-CN.md).
+
 ## Remaining work
 
 The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in order and lists verification steps for each item.
