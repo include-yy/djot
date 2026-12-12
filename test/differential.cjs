@@ -30,6 +30,26 @@ for (const prefix of ["", "!"]) {
     inputs.add(prefix + "[x](" + url + ")");
   }
 }
+// Exercise each target in the same surrounding contexts for links and images.
+const targets = [
+  "[a][]", "![a][]", "[a][b]", "[x]{.c}", "[^n]", "[^n][^n]", "[^n][a][]^",
+  "a([a][])b", "[a]", "a[b", "a[b]", "a[b](u)", "[a](v(b))", "[a]b][k]",
+  "[a][b", "[a][b][c]", "a\\[b\\]", "[^a\\]b]", "[\\*][]", "[a]`[`",
+  "*[*", '"["', "[a]{}", "[a]{bad}", "[a]{.c}[^n]", "[[a][]][]", "[a][]*x",
+  "a[b] [^n]", "[a][b]([c][])", "[*x*][r]", "[a](u)[^n]", "[a][b](u)",
+  '[a]{k="b)"}', "<x:[b]>", "a`)`b", "a`[b`", "a\\[b][x]", "[^n]a\\(b\\)",
+  "a[b]c[d][]", "a[b][x][c]", "*a[b]*", "a(b[c][d])e"
+];
+const contexts = [
+  "{}", "[o {} z](v)", "![o {} z](v)", "*a {} b*", "'a {} b'",
+  "[{}][r]\n\n[r]: /r", "[{}]{.cl}", "p {}. [x](u)", "{}{.x}", "{}[^n]\n\n[^n]: hi"
+];
+for (const target of targets) {
+  for (const prefix of ["", "!"]) {
+    const item = prefix + "[x](" + target + ")";
+    for (const context of contexts) inputs.add(context.replace("{}", item));
+  }
+}
 for (const sep of ["/", "...", "'", ":", "!", "&", "，", " + ", "\u00a0"]) {
   inputs.add("# A" + sep + "B\n\n# A/B");
 }

@@ -266,7 +266,7 @@ python3 test/corpus/compat.py --jotdown ../jotdown-reference --djot-js ../djot-j
 ## 额外行内压力测试
 
 [inline_stress.py](inline_stress.py) 使用与前文相同的 Emacs 和 djot.js 构建。
-这两个集合独立编号，不改变 14,500 份基线输入。输出路径应为新文件。
+三个集合独立编号，不改变 14,500 份基线输入。输出路径应为新文件。
 
 ```sh
 python3 test/corpus/inline_stress.py --djot-js ../djot-js-reference/lib --output scratch/reports/inline-extra.jsonl
@@ -274,9 +274,11 @@ python3 test/corpus/inline_stress.py --djot-js ../djot-js-reference/lib --output
 
 - `mixed` 用种子 1717 组合 12,000 份输入，覆盖残缺属性、注释、标签和引号。
 - `runs` 穷举四种普通定界符各 1 至 10 个左右标记、六种中间内容和四种后缀，共 9,600 份。
+- `destinations` 用种子 1919 组合 7,000 份链接和图片，覆盖嵌套标签、未完成目标、转义和脚注形片段。
+  该组单独校验输入和参考输出，保留前两组原有的摘要和顺序。
 
 脚本校验输入和参考输出摘要，再分别加载历史版本和工作区源码，检查两条渲染路径。
-默认历史版本为 `1fab2fd`。在上述命令中增加 `--previous 0aa2630`，即可对照完成 1.7 时的解析器。
+默认历史版本为 `1fab2fd`。在上述命令中增加 `--previous 0aa2630`，即可对照完成 1.7 时的解析器。用 `--previous 158c831` 对照 1.8。
 每组统计新增一致和回退。JSONL 只列从与 djot.js 相同变成不同的输入，`case` 从 1 开始，
 `reference` 也是旧版本的输出。空文件表示没有新增回退，未必全部相同。
 

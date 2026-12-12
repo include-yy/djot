@@ -422,5 +422,193 @@
   {
     "source": "p x[^n]{.a} and ![xx[^n]{.b}](url)\n\n[^n]: hi",
     "html": "<p>p x<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\" class=\"a\"><sup>1</sup></a> and <img alt=\"xx\" src=\"url\"></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>hi<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p {{ ![}_{.x}[^n]](![a][])'a_  [-\"{.x}-{.x}]!)[a](",
+    "html": "<p>p {{ <img alt=\"}_\" src=\"![a][]\">’a_  [-“<span class=\"x\">-</span>]!)[a](</p>\n"
+  },
+  {
+    "source": "p '[a]( [^!![[a][][^n]a*}-^) ]({.x}{.x}`{.x}",
+    "html": "<p>p ’<a href=\" [^!![[a][][^n]a*}-^\">a</a> <span class=\"x x\">](</span><code>{.x}</code></p>\n"
+  },
+  {
+    "source": "p [a]([^n][a][]^)![\"^][^n] *[^n] ^_}{.x}~  ![",
+    "html": "<p>p <a href=\"[^n][a][]^\">a</a><img> *<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> <span class=\"x\">^_}</span>~  ![</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p [a]_{.x})_({.x}-*}[^n]}~*}{*]a[a]([^n][^n])[^n] ^_\"*![}",
+    "html": "<p>p [a]<em>)</em><span class=\"x\">(</span>-*}<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>}~*}{*]a<a href=\"[^n][^n]\">a</a><a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> ^_“*![}</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "![{.x}[^]]([][])",
+    "html": "<p><img alt=\"\" src=\"[][]\"></p>\n"
+  },
+  {
+    "source": "[]([^])",
+    "html": "<p><a href=\"[^]\"></a></p>\n"
+  },
+  {
+    "source": "[x](a[^n])",
+    "html": "<p><a href=\"a[^n]\">x</a></p>\n"
+  },
+  {
+    "source": "![x]([a][])",
+    "html": "<p><img alt=\"x\" src=\"[a][]\"></p>\n"
+  },
+  {
+    "source": "[x]([a][b])",
+    "html": "<p><a href=\"[a][b]\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([a]{.s})",
+    "html": "<p><a href=\"[a]{.s}\">x</a></p>\n"
+  },
+  {
+    "source": "[x](a(b[^n])c)",
+    "html": "<p><a href=\"a(b[^n])c\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([a][]{.s})",
+    "html": "<p><a href=\"[a][]{.s}\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([a]b][r])",
+    "html": "<p><a href=\"[a]b][r]\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([[a][]][])",
+    "html": "<p><a href=\"[[a][]][]\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([a][b)",
+    "html": "<p>[x]([a][b)</p>\n"
+  },
+  {
+    "source": "[x](a[b] [^n])",
+    "html": "<p>[x](a[b] <a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>)</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "[x]([a][][b])",
+    "html": "<p>[x](<a>a</a>[b])</p>\n"
+  },
+  {
+    "source": "[x](a[b](u))",
+    "html": "<p>[x](a<a href=\"u\">b</a>)</p>\n"
+  },
+  {
+    "source": "[x](a[b])",
+    "html": "<p>[x](a[b])</p>\n"
+  },
+  {
+    "source": "[x](*[*)",
+    "html": "<p><a href=\"*[*\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([^n]a[b])",
+    "html": "<p>[x](<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>a[b])</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "[x](a\"[\"b)",
+    "html": "<p><a href=\"a&quot;[&quot;b\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([a]{k=\"b)\"})",
+    "html": "<p><a href=\"[a]{k=&quot;b)&quot;}\">x</a></p>\n"
+  },
+  {
+    "source": "[x](a\\[b\\][^n])",
+    "html": "<p><a href=\"a[b][^n]\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([a][]) then[^n]\n\n[^n]: note",
+    "html": "<p><a href=\"[a][]\">x</a> then<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "![a [b](u) c][]\n\n[a b c]: /img",
+    "html": "<p><img alt=\"a b c\" src=\"/img\"></p>\n"
+  },
+  {
+    "source": "[a ![b](u) c][]\n\n[a b c]: /url",
+    "html": "<p><a href=\"/url\">a <img alt=\"b\" src=\"u\"> c</a></p>\n"
+  },
+  {
+    "source": "[[a](u) *b*][missing]",
+    "html": "<p><a><a href=\"u\">a</a> <strong>b</strong></a></p>\n"
+  },
+  {
+    "source": "![a [b](u) *c*][missing]",
+    "html": "<p><img></p>\n"
+  },
+  {
+    "source": "![a *b*[^n]](a[^z])[^k]\n\n[^k]: note",
+    "html": "<p><img alt=\"a b\" src=\"a[^z]\"><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p>note<a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "[a]b](u)",
+    "html": "<p><a href=\"u\">a]b</a></p>\n"
+  },
+  {
+    "source": "p {*!['\"{.x}~[a](]][a]'!`{`![a[a][](^-{~{![",
+    "html": "<p>p {*![‘“~<a>a](]</a>’!<code>{</code>![a<a>a</a>(^-{~{![</p>\n"
+  },
+  {
+    "source": "p ![![[a][]([a][]]( [a][]^][^n]]^}~ *}x{**}![\\ ]",
+    "html": "<p>p ![<img>]^}~ *}x{**}![&nbsp;]</p>\n"
+  },
+  {
+    "source": "p )[a](u)[a]({.x}]{.x})[a](u) ~(_[a](u)-}[a][]{.x}([a](u)x[a]*}[a][^n]*}\"",
+    "html": "<p>p )<a href=\"u\">a</a><span class=\"x\"><span class=\"x\">a](</span></span>)<a href=\"u\">a</a> ~(_<a href=\"u\">a</a>-}<a class=\"x\">a</a>(<a href=\"u\">a</a>x[a]*}<a>a</a>*}“</p>\n"
+  },
+  {
+    "source": "p ^[^n]_[\")}~  aa*{.x}[a][]*}]([^n]_ [^n]\"a *\\ [a][][a](u)",
+    "html": "<p>p <sup>[</sup>n]_[“)}~  <span class=\"x\">aa*</span><a>a</a>*}](<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>_ <a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>“a *&nbsp;<a>a</a><a href=\"u\">a</a></p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p (_(*[](*]}_[^n]^*}_",
+    "html": "<p>p (_(*[](*]}_<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>^*}_</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p [^n] ( [*}-[a][][a][a]\\{**} [a](u)^-)~ [a]*}']a'^](][a][]",
+    "html": "<p>p <a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a> ( <a>*}-<a>a</a><a>a</a>{**} <a href=\"u\">a</a><sup>-)~ [a]*}’]a’</sup>](</a>[]</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "p [a](u)([a][]![a]ax{**\"(a[a](u)[[a][]x^[^n][a][][a][]([^n]-*}~-*})[a][] x",
+    "html": "<p>p <a href=\"u\">a</a>(<a>a</a>![a]ax{**“(a<a href=\"u\">a</a><a><a>a</a>x<sup>[</sup>n</a><a></a><a href=\"[^n]-*}~-*}\"></a><a>a</a> x</p>\n"
+  },
+  {
+    "source": "p *}![](ax\\\\_^^'\"[^n][a][](x']][x{_*[a](u)a[!",
+    "html": "<p>p *}<img>[](x’]][x{_*<a href=\"u\">a</a>a[!</p>\n"
+  },
+  {
+    "source": "p )[^n]a  [a]( ]x'a-^}][a](u) ]*}[[^n]  [^n][",
+    "html": "<p>p )<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>a  <a>a]( ]x’a-^}</a>(u) ]*}[<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>  <a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>[</p>\n<section role=\"doc-endnotes\">\n<hr>\n<ol>\n<li id=\"fn1\">\n<p><a href=\"#fnref1\" role=\"doc-backlink\">↩︎</a></p>\n</li>\n</ol>\n</section>\n"
+  },
+  {
+    "source": "[x]([^a\\]b])",
+    "html": "<p><a href=\"[^a\\]b]\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([a)b][])",
+    "html": "<p><a href=\"[a)b][]\">x</a></p>\n"
+  },
+  {
+    "source": "[x]([^a(b])",
+    "html": "<p><a href=\"[^a(b]\">x</a></p>\n"
+  },
+  {
+    "source": "![x](a(hi[^n])b)",
+    "html": "<p><img alt=\"x\" src=\"a(hi[^n])b\"></p>\n"
+  },
+  {
+    "source": "[x](<x:a)b>)",
+    "html": "<p><a href=\"&lt;x:a)b&gt;\">x</a></p>\n"
+  },
+  {
+    "source": "[x](a{k=\")\"}b)",
+    "html": "<p><a href=\"a{k=&quot;)&quot;}b\">x</a></p>\n"
+  },
+  {
+    "source": "[x](][b)",
+    "html": "<p>[x](][b)</p>\n"
   }
 ]

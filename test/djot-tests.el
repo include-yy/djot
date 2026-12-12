@@ -201,6 +201,68 @@
   (should (equal (djot-render-html "[x](a`[b`)")
                  "<p><a href=\"a`[b`\">x</a></p>\n")))
 
+(ert-deftest djot-test-destination-labels ()
+  "Completed labels in a destination supply text, never child events."
+  (dolist (url '("[^]" "[^n][^n]" "![a][]" "[a][b]" "[a]{.s}"
+                 "a(b[^n])c" " [^!![[a][][^n]a*}-^" "[[a][]][]"))
+    (dolist (image '(nil t))
+      (let* ((text (concat (if image "!" "") "[x](" url ")"))
+             (kind (if image 'image 'link))
+             (meta (list (if image :src :href) url :attrs nil))
+             (events (djot-parse text)))
+        (ert-info ((format "Input %S" text))
+          (should (equal events
+                         (list '(start paragraph nil) (list 'start kind meta)
+                               '(str "x") (list 'end kind) '(end paragraph))))
+          (should (equal (djot-render-html text)
+                         (djot-events-to-html events)))))))
+  (let* ((doc "![x[^a]]([^b]) [y]([^c])[^n]\n\n[^n]: visible")
+         (events (djot-parse doc)))
+    (should (equal (seq-filter (lambda (ev) (eq (car ev) 'footnote-ref))
+                               events)
+                   '((footnote-ref "n"))))
+    (should (string-prefix-p
+             (concat "<p><img alt=\"x\" src=\"[^b]\"> <a href=\"[^c]\">y</a>"
+                     "<a id=\"fnref1\" href=\"#fn1\"")
+             (djot-render-html doc)))))
+
+(ert-deftest djot-test-destination-precedence ()
+  "Preserve the nearest live opener when a target has a second suffix."
+  (dolist (pair '(("[x](a[b](u))" . "[x](a<a href=\"u\">b</a>)")
+                  ("[x](][b)" . "[x](][b)")
+                  ("[x](a[b] [c][])" . "[x](a[b] <a>c</a>)")
+                  ("[x]([a][b)" . "[x]([a][b)")
+                  ("[x](a\\[b\\][^n])" . "<a href=\"a[b][^n]\">x</a>")
+                  ("[x]([^a\\]b])" . "<a href=\"[^a\\]b]\">x</a>")
+                  ("[x]([a][^a\\*b])" . "<a href=\"[a][^a*b]\">x</a>")
+                  ("[x]([a)b][])" . "<a href=\"[a)b][]\">x</a>")
+                  ("[x]([^a(b])" . "<a href=\"[^a(b]\">x</a>")))
+    (should (equal (djot-render-html (car pair))
+                   (concat "<p>" (cdr pair) "</p>\n"))))
+  ;; Parentheses and reference-shaped text stay inside the destination
+  ;; even under a deliberately small evaluation-depth limit.
+  (let* ((max-lisp-eval-depth 400)
+         (n 2048)
+         (url (concat (make-string n ?\() "[a][]" (make-string n ?\)))))
+    (should (equal (djot-render-html (concat "[x](" url ")"))
+                   (concat "<p><a href=\"" url "\">x</a></p>\n")))))
+
+(ert-deftest djot-test-nested-label-ownership ()
+  "Keep balanced literal brackets and resolve inner references locally."
+  (should (equal (djot-parse "[a[b]c](u)")
+                 '((start paragraph nil) (start link (:href "u" :attrs nil))
+                   (str "a[b]c") (end link) (end paragraph))))
+  (should (equal (djot-parse "![a [b](u) c][]\n\n[a b c]: /img")
+                 '((start paragraph nil) (start image (:src "/img" :attrs nil))
+                   (str "a ") (start link (:href "u" :attrs nil))
+                   (str "b") (end link) (str " c") (end image)
+                   (end paragraph))))
+  (let ((events (djot-parse "![a [b](u) c][missing]")))
+    (should (member '(start image (:src nil :reference "missing" :attrs nil))
+                    events))
+    (should (member '(start link (:href "u" :attrs nil)) events))
+    (should (equal (djot-events-to-html events) "<p><img></p>\n"))))
+
 (ert-deftest djot-test-heading-id-collisions ()
   "Skip reserved suffixes and keep empty headings distinct from a literal s."
   (let ((doc (concat "# A\n\n# A\n\n{#A-1}\n# Fixed\n\n# A\n\n# A-2\n\n"
@@ -843,23 +905,22 @@
                  (concat "<p><a href=\"/doc\">see <span class=\"note\">"
                          "a <code>]</code> b</span></a></p>\n"))))
 
-(ert-deftest djot-test-balanced-slice-bounds ()
-  "Respect the current slice even when another search used the same positions."
-  (let ((memo (list nil))
-        (text "[[[x]]]"))
-    ;; No closer is in this slice.  A single miss covers all openers.
-    (should-not (djot--balanced-close text 0 4 memo))
-    (should-not (car memo))
-    (should-not (djot--balanced-close text 1 4 memo))
-    (should (= (djot--balanced-close text 0 7 memo) 6))
-    (should (hash-table-p (car memo)))
-    (should-not (djot--balanced-close text 2 4 memo))
-    (should (= (djot--balanced-close text 2 5 memo) 4)))
-  ;; An unmatched backtick in the first slice pairs up in the second.
-  (let ((memo (list nil))
-        (text "[[[`x]`]]]"))
-    (should-not (djot--balanced-close text 0 6 memo))
-    (should (= (djot--balanced-close text 2 10 memo) 7)))
+(ert-deftest djot-test-destination-slice-bounds ()
+  "A shorter slice cannot consume a later parenthesis or backtick."
+  (dolist (url '("a(b)c" "a`b)c`d" "[^n]" "[a][]" "[a]{k=\"b)\"}"))
+    (let* ((doc (concat "p [x](" url ")"))
+           (end (length doc))
+           (short (djot--inline-pairs doc 2 (1- end)))
+           (full (djot--inline-pairs doc 2 end)))
+      (should-not (gethash 2 short))
+      (should (= (gethash 2 full) 4))
+      (should (equal (gethash 5 full) (cons url end)))
+      (should-not (gethash 2 short))))
+  (let* ((doc "[x](a`b)c`d)")
+         (short (djot--inline-pairs doc 0 8))
+         (full (djot--inline-pairs doc 0 (length doc))))
+    (should-not (gethash 0 short))
+    (should (equal (gethash 3 full) (cons "a`b)c`d" (length doc)))))
   (let* ((n 2000)
          (doc (concat (make-string n ?\[) "math" (make-string n ?\]))))
     (should (equal (djot-parse doc)

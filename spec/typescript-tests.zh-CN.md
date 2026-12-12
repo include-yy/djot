@@ -15,7 +15,7 @@ JS 的 UTF-16 偏移、闭区间及 AST 节点不能直接当作 Emacs 缓冲区
 | [block.spec.ts](djot.js/src/block.spec.ts) | 部分，`djot-test-block-batches`、`djot-test-invalid-attribute-continuations` | 优先处理属性失败后引用前缀被重复读取、空行被吞和合法多行属性包含缩进空行。核对段落数、文本和软换行，再补表格题注、定义及围栏边界。 |
 | [djot-renderer.spec.ts](djot.js/src/djot-renderer.spec.ts) | 暂缓，当前没有 Djot 源码再生成器 | 未来实现序列化时检查列表起始值 0、字母编号、表格分隔行、竖线和图片起始符转义、自动属性省略及换行。HTML 往返无法验证这些规则。 |
 | [filter.spec.ts](djot.js/src/filter.spec.ts) | 暂缓，当前没有对应的 AST 过滤器 | 若引入转换接口，先明确节点替换、删除后的兄弟遍历、进入与退出顺序、空返回值及深层遍历，再测试不会重复退出或死循环。 |
-| [find.spec.ts](djot.js/src/find.spec.ts) | 部分，`djot-test-balanced-slice-bounds` | 把起点锚定、捕获内容、匹配恰好到边界和越界一字符改写成有界扫描断言。JS 正则对象本身不属于 Elisp API。 |
+| [find.spec.ts](djot.js/src/find.spec.ts) | 部分，`djot-test-destination-slice-bounds` | 把起点锚定、捕获内容、匹配恰好到边界和越界一字符改写成有界扫描断言。JS 正则对象本身不属于 Elisp API。 |
 | [functional.spec.ts](djot.js/src/functional.spec.ts) | 已接入 HTML 子集，`djot-spec-upstream` | 它是 `.test` 驱动器。核对文件名、围栏、行号、标记和输出。上游列表未列入 `filters.test`，另有 AST 与源码位置模式，不能重复计算为新增 HTML 用例。 |
 | [fuzz.spec.ts](djot.js/src/fuzz.spec.ts) | 有相邻语料，尚未移植该生成器 | 上游随机生成 10,000 份短输入。保留空行和标点分布，使用可记录的随机种子，捕获异常及超时，再验证 Pull、全量事件和 HTML 的一致性。 |
 | [html.spec.ts](djot.js/src/html.spec.ts) | 部分，`djot-test-deep-labels`、`djot-test-deep-multiline-quotes` | 优先核对 CRLF 围栏、图片前的文本、嵌套引用和松紧列表的状态恢复。上游 20,000 层压力输入应分档运行，单独核对脚注回链、图片描述和标题 ID。渲染覆盖接口另议。 |

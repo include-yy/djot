@@ -34,7 +34,9 @@
     (keys-on-lines    60 djot--parse-attrs-at)
     (brackets         80 djot--inline-pairs)
     (link-drafts      80 djot--inline-pairs)
-    (nested-targets  500 djot--find-balanced)
+    (nested-targets  500 djot--inline-pairs)
+    (target-labels   250 djot--scan-destination)
+    (target-parens   500 djot--scan-destination)
     (nested-spans    250 djot--inline-pairs)
     (nested-braces   250 djot--inline-pairs)
     (nested-images   250 djot--push-inlines)
@@ -98,6 +100,9 @@
      (concat "{\n" (djot-bench--keys n "  k%04d=ok\n") "  }\ntext\n"))
     ('brackets (concat (make-string n ?\[) "math" (make-string n ?\])))
     ('link-drafts (djot-bench--repeat n "see [ref](draft "))
+    ('target-labels (concat "[x](" (djot-bench--repeat n "[a][][^n]") ")"))
+    ('target-parens
+     (concat "[x](" (make-string n ?\() "[a][]" (make-string (1+ n) ?\))))
     ('nested-targets
      (concat (djot-bench--repeat n "[a](") "b" (make-string n ?\))))
     ('nested-spans

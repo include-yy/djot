@@ -90,6 +90,8 @@ Existing links to generated IDs may need updating. An explicit `{#id}`
 on the line above a heading keeps a published anchor stable.
 
 An unescaped `[` can start another label in a link or image destination.
+In `[x](a[^n])` the destination is `a[^n]`. It creates no footnote.
+In `[x](a[b](u))` the inner link wins and the rest stays literal.
 Escape literal brackets in URLs, for example `[local](http://\[::1\]/)`.
 
 ### Repeated parsing in an editing buffer

@@ -2172,93 +2172,6 @@ Return index of closing run or nil."
     (setq end (1- end)))
   (if (= start end) "" (substring str start end)))
 
-;; MEMO holds balanced suffix pairs and failed search bounds.
-(defsubst djot--known-miss-p (memo marker pos end)
-  "Check whether MEMO rules out a MARKER closer between POS and END."
-  (let ((miss (assq marker (cdr memo))))
-    (and miss (>= pos (cadr miss)) (<= end (cddr miss)))))
-
-(defun djot--missing-closer-p (str pos end marker closer memo)
-  "Record in MEMO if STR[POS..END) contains no literal CLOSER for MARKER."
-  (let ((raw (string-search closer str pos)))
-    (unless (and raw (<= (+ raw (length closer)) end))
-      (let ((miss (assq marker (cdr memo)))
-            (range (cons pos (if raw end (length str)))))
-        (if miss
-            (setcdr miss range)
-          (push (cons marker range) (cdr memo))))
-      t)))
-
-(defconst djot--balanced-bracket-re "[]\\`[]"
-  "Fast-skip regexp for balanced bracket scanning.")
-
-(defconst djot--balanced-paren-re "[\\`()]"
-  "Fast-skip regexp for balanced parenthesis scanning.")
-
-(defun djot--find-balanced (str start end memo)
-  "Match the bracket or parenthesis at START in STR before END.
-Record nested pairs in MEMO, skipping escaped and verbatim characters.
-A negative entry records the bound of an unsuccessful search."
-  (let* ((open (aref str start))
-         (re (if (= open ?\[)
-                 djot--balanced-bracket-re
-               djot--balanced-paren-re))
-         (i (1+ start))
-         (pairs (car memo))
-         stack hit found unmatched-tick)
-    (while (and (< i end) (not found)
-                (setq hit (string-match-p re str i))
-                (< hit end))
-      (let ((c (aref str hit)))
-        (cond
-         ((= c ?\\)
-          (setq i (+ hit 2)))
-         ((= c ?`)
-          (let ((j (1+ hit)))
-            (while (and (< j end) (= (aref str j) ?`))
-              (setq j (1+ j)))
-            (let ((close (djot--find-matching-backticks str j (- j hit) end)))
-              (if close
-                  (setq i (+ close (- j hit)))
-                (setq unmatched-tick hit i j)))))
-         ((= c open)
-          ;; One level of nesting needs no index.  Before allocating
-          ;; one, rule out the common case of a wholly unfinished label.
-          (if (and stack (not pairs)
-                   (djot--missing-closer-p
-                    str start end open (if (= open ?\[) "]" ")") memo))
-              (setq i end)
-            (when (and stack (not pairs))
-              (setq pairs (make-hash-table :test #'eql :size 8))
-              (setcar memo pairs))
-            (push hit stack)
-            (setq i (1+ hit))))
-         (stack
-          ;; A longer slice could close an unmatched backtick and hide
-          ;; the bracket that currently appears to close this pair.
-          (when (and pairs
-                     (or (not unmatched-tick) (> (car stack) unmatched-tick)))
-            (puthash (car stack) hit pairs))
-          (pop stack)
-          (setq i (1+ hit)))
-         (t (setq found hit)))))
-    (when (and pairs (not found))
-      ;; If the outer opener failed, its matched children are still valid.
-      (dolist (pos stack) (puthash pos (- end) pairs))
-      (puthash start (- end) pairs))
-    found))
-
-(defsubst djot--balanced-close (str start end memo)
-  "Look up the close for START in STR, scanning on a miss in MEMO.
-Never consume a closer outside END or propagate a miss to a different slice."
-  (let* ((pairs (car memo))
-         (hit (and pairs (gethash start pairs))))
-    (cond
-     ((and hit (>= hit 0) (< hit end)) hit)
-     ((and hit (= hit (- end))) nil)
-     ((and (cdr memo) (djot--known-miss-p memo (aref str start) start end)) nil)
-     (t (djot--find-balanced str start end memo)))))
-
 (defconst djot--autolink-re
   (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+"
           "\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
@@ -2422,16 +2335,24 @@ number of subsequent lines, so parse the rest of the paragraph together."
   "Return inline events for STR[START..END) using CTX."
   (nreverse (djot--push-inlines str ctx nil start end)))
 
-(defun djot--scan-destination (str start end)
-  "Decode the destination in STR from START to END, or nil if incomplete."
+(defun djot--scan-destination (str start end pairs)
+  "Decode the confirmed target in STR from START to END.
+Use PAIRS to keep note labels literal, including their escapes.
+Other inline markup stays in the URL and does not emit events."
   (let ((i start) parts hit)
     (while (and i (< i end)
-                (setq hit (string-match-p "[\\`<{)[]" str i))
+                (setq hit (string-match-p "[\\`<{[]" str i))
                 (< hit end))
       (setq i (1+ hit))
       (pcase (aref str hit)
-        ;; A new label takes precedence over the pending destination.
-        (?\[ (setq i nil))
+        (?\[
+         (when (and (< i end) (= (aref str i) ?^))
+           ;; A reference key can also start with [^.  Only a
+           ;; completed note protects escapes inside its label.
+           (let ((note (gethash hit pairs)))
+             (when (and note (< note end)
+                        (eq (gethash note pairs) 'note-end))
+               (setq i (1+ note))))))
         (?\\
          (when (< i end)
            (let ((ch (aref str i)))
@@ -2468,17 +2389,11 @@ number of subsequent lines, so parse the rest of the paragraph together."
             (replace-regexp-in-string "[\r\n]" "" url)
           url)))))
 
-(defun djot--link-destination (str open end memo)
-  "Read the destination at OPEN in STR before END using MEMO.
-Return (URL . NEXT) or nil for an incomplete destination."
-  (let* ((start (1+ open))
-         (hit (string-match-p "[\\`()\r\n[]" str start))
-         (plain (and hit (< hit end) (= (aref str hit) ?\))))
-         (close (if plain hit (djot--balanced-close str open end memo))))
-    (when close
-      (let ((url (if plain (substring str start close)
-                   (djot--scan-destination str start close))))
-        (and url (cons url (1+ close)))))))
+(defsubst djot--plain-destination (str start end)
+  "Return the end of a plain target in STR from START up to END.
+Leave escapes, nested parentheses and ambiguous labels to the stack."
+  (let ((hit (string-match-p "[\\`()<{\r\n[]" str start)))
+    (and hit (< hit end) (= (aref str hit) ?\)) hit)))
 
 (defun djot--reference-start (ctx image label attrs)
   "Resolve LABEL in CTX and return a link or IMAGE opener with ATTRS."
@@ -2671,6 +2586,9 @@ Leave the final hyphen of -} for the closing brace."
   "[]\\`<[{_*^~'\"]\\|[=+-]}\\|:[a-zA-Z0-9_+-]"
   "Possible delimiters and starts of opaque inline tokens.")
 
+(defconst djot--destination-pair-re (concat djot--pair-re "\\|[()]")
+  "Include parentheses while checking a provisional destination.")
+
 (defun djot--pair-code-end (str open end)
   "Skip the verbatim run at OPEN in STR, up to END."
   (let ((i (1+ open)))
@@ -2687,6 +2605,11 @@ Leave the final hyphen of -} for the closing brace."
 Frames hold [kind position previous-of-kind parent].  An optional
 fifth slot is the first position of a run or the end of a link label.
 Completed pairs have left the stack and cannot be invalidated here."
+  ;; Parentheses inside a completed span no longer balance the URL.
+  (let ((parens (aref heads ?\()))
+    (when parens
+      (while (and parens (> (car parens) (aref match 1))) (pop parens))
+      (aset heads ?\( parens)))
   (let ((rest (aref match 3)))
     (while (not (eq stack rest))
       (let ((key (aref stack 0)))
@@ -2708,8 +2631,8 @@ Keep any unclosed prefix on OPEN for later, staggered closers."
     (aset open 1 last)
     pos))
 
-(defun djot--inline-pairs (str start end memo)
-  "Index competing openers in STR from START to END, sharing MEMO.
+(defun djot--inline-pairs (str start end)
+  "Index competing openers in STR from START to END.
 Each opener maps to its closer.  Quote closers also map to t since
 they emit separate events.  No match means literal text.  A single
 pass serves all child slices, including failed outer containers.
@@ -2722,8 +2645,13 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
         (replay (cons start start))
         ;; Bracket balance is independent of opener eligibility.  A
         ;; quote can invalidate [ without deleting its literal ].
-        (i start) stack brackets destination)
-    (while (and (< i end) (setq i (string-match-p djot--pair-re str i))
+        ;; PENDING holds [label-opener label-end saved-brackets].
+        ;; The ( slot in HEADS holds raw positions instead of frames.
+        (i start) stack brackets pending)
+    (while (and (< i end)
+                (setq i (string-match-p
+                         (if pending djot--destination-pair-re djot--pair-re)
+                         str i))
                 (< i end))
       (let* ((c (aref str i))
              (next (and (< (1+ i) end) (aref str (1+ i))))
@@ -2743,9 +2671,24 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
          ((= c ?:)
           (let ((close (djot--symbol-close str i end)))
             (when close (setq after (1+ close)))))
+         ((= c ?\() (push i (aref heads ?\()))
+         ((= c ?\))
+          ;; Commit only when no nested parenthesis or more recent
+          ;; label still claims this closer.  All markup in the URL
+          ;; stays local to the index and never emits child events.
+          (cond
+           ((aref heads ?\() (pop (aref heads ?\()))
+           ((eq (aref pending 0) (aref heads ?\[))
+            (pcase-let ((`[,open ,close ,balance] pending))
+              (let ((url (djot--scan-destination str (+ close 2) i pairs)))
+                (when url
+                  (puthash (aref open 1) close pairs)
+                  (puthash (1+ close) (cons url after) pairs)
+                  (setq stack (djot--pop-through heads stack open)
+                        brackets balance)))
+              (setq pending nil)))))
          ((= c ?\[)
-          (setq stack (vector c i (aref heads c) stack nil)
-                destination nil)
+          (setq stack (vector c i (aref heads c) stack nil))
           (push i brackets)
           (aset heads c stack))
          ((= c ?\])
@@ -2756,6 +2699,7 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                  (note (and pos (= (aref str (1+ pos)) ?^))))
             (cond
              ((or note ref)
+              (when (and pending note) (puthash i 'note-end pairs))
               (when ref (puthash (1+ ref) i pairs))
               (puthash pos (or ref i) pairs)
               (setq stack (djot--pop-through heads stack open)))
@@ -2763,6 +2707,12 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                    ;; A suffix inside an unfinished comment cannot
                    ;; reach back to a label preceding the comment.
                    (or (>= i (cdr replay)) (> pos (car replay))))
+              ;; Reusing the pending label or starting a nested target
+              ;; disqualifies the previous destination.
+              (when (and pending (or (eq open (aref pending 0))
+                                     (eq next ?\()))
+                (setq pending nil)
+                (aset heads ?\( nil))
               (setq stack (djot--pop-through heads stack open))
               (cond
                ((eq next ?\[)
@@ -2773,15 +2723,20 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                 (push (1+ i) brackets)
                 (setq stack open after (+ i 2)))
                ((eq next ?\()
-                (let ((dest (djot--link-destination str (1+ i) end memo)))
-                  (if dest
+                ;; The innermost inline target takes precedence.
+                (let* ((start (+ i 2))
+                       (tail (djot--plain-destination str start end)))
+                  (if tail
                       (progn
                         (puthash pos i pairs)
-                        (puthash (1+ i) dest pairs)
-                        (setq after (cdr dest)))
-                    ;; An incomplete destination can contain markup,
-                    ;; but cannot close a marker outside the link.
-                    (setq destination i))))
+                        (puthash after (cons (substring str start tail)
+                                             (1+ tail)) pairs)
+                        (setq after (1+ tail)))
+                    ;; Keep the original [ eligible until a ) confirms
+                    ;; the target or a competing pair discards it.
+                    (setq pending (vector open i brackets)
+                          stack open after start)
+                    (aset heads ?\[ open))))
                (t
                 (when-let* ((group (djot--index-inline-attrs
                                     str after end pairs replay)))
@@ -2813,7 +2768,12 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                  (quote-p (memq c '(?' ?\")))
                  (prev (and (> i start) (aref str (1- i)))))
             (cond
-             ((and open (or (not destination) (> (aref open 1) destination))
+             ((and open pending (eq (aref pending 0) (aref heads ?\[))
+                   (< (aref open 1) (aref pending 1))
+                   (or explicit (not (djot--ws-char-p prev))))
+              ;; A target cannot close a marker from outside the link.
+              nil)
+             ((and open
                    (> i (+ (aref open 1) (if explicit 2 1)))
                    (or explicit (not (djot--ws-char-p prev))))
               (setq stack (djot--pop-through heads stack open))
@@ -2852,12 +2812,12 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
         (if paired '(left-single-quote paired) '(left-single-quote))
       (if paired '(right-single-quote paired) '(right-single-quote)))))
 
-(defmacro djot--pair-at (pairs str pos beg end memo)
+(defmacro djot--pair-at (pairs str pos beg end)
   "Look up POS, indexing STR from BEG to END in PAIRS on first use.
-MEMO holds nested parentheses.  A simple leaf cannot have any
-competing openers, so we can delay indexing until a complex case."
+A simple leaf cannot have competing openers, so delay indexing
+until a complex case."
   `(gethash ,pos (or ,pairs
-                     (setq ,pairs (djot--inline-pairs ,str ,beg ,end ,memo)))))
+                     (setq ,pairs (djot--inline-pairs ,str ,beg ,end)))))
 
 (defun djot--push-inlines (str ctx events &optional start end label-kind)
   "Push inline events for STR[START..END) onto reversed EVENTS using CTX.
@@ -2881,7 +2841,6 @@ Nested slices share one delimiter index and an explicit stack of frames."
       (let ((i first-hit)
             (run-start (and (> first-hit beg) beg))
             (chunks nil)
-            (memo (list nil))
             pairs
             ;; A child is [start end closing-event resume-position].
             ;; Deferred references and gaps in runs need extra work at exit.
@@ -2944,7 +2903,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                                           str next hit len)
                                          hit))))
                       (close (or plain
-                                 (djot--pair-at pairs str i beg len memo))))
+                                 (djot--pair-at pairs str i beg len))))
                  (unless close
                    (unless run-start (setq run-start i))
                    (setq i next)
@@ -2982,7 +2941,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                (let* ((image (= c ?!))
                       (open (if image (1+ i) i))
                       (start (1+ open))
-                      (close (djot--pair-at pairs str open beg len memo))
+                      (close (djot--pair-at pairs str open beg len))
                       (plain (and close
                                   (eq close (djot--plain-close
                                              str start len ?\]))))
@@ -3034,7 +2993,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                       (pair (cdr (assq marker djot--delimiter-events)))
                       (entry (or (and (not pairs) (not pair)
                                       (djot--parse-consecutive-attrs str i len))
-                                 (djot--pair-at pairs str i beg len memo)))
+                                 (djot--pair-at pairs str i beg len)))
                       (braced-close (and pair (integerp entry) entry))
                       (trailing-attrs (and (consp entry) entry)))
                  (cond
@@ -3089,7 +3048,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
 
               ((or ?' ?\")
                (djot--flush-text run-start i str full-len chunks events)
-               (let* ((match (djot--pair-at pairs str i beg len memo))
+               (let* ((match (djot--pair-at pairs str i beg len))
                       (braced (and (< (1+ i) len) (= (aref str (1+ i)) ?\})))
                       (left (and (not braced) (not (eq match t))
                                  (or match (= c ?\")))))
