@@ -10,6 +10,8 @@ The [evidence review](evidence.zh-CN.md) records the maintainer's decision to ke
 
 The [handoff review](handoff.zh-CN.md) records what a new agent could reproduce offline from a mainline clone. Run `python3 -B test/replay/handoff.py` from the repository root to repeat the three checks.
 
+The [source range study (中文)](ranges.zh-CN.md) compares an event side table, a block-local tree and a flat vector with parent indices. It measures construction, position queries, local edits and the cost of disabled recording on Emacs 30.1 and 32.0.50.
+
 [逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
 
 On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to
