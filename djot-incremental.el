@@ -48,8 +48,7 @@
 (defun djot--edit-paragraph-p (lines start end)
   "Can LINES from START up to END be parsed as an isolated paragraph?
 Exclude starts that can extend a preceding list, table caption or note.
-Prescan sees declarations even on continuation lines that the block
-reader includes in paragraph text."
+Keep lines with potential block syntax on the full rebuild path."
   (let ((first (aref lines start)) (i start))
     (and (eq (djot--first-nonblank-pos first) 0)
          (/= (aref first 0) ?^)
@@ -131,8 +130,11 @@ A pull can consume several definitions before the first visible event."
           (unless attrs (setq attrs first))
           (setq first (cdr record)))
          ((integerp record)
-          (let ((type (if (djot--footnote-def-match (aref lines first))
-                          'footnote-definition 'link-definition)))
+          (let* ((line (aref lines first))
+                 (type (cond
+                        ((eq (djot--first-nonblank-char line) ?^) 'caption)
+                        ((djot--footnote-def-match line) 'footnote-definition)
+                        (t 'link-definition))))
             (push (djot--edit-block lines starts (or attrs first) record type)
                   blocks))
           (setq first record attrs nil))

@@ -1,8 +1,1 @@
-[
-  {
-    "example": 66,
-    "source": "^ This is the caption.  It can contain _inline formatting_\n  and can extend over multiple lines, provided they are\n  indented relative to the `^`.",
-    "reference": "",
-    "actual": "<p>^ This is the caption.  It can contain <em>inline formatting</em>\nand can extend over multiple lines, provided they are\nindented relative to the <code>^</code>.</p>\n"
-  }
-]
+[]

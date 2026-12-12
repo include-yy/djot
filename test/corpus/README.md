@@ -282,6 +282,24 @@ python3 test/corpus/inline_stress.py --djot-js ../djot-js-reference/lib --output
 每组统计新增一致和回退。JSONL 只列从与 djot.js 相同变成不同的输入，`case` 从 1 开始，
 `reference` 也是旧版本的输出。空文件表示没有新增回退，未必全部相同。
 
+## 块结构差分
+
+[block_stress.py](block_stress.py) 用独立种子 111 将段落、列表、引用、定义、围栏、表格和题注组合为
+3,500 份文档。保留重复项和行尾，用 SHA-256 核对输入及 djot.js 输出。默认旧版为 `bebc000`，
+可用 `--previous REV` 更换。输出文件必须是新路径。
+
+```sh
+python3 test/corpus/block_stress.py --djot-js ../djot-js-reference/lib --output scratch/reports/blocks.jsonl
+```
+
+报告逐行保留 `case`、`source`、`before`、`actual`、`reference`、`status` 和 `changed`。
+状态语义同[逐例差分报告](#逐例差分报告)。出现新增回退时脚本在写出报告后返回非零状态。
+本组独立编号，不改变固定语料和额外行内集合。
+
+增加 `--jotdown ../jotdown-reference` 会按[三方对照](#三方兼容性对照)的要求从固定提交提取
+`tests/html-ut/ut/*.test`，检查 Rust 实现自身的 52 例，再分别核对 Elisp 与 JS 的差异清单。
+这一步需要 rustc 和链接器。解释见[块结构复核](../../docs/compatibility.zh-CN.md#块结构复核)。
+
 ## 语料与编号
 
 [generate.py](generate.py) 用种子 `45672` 和同一条随机序列生成两组输入。

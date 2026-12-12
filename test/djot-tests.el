@@ -605,6 +605,82 @@
                   "<td style=\"text-align: right;\">2</td>\n</tr>\n"
                   "</table>\n"))))
 
+(ert-deftest djot-test-caption-ownership ()
+  "Drop orphan captions without resolving their inlines or definitions."
+  (dolist (text '("^ caption" "  ^ caption\nmore" "^\tcaption" "^ "
+                  "^ ignored[^n]\n\n[^n]: unused"))
+    (should-not (djot-parse text))
+    (should (equal (djot-render-html text) "")))
+  (dolist (text '("^" "^word" "a\n^ caption"))
+    (should (equal (djot-render-html text) (concat "<p>" text "</p>\n"))))
+  (should (equal (djot-render-html "^ cap\n[r]: /hidden\n\n[r][]")
+                 "<p><a>r</a></p>\n"))
+  (should (equal (djot-render-html "|x|\n^ one[^n]\n\n{.s}\n^ two\n  *more*")
+                 (concat "<table>\n<caption class=\"s\">two\n"
+                         "<strong>more</strong></caption>\n"
+                         "<tr>\n<td>x</td>\n</tr>\n</table>\n")))
+  (should (equal (djot-render-html "|x|\n^ \n\nend")
+                 "<table>\n<tr>\n<td>x</td>\n</tr>\n</table>\n<p>end</p>\n")))
+
+(ert-deftest djot-test-paragraph-definition-boundaries ()
+  "Continuation lines cannot populate the forward reference namespace."
+  (should (equal (djot-render-html "[r][]\n\ntext\n[r]: /hidden")
+                 "<p><a>r</a></p>\n<p>text\n[r]: /hidden</p>\n"))
+  (should (equal (djot-render-html "text\n\n[r]: /ok\n\n[r][]")
+                 "<p>text</p>\n<p><a href=\"/ok\">r</a></p>\n"))
+  (should (equal (djot-render-html "text\n# Heading\n\n[Heading][]")
+                 "<p>text\n# Heading</p>\n<p><a>Heading</a></p>\n"))
+  (should (equal (djot-render-html "text\n~~~\n\n[r]: /ok\n\n[r][]")
+                 "<p>text\n~~~</p>\n<p><a href=\"/ok\">r</a></p>\n"))
+  (let ((doc "text\n[^n]: inline\n\n[^n]"))
+    (should (member '(str ": inline") (djot-parse doc)))
+    (should (string-search "<li id=\"fn1\">\n<p><a" (djot-render-html doc)))))
+
+(ert-deftest djot-test-container-lazy-boundaries ()
+  "Only an open text block may take a line without a container prefix."
+  (dolist (head '("> ---" "> |a|" "> ~~~\n> x\n> ~~~"
+                  "- |a|" "- ~~~\n  x\n  ~~~" "-"))
+    (should (string-suffix-p "<p>end</p>\n"
+                             (djot-render-html (concat head "\nend")))))
+  (should (equal (djot-render-html "- item\n|a|")
+                 (concat "<ul>\n<li>\nitem\n</li>\n</ul>\n"
+                         "<table>\n<tr>\n<td>a</td>\n</tr>\n</table>\n")))
+  (should (equal (djot-render-html "- first\n  - second")
+                 "<ul>\n<li>\nfirst\n- second\n</li>\n</ul>\n"))
+  (should (equal (djot-render-html "::: x\nline\n~~~\n:::\nnext")
+                 "<div class=\"x\">\n<p>line\n~~~</p>\n</div>\n<p>next</p>\n")))
+
+(ert-deftest djot-test-container-definitions ()
+  "Register actual definitions, including ones following container fences."
+  (dolist (prefix '("- text\n  " "> text\n> " "::: box\ntext\n"))
+    (let* ((close (if (string-prefix-p ":::" prefix) "\n:::" ""))
+           (doc (concat prefix "[r]: /hidden" close "\n\n[r][]")))
+      (should (string-suffix-p "<p><a>r</a></p>\n" (djot-render-html doc)))))
+  (dolist (prefix '("> " "- " "- text\n\n  " "> text\n>\n> "
+                    "- ~~~\n  [r]: /hidden\n  ~~~\n"))
+    (let ((doc (concat "[r][]\n\n" prefix "[r]: /url")))
+      (should (string-prefix-p "<p><a href=\"/url\">r</a></p>\n"
+                               (djot-render-html doc)))))
+  (should (member '(str "note")
+                  (djot-parse "> [^a]: note\n> more\n\nref[^a]"))))
+
+(ert-deftest djot-test-table-alignment-changes ()
+  "A separator sets alignment for its header and following rows."
+  (let* ((doc "|a|b|\n|:-|-:|\n|c|d|\n|-:|:-:|\n|e|f|")
+         (events (djot-parse doc))
+         cells)
+    (dolist (ev events)
+      (when (and (eq (car ev) 'start) (eq (cadr ev) 'table-cell))
+        (push (nth 2 ev) cells)))
+    (should (equal (nreverse cells)
+                   '((:head t :align left) (:head t :align right)
+                     (:head t :align right) (:head t :align center)
+                     (:head nil :align right) (:head nil :align center))))
+    (should (equal (djot-render-html doc) (djot-events-to-html events))))
+  (should (equal (djot-render-html "| :-: |\n|a|")
+                 (concat "<table>\n<tr>\n<td>:-:</td>\n</tr>\n"
+                         "<tr>\n<td>a</td>\n</tr>\n</table>\n"))))
+
 (ert-deftest djot-test-table-row-boundaries ()
   "Respect escaped pipes, code spans, trailing blanks and separator syntax."
   (should (equal (djot--table-row "  | a\\|b | `c|d` |  ")
@@ -627,7 +703,16 @@
   (should (member '(str "  a\n\nb\n")
                   (djot-parse "  ~~~ foo\n    a\n\n b\n  ~~~\nafter")))
   (should (equal (djot-parse "~~~ =html\n<p>a</p>")
+                 '((raw-block "html" "<p>a</p>"))))
+  (should (equal (djot-parse "~~~ =html\n<p>a</p>\n")
                  '((raw-block "html" "<p>a</p>\n"))))
+  (dolist (prefix '("" "> " "- "))
+    (let* ((indent (if (equal prefix "- ") "  " prefix))
+           (text (concat prefix "~~~\n" indent "x")))
+      (should (member '(str "x") (djot-parse text)))
+      (should (member '(str "x\n") (djot-parse (concat text "\n"))))
+      (should (member '(str "x\n")
+                      (djot-parse (concat text "\n" indent "~~~"))))))
   (should (member '(str "x\n") (djot-parse "::: block\n~~~\nx\n~~~\n:::\n"))))
 
 (ert-deftest djot-test-inlines-and-math ()
@@ -1511,6 +1596,43 @@
                   'footnote-definition))
       (should (equal (djot-test--check-buffer-events) snapshot))
       (should (equal (djot-events-to-html snapshot) html)))))
+
+(ert-deftest djot-test-caption-block-edits ()
+  "Keep invisible orphan captions addressable and attach them after edits."
+  (with-temp-buffer
+    (insert "p\n\n^ cap\n  more\n\nend")
+    (djot-incremental-mode 1)
+    (goto-char (point-min))
+    (search-forward "cap")
+    (let ((old (djot-test--check-buffer-events)))
+      (should (equal (djot-block-at-point) '(:type caption :beg 4 :end 17)))
+      (goto-char (point-min))
+      (delete-char 1)
+      (insert "|x|")
+      (search-forward "more")
+      (should (eq (plist-get (djot-block-at-point) :type) 'table))
+      (should (member '(start caption nil) (djot-test--check-buffer-events)))
+      (should (equal (djot-events-to-html old) "<p>p</p>\n<p>end</p>\n"))
+      (goto-char (point-min))
+      (delete-char 5)
+      (should (eq (plist-get (djot-block-at-point) :type) 'caption))
+      (djot-test--check-buffer-events))))
+
+(ert-deftest djot-test-definition-block-edits ()
+  "Adding a separator activates a definition and updates earlier links."
+  (with-temp-buffer
+    (insert "[x][]\n\ntext\n[x]: /url")
+    (djot-incremental-mode 1)
+    (goto-char (point-min))
+    (search-forward "text\n")
+    (let ((old (djot-test--check-buffer-events)))
+      (should (eq (plist-get (djot-block-at-point) :type) 'paragraph))
+      (insert "\n")
+      (should (eq (plist-get (djot-block-at-point) :type) 'link-definition))
+      (should (member '(start link (:href "/url" :attrs nil))
+                      (djot-test--check-buffer-events)))
+      (delete-char -1)
+      (should (equal (djot-test--check-buffer-events) old)))))
 
 (ert-deftest djot-test-block-index-edits ()
   "Shift ranges on local edits and reclassify after structural edits."

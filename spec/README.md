@@ -72,21 +72,17 @@ emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el -f ert-run-tests-batc
 emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el \
   --eval "(ert-run-tests-batch-and-exit 'djot-guide-071)"
 
-# 严格比较上游输出，当前预期退出码为 1
+# 严格比较上游输出，当前预期退出码为 0
 DJOT_GUIDE_STRICT=1 emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el \
   -f ert-run-tests-batch-and-exit
 ```
 
-当前 **73/74** 与上游逐字一致。第 71 例的脚注惰性续行已通过严格比较。
+当前 **74/74** 与上游逐字一致。[第 66 例](djot/doc/syntax.html#L1598)的孤立题注不输出 HTML，
+[第 71 例](djot/doc/syntax.html#L1700)的两段惰性续行都留在脚注内。
 
-| 编号 | 上游输出 | 当前 djot.el |
-|---|---|---|
-| 066 | 孤立的表格题注输出为空 | 保留为普通段落 |
-
-每项测试都比较直接渲染和事件列表渲染。默认模式还要求第 66 例的输入、上游 HTML 和
-当前 HTML 逐字匹配[已知差异记录](../test/fixtures/guide-differences.json)。
-任何变化，包括已经与上游一致，都会让对应回归检查失败并提示复核。确认修复后移除
-对应记录，并同步更新本页和章节表。严格模式跳过差异记录的豁免，逐例对照上游 HTML。
+每项测试都比较直接渲染和事件列表渲染。[已知差异记录](../test/fixtures/guide-differences.json)现为空数组。
+升级时如需记录差异，默认模式会同时检查输入、上游 HTML 和本地 HTML。确认修复后移除对应记录，
+并同步更新本页和章节表。严格模式始终逐例对照上游 HTML。
 PowerShell 下先设置 `$env:DJOT_GUIDE_STRICT = '1'`，运行测试后用
 `$env:DJOT_GUIDE_STRICT = $null` 恢复默认模式。
 

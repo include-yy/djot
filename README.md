@@ -134,6 +134,12 @@ item returns the whole list. Its range includes attached attribute lines
 and the final newline when present. Separators and `point-max` return
 `nil`. Positions are absolute even in a narrowed buffer.
 
+A block starting with `^ ` or a caret followed by a tab is a table
+caption. When attached, it belongs to the table's range. Without a
+preceding table, it produces no events or HTML, but `djot-block-at-point`
+still reports its source range as `caption`. Use `\^ caption` to display
+a literal caret at the start of a paragraph.
+
 ```elisp
 (with-temp-buffer
   (insert "# A\n\nBody\n")
@@ -210,9 +216,9 @@ DJOT_JS=../djot.js/dist/djot.js \
 ```
 
 The [rendered guide suite](spec/README.md#语法指南示例) adds 74 individually
-selectable examples. Currently 73 match the published HTML. The default
-checks also pin the standalone caption in example 66. Set
-`DJOT_GUIDE_STRICT=1` for a direct comparison. The [13 TypeScript suites](spec/typescript-tests.zh-CN.md)
+selectable examples. All 74 match the published HTML, including the
+standalone caption in example 66. Set `DJOT_GUIDE_STRICT=1` to compare
+directly against the guide. The [13 TypeScript suites](spec/typescript-tests.zh-CN.md)
 are included for review and porting. They do not run in the Elisp test job.
 
 ```sh
@@ -245,6 +251,9 @@ the rules behind each group. Run `python3 test/corpus/compat.py --case 92`
 to compare the original and reduced HTML from djot.el, djot.js and jotdown
 [offline](test/corpus/README.md#三方兼容性对照).
 
+The [block comparison](test/corpus/README.md#块结构差分) checks 3,500 mixed
+documents and can also verify the pinned jotdown HTML examples.
+
 To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
 The benchmark includes nested spans, explicit delimiters and incomplete
 destinations. The `mixed-spans` case alternates strong and emphasis inside
@@ -255,8 +264,6 @@ allocations across steps to detect repeated scans.
 
 The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in order and lists verification steps for each item.
 
-- Decide how to render a standalone `^ caption` without a preceding table.
-  The parser currently preserves that text as a paragraph.
 - Explore diagnostics for unresolved references after checking the whole
   document for definitions.
 

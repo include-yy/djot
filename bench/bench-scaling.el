@@ -65,7 +65,9 @@
     (list-indented   250 djot--parse-block-batch)
     (list-paragraphs 250 djot--parse-block-batch)
     (mixed-prefixes   20 djot--parse-block-batch)
-    (lazy-notes      100 djot--note-end)
+    (caption-rows    100 djot--parse-table)
+    (list-fences     100 djot--parse-block-batch)
+    (lazy-notes      100 djot--indented-end)
     (nested-notes     20 djot--prescan)
     (nested-note-tail 20 djot--prescan)
     (indented-notes   20 djot--prescan)
@@ -153,6 +155,8 @@
              (when (eq family 'list-paragraphs) "\n")
              (make-string (* 2 n) ?\s) "continued"))
     ('mixed-prefixes (concat (djot-bench--repeat n "- > ") "text"))
+    ('caption-rows (djot-bench--repeat n "|a|\n|:-|\n\n^ caption\n\n"))
+    ('list-fences (djot-bench--repeat n "- ~~~\n  x\n  ~~~\nnext\n\n"))
     ('lazy-notes
      (concat "A[^n]\n\n[^n]: first\n"
              (djot-bench--repeat n "continued\n\n next\n")))

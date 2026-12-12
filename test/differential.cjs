@@ -106,6 +106,37 @@ for (const source of [
   "t[^a] [^b]\n\n[^a]: first\n[^b]: second",
   "x[^a[b]c]", "x[^a\\[b]\n\n[^a\\[b]: note", "x[^a[b"
 ]) inputs.add(source);
+// The same suffix may start a block or continue the open paragraph.
+// Keep source endings intact, especially when a fence reaches EOF.
+const blockHeads = [
+  "plain", "*lead*", "[a](u)", "- item", "1. item", "-", "- |a|",
+  "- ~~~\n  code\n  ~~~", "- item\n\n  ---", "- item\n\n  ~~~\n  foo\n  ~~~",
+  "> text", ">", "> ---", "> |a|", "> ~~~\n> code\n> ~~~", "> ~~~\n> code",
+  "~~~\ncode\n~~~", "|a|", "|a|\n^ cap", "^ orphan", "---", "[^a]: note"
+];
+const blockTails = [
+  "next", "  continued", "\nnext", "# head", "---", "> quote", "- next",
+  "~~~\ncode\n~~~", "|b|", "[r]: /u\n\n[r][]", "[^a]: body\n\n[^a]",
+  "[other](u)", "{.x}\nend", "^ caption", "*plain*", "  [r]: /u\n\n[r][]"
+];
+for (const head of blockHeads) {
+  for (const tail of blockTails) inputs.add(head + "\n" + tail);
+}
+for (const source of [
+  "^", "^word", "^ ", "^\tcaption", "p\n^ caption", "^ ignored[^n]\n\n[^n]: note",
+  "|x|\n^ cap\n\n^ replacement", "|x|\n^ a\n\n{.s}\n^ b", "|x|\n^ \n\nend",
+  "|x|\n^ a\n\n{.c}\nx", "|x|\n^ a\n^ b", "| :-: |\n|a|",
+  "|a|b|\n|:-|-:|\n|c|d|\n|-:|:-:|\n|e|f|", "|a|b|\n|:-|\n|x|y|",
+  "> [r]: /u\n\n[r][]", "> text\n> [r]: /u\n\n[r][]", "> [^n]: hi\n\n[^n]",
+  "::: box\ntext\n~~~\n:::\nafter", "::: box\ntext\n::: y\nmore\n:::\nafter",
+  "::: box\n# H\n:::\n\n[H][]", "::: box\n^ cap\n:::\nnext",
+  "p\n# H\n\n[H][]", "p\n{#hi}\n\n# hi", "p\n~~~\n\n[r]: /u\n\n[r][]",
+  "- a\n\n\ttext", "  - a\n- b", "- ~~~\n  a\n\n  b\n  ~~~\nnext",
+  "  ~~~\n\t\tx\n  ~~~", "~~~ =html\n<p>a</p>", "~~~ =html\n<p>a</p>\n",
+  "~~~\nx", "~~~\nx\n", "- ~~~\n  x", "[^a]\n\n[^a]: ~~~\n  x",
+  "# H\n^ cap", "# H\n|a|", "# H\n- item", "# H\n[r]: /u\n\n[r][]",
+  "[r]:/url\n\n[r][]", "[r]: /u\n\tmore\n\n[r][]", "[r]: /u\n  - b\n\n[r][]"
+]) inputs.add(source);
 // Crossing delimiters, delayed label suffixes and open verbatim spans.
 for (const { source } of require("./fixtures/inline-boundaries.json")) inputs.add(source);
 process.stdout.write(JSON.stringify(Array.from(inputs, source =>
