@@ -48,7 +48,7 @@
   "Check saved djot.js HTML and agreement between pull and full parsing."
   (let ((cases (with-temp-buffer
                  (let ((coding-system-for-read 'utf-8))
-                   (insert-file-contents "test/inline-boundaries.json"))
+                   (insert-file-contents "test/fixtures/inline-boundaries.json"))
                  (json-parse-buffer :object-type 'alist :array-type 'list))))
     (should cases)
     (dolist (fixture cases)

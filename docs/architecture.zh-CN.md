@@ -139,23 +139,23 @@ flowchart TD
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
-  -l ./djot-tests.el -f ert-run-tests-batch-and-exit
+  -l ./test/djot-tests.el -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
-  -f batch-byte-compile djot.el djot-incremental.el djot-tests.el \
-  bench-scaling.el test/djot-spec.el
-emacs -Q --batch -L . -l ./djot-tests.elc -f ert-run-tests-batch-and-exit
+  -f batch-byte-compile djot.el djot-incremental.el test/djot-tests.el \
+  bench/bench-scaling.el test/djot-spec.el
+emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
   --eval "(ert-run-tests-batch-and-exit 'djot-spec-boundaries)"
-emacs -Q --batch -L . -l bench-scaling.elc -f djot-bench-scaling
+emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 ```
 
-[固定边界样本](../test/inline-boundaries.json) 同时检查 HTML 和逐事件读取的一致性。
+[固定边界样本](../test/fixtures/inline-boundaries.json) 同时检查 HTML 和逐事件读取的一致性。
 其中包括早期差分测试的 11 个回退及其简化形式。上游规范和实时差分的运行方法见
 [测试说明](../README.md#running-tests)。新增语义用例时先核对参考输出，再把最短复现
-加入 [ERT](../djot-tests.el)，保留能触发不同上下文的完整样本。
+加入 [ERT](../test/djot-tests.el)，保留能触发不同上下文的完整样本。
 
-[增长基准](../bench-scaling.el) 每组测三个规模。计时使用 64 MiB GC 阈值，
+[增长基准](../bench/bench-scaling.el) 每组测三个规模。计时使用 64 MiB GC 阈值，
 出现 GC 就中止该次测试。分配量和函数调用次数在计时之外采集。先看输入字节数、
 倍增比和分配量，再判断是哪条路径重复扫描。`mixed-spans` 检查交替标记，
 `delayed-label` 检查连续右方括号，`quoted-pairs` 和 `crossing-pairs` 检查作用域交叉。

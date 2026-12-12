@@ -2,7 +2,7 @@
 
 A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser and HTML5 renderer, inspired by [hellux/jotdown](https://github.com/hellux/jotdown).
 
-[Public API](#public-api) · [维护者架构指南（中文）](docs/architecture.zh-CN.md) · [Development history and performance chart](docs/history.md) · [逐提交改进记录（中文）](docs/commit-history.zh-CN.md)
+[Public API](#public-api) · [维护者架构指南（中文）](docs/architecture.zh-CN.md) · [Development history and performance chart](docs/history/README.md) · [逐提交改进记录（中文）](docs/history/commit-history.zh-CN.md)
 
 ## Features
 
@@ -169,13 +169,13 @@ Load the editing entry points with `(require 'djot-incremental)`.
 ## Running Tests
 
 ```bash
-emacs --batch -L . -l djot-tests.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l test/djot-tests.el -f ert-run-tests-batch-and-exit
 ```
 
 CI also runs the 311 unflagged HTML examples from
 [djot.js at f39060e](https://github.com/jgm/djot.js/tree/f39060e169cb51c8c7e457504e9299583cdb543f/test).
 Lua filters and AST or source-position expectations are outside that suite.
-The saved [inline boundary cases](test/inline-boundaries.json) exercise
+The saved [inline boundary cases](test/fixtures/inline-boundaries.json) exercise
 full parsing, one-event pull and HTML output in CI without Node.js.
 To reproduce it locally, point `DJOT_TEST_DIR` at that checkout's `test`
 directory. Set `DJOT_JS` to a local CommonJS build of djot.js to also run
@@ -187,7 +187,7 @@ DJOT_TEST_DIR=../djot.js/test DJOT_JS=../djot.js/dist/djot.js \
   emacs -Q --batch -L . -l test/djot-spec.el -f ert-run-tests-batch-and-exit
 ```
 
-To check scaling, run `emacs -Q --batch -L . -l bench-scaling.el -f djot-bench-scaling`.
+To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
 The benchmark includes nested spans, explicit delimiters and incomplete
 destinations. The `mixed-spans` case alternates strong and emphasis inside
 spans. Each step doubles the number of pairs. Compare elapsed time and

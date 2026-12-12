@@ -63,6 +63,6 @@ for (const s of ["*a]b* *c*} *d *", "*[a](x*", "*[a](x\\[y*", "*[a](x[y*z",
   inputs.add(s);
 }
 // Crossing delimiters, delayed label suffixes and open verbatim spans.
-for (const { source } of require("./inline-boundaries.json")) inputs.add(source);
+for (const { source } of require("./fixtures/inline-boundaries.json")) inputs.add(source);
 process.stdout.write(JSON.stringify(Array.from(inputs, source =>
   [source, djot.renderHTML(djot.parse(source))])));

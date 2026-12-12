@@ -7,11 +7,11 @@ On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to
 source to an HTML fragment went from **2.18 to 15.02 MiB/s**. Every revision
 produced the same HTML bytes for this document.
 
-![Full parse and text-to-HTML throughput across 60 commits, with the largest gains during the early scanner work.](history-throughput.png)
+![Full parse and text-to-HTML throughput across 60 commits, with the largest gains during the early scanner work.](throughput.png)
 
 The solid line measures `djot-parse`, including construction of the complete
 event list. The dashed line measures `djot-render-html`, from source string
-to HTML string. Each point corresponds to one commit. [Per-commit measurements](history-throughput.csv) · [Public API](../README.md#public-api)
+to HTML string. Each point corresponds to one commit. [Per-commit measurements](throughput.csv) · [Public API](../../README.md#public-api)
 
 ## What changed
 
@@ -19,7 +19,7 @@ to HTML string. Each point corresponds to one commit. [Per-commit measurements](
 |---|---|
 | 1–4 · Pull API | The first version exposed an event stream and an HTML renderer. Block-by-block pull then let callers stop partway through a document. Buffer, region and file commands arrived in the same phase. [First version](https://github.com/include-yy/djot/commit/f73ec0e) · [Lazy pull and commands](https://github.com/include-yy/djot/commit/009f1c0) |
 | 5–14 · Scanning | Inline scans began jumping between markup characters. Shared event literals, cached block metadata and buffered HTML output reduced work on ordinary documents. By commit 14, parsing reached 17.14 MiB/s on this input. [Changes](https://github.com/include-yy/djot/compare/009f1c0...caa53f4) |
-| 15–34 · Worst-case scaling | Mixed quotes, repeated delimiters, multiline attributes and nested containers could make the parser revisit the same text. Quote stacks, cached closing positions and line bounds addressed those cases. A dedicated scaling benchmark tracks them. [Changes](https://github.com/include-yy/djot/compare/caa53f4...48331e3) · [Scaling workloads](../bench-scaling.el) |
+| 15–34 · Worst-case scaling | Mixed quotes, repeated delimiters, multiline attributes and nested containers could make the parser revisit the same text. Quote stacks, cached closing positions and line bounds addressed those cases. A dedicated scaling benchmark tracks them. [Changes](https://github.com/include-yy/djot/compare/caa53f4...48331e3) · [Scaling workloads](../../bench/bench-scaling.el) |
 | 35–41 · HTML output | Preview and file commands began writing directly to their output buffers. The renderer reads whole blocks in batches and escapes nearby HTML characters together. Common inline pairs also gained a single-scan path. [Changes](https://github.com/include-yy/djot/compare/48331e3...1d6aacb) |
 | 42–50 · Editing and compatibility | An optional buffer cache made unchanged blocks reusable across edits. Reference images, implicit names and trailing attributes gained more precise rules. For example, an unresolved `![alt][missing]` still produces an image event and renders as `<img>`. [Changes](https://github.com/include-yy/djot/compare/1d6aacb...75fc18b) |
 | 51–60 · Readability | Quote pairing, list collection, reference prescanning and fenced-code edit boundaries became easier to trace. The last two commits simplified parser control flow and brought all four tracked Lisp files within 80 display columns. [Changes](https://github.com/include-yy/djot/compare/75fc18b...5ba42dd) |
@@ -39,7 +39,7 @@ took 51.81 ms. After a one-character edit inside an eligible paragraph, the
 complete event snapshot took **1.17 ms** with the cache and **48.99 ms** with
 full reparsing. These medians cover 11 initial queries and 25 edits per mode.
 The edit timing includes insertion or deletion and returning the event list.
-HTML preview also renders the resulting list. [Incremental parsing API](../README.md#repeated-parsing-in-an-editing-buffer)
+HTML preview also renders the resulting list. [Incremental parsing API](../../README.md#repeated-parsing-in-an-editing-buffer)
 
 **Event-vector experiment.** A local branch at `c030d8d` grew out of
 `36db552`. It kept block events in a reusable vector and reconstructed
@@ -65,4 +65,4 @@ branch. The CSV includes the prototype as a separate row. [Parent commit](https:
 - Rates use input bytes divided by the median per-document time, with
   1 MiB = 1,048,576 bytes. Shading shows the 25th to 75th percentiles of the
   eight per-pass rates. Small changes between nearby commits can fall within
-  that spread. [Download the timings and source blob IDs](history-throughput.csv)
+  that spread. [Download the timings and source blob IDs](throughput.csv)

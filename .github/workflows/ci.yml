@@ -30,14 +30,16 @@ jobs:
 
       - name: Strict byte-compile
         run: |
-          emacs --batch -L . \
+          emacs -Q --batch -L . \
             --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
             -f batch-byte-compile djot.el djot-incremental.el \
-            djot-tests.el bench-scaling.el test/djot-spec.el
+            test/djot-tests.el test/djot-spec.el \
+            bench/bench-scaling.el
 
       - name: Run ERT tests
         run: |
-          emacs --batch -L . -l djot-tests.el -f ert-run-tests-batch-and-exit
+          emacs -Q --batch -L . -l test/djot-tests.elc \
+            -f ert-run-tests-batch-and-exit
 
       - name: Check upstream HTML and saved inline examples
         run: |
@@ -46,8 +48,9 @@ jobs:
 
       - name: Check LF line endings
         run: |
-          for f in djot.el djot-incremental.el djot-tests.el bench-scaling.el \
-            test/djot-spec.el test/differential.cjs test/inline-boundaries.json \
+          for f in djot.el djot-incremental.el bench/bench-scaling.el \
+            test/djot-tests.el test/djot-spec.el test/differential.cjs \
+            test/fixtures/inline-boundaries.json \
             README.md LICENSE; do
             cr=$(tr -cd '\r' < "$f" | wc -c)
             test "$cr" -eq 0 || { echo "$f contains CR bytes"; exit 1; }

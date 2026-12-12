@@ -5,7 +5,7 @@
 ;;; Commentary:
 
 ;; Run from a checkout after byte-compiling djot.el.
-;;   emacs -Q --batch -L . -l bench-scaling.el -f djot-bench-scaling
+;;   emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling
 ;;
 ;; Each row doubles a count of tokens, keys, lines or nesting levels.
 ;; Compare successive ratios for the same family.  Allocation counters
