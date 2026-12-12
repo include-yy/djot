@@ -1828,6 +1828,17 @@ Return its unprefixed lines and the next line index."
       (unless done (setq i (1+ i))))
     (cons (vconcat (nreverse body)) i)))
 
+(defsubst djot--block-heading (lines index limit source-pre)
+  "Read a heading at INDEX in LINES, bounded by LIMIT.
+SOURCE-PRE holds the original prescan records, even inside a div.
+Reuse a reserved ID only when the whole heading fits in this reader."
+  (let ((row (and source-pre (aref source-pre index))))
+    (if (and (vectorp row) (eq (aref row 0) 'heading)
+             (<= (aref row 2) limit))
+        row
+      (let ((match (djot--heading-match (aref lines index))))
+        (and match (djot--read-heading lines index limit match))))))
+
 (defun djot--parse-block-batch (parser stop)
   "Push complete blocks onto PARSER's reversed events until line STOP.
 STOP is a soft, zero-based limit.  Use zero for the next block only."
@@ -1855,7 +1866,9 @@ STOP is a soft, zero-based limit.  Use zero for the next block only."
   "Read PARSER up to STOP or resume a suspended FRAME on STACK.
 Return nil for a completed root batch, or the stack of pending work.
 FRAME holds [blocks parser stop limit outer-limits div-ends].
-A child has no parser and stores [lines index context] at the end."
+The root cursor lives in PARSER, even during a suspension.  A child
+has nil in both parser and stop slots and owns [lines index context]
+at the end of its frame.  LIMIT bounds all reads, including lookahead."
   (let* ((lines (if parser (aref parser 2) (aref frame 6)))
          (i (if parser (aref parser 3) (aref frame 7)))
          (ctx (if parser (aref parser 4) (aref frame 8)))
@@ -1863,11 +1876,16 @@ A child has no parser and stores [lines index context] at the end."
          (n (if frame (aref frame 3) (length lines)))
          (outer-limits (and frame (aref frame 4)))
          (div-ends (and frame (aref frame 5)))
+         ;; BEFORE identifies an empty batch by tail identity.  While
+         ;; suspended, the latest event head lives on STACK alone.
          (before (and parser (aref parser 1)))
          (events (if stack (car stack) before))
-         (top-p (and parser (eq lines (djot--ctx-lines ctx))))
-         (fpos-vec (and top-p (djot--ctx-fpos ctx)))
-         (pre-vec (and top-p (not outer-limits) (djot--ctx-pre ctx)))
+         ;; A div keeps source coordinates but shortens the read limit.
+         ;; General prescan shortcuts apply only outside all divs.
+         (source-p (and parser (eq lines (djot--ctx-lines ctx))))
+         (fpos-vec (and source-p (djot--ctx-fpos ctx)))
+         (source-pre (and source-p (djot--ctx-pre ctx)))
+         (pre-vec (and (not outer-limits) source-pre))
          attr-groups child)
     ;; Skip leading blanks and definitions even if we have reached STOP.
     ;; Keep attributes with their block and finish any open divs.
@@ -1885,7 +1903,7 @@ A child has no parser and stores [lines index context] at the end."
           (push '(end div) events)
           (setq n (pop outer-limits) i (min (1+ i) n) attr-groups nil)
           (unless outer-limits
-            (setq pre-vec (and top-p (djot--ctx-pre ctx)) div-ends nil)))
+            (setq pre-vec source-pre div-ends nil)))
 
          ;; Blank line
          ((null fpos)
@@ -1960,16 +1978,7 @@ A child has no parser and stores [lines index context] at the end."
 
              ((and (= fc ?#)
                    (setq heading
-                         (or (when top-p
-                               ;; A div still shares the original source
-                               ;; lines and their reserved heading IDs.
-                               (let ((row (aref (djot--ctx-pre ctx) i)))
-                                 (and (vectorp row)
-                                      (eq (aref row 0) 'heading)
-                                      (<= (aref row 2) n) row)))
-                             (let ((match (djot--heading-match line)))
-                               (and match
-                                    (djot--read-heading lines i n match))))))
+                         (djot--block-heading lines i n source-pre)))
               (setq events
                     (djot--push-heading
                      ctx heading pending-attrs events
@@ -2051,6 +2060,8 @@ A child has no parser and stores [lines index context] at the end."
           (child (setq stack (list events)))
           (t (aset parser 1 events)))
     (when child
+      ;; Schedule in reverse order: resume here after the child and
+      ;; its closer.  A list frame schedules its own closing event.
       (when (or outer-limits (and (< i n) (< i stop)))
         ;; Save the root only if it has work left after the child.
         (if (not frame)
@@ -2626,12 +2637,6 @@ On success, match group 1 contains the destination."
     (?~ (start subscript nil)   (end subscript)))
   "Delimiter markers and their shared opening and closing events.")
 
-(defsubst djot--can-close-delim-p (str pos hit end)
-  "Can the delimiter at HIT close text starting at POS in STR before END?"
-  (and (> hit pos)
-       (not (djot--ws-char-p (aref str (1- hit))))
-       (or (= (1+ hit) end) (/= (aref str (1+ hit)) ?\}))))
-
 (defconst djot--inline-special-re
   "[\n\\$`<\\[{_*^~'\"]\\|\\.\\.\\.\\|--\\|!\\[\\|:[a-zA-Z0-9_+-]"
   "Match inline triggers, skipping isolated dots, hyphens, colons and bangs.")
@@ -2644,6 +2649,17 @@ On success, match group 1 contains the destination."
   "Find MARKER before END in STR when the text from POS is plain."
   (let ((hit (string-match-p djot--plain-end-re str pos)))
     (and hit (< hit end) (= (aref str hit) marker) hit)))
+
+(defsubst djot--plain-delimiter-close (str pos end marker first)
+  "Find a simple closing MARKER for text at POS in STR before END.
+FIRST is the character at POS, or nil at the slice boundary.  Reject
+whitespace at either edge and leave explicit closers to the index."
+  (and first (not (djot--ws-char-p first)) (/= first ?\})
+       (let ((hit (djot--plain-close str pos end marker)))
+         (and hit (> hit pos)
+              (not (djot--ws-char-p (aref str (1- hit))))
+              (or (= (1+ hit) end) (/= (aref str (1+ hit)) ?\}))
+              hit))))
 
 (defsubst djot--label-suffix-p (str close end)
   "Does the bracket at CLOSE in STR begin a suffix before END?"
@@ -2961,8 +2977,10 @@ reference immediately.  Return nil to defer a formatted implicit label."
 
 (defun djot--finish-reference (pending events ctx labels nested)
   "Resolve PENDING after pushing its closing event onto EVENTS.
-Use CTX to fill the reserved cell.  When NESTED in another implicit
-reference, cache the unnormalized text and return the updated LABELS."
+PENDING is (CELL . ATTRS).  CELL is the private list tail reserved
+for the opener.  Replace its car using CTX, leaving shared events
+intact.  When NESTED in another implicit reference, cache the raw
+text and return the updated LABELS."
   (let* ((cell (car pending))
          (text (djot--label-content (cdr events) cell labels))
          (image (eq (cadar events) 'image)))
@@ -3327,10 +3345,14 @@ Nested slices share one delimiter index and an explicit stack of frames."
             ;; like {_k=v}_}.  Skip indexing links and apostrophes
             ;; only after ruling out braces once for the whole input.
             pairs unbraced
-            ;; A child is [start end closing-event resume-position].
-            ;; Deferred references and gaps in runs need extra work at exit.
-            continuation active-gaps run-gaps
-            (ref-depth 0) deferred labels child frames)
+            ;; Only the current slice owns these gaps between closers.
+            in-gap active-gaps
+            ;; Dispatch sets CHILD to [start end closer resume] and
+            ;; may supply gaps for a run or a deferred reference cell.
+            child run-gaps deferred
+            ;; Shared across slices.  REF-DEPTH counts only unresolved
+            ;; implicit labels, not all links or images.
+            frames (ref-depth 0) labels)
         (while (< i len)
           ;; At dispatch, i points to an inline trigger.  When set,
           ;; run-start begins the pending literal slice ending before i.
@@ -3379,15 +3401,9 @@ Nested slices share one delimiter index and an explicit stack of frames."
               ((or ?_ ?* ?^ ?~)
                (let* ((next (1+ i))
                       (after (and (< next len) (aref str next)))
-                      (plain (and (not pairs) after
-                                  (not (djot--ws-char-p after))
-                                  (/= after ?\})
-                                  (let ((hit
-                                         (djot--plain-close str next len c)))
-                                    (and hit
-                                         (djot--can-close-delim-p
-                                          str next hit len)
-                                         hit))))
+                      (plain (and (not pairs)
+                                  (djot--plain-delimiter-close
+                                   str next len c after)))
                       (close (or plain
                                  (djot--pair-at pairs str i beg len))))
                  (unless close
@@ -3471,8 +3487,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                      ;; the label never needs to splice its event list.
                      (push opener events)
                      (unless opener
-                       (setq deferred (cons events attrs)
-                             ref-depth (1+ ref-depth)))
+                       (setq deferred (cons events attrs)))
                      (if plain
                          (progn
                            (when (< start close) (push (list 'str text) events))
@@ -3495,7 +3510,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                  (cond
                   ;; A whole multiline comment without block indentation
                   ;; remains literal.  Other comments end at % or }.
-                  ((and trailing-attrs (eq marker ?%) (not continuation)
+                  ((and trailing-attrs (eq marker ?%) (not in-gap)
                         (= i beg) (= (cdr entry) len)
                         (let ((nl (string-search "\n" str i)))
                           (and nl (< nl len))))
@@ -3620,19 +3635,21 @@ Nested slices share one delimiter index and an explicit stack of frames."
               (_
                (unless run-start (setq run-start i))
                (setq i (1+ i)))))
-          ;; Each child starts after a text flush.  Save the parent's
-          ;; resume position and local state with the work due on exit.
+          ;; Text is already flushed.  The frame owns the child's
+          ;; closer and deferred opener until exit.  Its other fields
+          ;; restore the parent, including any unfinished outer run.
           (when child
             (pcase-let ((`[,start ,finish ,closer ,resume] child))
-              (push (vector closer resume beg len continuation
+              (push (vector closer resume beg len in-gap
                             label-kind deferred active-gaps)
                     frames)
+              (when deferred (setq ref-depth (1+ ref-depth)))
               (cond ((eq (cadr closer) 'image) (setq label-kind 'image))
                     ((and deferred (not label-kind))
                      (setq label-kind 'reference)))
               (setq beg start i start len finish child nil
                     active-gaps run-gaps run-gaps nil deferred nil
-                    continuation nil)))
+                    in-gap nil)))
           ;; Skip plain text, finishing as many enclosing slices as end
           ;; here.  The parent's next trigger can be past the child limit.
           (while (progn
@@ -3643,13 +3660,13 @@ Nested slices share one delimiter index and an explicit stack of frames."
                          (setq i (if (and hit (< hit len)) hit len)))))
                    (and frames (>= i len)))
             (djot--flush-text run-start len str full-len chunks events)
-            (pcase-let ((`[,closer ,resume ,from ,limit ,continued
-                           ,kind ,pending ,outer-gaps] (car frames)))
+            (pcase-let ((`[,closer ,resume ,from ,limit ,outer-in-gap
+                           ,kind ,reference ,outer-gaps] (car frames)))
               (push closer events)
-              (when pending
+              (when reference
                 (setq ref-depth (1- ref-depth)
                       labels (djot--finish-reference
-                              pending events ctx labels (> ref-depth 0))))
+                              reference events ctx labels (> ref-depth 0))))
               ;; A run stays on its frame until all inner pairs close.
               ;; Only nonempty gaps between closers need an inline scan.
               (while (and active-gaps (not (car active-gaps)))
@@ -3657,9 +3674,9 @@ Nested slices share one delimiter index and an explicit stack of frames."
                 (pop active-gaps))
               (if active-gaps
                   (let ((gap (pop active-gaps)))
-                    (setq beg (car gap) i beg len (cdr gap) continuation t))
+                    (setq beg (car gap) i beg len (cdr gap) in-gap t))
                 (pop frames)
-                (setq i resume beg from len limit continuation continued
+                (setq i resume beg from len limit in-gap outer-in-gap
                       label-kind kind active-gaps outer-gaps)))))
         (djot--flush-text run-start len str full-len chunks events)
         events)))))
@@ -3961,14 +3978,19 @@ Nested images contribute their description to the outer alt text."
       (insert ">")))
   cursor)
 
+(defsubst djot--html-list-tag (kind)
+  "Return the HTML tag shared by list rendering and Pull resume for KIND."
+  (pcase kind ('definition 'dl) ('ordered 'ol) (_ 'ul)))
+
 (defun djot--insert-list-open (meta)
   "Insert the list opener for META and return its HTML tag for closing."
-  (let ((attrs (plist-get meta :attrs)))
-    (pcase (plist-get meta :kind)
-      ('definition
-       (djot--insert-open-tag "<dl>\n" "<dl" attrs ">\n")
-       'dl)
-      ('ordered
+  (let* ((attrs (plist-get meta :attrs))
+         (kind (plist-get meta :kind))
+         (tag (djot--html-list-tag kind)))
+    (pcase tag
+      ('dl
+       (djot--insert-open-tag "<dl>\n" "<dl" attrs ">\n"))
+      ('ol
        (let ((start (plist-get meta :start))
              (type (pcase (plist-get meta :style)
                      ('lower-alpha '(("type" . "a")))
@@ -3979,20 +4001,66 @@ Nested images contribute their description to the outer alt text."
            (setq attrs (djot--attrs-merge
                         attrs (list (cons "start" (number-to-string start))))))
          (when type (setq attrs (djot--attrs-merge attrs type)))
-         (djot--insert-open-tag "<ol>\n" "<ol" attrs ">\n"))
-       'ol)
-      ('task
+         (djot--insert-open-tag "<ol>\n" "<ol" attrs ">\n")))
+      ((guard (eq kind 'task))
        (if attrs
            (progn
              (insert "<ul")
              (djot--insert-attrs
               (djot--attrs-merge (list (cons "class" "task-list")) attrs))
              (insert ">\n"))
-         (insert "<ul class=\"task-list\">\n"))
-       'ul)
-      (_
-       (djot--insert-open-tag "<ul>\n" "<ul" attrs ">\n")
-       'ul))))
+         (insert "<ul class=\"task-list\">\n")))
+      (_ (djot--insert-open-tag "<ul>\n" "<ul" attrs ">\n")))
+    tag))
+
+(defsubst djot--html-cell-tag (meta)
+  "Return the HTML tag for a table cell with META."
+  (if (plist-get meta :head) 'th 'td))
+
+(defsubst djot--insert-cell-open (meta)
+  "Insert the table cell opener for META and return its tag for closing."
+  (let ((tag (djot--html-cell-tag meta))
+        (align (plist-get meta :align)))
+    (insert (if (eq tag 'th)
+                (pcase align
+                  ('left "<th style=\"text-align: left;\">")
+                  ('center "<th style=\"text-align: center;\">")
+                  ('right "<th style=\"text-align: right;\">")
+                  (_ "<th>"))
+              (pcase align
+                ('left "<td style=\"text-align: left;\">")
+                ('center "<td style=\"text-align: center;\">")
+                ('right "<td style=\"text-align: right;\">")
+                (_ "<td>"))))
+    tag))
+
+(defun djot--insert-link-open (meta)
+  "Insert a link opener, merging the destination with attributes in META."
+  (let ((href (plist-get meta :href))
+        (attrs (plist-get meta :attrs)))
+    (cond
+     (attrs
+      (when href
+        (setq attrs (djot--attrs-merge (list (cons "href" href)) attrs)))
+      (djot--insert-open-tag "<a>" "<a" attrs))
+     (href
+      (insert "<a href=\"")
+      (djot--insert-escaped-attr href)
+      (insert "\">"))
+     (t (insert "<a>")))))
+
+(defun djot--insert-note-end (num)
+  "Insert the backlink for NUM and close the footnote item.
+Only the current render's narrowed output can supply a final paragraph."
+  (let ((backlink (format (concat "<a href=\"#fnref%d\""
+                                  " role=\"doc-backlink\">\u21a9\ufe0e</a>")
+                          num)))
+    (if (and (>= (- (point) (point-min)) 5)
+             (string= (buffer-substring (- (point) 5) (point)) "</p>\n"))
+        (progn
+          (delete-region (- (point) 5) (point))
+          (insert backlink "</p>\n</li>\n"))
+      (insert "<p>" backlink "</p>\n</li>\n"))))
 
 (defun djot--html-resume (batch cursor)
   "Recover HTML state for the unread tail CURSOR of Pull BATCH.
@@ -4006,10 +4074,8 @@ one batch, so the openers needed here all belong to this batch."
            (pcase kind
              ('heading (push (plist-get meta :level) closers))
              ('footnote-item (push (plist-get meta :num) closers))
-             ('table-cell (push (if (plist-get meta :head) 'th 'td) closers))
-             ('list (push (pcase (plist-get meta :kind)
-                            ('ordered 'ol) ('definition 'dl) (_ 'ul))
-                          closers))
+             ('table-cell (push (djot--html-cell-tag meta) closers))
+             ('list (push (djot--html-list-tag (plist-get meta :kind)) closers))
              ('list-item
               (when (plist-get meta :tight) (setq tight (1+ tight))))
              ('image (setq images (1+ images)))))
@@ -4035,13 +4101,16 @@ Restrict escaping and footnote edits to the newly inserted text."
            (case-fold-search nil)
            ;; Only openers that need data at close time push here.  Their
            ;; closers pop a heading level, list or cell tag, or footnote number.
+           ;; Keep both directions in sync with `djot--html-resume'.
            (close-stack nil)
            (tight-item-depth 0)
            (parser (and (vectorp events) (> (length events) 0)
                         (eq (aref events 0) 'djot-parser) events))
            fn-nums
+           ;; Take the parser's queue.  Advance a local list cursor
+           ;; without changing any cells shared with the caller.
            (cursor (if parser
-                       (prog1 (aref events 1) (aset events 1 nil))
+                       (prog1 (aref parser 1) (aset parser 1 nil))
                      events))
            (ev nil))
       (when (and parser (aref parser 8))
@@ -4067,10 +4136,7 @@ Restrict escaping and footnote edits to the newly inserted text."
            (insert ":")
            (djot--insert-escaped-html (cadr ev))
            (insert ":"))
-          ('raw-inline
-           (when (string= (cadr ev) "html")
-             (insert (car (cddr ev)))))
-          ('raw-block
+          ((or 'raw-inline 'raw-block)
            (when (string= (cadr ev) "html")
              (insert (car (cddr ev)))))
           ('thematic-break
@@ -4092,20 +4158,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                ('strong   (djot--insert-open-tag "<strong>" "<strong" meta))
                ('code     (djot--insert-open-tag "<code>" "<code" meta))
                ('span     (djot--insert-open-tag "<span>" "<span" meta))
-               ('link
-                (let ((href (plist-get meta :href))
-                      (attrs (plist-get meta :attrs)))
-                  (if attrs
-                      (let ((full (if href
-                                      (djot--attrs-merge
-                                       (list (cons "href" href)) attrs)
-                                    attrs)))
-                        (djot--insert-open-tag "<a>" "<a" full))
-                    (if (not href)
-                        (insert "<a>")
-                      (insert "<a href=\"")
-                      (djot--insert-escaped-attr href)
-                      (insert "\">")))))
+               ('link (djot--insert-link-open meta))
                ('section
                 (if (and meta (null (cdr meta)) (string= (caar meta) "id"))
                     (progn
@@ -4160,21 +4213,7 @@ Restrict escaping and footnote edits to the newly inserted text."
                ('caption
                 (djot--insert-open-tag "<caption>" "<caption" meta))
                ('table-row (insert "<tr>\n"))
-               ('table-cell
-                (let ((head (plist-get meta :head))
-                      (align (plist-get meta :align)))
-                  (push (if head 'th 'td) close-stack)
-                  (insert (if head
-                              (pcase align
-                                ('left "<th style=\"text-align: left;\">")
-                                ('center "<th style=\"text-align: center;\">")
-                                ('right "<th style=\"text-align: right;\">")
-                                (_ "<th>"))
-                            (pcase align
-                              ('left "<td style=\"text-align: left;\">")
-                              ('center "<td style=\"text-align: center;\">")
-                              ('right "<td style=\"text-align: right;\">")
-                              (_ "<td>"))))))
+               ('table-cell (push (djot--insert-cell-open meta) close-stack))
                ('footnote-section
                 (insert "<section role=\"doc-endnotes\">\n<hr>\n<ol>\n"))
                ('footnote-item
@@ -4239,19 +4278,7 @@ Restrict escaping and footnote edits to the newly inserted text."
              ('table-cell
               (insert (if (eq (pop close-stack) 'th) "</th>\n" "</td>\n")))
              ('footnote-section (insert "</ol>\n</section>\n"))
-             ('footnote-item
-              (let* ((num (pop close-stack))
-                     (backlink
-                      (format (concat "<a href=\"#fnref%d\""
-                                      " role=\"doc-backlink\">\u21a9\ufe0e</a>")
-                              num)))
-                (if (and (>= (- (point) (point-min)) 5)
-                         (string= (buffer-substring (- (point) 5) (point))
-                                  "</p>\n"))
-                    (progn
-                      (delete-region (- (point) 5) (point))
-                      (insert backlink "</p>\n</li>\n"))
-                  (insert "<p>" backlink "</p>\n</li>\n"))))
+             ('footnote-item (djot--insert-note-end (pop close-stack)))
              ('mark (insert "</mark>"))
              ('insert (insert "</ins>"))
              ('delete (insert "</del>"))
