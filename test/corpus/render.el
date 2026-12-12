@@ -31,5 +31,19 @@ Replace each input string with the HTML agreed on by both renderers."
     (message "Emacs %s: both paths agree on %d cases"
              emacs-version (length docs))))
 
+(defun djot-corpus-stream ()
+  "Render one JSON array per line for reduction, until a blank line.
+The final results are verified separately with both rendering paths."
+  (let ((coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix)
+        (gc-cons-threshold (* 64 1024 1024))
+        line)
+    (while (not (string-empty-p (setq line (read-string ""))))
+      (let ((docs (json-parse-string line :array-type 'array)))
+        (dotimes (i (length docs))
+          (aset docs i (djot-render-html (aref docs i))))
+        (princ (json-serialize docs))
+        (terpri)))))
+
 (provide 'djot-corpus-render)
 ;;; render.el ends here

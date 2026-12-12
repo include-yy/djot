@@ -215,6 +215,11 @@ and open `index.html` in the new directory. The [per-case report](test/corpus/RE
 keeps the source and all three HTML strings, with separate JSONL files for
 regressions, new matches and persistent differences.
 
+Run `python3 test/corpus/reduce.py --replay --output scratch/reports/minima`
+to inspect the [saved reductions](test/corpus/README.md#自动缩减失败样本)
+offline. Toggle between the original input and the shorter reproducer in
+`index.html`. A live reduction also requires Node.js and the pinned djot.js build.
+
 To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
 The benchmark includes nested spans, explicit delimiters and incomplete
 destinations. The `mixed-spans` case alternates strong and emphasis inside

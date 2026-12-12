@@ -83,6 +83,13 @@ def compare(docs, expected, before, actual):
     return rows
 
 
+def write_page(dest, rows, summary):
+    """Render either comparison or reduction rows without executing sample HTML."""
+    template = (check.HERE / "report.html").read_text(encoding="utf-8")
+    payload = check.compact({"summary": summary, "cases": rows}).replace(b"<", b"\\u003c")
+    (dest / "index.html").write_bytes(template.encode().replace(b"<!--CORPUS_DATA-->", payload))
+
+
 def write_report(dest, rows, previous, current):
     counts = {key: 0 for key in ("matched", "corrected", "regressions", "remaining")}
     for row in rows:
@@ -96,10 +103,6 @@ def write_report(dest, rows, previous, current):
         "remaining_changed": sum(r["status"] == "remaining" and r["changed"]
                                  for r in rows),
     }
-    # Only text is displayed. A sample may itself contain a closing script tag.
-    template = (check.HERE / "report.html").read_text(encoding="utf-8")
-    payload = check.compact({"summary": summary, "cases": rows}).replace(b"<", b"\\u003c")
-    page = template.encode().replace(b"<!--CORPUS_DATA-->", payload)
     dest.mkdir(parents=True, exist_ok=False)
     for group in ("cases", "corrected", "regressions", "remaining"):
         with (dest / f"{group}.jsonl").open("wb") as output:
@@ -108,7 +111,7 @@ def write_report(dest, rows, previous, current):
                     output.write(check.compact(row) + b"\n")
     (dest / "summary.json").write_bytes(
         (json.dumps(summary, ensure_ascii=False, indent=2) + "\n").encode())
-    (dest / "index.html").write_bytes(page)
+    write_page(dest, rows, summary)
     return summary
 
 

@@ -41,6 +41,7 @@ jobs:
         run: |
           python3 test/corpus/check.py --baseline
           python3 test/corpus/test_report.py
+          python3 test/corpus/test_reduce.py
 
       - name: Run ERT tests
         run: |

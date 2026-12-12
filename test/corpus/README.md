@@ -118,6 +118,71 @@ Git 提交。它们各自的源码 SHA-256 和输出摘要随报告保存。`tra
 再对比 `1fab2fd` 的解析器，可见新增一致 333 例，回退 0 例，仍有差异 2,660 例。
 后续工作区的结果可能变化。
 
+## 自动缩减失败样本
+
+[reduce.py](reduce.py) 沿用逐例报告的输入编号和分类。先用下面的命令离线还原已保存的
+结果，再打开输出目录中的 `index.html`。这一步只依赖 Python 标准库，不运行解析器。
+输出目录要选新路径。
+
+```sh
+python3 test/corpus/reduce.py --replay --output scratch/reports/minima
+```
+
+页面可以在原始输入和缩减复现之间切换，三份 HTML 会一起切换。输入 `#11358` 可直接
+定位一个链接目标回退。搜索 `[]([^])` 可找到缩成这一输入的三个回退样本。
+编号始终对应完整语料，结果不会因为缩减后内容相同而合并。
+
+### 重新运行缩减
+
+原始快照只有已知输入的 HTML。每次删字符都会产生新输入，因此实时缩减需要 Node.js
+和[固定版本的本地 CommonJS 构建](#重新生成参考输出)。可用 `DJOT_JS` 环境变量代替
+`--djot-js`。Emacs 定位顺序与 `check.py` 相同。只指定可信的 Git 提交和本地构建。
+
+```sh
+# 先复验 13 个回退。也可以把 --regressions-only 换成 --case 11358 --case 12869。
+python3 test/corpus/reduce.py --previous ea18f35 --djot-js ../djot-js-reference/lib \
+  --regressions-only --output scratch/reports/regression-minima
+
+# 缩减当前工作区相对 djot.js 的全部差异，用 ea18f35 区分回退与持续差异。
+python3 test/corpus/reduce.py --previous ea18f35 --djot-js ../djot-js-reference/lib \
+  --output scratch/reports/all-minima
+```
+
+省略 `--previous` 时沿用 `1fab2fd`。要复现这次归档，请使用 `djot.el` 内容与
+`1fab2fd` 一致的工作区，并显式选择 `ea18f35` 作为旧版。命令会在生成任何候选前
+用实时 djot.js 渲染 14,500 份原文，校验整批参考输出的摘要。即使指定 `--case`，
+也会先验证基线并重新计算原始差异。
+
+### 接受一次删除的条件
+
+1. 当前输出仍与参考不同，且保留**首处可观察差异**的方向和类型。按 HTML 标签和
+   文本字符比较，标签相同时区分属性缺失、多出、值不同或格式差异。例如
+   `<a> -> '['` 表示参考在此输出链接标签，当前版输出字面左方括号。
+2. 回退样本仍须满足旧版与参考一致，持续差异样本则要求旧版仍与参考不同。
+   不接受仅靠参考解析器抛错得到的候选。
+3. 从约半个输入长度开始尝试按块删除，失败时把块长减半，直至逐字符尝试。
+   候选按 Unicode 码点删除，跨样本共享已计算的结果。最终重启独立进程，用 Elisp 源码
+   和实时 djot.js 重新渲染每个结果及其所有单字符删除版本，同时核对 Elisp 两条渲染路径。
+
+这里的最小性是指**再删任意一个字符都无法同时满足上述条件**。多字符组合删除仍可能得到
+更短的输入。可观察差异相同也不能证明根因相同，归类时要对照原始上下文。
+
+### 输出与历史证据
+
+- `reduced.jsonl` 每行保留原始报告字段、`signature` 和 `minimal`。后者包括缩减后的
+  `source`、`reference`、`before`、`actual` 和 `changed`。`regressions.jsonl` 与
+  `remaining.jsonl` 分别列出两类样本。
+- `reference-errors.jsonl` 单列 djot.js 拒绝的候选和错误消息。`summary.json` 记录
+  输入与版本摘要、分类、字符总数、不同复现数、异常候选数。
+- `archive.json.gz` 省去能从语料与固定参考恢复的字段。仓库内的
+  [reduced-1fab2fd.json.gz](reduced-1fab2fd.json.gz) 来自上述全量命令，`--replay`
+  验证摘要后恢复报告。CI 运行 `python3 test/corpus/test_reduce.py` 检查算法与归档，
+  不在每次提交时重新搜索所有候选。
+
+本次归档覆盖 13 个回退和 2,647 个持续差异。2,660 份原文共 205,796 个字符，
+缩减后为 27,664 个字符，共 1,152 份不同复现。搜索中有 10 份候选触发参考实现异常，
+最终复现及其单字符复验均未触发这些异常。
+
 ## 语料与编号
 
 [generate.py](generate.py) 用种子 `45672` 和同一条随机序列生成两组输入。

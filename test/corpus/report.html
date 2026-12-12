@@ -21,6 +21,10 @@ button:disabled{opacity:.4;cursor:default}
 nav{display:grid;grid-template-columns:repeat(5,1fr);gap:9px}
 nav button{display:flex;align-items:center;justify-content:space-between;padding:10px 15px;font-weight:500}
 nav b{font:600 21px monospace}
+nav.reduced{grid-template-columns:repeat(3,1fr)}
+#sizes{margin-left:auto}
+#toggle{color:#2157aa}
+#signature{overflow-wrap:anywhere}
 nav [aria-pressed=true]{background:#183b68;color:#fff;border-color:#183b68}
 .workspace{display:grid;grid-template-columns:295px minmax(0,1fr);margin-top:16px;background:white;border:1px solid #d4dce6;border-radius:10px;overflow:hidden}
 aside{min-width:0;border-right:1px solid #dde3eb;display:flex;flex-direction:column}
@@ -51,7 +55,7 @@ details code{font-size:12px}
 </style>
 <main>
   <header>
-    <div><h1><b>djot.el</b>逐例差分报告</h1><small id="versions"></small></div>
+    <div><h1><b>djot.el</b><span id="title">逐例差分报告</span></h1><small id="versions"></small></div>
     <div id="totals"></div>
   </header>
   <nav aria-label="按比较结果筛选"></nav>
@@ -76,7 +80,10 @@ details code{font-size:12px}
           <label><input type="checkbox" id="spaces"> 显示空白</label>
           <button id="prev">上一例</button><button id="next">下一例</button>
         </div>
-        <h2>Djot 源码</h2><pre id="source"></pre>
+        <h2><span id="mode">Djot 源码</span><small id="sizes"></small>
+          <button id="toggle" hidden>查看原始输入</button>
+        </h2><pre id="source"></pre>
+        <small id="signature"></small>
         <div class="columns">
           <section><h2>参考输出 <small>djot.js</small></h2><pre id="reference"></pre></section>
           <section><h2>当前输出 <small id="result"></small></h2><pre id="actual"></pre></section>
@@ -93,15 +100,26 @@ details code{font-size:12px}
 "use strict";
 const $ = id => document.getElementById(id);
 const {summary:s, cases} = JSON.parse($("data").textContent);
-const labels = {regressions:"回退", corrected:"新增一致", remaining:"仍有差异", matched:"持续一致", all:"全部"};
+const reduced = s.kind === "reduction";
+const labels = reduced ? {regressions:"回退",remaining:"仍有差异",all:"全部"} :
+  {regressions:"回退", corrected:"新增一致", remaining:"仍有差异", matched:"持续一致", all:"全部"};
 const num = n => n.toLocaleString("en-US");
 const short = v => v.label.slice(0,10) + " · " + v.source_sha256.slice(0,8);
 $("versions").textContent = short(s.before) + "  →  " + short(s.actual);
-$("totals").textContent = "与参考一致  " + num(s.matches_before) + "  →  " + num(s.matches_after) + "  /  " + num(s.total);
+if (reduced) {
+  document.title = "djot.el · 失败样本缩减";
+  $("title").textContent = "失败样本缩减";
+  $("totals").textContent = "字符总数  " + num(s.original_chars) + " → " + num(s.minimal_chars);
+  document.querySelector("nav").className = "reduced";
+  $("toggle").hidden = false;
+  $("changed").parentElement.lastChild.textContent = " 只看原始输出有变化的样本";
+} else {
+  $("totals").textContent = "与参考一致  " + num(s.matches_before) + "  →  " + num(s.matches_after) + "  /  " + num(s.total);
+}
 $("meta").style.whiteSpace = "pre-wrap";
 $("meta").textContent = JSON.stringify(s,null,2);
 let filter = s.counts.regressions ? "regressions" : s.counts.remaining ? "remaining" : "all";
-let selected = 0, rows = [];
+let selected = 0, rows = [], original = false;
 const pageSize = 100;
 for (const [key,title] of Object.entries(labels)) {
   const btn = document.createElement("button");
@@ -132,7 +150,8 @@ function show(id, text, ref) {
 }
 function select(i) {
   selected = i;
-  const item = rows[i];
+  const record = rows[i];
+  const item = reduced && !original ? record?.minimal : record;
   $("detail").hidden = !item;
   $("empty").hidden = !!item;
   $("count").textContent = (item ? num(i+1) : 0) + " / " + num(rows.length);
@@ -144,9 +163,16 @@ function select(i) {
   if (!item) { $("list").replaceChildren(); return; }
   $("prev").disabled = i === 0;
   $("next").disabled = i === rows.length-1;
-  $("id").textContent = "#" + item.case;
-  $("status").textContent = labels[item.status] + (item.changed ? " · 输出已变" : "");
-  $("status").className = item.status;
+  $("id").textContent = "#" + record.case;
+  $("status").textContent = labels[record.status] + (item.changed ? " · 输出已变" : "");
+  $("status").className = record.status;
+  if (reduced) {
+    $("mode").textContent = original ? "原始输入" : "缩减复现";
+    $("toggle").textContent = original ? "查看缩减复现" : "查看原始输入";
+    $("sizes").textContent = Array.from(record.source).length + " → " +
+      Array.from(record.minimal.source).length + " 字符";
+    $("signature").textContent = "首处差异（参考 → 当前）  " + record.signature;
+  }
   $("result").textContent = item.actual === item.reference ? "一致" : "有差异";
   $("prior").textContent = item.before === item.reference ? "一致" : "有差异";
   show("source",item.source);
@@ -161,7 +187,7 @@ function select(i) {
       btn.dataset.id = row.case;
       const number = document.createElement("b"), code = document.createElement("code");
       number.textContent = "#" + row.case;
-      code.textContent = row.source.split("\n")[0];
+      code.textContent = (row.minimal || row).source.split("\n")[0];
       btn.className = row.status;
       btn.append(number,labels[row.status],code);
       btn.onclick = () => select(first+j);
@@ -185,7 +211,8 @@ function search() {
     if (id !== null) return id === row.case;
     if (active !== "all" && row.status !== active) return false;
     if ($("changed").checked && !row.changed) return false;
-    return !q || [row.source,row.reference,row.before,row.actual].some(t=>t.includes(q));
+    const contains = r => [r.source,r.reference,r.before,r.actual].some(t=>t.includes(q));
+    return !q || contains(row) || (reduced && (contains(row.minimal) || row.signature.includes(q)));
   });
   $("list").replaceChildren();
   select(0);
@@ -193,6 +220,7 @@ function search() {
 $("query").oninput = search;
 $("changed").onchange = search;
 $("spaces").onchange = () => select(selected);
+$("toggle").onclick = () => { original = !original; select(selected); };
 $("prev").onclick = () => select(selected-1);
 $("next").onclick = () => select(selected+1);
 search();

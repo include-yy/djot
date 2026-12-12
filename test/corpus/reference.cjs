@@ -1,10 +1,29 @@
 // SPDX-License-Identifier: MIT
-// Called only when rebuilding the frozen reference, with the corpus on stdin.
+// Snapshot builds read one array. The reducer sends one array per line.
 const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const djot = require(resolve(process.argv[2]));
 if (djot.version !== "0.3.2") {
   throw new Error("Expected djot.js 0.3.2, got " + djot.version);
 }
-const docs = JSON.parse(readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify(docs.map(s => djot.renderHTML(djot.parse(s)))));
+const mode = process.argv[3];
+function render(data) {
+  const docs = JSON.parse(data);
+  return JSON.stringify(docs.map(s => {
+    try {
+      return djot.renderHTML(djot.parse(s));
+    } catch (error) {
+      // A rejected deletion is not evidence of an HTML difference.
+      // Never tolerate errors when creating or checking the reference.
+      if (mode !== "--stream" && mode !== "--candidates") throw error;
+      return {error: String(error.message)};
+    }
+  }));
+}
+
+if (mode === "--stream") {
+  const lines = require("node:readline").createInterface({input: process.stdin});
+  lines.on("line", line => process.stdout.write(render(line) + "\n"));
+} else {
+  process.stdout.write(render(readFileSync(0, "utf8")));
+}
