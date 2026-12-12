@@ -13,7 +13,14 @@ header{justify-content:space-between;margin-bottom:18px}
 h1{font-size:21px;letter-spacing:.02em;margin:0}
 h1 b{color:#2157aa;font:700 23px monospace;margin-right:15px}
 small,summary{color:#53667d;font-size:13px}
-button,input{font:inherit;color:inherit;border:1px solid #d4dce6;border-radius:6px;background:white;padding:6px 11px}
+button,input,select{font:inherit;color:inherit;border:1px solid #d4dce6;border-radius:6px;background:white;padding:6px 11px}
+select{min-width:0;width:100%;font-size:13px}
+#analysis{padding:12px 14px;margin-top:14px;background:#edf4fc;border-left:3px solid #3264a8;border-radius:4px}
+#analysis small,#analysis code{display:block}
+#analysis details{margin:6px 0 0}
+#analysis pre{background:#fff;margin:6px 0}
+#cluster{padding:3px 8px;font-size:12px;margin-left:auto}
+.search{grid-template-columns:minmax(0,1fr)}
 button,summary{cursor:pointer}
 button:hover{background:#eef4ff}
 :focus-visible{outline:3px solid #549af0;outline-offset:-2px}
@@ -63,6 +70,15 @@ details code{font-size:12px}
     <aside>
       <div class="search">
         <input type="search" id="query" placeholder="输入编号或搜索源码、HTML" aria-label="输入编号或搜索源码、HTML">
+        <select id="family" hidden aria-label="按原文归因筛选"><option value="">全部原文归因</option></select>
+        <select id="agreement" hidden aria-label="按归因复核结果筛选">
+          <option value="">全部复核结果</option>
+          <option value="same">原文与短例同类</option>
+          <option value="different">短例指向另一类</option>
+          <option value="original-only">仅原文有明确归因</option>
+          <option value="unresolved">原文尚未解释</option>
+        </select>
+        <button id="clearCluster" hidden>退出相同复现分组</button>
         <label><input type="checkbox" id="changed"> 只看前后输出有变化的样本</label>
         <div class="pages">
           <button id="back">上一页</button>
@@ -80,6 +96,12 @@ details code{font-size:12px}
           <label><input type="checkbox" id="spaces"> 显示空白</label>
           <button id="prev">上一例</button><button id="next">下一例</button>
         </div>
+        <section id="analysis" hidden>
+          <div class="row"><strong id="cause"></strong><button id="cluster"></button></div>
+          <small id="relation"></small>
+          <div id="reason"></div>
+          <details id="controls"><summary id="controlLabel"></summary><div id="proof"></div></details>
+        </section>
         <h2><span id="mode">Djot 源码</span><small id="sizes"></small>
           <button id="toggle" hidden>查看原始输入</button>
         </h2><pre id="source"></pre>
@@ -100,26 +122,50 @@ details code{font-size:12px}
 "use strict";
 const $ = id => document.getElementById(id);
 const {summary:s, cases} = JSON.parse($("data").textContent);
-const reduced = s.kind === "reduction";
+const triage = s.kind === "triage";
+const reduced = s.kind === "reduction" || triage;
 const labels = reduced ? {regressions:"回退",remaining:"仍有差异",all:"全部"} :
   {regressions:"回退", corrected:"新增一致", remaining:"仍有差异", matched:"持续一致", all:"全部"};
 const num = n => n.toLocaleString("en-US");
 const short = v => v.label.slice(0,10) + " · " + v.source_sha256.slice(0,8);
 $("versions").textContent = short(s.before) + "  →  " + short(s.actual);
+const clusterCounts = new Map();
+let cluster = "";
 if (reduced) {
-  document.title = "djot.el · 失败样本缩减";
-  $("title").textContent = "失败样本缩减";
-  $("totals").textContent = "字符总数  " + num(s.original_chars) + " → " + num(s.minimal_chars);
+  $("title").textContent = triage ? "差异归因" : "失败样本缩减";
+  document.title = "djot.el · " + $("title").textContent;
   document.querySelector("nav").className = "reduced";
   $("toggle").hidden = false;
   $("changed").parentElement.lastChild.textContent = " 只看原始输出有变化的样本";
+  if (!triage) {
+    $("totals").textContent = "字符总数  " + num(s.original_chars) + " → " + num(s.minimal_chars);
+  } else {
+    $("analysis").hidden = $("family").hidden = $("agreement").hidden = false;
+    $("totals").textContent = s.family_count + " 类 · " + num(s.assigned) + " 份有对照依据 · " + num(s.unresolved) + " 份待查";
+    for (const g of s.families) $("family").add(new Option(g.title+" · "+g.count, g.key));
+    $("family").add(new Option("尚未解释 · "+s.unresolved,"unresolved"));
+    for (const row of cases) clusterCounts.set(row.cluster,(clusterCounts.get(row.cluster)||0)+1);
+    $("family").onchange = $("agreement").onchange = () => {
+      $("query").value = "";
+      cluster = "";
+      search();
+    };
+    $("clearCluster").onclick = () => { cluster=""; search(); };
+  }
 } else {
   $("totals").textContent = "与参考一致  " + num(s.matches_before) + "  →  " + num(s.matches_after) + "  /  " + num(s.total);
 }
 $("meta").style.whiteSpace = "pre-wrap";
 $("meta").textContent = JSON.stringify(s,null,2);
-let filter = s.counts.regressions ? "regressions" : s.counts.remaining ? "remaining" : "all";
-let selected = 0, rows = [], original = false;
+let filter = triage ? "all" : s.counts.regressions ? "regressions" : s.counts.remaining ? "remaining" : "all";
+let selected = 0, rows = [], original = triage;
+function reset(key, identical="") {
+  filter = key;
+  cluster = identical;
+  $("query").value = $("family").value = $("agreement").value = "";
+  $("changed").checked = false;
+  search();
+}
 const pageSize = 100;
 for (const [key,title] of Object.entries(labels)) {
   const btn = document.createElement("button");
@@ -128,7 +174,7 @@ for (const [key,title] of Object.entries(labels)) {
   const n = document.createElement("b");
   n.textContent = num(key === "all" ? s.total : s.counts[key]);
   btn.append(n);
-  btn.onclick = () => { filter = key; $("query").value = ""; $("changed").checked = false; search(); };
+  btn.onclick = () => reset(key);
   document.querySelector("nav").append(btn);
 }
 function visible(text) {
@@ -148,6 +194,31 @@ function show(id, text, ref) {
   mark.textContent = visible(a.slice(start,a.length-end).join("")) || "∅";
   el.replaceChildren(visible(a.slice(0,start).join("")),mark,visible(a.slice(a.length-end).join("")));
 }
+function showAnalysis(record,item) {
+  const a = item.analysis;
+  const title = key => s.catalogue[key]?.[0] || "尚未解释";
+  const why = {
+    ambiguous:"多个机制产生同等级证据，暂不指定主因。",
+    "no-match":"已做对照，但两边未恢复一致。",
+    "no-probe":"尚无适用的对照规则。",
+    "both-changed":"改写后两边都改变了原输出，证据不足。"
+  };
+  $("cause").textContent = (original ? "原文 · " : "短例 · ") + title(a.cause);
+  $("relation").textContent = "原文归因：" + title(record.analysis.cause) +
+    "　缩减复核：" + title(record.minimal.analysis.cause);
+  $("reason").textContent = why[a.reason] || s.catalogue[a.cause][2];
+  $("cluster").textContent = "相同短例 · " + clusterCounts.get(record.cluster);
+  $("cluster").onclick = () => reset("all",record.cluster);
+  $("controls").hidden = !a.witnesses.length;
+  $("controlLabel").textContent = "查看对照输入 · " + a.attempts + " 次尝试";
+  $("proof").replaceChildren();
+  for (const w of a.witnesses) {
+    const note = document.createElement("small"), code = document.createElement("pre");
+    note.textContent = title(w.key)+" · 两边输出均等于原"+(w.preserved==="reference"?"参考输出":"Elisp 输出");
+    code.textContent = visible(w.control);
+    $("proof").append(note,code);
+  }
+}
 function select(i) {
   selected = i;
   const record = rows[i];
@@ -166,6 +237,7 @@ function select(i) {
   $("id").textContent = "#" + record.case;
   $("status").textContent = labels[record.status] + (item.changed ? " · 输出已变" : "");
   $("status").className = record.status;
+  if (triage) showAnalysis(record,item);
   if (reduced) {
     $("mode").textContent = original ? "原始输入" : "缩减复现";
     $("toggle").textContent = original ? "查看缩减复现" : "查看原始输入";
@@ -180,7 +252,7 @@ function select(i) {
   show("actual",item.actual,item.reference);
   show("before",item.before,item.reference);
   // Materialize a single page, even for the 14,500-case view.
-  if (!list.children[i-first] || list.children[i-first].dataset.id !== String(item.case)) {
+  if (!list.children[i-first] || list.children[i-first].dataset.id !== String(record.case)) {
     list.replaceChildren();
     rows.slice(first,first+pageSize).forEach((row,j)=>{
       const btn = document.createElement("button");
@@ -189,7 +261,8 @@ function select(i) {
       number.textContent = "#" + row.case;
       code.textContent = (row.minimal || row).source.split("\n")[0];
       btn.className = row.status;
-      btn.append(number,labels[row.status],code);
+      const label = triage ? (s.catalogue[row.analysis.cause]?.[0] || "尚未解释") : labels[row.status];
+      btn.append(number,label,code);
       btn.onclick = () => select(first+j);
       list.append(btn);
     });
@@ -206,9 +279,13 @@ function search() {
   const q = $("query").value.trim(), id = /^#?\d+$/.test(q) ? Number(q.replace("#","")) : null;
   const active = id === null ? filter : "all";
   $("changed").disabled = id !== null;
+  $("clearCluster").hidden = !cluster;
   document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.key === active));
   rows = cases.filter(row => {
     if (id !== null) return id === row.case;
+    if (cluster && row.cluster !== cluster) return false;
+    if ($("family").value && row.analysis.cause !== $("family").value) return false;
+    if ($("agreement").value && row.agreement !== $("agreement").value) return false;
     if (active !== "all" && row.status !== active) return false;
     if ($("changed").checked && !row.changed) return false;
     const contains = r => [r.source,r.reference,r.before,r.actual].some(t=>t.includes(q));

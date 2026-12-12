@@ -220,6 +220,11 @@ to inspect the [saved reductions](test/corpus/README.md#自动缩减失败样本
 offline. Toggle between the original input and the shorter reproducer in
 `index.html`. A live reduction also requires Node.js and the pinned djot.js build.
 
+The [triage analysis (中文)](docs/triage.zh-CN.md) groups discrepancies
+by the behavior of controlled input edits. Run
+`python3 test/corpus/triage.py --output scratch/reports/triage` to inspect
+the evidence, unresolved cases and shared reproductions offline.
+
 To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
 The benchmark includes nested spans, explicit delimiters and incomplete
 destinations. The `mixed-spans` case alternates strong and emphasis inside

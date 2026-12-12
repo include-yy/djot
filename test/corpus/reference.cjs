@@ -10,6 +10,12 @@ const mode = process.argv[3];
 function render(data) {
   const docs = JSON.parse(data);
   return JSON.stringify(docs.map(s => {
+    if (mode === "--events") {
+      // This corpus uses only BMP characters. Our consumers index code points.
+      if (s.length !== Array.from(s).length) throw new Error("Non-BMP source");
+      return Array.from(djot.parseEvents(s),
+        e => [e.annot, e.startpos, e.endpos + 1]);
+    }
     try {
       return djot.renderHTML(djot.parse(s));
     } catch (error) {

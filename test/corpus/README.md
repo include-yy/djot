@@ -183,6 +183,54 @@ python3 test/corpus/reduce.py --previous ea18f35 --djot-js ../djot-js-reference/
 缩减后为 27,664 个字符，共 1,152 份不同复现。搜索中有 10 份候选触发参考实现异常，
 最终复现及其单字符复验均未触发这些异常。
 
+## 差异归因
+
+[1.5 分析记录](../../docs/triage.zh-CN.md)列出了 18 类候选机制、代表编号和待查样本。
+[triage.py](triage.py) 固定分析 `1fab2fd` 这批缩减结果。离线回放只需 Python 标准库。
+
+```sh
+python3 test/corpus/triage.py --output scratch/reports/causes
+python3 test/corpus/test_triage.py
+```
+
+打开 `index.html`。先按原文归因筛选，再看短例是否也得到同一解释。切换原文和短例时，
+“查看对照输入”显示对应的局部改写，以及改写后两边共同保留的输出。
+按编号定位 `#92` 并点击“相同短例”，可查看缩成 `[[]][]` 的 105 份原文。
+按“回退”查看 13 例，或筛选“尚未解释”检查证据不足及多因竞争的情形。
+
+| 文件 | 用途 |
+|---|---|
+| `families.json` | 每类原文数、代表例、候选机制、实现入口、原始编号和回退编号 |
+| `cases.jsonl` | 逐例保留原文、缩减、三份 HTML、两次归因及对照输入 |
+| `clusters.jsonl` | 按短例精确去重，以其 UTF-8 SHA-256 前 16 位标识分组，保留所有原始编号和原文归因分布 |
+| `unresolved.jsonl`、`regressions.jsonl` | 证据不足的原文和早期回退的独立视图 |
+| `summary.json`、`controls.json.gz` | 统计与版本摘要、可重放的对照实验记录 |
+
+原文和短例独立判断。`analysis.cause` 为归因键，`unresolved` 表示待查。
+`witnesses` 中 `edits` 的每项是 `[起点, 终点, 替换文字]`，使用未修改输入的
+Unicode 码点位置，从 0 开始，终点不含在内。`preserved` 指向改写后两边共同保留的
+HTML 字段。`agreement` 区分同类、异类、仅原文有结论和原文未解释四种状态。
+一份短例能出现在多个原文类别中，不能把各组的短例数相加当作总数。
+
+### 复核对照实验
+
+要重新执行对照，需要含 `1fab2fd` 的 Git 历史、Emacs、Node.js 及下文的参考构建。
+命令读取指定历史源码，工作区对解析器的修改不会混入本次分析。请使用新的输出目录。
+
+```sh
+python3 test/corpus/triage.py --live ../djot-js-reference/lib --output scratch/reports/causes-live
+```
+
+程序先核对参考实现对 14,500 例生成的完整 HTML 摘要，然后核对原文和短例。
+[probes.py](probes.py) 利用 djot.js 的事件区间提出局部对照，实际渲染结果决定是否接受。
+固定语料仅含基本多文种平面字符。实时模式遇到平面外字符会停止，避免把 JS 的 UTF-16
+偏移误当作 Python 码点位置。
+
+与离线报告的 `controls_sha256` 比较即可确认实验是否重现。摘要针对解压后的数据。
+[归档](controls-1fab2fd.json.gz)绑定 1.4 快照和按字典序排列的输入摘要，
+每份输入记录规则、改写区间和比较结论。离线模式校验摘要并重新计算分组。
+如果改动规则，先在独立目录比较报告，再审查是否更新归档和测试。
+
 ## 语料与编号
 
 [generate.py](generate.py) 用种子 `45672` 和同一条随机序列生成两组输入。
