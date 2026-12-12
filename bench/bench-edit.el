@@ -231,6 +231,16 @@ Use the Park-Miller generator with SEED for reproducible positions."
 
 ;;;; Timing a rebuild with and without the optional block index
 
+(defun djot-edit-bench--markers ()
+  "Count actual index markers for comparisons with older parsers."
+  (let ((count 0))
+    (dolist (index (list djot--edit-index djot--edit-blocks))
+      (mapc (lambda (entry)
+              (dotimes (i 2)
+                (when (markerp (aref entry i)) (setq count (1+ count)))))
+            index))
+    count))
+
 (defun djot-bench-edit-rebuild ()
   "Measure how much of a list edit is spent releasing the old index."
   (let ((unit (djot-edit-bench--unit))
@@ -256,8 +266,7 @@ Use the Park-Miller generator with SEED for reproducible positions."
                 (progn
                   (advice-add 'djot--edit-clear :around watch)
                   (dotimes (i 3)
-                    (let* ((markers (* 2 (+ (length djot--edit-index)
-                                            (length djot--edit-blocks))))
+                    (let* ((markers (djot-edit-bench--markers))
                            (edit (lambda (_)
                                    (insert "x")
                                    (djot-buffer-events)))
@@ -266,5 +275,88 @@ Use the Park-Miller generator with SEED for reproducible positions."
                                      markers (1+ i) ms (or clear-ms 0.0)))
                       (setq clear-ms nil))))
               (advice-remove 'djot--edit-clear watch))))))))
+
+(defun djot-edit-bench--ms (start end)
+  "Return elapsed milliseconds between START and END."
+  (* 1000 (float-time (time-subtract end start))))
+
+(defun djot-bench-edit-followup ()
+  "Measure rebuilding, the next query, mode shutdown and a final collection.
+Use the caller's GC policy.  Report milliseconds for the 41-copy workload."
+  (let* ((unit (djot-edit-bench--unit))
+         (doc (apply #'concat (make-list 41 unit))))
+    (princ "Trial Rebuild-ms GCs GC-ms Next-ms Disable-ms Collect-ms\n")
+    (dotimes (i 5)
+      (with-temp-buffer
+        (insert doc)
+        (djot-incremental-mode 1)
+        (djot-edit-bench--locate (1+ (* 20 (length unit)))
+                                 (assq 'list djot-edit-bench--targets))
+        (djot-block-at-point)
+        (djot-buffer-events)
+        (garbage-collect)
+        (let* ((count gcs-done)
+               (elapsed gc-elapsed)
+               (start (current-time))
+               (events (progn (insert "x") (djot-buffer-events)))
+               (end (current-time))
+               (gcs (- gcs-done count))
+               (gc-ms (* 1000 (- gc-elapsed elapsed)))
+               (query-start (current-time))
+               (again (djot-buffer-events))
+               (queried (current-time)))
+          (djot-incremental-mode -1)
+          (let ((disabled (current-time)))
+            (unless (eq events again) (error "Unexpected cache miss"))
+            (setq events nil again nil)
+            (garbage-collect)
+            (princ (format "%d %.4f %d %.4f %.4f %.4f %.4f\n"
+                           (1+ i) (djot-edit-bench--ms start end) gcs gc-ms
+                           (djot-edit-bench--ms query-start queried)
+                           (djot-edit-bench--ms queried disabled)
+                           (* 1000 (float-time (time-since disabled)))))))))))
+
+(defun djot-bench-edit-bursts ()
+  "Apply batches of 32 local edits before querying either index.
+Paragraphs alternate with read-only lists so the indexes differ in size."
+  (let ((state 125794) (count 0)
+        (gc-cons-threshold (* 64 1024 1024)))
+    (dolist (size '(6 31 64 255 512))
+      (with-temp-buffer
+        (insert
+         (mapconcat (lambda (i)
+                      (format "P%04d: Hello world!\n\n- item %d\n\n" i i))
+                    (number-sequence 0 (1- size)) ""))
+        (djot-incremental-mode 1)
+        (djot-block-at-point)
+        (let* ((old (djot-buffer-events))
+               (digest (djot-edit-bench--digest old))
+               (index djot--edit-index))
+          (dotimes (batch 25)
+            (dotimes (_ 32)
+              (setq state (% (* 48271 state) 2147483647))
+              (goto-char (point-min))
+              (search-forward (format "P%04d: " (% state size)))
+              (cond
+               ((and (eq (char-after) ?x) (zerop (% state 3))) (delete-char 1))
+               ((zerop (% state 2)) (insert-before-markers "x"))
+               (t (insert "x中")))
+              (setq count (1+ count)))
+            (unless (and (equal (djot-buffer-events)
+                                (djot-parse (buffer-string)))
+                         (eq index djot--edit-index))
+              (error "Snapshot mismatch or rebuild at %d/%d" size batch))
+            (goto-char (point-min))
+            (dotimes (i (* 2 size))
+              (let* ((kind (if (zerop (% i 2)) 'paragraph 'list))
+                     (expected (list :type kind :beg (point)
+                                     :end (1+ (line-end-position)))))
+                (unless (equal expected (djot-block-at-point))
+                  (error "Block mismatch at %d/%d/%d" size batch i)))
+              (forward-line 2)))
+          (djot-incremental-mode -1)
+          (unless (equal digest (djot-edit-bench--digest old))
+            (error "Initial snapshot changed at size %d" size)))))
+    (princ (format "Checked %d edits in batches of 32\n" count))))
 
 ;;; bench-edit.el ends here

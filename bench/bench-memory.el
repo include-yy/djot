@@ -217,7 +217,7 @@ point is missing or ambiguous.  Never write to the loaded file."
 
 (defun djot-memory--index-size (&optional starts ranges blocks)
   "Account for old indexes plus STARTS and new RANGES and BLOCKS.
-One index slot per entry, five slots per range, three per block.
+One index slot per entry, six slots per range, four per block.
 During a rebuild the new entries still live in lists before edit-clear."
   (let* ((r (length djot--edit-index)) (b (length djot--edit-blocks))
          (cells (+ r b (djot-memory--entry-slots djot--edit-index)
@@ -225,11 +225,11 @@ During a rebuild the new entries still live in lists before edit-clear."
     (djot-memory--peak 'cells (+ cells (length starts)
                                  (djot-memory--entry-slots ranges)
                                  (djot-memory--entry-slots blocks)))
-    (djot-memory--peak 'markers (* 2 (+ r b (length ranges) (length blocks))))
+    (djot-memory--peak 'entries (+ r b (length ranges) (length blocks)))
     cells))
 
 (defun djot-memory--watch-index ()
-  "Track the current cache roots, the first line and every marker."
+  "Track cache roots and entries, checking integer bounds and lazy shifts."
   (djot-memory--track djot--edit-result 'snapshot)
   (djot-memory--track djot--edit-index 'ranges)
   (djot-memory--track djot--edit-blocks 'blocks)
@@ -238,8 +238,10 @@ During a rebuild the new entries still live in lists before edit-clear."
   (djot-memory--track djot--edit-groups 'groups)
   (dolist (index (list djot--edit-index djot--edit-blocks))
     (mapc (lambda (entry)
-            (djot-memory--track (aref entry 0) 'marker)
-            (djot-memory--track (aref entry 1) 'marker))
+            (dotimes (i 3)
+              (unless (integerp (aref entry i))
+                (error "Noninteger position or shift")))
+            (djot-memory--track entry 'entry))
           index)))
 
 (defun djot-memory--check-events ()
@@ -252,7 +254,7 @@ During a rebuild the new entries still live in lists before edit-clear."
   "Replace the first event group repeatedly, discarding old snapshots."
   (dotimes (_ 32)
     (djot-memory--track djot--edit-result 'snapshot)
-    (djot-memory--track (car (aref (aref djot--edit-index 0) 2)) 'group)
+    (djot-memory--track (car (aref (aref djot--edit-index 0) 3)) 'group)
     (goto-char 3)
     (insert "x")
     (djot-memory--check-events)))
@@ -291,14 +293,14 @@ Only one thread touches the test buffer at a time."
          (djot-memory--watch-index)
          (djot-memory--local-edits)))
       (let* ((live (djot-memory--remaining))
-             (markers (or (cdr (assq 'marker live)) 0)))
-        (princ (format " %d %d" markers (or (cdr (assq 'line live)) 0)))
-        (unless (and (= markers (* 4 n))
+             (entries (or (cdr (assq 'entry live)) 0)))
+        (princ (format " %d %d" entries (or (cdr (assq 'line live)) 0)))
+        (unless (and (= entries (* 2 n))
                      (assq 'ranges live) (assq 'blocks live)
                      (not (assq 'snapshot live)) (not (assq 'group live)))
           (error "Unexpected retention after local edits: %S" live)))
       ;; Change block boundaries twice.  Each rebuild must release both
-      ;; indexes from the preceding generation, including their markers.
+      ;; indexes from the preceding generation, including their entries.
       (dotimes (step 2)
         (djot-memory--stage
          (lambda ()
@@ -315,18 +317,18 @@ Only one thread touches the test buffer at a time."
       (let ((old (djot-memory--remaining)))
         (when old (error "Retained after shutdown: %S" old)))
       (princ (format " %d %d OK\n" (gethash 'cells djot-memory--peaks)
-                     (gethash 'markers djot-memory--peaks))))))
+                     (gethash 'entries djot-memory--peaks))))))
 
 (defun djot-bench-memory-indexes ()
-  "Measure the vector slots and marker counts around cache replacement."
+  "Measure the vector slots and entry counts around cache replacement."
   (let ((probe (djot-memory--probe
                 'djot--edit-rebuild "(djot--edit-clear)"
                 '(djot-memory--index-size starts ranges blocks) t)))
     (unwind-protect
         (progn
           (advice-add 'djot--edit-rebuild :override probe)
-          (princ (concat "N Ranges Both Markers Old-line Peak-slots "
-                         "Peak-markers Lifetime\n"))
+          (princ (concat "N Ranges Both Entries Old-line Peak-slots "
+                         "Peak-entries Lifetime\n"))
           (dolist (n '(64 256 1024)) (djot-memory--indexes n)))
       (advice-remove 'djot--edit-rebuild probe))))
 

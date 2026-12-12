@@ -57,10 +57,11 @@ jobs:
           emacs -Q --batch -L . -l ./djot.elc -l bench/bench-depth.el \
             -f djot-bench-depth-check
 
-      - name: Replay a short sequence of buffer edits
+      - name: Replay individual and batched buffer edits
         run: |
           emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc \
-            -l bench/bench-edit.elc --eval "(djot-bench-edit-check '((1 32 2601)))"
+            -l bench/bench-edit.elc --eval "(djot-bench-edit-check '((1 32 2601)))" \
+            -f djot-bench-edit-bursts
 
       - name: Check upstream HTML and saved inline examples
         run: |

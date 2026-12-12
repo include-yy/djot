@@ -1983,7 +1983,7 @@
         (kill-buffer clone)))))
 
 (ert-deftest djot-test-incremental-marker-boundary ()
-  "Rebuild when insertion moves the start marker past the new text."
+  "Recognize structural insertions even with insert-before-markers."
   (with-temp-buffer
     (insert "First.\n\nSecond.")
     (djot-incremental-mode 1)
@@ -2117,6 +2117,74 @@
     (should (= closed n))
     (should-not (djot-parser-next parser))
     (should (equal (djot-events-to-html events) (djot-render-html doc)))))
+
+(ert-deftest djot-test-index-shifts ()
+  "Compare deferred suffix shifts with eagerly adjusted integer bounds."
+  (dolist (n '(1 2 7 8 9 31 32 33))
+    (let ((index (make-vector n nil)) (expected (make-vector n nil)))
+      (dotimes (i n)
+        (let ((start (1+ (* 10 i))))
+          (aset index i (vector start (+ start 8) 0))
+          (aset expected i (cons start (+ start 8)))))
+      ;; Visit every slot in a non-monotone order, growing and shrinking.
+      (dotimes (step (* 2 n))
+        (let ((slot (% (+ 5 (* 13 step)) n))
+              (delta (if (zerop (% step 3)) 3 -1)))
+          (djot--edit-shift index slot delta)
+          (dotimes (i n)
+            (let* ((bounds (aref expected i))
+                   (entry (aref index i))
+                   (hit (djot--edit-locate index i t))
+                   (offset (cdr hit)))
+              (when (> i slot) (setcar bounds (+ delta (car bounds))))
+              (when (>= i slot) (setcdr bounds (+ delta (cdr bounds))))
+              (should (= (car hit) i))
+              (should (= (+ offset (aref entry 0)) (car bounds)))
+              (should (= (+ offset (aref entry 1)) (cdr bounds)))
+              (should (equal (djot--edit-locate index (cdr bounds)) hit))
+              (should (= (djot--edit-containing index (car bounds)
+                                                (cdr bounds)) i)))))))))
+
+(ert-deftest djot-test-deferred-edit-positions ()
+  "Resolve dirty slots after later edits to earlier blocks and both edges."
+  (with-temp-buffer
+    (insert "First.\n\n- item\n\nSecond.\n\n~~~\n~~~\n\nLast.")
+    (djot-incremental-mode 1)
+    (djot-block-at-point)
+    (let* ((original (buffer-string))
+           (snapshot (djot-buffer-events))
+           (ranges djot--edit-index)
+           (blocks djot--edit-blocks))
+      (dolist (index (list ranges blocks))
+        (mapc (lambda (entry)
+                (dotimes (i 3) (should (integerp (aref entry i)))))
+              index))
+      (insert " 中文")
+      (goto-char (point-min))
+      (insert-before-markers "前")
+      (search-forward "~~~\n")
+      (insert "😀\n")
+      (goto-char (point-min))
+      (search-forward "Second")
+      (delete-char -3)
+      (goto-char (point-max))
+      (insert "!")
+      (should (= 4 (length djot--edit-dirty)))
+      (djot-test--check-buffer-events)
+      (should (eq ranges djot--edit-index))
+      (should (eq blocks djot--edit-blocks))
+      (should (equal snapshot (djot-parse original)))
+      ;; Compare every position, including blank separators and point-max.
+      (let ((text (buffer-string)) (source (current-buffer)))
+        (with-temp-buffer
+          (insert text)
+          (djot-incremental-mode 1)
+          (dotimes (i (point-max))
+            (goto-char (1+ i))
+            (should (equal (djot-block-at-point)
+                           (with-current-buffer source
+                             (goto-char (1+ i))
+                             (djot-block-at-point))))))))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
