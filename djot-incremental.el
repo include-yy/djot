@@ -19,6 +19,9 @@
 ;; contains only independently editable ranges, sorted by source position.
 ;; A range is [start-marker end-marker group-cell rule dirty].  Replacing
 ;; the car of GROUP-CELL leaves previously returned snapshots intact.
+;; BLOCKS is optional.  Each entry is [start-marker end-marker type],
+;; including read-only blocks such as definitions, in source order.
+(defvar-local djot--edit-blocks nil)
 (defvar-local djot--edit-groups nil)
 (defvar-local djot--edit-index nil)
 (defvar-local djot--edit-context nil)
@@ -32,11 +35,13 @@
   "Release the current buffer's ranges and cached events."
   ;; An indirect clone can inherit the source buffer's local variables.
   (when (eq djot--edit-owner (current-buffer))
-    (dotimes (i (length djot--edit-index))
-      (let ((range (aref djot--edit-index i)))
-        (set-marker (aref range 0) nil)
-        (set-marker (aref range 1) nil))))
-  (setq djot--edit-groups nil djot--edit-index nil djot--edit-context nil
+    (dolist (index (list djot--edit-index djot--edit-blocks))
+      (dotimes (i (length index))
+        (let ((range (aref index i)))
+          (set-marker (aref range 0) nil)
+          (set-marker (aref range 1) nil)))))
+  (setq djot--edit-blocks nil djot--edit-groups nil
+        djot--edit-index nil djot--edit-context nil
         djot--edit-tick nil djot--edit-result nil djot--edit-dirty nil
         djot--edit-pending nil djot--edit-owner nil))
 
@@ -101,15 +106,57 @@ of the reference namespace when this block began."
         (djot--record-footnote-ref parser (cadr event))))
     events))
 
-(defun djot--edit-rebuild ()
-  "Build the buffer index from complete blocks and the parser's footer."
-  (let* ((parser
+(defun djot--edit-block (lines starts first end type)
+  "Make a TYPE range for LINES from FIRST to END using line STARTS."
+  ;; Lists and definitions can consume trailing separator lines.
+  (unless (memq type '(code-block raw-block))
+    (while (and (> end first) (djot--blank-line-p (aref lines (1- end))))
+      (setq end (1- end))))
+  (vector (copy-marker (aref starts first))
+          (copy-marker (aref starts end) t) type))
+
+(defun djot--edit-index-batch (parser starts first blocks)
+  "Add PARSER's batch beginning at FIRST to reversed BLOCKS using STARTS.
+A pull can consume several definitions before the first visible event."
+  (let* ((lines (aref parser 2)) (end (aref parser 3))
+         (pre (djot--ctx-pre (aref parser 4)))
+         (opener (car (aref parser 1)))
+         attrs)
+    (while (< first end)
+      (let ((record (aref pre first)))
+        (cond
+         ((djot--blank-line-p (aref lines first))
+          (setq attrs nil first (1+ first)))
+         ((consp record)
+          (unless attrs (setq attrs first))
+          (setq first (cdr record)))
+         ((integerp record)
+          (let ((type (if (djot--footnote-def-match (aref lines first))
+                          'footnote-definition 'link-definition)))
+            (push (djot--edit-block lines starts (or attrs first) record type)
+                  blocks))
+          (setq first record attrs nil))
+         (t
+          ;; A heading may close several sections before opening its own.
+          (when opener
+            (let ((type (cond ((eq (cadr opener) 'section) 'heading)
+                              ((eq (car opener) 'start) (cadr opener))
+                              (t (car opener)))))
+              (push (djot--edit-block lines starts (or attrs first) end type)
+                    blocks)))
+          (setq first end)))))
+    blocks))
+
+(defun djot--edit-rebuild (&optional index-blocks)
+  "Rebuild events and editable ranges, adding source ranges for INDEX-BLOCKS."
+  (let* ((index-blocks (or index-blocks djot--edit-blocks))
+         (parser
           (djot-parser-create
            (buffer-substring-no-properties (point-min) (point-max))))
          (ctx (aref parser 4))
          (count (length (aref parser 2)))
          (starts (make-vector (1+ count) (point-max)))
-         groups ranges)
+         groups ranges blocks)
     (save-excursion
       (goto-char (point-min))
       (dotimes (i count)
@@ -120,6 +167,8 @@ of the reference namespace when this block began."
             (link-count (hash-table-count (djot--ctx-links ctx))))
         (djot--parse-block-batch parser 0)
         (aset parser 1 (nreverse (aref parser 1)))
+        (when index-blocks
+          (setq blocks (djot--edit-index-batch parser starts first blocks)))
         (when (aref parser 1)
           (push (djot--edit-take-events parser) groups)
           (let ((range
@@ -132,6 +181,7 @@ of the reference namespace when this block began."
       (push (djot--edit-take-events parser) groups))
     (djot--edit-clear)
     (setq djot--edit-owner (current-buffer)
+          djot--edit-blocks (and index-blocks (vconcat (nreverse blocks)))
           djot--edit-groups groups djot--edit-index (vconcat (nreverse ranges))
           djot--edit-context ctx djot--edit-tick (buffer-chars-modified-tick))))
 
@@ -270,6 +320,42 @@ blocks between snapshots.  A narrowed region is parsed independently."
                   (let (result)
                     (dolist (events djot--edit-groups result)
                       (setq result (append events result))))))))))
+
+(defun djot--block-lookup (pos offset)
+  "Look up POS in the block index, adding OFFSET to reported positions."
+  (let ((lo 0) (hi (length djot--edit-blocks)) found)
+    (while (< lo hi)
+      (let* ((mid (/ (+ lo hi) 2)) (block (aref djot--edit-blocks mid))
+             (beg (marker-position (aref block 0)))
+             (end (marker-position (aref block 1))))
+        (cond
+         ((< pos beg) (setq hi mid))
+         ((>= pos end) (setq lo (1+ mid)))
+         (t (setq found (list :type (aref block 2) :beg (+ beg offset)
+                              :end (+ end offset))
+                  lo hi)))))
+    found))
+
+;;;###autoload
+(defun djot-block-at-point ()
+  "Return the top-level Djot block at point as (:type TYPE :beg BEG :end END).
+The half-open range includes attached attributes and the final newline
+when present.  Return nil on separators or after the last character.
+A narrowed buffer is an independent document.  With `djot-incremental-mode'
+enabled, the first whole-buffer query builds a reusable block index."
+  (save-match-data
+    (let ((case-fold-search nil))
+      (if (and djot-incremental-mode (not (buffer-narrowed-p)))
+          (progn
+            (if djot--edit-blocks (djot--edit-refresh)
+              (djot--edit-rebuild t))
+            (djot--block-lookup (point) 0))
+        (let ((source (current-buffer)) (offset (1- (point-min)))
+              (pos (point)))
+          (with-temp-buffer
+            (insert-buffer-substring-no-properties source)
+            (djot--edit-rebuild t)
+            (djot--block-lookup (- pos offset) offset)))))))
 
 (provide 'djot-incremental)
 ;;; djot-incremental.el ends here

@@ -1,0 +1,168 @@
+# djot.el 维护者架构指南
+
+从一个症状定位代码时，先看事件，再看 HTML。用同一份输入分别调用
+`djot-parse` 和 `djot-render-html`。如果事件已经错位，先检查块边界和行内配对。
+如果只有 HTML 不符合预期，先看渲染器怎样消费这些事件。
+
+| 要排查的现象 | 从这里读起 | 相关测试 |
+|---|---|---|
+| 标题 ID 或前向链接错误 | `djot--prescan`、`djot--push-heading` | `djot-test-heading-punctuation` |
+| 列表续行掉到外面 | `djot--parse-list`、`djot--chain-continuations` | `djot-test-indented-list-prefixes` |
+| 引号、强调穿过标签边界 | `djot--find-simple-delim-close`、`djot--push-quote` | `djot-test-crossing-quote-boundaries`、`djot-test-label-scope` |
+| 图片描述或隐式引用丢字 | `djot--label-piece`、`djot--finish-reference`、`djot--insert-image` | `djot-test-nested-implicit-labels` |
+| 脚注顺序不一致 | `djot--record-footnote-ref`、`djot--next-footnote` | `djot-test-nested-footnote-order`、`djot-test-image-note-numbering` |
+| 只在编辑之后出错 | `djot--edit-before`、`djot--edit-after`、`djot--edit-refresh` | `djot-test-incremental-local-edits`、`djot-test-block-index-edits` |
+
+核心代码见 [djot.el](../djot.el)，编辑缓存见 [djot-incremental.el](../djot-incremental.el)。
+在 Emacs 中用 `M-x imenu` 跳转到符号。公开调用约定见 [README](../README.md#public-api)。
+
+## 一份输入的三条读取路径
+
+```mermaid
+flowchart TD
+    S["源码字符串"] --> P["切行与预扫描"]
+    P --> B["块读取器"]
+    B --> I["行内读取器"]
+    I --> E["逆序累积事件"]
+    B --> E
+    E --> A["全量解析 · 正文整体反转"]
+    E --> Q["Pull · 每次补一个完整块"]
+    E --> H["HTML · 按批补充完整块"]
+    A --> L["文档顺序的事件列表"]
+    Q --> N["逐个返回事件"]
+    H --> R["HTML 渲染器"]
+    L --> R
+```
+
+`djot-parser-create` 先切行并扫描整篇文档，收集定义、预留 ID、记录围栏和标题的位置。
+因此即使调用者只要第一条事件，仍有一次全局扫描。按需执行的是后面的块读取。
+
+- `djot-parse` 一次收集正文，然后按引用顺序追加脚注。
+- `djot-parser-next` 在队列为空时补充一个块。跳过空行和定义后才可能取得首条事件。
+- `djot-render-html` 直接消费解析器。`djot--html-batch-lines` 的目标是 32 行。
+  批次会读完已开始的块，所以一个长列表可以超过 32 行。
+
+`djot--make-parser` 的私有向量保存队列、行索引、上下文、章节栈、阶段和脚注状态。
+阶段依次是 `blocks → footnotes → done`。正文结束时先关闭章节。
+读脚注正文也可能发现新引用，必须等候选队列耗尽才能结束。
+
+**事件所有权。** 构造批次时用 `push` 逆序累积，交给消费者前再恢复文档顺序。
+共享的事件常量和已返回的快照都应视为只读。当前批次要补写元数据时，替换私有
+链表节点的 `car`。直接改一个共享的 `(start strong nil)` 会影响其他位置。
+
+## 块边界与缩进
+
+`djot--parse-block-batch` 的 `stop` 控制何时可以结束批次，容器的结束行则限制
+子读取器能看到的内容。围栏 div 保存外层结束行，离开内层时恢复。修改表格、列表
+或段落的续行规则时，要用紧贴容器结束行的例子验证它不会吞掉下一块。
+
+连续列表标记、引用前缀和共享缩进有专门的处理路径。`djot--chain-continuations`
+先判断后续行是否安全。`djot--push-container-chain` 逐层计算已经消耗的缩进，
+一次剥离公共部分，把最后一层交给普通块读取器。每一层消耗该层前导空格数加一。
+遇到兄弟列表项、含混的缩进或其他块标记时，普通读取器接管。复杂块容器仍可能递归。
+
+## 行内主循环
+
+`djot--push-inlines` 在同一个字符串上移动游标。`beg` 和 `len` 表示当前半开区间
+`[beg, len)`，其中 `len` 是绝对结束位置。`i` 指向下一个待处理的字符。
+正则表达式 `djot--inline-special-re` 跳过普通文字。每轮必须前进、进入更小的子区间
+或退出当前层。解析失败时尤其要检查游标是否仍在原处。
+
+| 状态 | 作用范围 | 维护时要注意 |
+|---|---|---|
+| `run-start`、`chunks` | 尚未输出的文本 | 转义和注释可能断开源字符串。进入子层前用 `djot--flush-text` 合并片段 |
+| `scope` | 当前区间 | 遇到引号或仍可能接后缀的标签时才分配。子层从空状态开始 |
+| `child`、`frames` | 当前嵌套路径 | 子层指定开始、结束、关闭事件和父层恢复位置。退出时恢复父层的局部状态 |
+| `active-gaps` | 一串连续定界符 | 连续的关闭标记可以直接输出。两个关闭标记之间有文字时继续读取 |
+| `deferred`、`labels` | 尚未解析完的隐式引用 | 在开头预留事件位置，子层结束后填入目标。最外层隐式引用结束即可丢弃缓存 |
+| `memo` | 同一行内字符串 | 共享已确认的配对、搜索范围和跳过条件。切换字符串时重新建立 |
+
+### 跟踪一次嵌套
+
+输入 `*[a *b*](u)*` 时，外层 `*` 的搜索需要知道标签内的两个 `*` 已经互相配对。
+随后进入链接标签区间，独立处理其中的强调。输出顺序如下。
+
+```elisp
+((start paragraph nil)
+ (start strong nil)
+ (start link (:href "u" :attrs nil))
+ (str "a ")
+ (start strong nil) (str "b") (end strong)
+ (end link)
+ (end strong)
+ (end paragraph))
+```
+
+另一个方向也要测。`_[bar_](url)` 中的 `_` 可以关闭先前的强调。
+只有在确认某个标签内部没有消耗外层标记时，后续查找才可以跳过它。
+
+对 `___a_b_c_`，`djot--open-run` 一次压入各层开始事件。先读 `a`，关闭最内层，
+再依次读 `b`、`c`。每个间隔上的属性属于它前面的那一对标记。
+该路径能处理很长的连续标记，不需要为每个标记调用一次 Lisp 函数。
+
+### 引号、方括号与隐式引用
+
+- `"a *b" c*` 的双引号先闭合，后一个星号无法越过它与前面的星号配对。
+  `djot--quote-frame` 保存引号打开时的状态，关闭时一并丢弃内部未配对的开头。
+  这让恢复只需固定次数的字段访问。只在引号尚未闭合时，定界符搜索才额外检查引号。
+- `[a]b](x)` 中的第一个 `]` 是标签文字。`djot--plain-label-close` 会继续寻找
+  带后缀的结束位置。`[x_y](x_` 虽然没有完整目标，`](` 仍会截断标签内部的配对。
+- `[a *word*][]` 必须拿到子事件才能确定引用名 `a word`。`djot--finish-reference`
+  将结果写回预留节点。嵌套标签先复用原始文字，再对完整引用名做空白归一化。
+  图片描述中的脚注不参与正文编号。
+
+### 哪些结果可以复用
+
+`memo` 的 `car` 按需建立哈希表。非负位置可以记录配对、失败边界或标签结束标志。
+负的标记字符编码索引各自的安全跳过表，避免交替嵌套的 `*` 与 `_` 互相覆盖。
+`cdr` 保存指定范围内确实没有字面关闭串的记录。
+
+**失败也有边界。** 短区间中未闭合的反引号，在更长区间里可能找到配对。
+一次失败不能推断其他区间也失败。与注释和属性上下文有关的失败留在当前层，
+不要无条件写入共享表。相关用例见 `djot-test-balanced-slice-bounds` 和
+`djot-test-braced-search-context`。
+
+## 编辑缓存
+
+开启 `djot-incremental-mode` 后，变更钩子仅记录范围。下次查询由
+`djot--edit-refresh` 决定局部替换或完整重建。多个脏区间必须全部通过检查后
+才能一起替换。段落边界、引用上下文、脚注顺序或围栏发生变化时需要重新验证。
+
+`djot-buffer-events` 可以共享未修改的事件，但编辑后首次返回完整列表仍需遍历事件。
+无编辑的重复查询直接返回缓存。`djot-block-at-point` 另按需建立顶层块索引，
+用标记跟踪位置。索引刷新后的二分查找成本与块数的对数成正比。
+缩窄缓冲区时把可见文本当成独立文档，返回的缓冲区位置仍然是绝对位置。
+
+## 验证修改
+
+从仓库根目录运行。先确认源码和字节码分别通过，避免旧的 `.elc` 掩盖改动。
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
+  -l ./djot-tests.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . \
+  --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
+  -f batch-byte-compile djot.el djot-incremental.el djot-tests.el \
+  bench-scaling.el test/djot-spec.el
+emacs -Q --batch -L . -l ./djot-tests.elc -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l test/djot-spec.elc \
+  --eval "(ert-run-tests-batch-and-exit 'djot-spec-boundaries)"
+emacs -Q --batch -L . -l bench-scaling.elc -f djot-bench-scaling
+```
+
+[固定边界样本](../test/inline-boundaries.json) 同时检查 HTML 和逐事件读取的一致性。
+其中包括早期差分测试的 11 个回退及其简化形式。上游规范和实时差分的运行方法见
+[测试说明](../README.md#running-tests)。新增语义用例时先核对参考输出，再把最短复现
+加入 [ERT](../djot-tests.el)，保留能触发不同上下文的完整样本。
+
+[增长基准](../bench-scaling.el) 每组测三个规模。计时使用 64 MiB GC 阈值，
+出现 GC 就中止该次测试。分配量和函数调用次数在计时之外采集。先看输入字节数、
+倍增比和分配量，再判断是哪条路径重复扫描。`mixed-spans` 检查交替标记，
+`delayed-label` 检查连续右方括号，`quoted-pairs` 和 `crossing-pairs` 检查作用域交叉。
+这组测试不能证明所有输入都具有线性复杂度。
+
+## 已知差异
+
+独立出现的 `^ caption` 当前保留为段落。`[a]{*b*}` 当前保留方括号并渲染后面的强调。
+djot.js 0.3.2 会暂时将前一段识别为 span，后续属性解析失败时还可能撤销该判断。
+修改这部分前应同时测试有效属性、未闭合属性和后续出现的另一组大括号。

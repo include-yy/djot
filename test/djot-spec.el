@@ -1,0 +1,80 @@
+;;; djot-spec.el --- Upstream and differential tests -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: MIT
+
+;;; Code:
+
+(require 'ert)
+(require 'djot)
+
+(defun djot-spec--check (source html)
+  "Compare SOURCE to HTML using both render paths."
+  (should (equal (djot-render-html source) html))
+  (should (equal (djot-events-to-html (djot-parse source)) html)))
+
+(defun djot-spec--file (file)
+  "Check unflagged Djot-to-HTML examples in FILE and return their count."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8) (count 0))
+      (insert-file-contents file)
+      (goto-char (point-min))
+      (while (re-search-forward "^\\(`\\{3,\\}\\)\\([^`\n]*\\)\n" nil t)
+        (let ((fence (match-string 1)) (flags (match-string 2))
+              (start (point)) (line (line-number-at-pos)))
+          (unless (re-search-forward (concat "^" fence "$") nil t)
+            (error "Unclosed example in %s at %d" file line))
+          ;; The a, ap flags request AST or source-position output.
+          (when (string-empty-p flags)
+            (let* ((body (buffer-substring start (match-beginning 0)))
+                   (sep (string-match "^\\.\n" body)))
+              (unless sep (error "Missing separator in %s at %d" file line))
+              (ert-info ((format "%s:%d" file line))
+                (djot-spec--check (substring body 0 sep)
+                                  (substring body (+ sep 2))))
+              (setq count (1+ count))))))
+      count)))
+
+(ert-deftest djot-spec-upstream ()
+  "Exercise the pinned djot.js test directory, excluding Lua filters."
+  (let ((dir (or (getenv "DJOT_TEST_DIR") ".djot-js/test"))
+        (total 0))
+    (dolist (file (directory-files dir t "\\.test\\'"))
+      (unless (equal (file-name-nondirectory file) "filters.test")
+        (setq total (+ total (djot-spec--file file)))))
+    (message "Checked %d upstream HTML examples" total)
+    (should (= total 311))))
+
+(ert-deftest djot-spec-boundaries ()
+  "Check saved djot.js HTML and agreement between pull and full parsing."
+  (let ((cases (with-temp-buffer
+                 (let ((coding-system-for-read 'utf-8))
+                   (insert-file-contents "test/inline-boundaries.json"))
+                 (json-parse-buffer :object-type 'alist :array-type 'list))))
+    (should cases)
+    (dolist (fixture cases)
+      (let* ((source (alist-get 'source fixture))
+             (parser (djot-parser-create source))
+             events event)
+        (ert-info ((format "Input: %S" source))
+          (djot-spec--check source (alist-get 'html fixture))
+          (while (setq event (djot-parser-next parser)) (push event events))
+          (should (equal (nreverse events) (djot-parse source))))))
+    (message "Checked %d saved boundary examples" (length cases))))
+
+(ert-deftest djot-spec-differential ()
+  "Compare generated inputs with a locally built copy of djot.js."
+  (skip-unless (getenv "DJOT_JS"))
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8-unix))
+      (unless (zerop (call-process "node" nil t nil "test/differential.cjs"))
+        (error "Reference renderer failed: %s" (buffer-string))))
+    (goto-char (point-min))
+    (let ((cases (json-parse-buffer :array-type 'list)))
+      (should cases)
+      (dolist (pair cases)
+        (ert-info ((format "Input: %S" (car pair)))
+          (djot-spec--check (car pair) (cadr pair))))
+      (message "Checked %d differential examples" (length cases)))))
+
+(provide 'djot-spec)
+;;; djot-spec.el ends here

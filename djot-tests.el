@@ -51,8 +51,155 @@
     (should (equal (djot--slugify "A - b" ids) "A---b"))
     (should (equal (djot--slugify " a \t b! " ids) "a-b"))
     (should (equal (djot--slugify "a b" ids) "a-b-1"))
-    (should (equal (djot--slugify "x/y" ids) "xy"))
+    (should (equal (djot--slugify "x/y" ids) "x-y"))
     (should (equal (djot--slugify "中文 标题" ids) "中文-标题"))))
+
+(ert-deftest djot-test-heading-punctuation ()
+  "Generated anchors and forward links share the same separator rules."
+  (let ((events (djot-parse "See [A/B][].\n\n# A/B\n\n# A...B")))
+    (should (member '(start link (:href "#A-B" :attrs nil)) events))
+    (should (member '(start section (("id" . "A-B-1"))) events)))
+  (dolist (pair '(("That's all!" . "That's-all") ("中/文！" . "中-文！")
+                  ("ab*cd*ef" . "abcdef") ("A/B & C" . "A-B-C")))
+    (let ((first (car (djot-parse (concat "# " (car pair))))))
+      (should (equal (cdar (nth 2 first)) (cdr pair))))))
+
+(ert-deftest djot-test-list-second-paragraph ()
+  "Continue only an open paragraph after an internal item separator."
+  (should (equal (djot-render-html "- a\n\n  b\nc\n- d")
+                 (concat "<ul>\n<li>\n<p>a</p>\n<p>b\nc</p>\n</li>\n"
+                         "<li>\n<p>d</p>\n</li>\n</ul>\n")))
+  (dolist (text '("- a\n\n  b\n\nc" "- a\n\n  ~~~\n  x\n  ~~~\nc"))
+    (should (string-suffix-p "</ul>\n<p>c</p>\n" (djot-render-html text)))))
+
+(ert-deftest djot-test-nested-braced-delimiters ()
+  "Pair identical markers inside out, preserving escapes and attributes."
+  (dolist (tag '(("*" . "strong") ("_" . "em") ("=" . "mark")
+                 ("+" . "ins") ("-" . "del") ("^" . "sup") ("~" . "sub")))
+    (let* ((m (car tag)) (name (cdr tag))
+           (doc (concat "{" m "a {" m "b" m "}{.i} c" m "}")))
+      (should (equal (djot-render-html doc)
+                     (format "<p><%s>a <%s class=\"i\">b</%s> c</%s></p>\n"
+                             name name name name)))))
+  (should (equal (djot-render-html "{*a {*b*}")
+                 "<p>{*a <strong>b</strong></p>\n"))
+  (should (equal (djot-render-html "{*a \\{* b `*}`*}")
+                 "<p><strong>a {* b <code>*}</code></strong></p>\n")))
+
+(ert-deftest djot-test-deep-inline-frames ()
+  "Nested spans and braced pairs use bounded Lisp evaluation depth."
+  (let ((max-lisp-eval-depth 400) (n 2048))
+    (dolist (pair '(("[a " . "]{.s}") ("{*a " . "*}")))
+      (let* ((text (concat (apply #'concat (make-list n (car pair))) "x"
+                           (apply #'concat (make-list n (cdr pair)))))
+             (events (djot-parse text)))
+        (should (= (length events) (+ 2 (* 3 n))))
+        (let* ((span (equal (car pair) "[a "))
+               (open (if span "<span class=\"s\">a " "<strong>a "))
+               (close (if span "</span>" "</strong>")))
+          (should (equal (djot-render-html text)
+                         (concat "<p>" (apply #'concat (make-list n open))
+                                 "x" (apply #'concat (make-list n close))
+                                 "</p>\n"))))
+        (should (equal (djot-events-to-html events)
+                       (djot-render-html text))))))
+  (should (equal (djot-render-html "\"a [b {*'c'*} d]{.s} e\"")
+                 (concat "<p>“a <span class=\"s\">b <strong>’c’</strong>"
+                         " d</span> e”</p>\n"))))
+
+(ert-deftest djot-test-alternating-inline-markers ()
+  "Restore every inline frame, including a run with an attributed gap."
+  (let ((max-lisp-eval-depth 400) (n 512))
+    (dolist (case '(("*[a _[a " "]{.s}_]{.s}*"
+                     "<strong><span class=\"s\">a <em><span class=\"s\">a "
+                     "</span></em></span></strong>")
+                    ("**[a " "](u)*{.i} z*"
+                     "<strong><strong class=\"i\"><a href=\"u\">a "
+                     "</a></strong> z</strong>")))
+      (let* ((s (concat (apply #'concat (make-list n (nth 0 case))) "x"
+                        (apply #'concat (make-list n (nth 1 case)))))
+             (html (concat "<p>" (apply #'concat (make-list n (nth 2 case)))
+                           "x" (apply #'concat (make-list n (nth 3 case)))
+                           "</p>\n")))
+        (should (equal (djot-render-html s) html))
+        (should (equal (djot-events-to-html (djot-parse s)) html))))
+    (let ((broken (concat (apply #'concat (make-list n "*[a ")) "end")))
+      (should (equal (djot-render-html broken)
+                     (concat "<p>" broken "</p>\n"))))))
+
+(ert-deftest djot-test-delimiters-inside-labels ()
+  "An inner pair consumes its closer, but a lone closer can reach outside."
+  (should (equal (djot-render-html "*[a *b*](u)*")
+                 (concat "<p><strong><a href=\"u\">a <strong>b</strong>"
+                         "</a></strong></p>\n")))
+  (should (equal (djot-render-html "*[a *b](u)*")
+                 "<p><strong><a href=\"u\">a *b</a></strong></p>\n"))
+  (should (equal (djot-render-html "_[bar_](url)")
+                 "<p><em>[bar</em>](url)</p>\n"))
+  (should (equal (djot-render-html "'*'![a *x*](img) y*")
+                 "<p>‘*’<img alt=\"a x\" src=\"img\"> y*</p>\n")))
+
+(ert-deftest djot-test-deep-labels ()
+  "Parse nested image and link labels without growing the Lisp call stack."
+  (let ((max-lisp-eval-depth 400) (n 1024))
+    (dolist (pair '(("![" . "](img)") ("[" . "](url)")
+                    ("![" . "][r]") ("[" . "][r]")
+                    ("![" . "][]") ("[" . "][]")))
+      (let* ((image (equal (car pair) "!["))
+             (text (concat (apply #'concat (make-list n (car pair))) "x"
+                           (apply #'concat (make-list n (cdr pair)))
+                           "\n\n[r]: /r\n[x]: /x"))
+             (events (djot-parse text))
+             (target (pcase (cdr pair)
+                       ("][]" "/x") ("][r]" "/r")
+                       ("](url)" "url") (_ "img"))))
+        (should (= (length events) (+ 3 (* 2 n))))
+        (should (equal (djot-events-to-html events) (djot-render-html text)))
+        (should (equal (djot-render-html text)
+                       (if image
+                           (format "<p><img alt=\"x\" src=\"%s\"></p>\n"
+                                   target)
+                         (concat "<p>"
+                                 (apply #'concat
+                                        (make-list n (format "<a href=\"%s\">"
+                                                             target)))
+                                 "x" (apply #'concat (make-list n "</a>"))
+                                 "</p>\n"))))))))
+
+(ert-deftest djot-test-nested-implicit-labels ()
+  "Resolve each implicit key once and preserve the surrounding label mode."
+  (let* ((source (concat "![a [\"b\"][] [c][][^n]][]{.out} [^n]\n\n"
+                         "[a b c]: /img\n[b]: /b\n[c]: /c\n[^n]: note"))
+         (events (djot-parse source)))
+    (should (member '(start link (:href "/b" :attrs nil)) events))
+    (should (member '(start link (:href "/c" :attrs nil)) events))
+    (should (string-prefix-p
+             (concat "<p><img alt=\"a b c\" src=\"/img\" class=\"out\"> "
+                     "<a id=\"fnref1\"")
+             (djot-events-to-html events)))
+    (should (equal (djot-events-to-html events) (djot-render-html source))))
+  (should (equal (djot-render-html
+                  "[a ![b](x) c][] \"d\"\n\n[a b c]: /label")
+                 (concat "<p><a href=\"/label\">a <img alt=\"b\" src=\"x\">"
+                         " c</a> “d”</p>\n"))))
+
+(ert-deftest djot-test-destination-brackets ()
+  "A raw bracket can start another label in an unfinished destination."
+  (dolist (s '("[x](a[b)" "![x](a[b])" "[x](http://[::1]/)"))
+    (should (equal (djot-render-html s) (concat "<p>" s "</p>\n"))))
+  (let* ((n 1000)
+         (text (concat (apply #'concat (make-list n "[a]("))
+                       "b" (make-string n ?\)))))
+    (should (equal (djot-render-html text)
+                   (concat "<p>" (apply #'concat (make-list (1- n) "[a]("))
+                           "<a href=\"b\">a</a>" (make-string (1- n) ?\))
+                           "</p>\n"))))
+  (should (equal (djot-render-html "[x](a[b](u))")
+                 "<p>[x](a<a href=\"u\">b</a>)</p>\n"))
+  (should (equal (djot-render-html "[x](http://\\[::1\\]/)")
+                 "<p><a href=\"http://[::1]/\">x</a></p>\n"))
+  (should (equal (djot-render-html "[x](a`[b`)")
+                 "<p><a href=\"a`[b`\">x</a></p>\n")))
 
 (ert-deftest djot-test-heading-id-collisions ()
   "Skip reserved suffixes and keep empty headings distinct from a literal s."
@@ -197,6 +344,25 @@
                  (concat "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\na\n</li>\n"
                          "<li>\nnext\n"
                          "</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"))))
+
+(ert-deftest djot-test-indented-list-prefixes ()
+  "Dedent shared continuation lines once, preserving loose paragraphs."
+  (let* ((max-lisp-eval-depth 400)
+         (n 1000) (prefix (apply #'concat (make-list n "- ")))
+         (indent (make-string (* 2 n) ?\s))
+         (open (apply #'concat (make-list n "<ul>\n<li>\n")))
+         (close (apply #'concat (make-list n "</li>\n</ul>\n"))))
+    (dolist (sep '("\n" "\n\n"))
+      (let ((doc (concat prefix "a" sep indent "b\n" indent "c"))
+            (body (if (equal sep "\n") "a\nb\nc\n" "<p>a</p>\n<p>b\nc</p>\n")))
+        (should (equal (djot-render-html doc) (concat open body close)))
+        (should (equal (djot-events-to-html (djot-parse doc))
+                       (concat open body close))))))
+  ;; The final paragraph belongs to the second item, outside the third.
+  (should (equal (djot-render-html "- - - a\n\n  b")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\na\n"
+                         "</li>\n</ul>\n<p>b</p>\n</li>\n</ul>\n</li>\n"
+                         "</ul>\n"))))
 
 (ert-deftest djot-test-deep-list-prefixes ()
   "Parse deep list prefixes with and without an ordinary lazy continuation."
@@ -362,6 +528,48 @@
   (should (equal (djot-render-html "a{_k=v} b{_k=w}")
                  "<p><span _k=\"v\">a</span> <span _k=\"w\">b</span></p>\n")))
 
+(ert-deftest djot-test-crossing-quote-boundaries ()
+  "An outer quote wins over an unfinished pair, even across a literal ]."
+  (dolist (pair '(("\"*]\"*" . "“*]”*") ("'*]'*" . "‘*]’*")
+                  ("\"~x\"]~" . "“~x”]~") ("\"_]\"_" . "“_]”_")
+                  ("\"a *b\" c*" . "“a *b” c*")
+                  ("\"a *`\"` x*\"" . "“a <strong><code>\"</code> x</strong>”")
+                  ("'a *b 'c' d* e'" . "‘a <strong>b ‘c’ d</strong> e’")
+                  ("\"a *\"}x* b\"" . "“a <strong>”x</strong> b”")))
+    (should (equal (djot-render-html (car pair))
+                   (concat "<p>" (cdr pair) "</p>\n")))))
+
+(ert-deftest djot-test-later-label-suffix ()
+  "Select the bracket introducing a suffix without losing intervening text."
+  (dolist (pair '(("[a]b](x)" . "<a href=\"x\">a]b</a>")
+                  ("[a]b][x]" . "<a>a]b</a>")
+                  ("[a]b]{.s}" . "<span class=\"s\">a]b</span>")
+                  ("[]~]{a~" . "[]~]{a~") ("[]^][^" . "[]^][^")
+                  ("[\\[^]](^" . "[[^]](^")))
+    (should (equal (djot-render-html (car pair))
+                   (concat "<p>" (cdr pair) "</p>\n")))))
+
+(ert-deftest djot-test-crossing-explicit-markers ()
+  "Preserve unmatched opener text and avoid reusing a consumed closer."
+  (dolist (pair '(("_[]([{*)_*}" . "<em>[]([{*)</em>*}")
+                  ("_a{*b_c*}" . "<em>a{*b</em>c*}")
+                  ("{*a `x*}" . "{*a <code>x*}</code>")
+                  ("{*~{*~{*a*}" . "{*<sub>{*</sub><strong>a</strong>")))
+    (should (equal (djot-render-html (car pair))
+                   (concat "<p>" (cdr pair) "</p>\n")))))
+
+(ert-deftest djot-test-label-scope ()
+  "Distinguish a literal bracket from a label with an unfinished suffix."
+  (dolist (s '("[x_y](x_" "[x_y]{x_" "[x_y][x_" "*[a](x*"))
+    (should (equal (djot-render-html s) (concat "<p>" s "</p>\n"))))
+  (should (equal (djot-render-html "*[a](x\\[y*") "<p>*[a](x[y*</p>\n"))
+  (should (equal (djot-render-html "[x_y]x_")
+                 "<p>[x<em>y]x</em></p>\n"))
+  (should (equal (djot-render-html "*[a](x[y*z")
+                 "<p><strong>[a](x[y</strong>z</p>\n"))
+  (should (equal (djot-render-html "p x*^{*")
+                 "<p>p x*^{*</p>\n")))
+
 (ert-deftest djot-test-plain-inline-boundaries ()
   "Use plain text only up to an eligible closing marker."
   (should (equal (djot-render-html "*汉字*{.b} _one two_ ^sup^ ~sub~")
@@ -369,7 +577,7 @@
                   "<p><strong class=\"b\">汉字</strong> <em>one two</em> "
                   "<sup>sup</sup> <sub>sub</sub></p>\n")))
   (should (equal (djot-render-html "*a]b* *c*} *d *")
-                 "<p>*a]b* *c*} *d *</p>\n"))
+                 "<p><strong>a]b</strong> *c*} *d *</p>\n"))
   (should (equal (djot-render-html "p *a\\*b* [a\\]b](u)")
                  "<p>p <strong>a*b</strong> <a href=\"u\">a]b</a></p>\n"))
   (should (equal (djot-render-html "*a -- b* [a -- b](a-b)")
@@ -474,9 +682,10 @@
                   ("___a_b_c_" . "<em><em><em>a</em>b</em>c</em>")
                   ("__a_{.x} b_{.y}"
                    . "<em class=\"y\"><em class=\"x\">a</em> b</em>")
-                  ;; A competing opener inside brackets may win over a
-                  ;; shorter slice, invalidating the outer scan's inner pairs.
-                  ("^^[ ^_ ^^^e" . "<sup>^[ <sup>_ ^</sup></sup>e")
+                  ;; A dangling bracket cannot shelter a competing opener.
+                  ;; As in djot.js, the entire sequence remains literal.
+                  ("^^[ ^_ ^^^e" . "^^[ ^_ ^^^e")
+                  ("*a ** b*" . "*a <strong>* b</strong>")
                   ("__a_{.x}_" . "<em><em class=\"x\">a</em></em>")
                   ("**a**{.x}"
                    . "<strong class=\"x\"><strong>a</strong></strong>")
@@ -542,12 +751,12 @@
 
 (ert-deftest djot-test-braced-search-context ()
   "Share only misses that remain valid under different inline lookahead."
-  ;; Backticks in an attribute or comment are literal there.  A search
-  ;; starting outside it may instead see a verbatim span hiding a closer.
+  ;; Backticks in an attribute or comment are literal.  In the second
+  ;; case the underscore pair consumes the nested insertion opener.
   (should (equal (djot-render-html "{*{t=\"`\"}\\\\{**}`")
                  "<p><span t=\"`\">{*</span>\\{**}<code></code></p>\n"))
   (should (equal (djot-render-html "{+{%`%}_{+_+}`")
-                 "<p>{+_{+_+}<code></code></p>\n"))
+                 "<p><ins><em>{+</em></ins><code></code></p>\n"))
   (should (equal (djot-render-html "[{*foo](x) {*bar*}")
                  "<p><a href=\"x\">{*foo</a> <strong>bar</strong></p>\n"))
   (should (equal (djot-render-html "a {+x `+}` y+} z")
@@ -968,6 +1177,64 @@
     (should (equal events (djot-parse source)))
     (should (equal (djot-events-to-html events) (djot-render-html source)))
     events))
+
+(ert-deftest djot-test-block-at-point ()
+  "Report top-level ranges, including definitions and attached attributes."
+  (with-temp-buffer
+    (let ((parts '((heading . "# A\n") (nil . "\n")
+                   (heading . "{#b}\n# B\n") (nil . "\n")
+                   (list . "- a\n- b\n") (nil . "\n")
+                   (footnote-definition . "[^x]: note\n") (nil . "\n")
+                   (link-definition . "[r]: /u\n  /v\n") (nil . "\n")
+                   (paragraph . "正文 *p*\r\n") (nil . "\n")
+                   (code-block . "~~~\nabc\n~~~\n")
+                   (thematic-break . "---\n") (nil . "\n")
+                   (div . "::: box\ninside\n:::\n") (nil . "\n")
+                   (table . "|x|\n\n^ cap\n") (nil . "\n")
+                   (paragraph . "last"))))
+      (dolist (part parts) (insert (cdr part)))
+      (dolist (mode '(-1 1))
+        (djot-incremental-mode mode)
+        (goto-char (point-min))
+        (dolist (part parts)
+          (let* ((beg (point)) (end (+ beg (length (cdr part))))
+                 (expected (and (car part)
+                                (list :type (car part) :beg beg :end end))))
+            (should (equal (djot-block-at-point) expected))
+            (goto-char (1- end))
+            (should (equal (djot-block-at-point) expected))
+            (goto-char end)))
+        (should-not (djot-block-at-point))))))
+
+(ert-deftest djot-test-block-index-edits ()
+  "Shift ranges on local edits and reclassify after structural edits."
+  (with-temp-buffer
+    (insert "Alpha\n\nBeta\n\n~~~\nfoo\n~~~\n")
+    (djot-incremental-mode 1)
+    (goto-char 2)
+    (should (eq (plist-get (djot-block-at-point) :type) 'paragraph))
+    (let ((index djot--edit-blocks))
+      (insert "中文")
+      (search-forward "Beta")
+      (should (equal (djot-block-at-point) '(:type paragraph :beg 10 :end 15)))
+      (search-forward "foo")
+      (insert "!")
+      (should (equal (djot-block-at-point)
+                     '(:type code-block :beg 16 :end 29)))
+      (should (eq index djot--edit-blocks))
+      (save-restriction
+        (narrow-to-region 20 24)
+        (goto-char 21)
+        (should (equal (djot-block-at-point)
+                       '(:type paragraph :beg 20 :end 24))))
+      (should (eq index djot--edit-blocks))
+      (goto-char 10)
+      (insert "# ")
+      (should (equal (djot-block-at-point) '(:type heading :beg 10 :end 17)))
+      (should-not (eq index djot--edit-blocks))
+      (djot-test--check-buffer-events))
+    (djot-incremental-mode -1)
+    (should-not djot--edit-blocks)))
 
 (ert-deftest djot-test-incremental-local-edits ()
   "Refresh several source ranges while previous snapshots retain their values."

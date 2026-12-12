@@ -32,7 +32,18 @@
     (keys-on-lines    60 djot--parse-attrs-at)
     (brackets         80 djot--find-balanced)
     (link-drafts      80 djot--find-balanced)
-    (nested-spans     20 djot--find-balanced)
+    (nested-targets  500 djot--find-balanced)
+    (nested-spans    250 djot--find-balanced)
+    (nested-braces   250 djot--find-braced-delim-close)
+    (nested-images   250 djot--push-inlines)
+    (implicit-labels 250 djot--label-content)
+    (strong-spans    100 djot--find-simple-delim-close)
+    (mixed-spans     100 djot--find-simple-delim-close)
+    (broken-spans    100 djot--find-simple-delim-close)
+    (label-openers   250 djot--find-balanced)
+    (delayed-label   250 djot--plain-label-close)
+    (quoted-pairs    100 djot--find-simple-delim-close)
+    (crossing-pairs  100 djot--find-braced-delim-close)
     (delimiter-run    40 djot--find-simple-delim-close)
     (paired-run      500 djot--find-simple-delim-close)
     (staggered-run   500 djot--find-simple-delim-close)
@@ -44,6 +55,8 @@
     (deep-quote-lines 20 djot--parse-block-batch)
     (nested-lists     20 djot--parse-block-batch)
     (list-lazy        20 djot--parse-block-batch)
+    (list-indented   250 djot--parse-block-batch)
+    (list-paragraphs 250 djot--parse-block-batch)
     (mixed-prefixes   20 djot--parse-block-batch)
     (nested-notes     20 djot--prescan)
     (indented-notes   20 djot--prescan)
@@ -78,8 +91,30 @@
      (concat "{\n" (djot-bench--keys n "  k%04d=ok\n") "  }\ntext\n"))
     ('brackets (concat (make-string n ?\[) "math" (make-string n ?\])))
     ('link-drafts (djot-bench--repeat n "see [ref](draft "))
+    ('nested-targets
+     (concat (djot-bench--repeat n "[a](") "b" (make-string n ?\))))
     ('nested-spans
      (concat (make-string n ?\[) "text" (djot-bench--repeat n "]{.note}")))
+    ('nested-braces
+     (concat (djot-bench--repeat n "{*a ") "x" (djot-bench--repeat n "*}")))
+    ('nested-images
+     (concat (djot-bench--repeat n "![a ") "x"
+             (djot-bench--repeat n "](img)")))
+    ('implicit-labels
+     (concat (make-string n ?\[) "x" (djot-bench--repeat n "][]")
+             "\n\n[x]: /doc"))
+    ('strong-spans
+     (concat (djot-bench--repeat n "*[a ") "x"
+             (djot-bench--repeat n "]{.x}*")))
+    ('mixed-spans
+     (concat (djot-bench--repeat n "*[a _[a ") "x"
+             (djot-bench--repeat n "]{.s}_]{.s}*")))
+    ('broken-spans (djot-bench--repeat n "*[a "))
+    ('label-openers
+     (concat "*[a " (djot-bench--repeat n "*x ") "tail](u)*"))
+    ('delayed-label (concat "[a" (djot-bench--repeat n "]b") "](url)"))
+    ('quoted-pairs (djot-bench--repeat n " \"a *b\" c*"))
+    ('crossing-pairs (djot-bench--repeat n " {+_a{+b_c+}"))
     ('delimiter-run (concat "word " (make-string n ?_) " tail"))
     ('paired-run (let ((run (make-string n ?_))) (concat run "text" run)))
     ('staggered-run (concat (make-string n ?_) (djot-bench--repeat n "x_")))
@@ -94,6 +129,10 @@
        (concat prefix "x\n" prefix "y")))
     ('nested-lists (concat (djot-bench--repeat n "- ") "text"))
     ('list-lazy (concat (djot-bench--repeat n "- ") "text\nsecond line"))
+    ((or 'list-indented 'list-paragraphs)
+     (concat (djot-bench--repeat n "- ") "text\n"
+             (when (eq family 'list-paragraphs) "\n")
+             (make-string (* 2 n) ?\s) "continued"))
     ('mixed-prefixes (concat (djot-bench--repeat n "- > ") "text"))
     ('nested-notes
      (concat "A[^n0001]\n\n" (djot-bench--keys n "[^n%04d]: ") "text"))
