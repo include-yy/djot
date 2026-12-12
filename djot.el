@@ -878,15 +878,27 @@ checked for a visible closing pipe."
          (t (setq i (1+ hit))))))
     (and i (nreverse cells))))
 
+(defsubst djot--table-final-pipe (line start)
+  "Return the last nonblank position in LINE if a pipe at or past START."
+  (let ((end (1- (length line))))
+    (while (and (>= end start) (djot--hspace-p (aref line end)))
+      (setq end (1- end)))
+    (and (>= end start) (= (aref line end) ?|) end)))
+
+(defun djot--table-row-p (line first)
+  "Check the row opening at pipe FIRST in LINE without building cells."
+  (let* ((start (1+ first))
+         (end (djot--table-final-pipe line start)))
+    (and end (djot--table-end-visible-p line start end))))
+
 (defun djot--table-row (line &optional first)
   "Read LINE as (row . CELLS), (sep . ALIGNMENTS), or nil.
 FIRST is the first nonblank position when already known."
   (let ((first (or first (djot--first-nonblank-pos line))))
     (when (and first (= (aref line first) ?|))
-      (let ((start (1+ first)) (end (1- (length line))))
-        (while (and (>= end start) (djot--hspace-p (aref line end)))
-          (setq end (1- end)))
-        (when (and (>= end start) (= (aref line end) ?|))
+      (let* ((start (1+ first))
+             (end (djot--table-final-pipe line start)))
+        (when end
           (let ((sep (and (memq (aref line start) '(?- ?:))
                           (djot--table-separator-alignments line start end)))
                 (escaped (string-search "\\" line start)))
@@ -998,7 +1010,8 @@ definitions replace earlier entries, nested ones only fill missing keys."
 ;;   [3] top-level lines vector (for pointer-identity check)
 ;;   [4] first text position by line (nil for blank, t until computed)
 ;;   [5] pre-vec: nil, a definition or caption skip index, an
-;;       (attrs . next-index) pair, or a tagged heading or code vector
+;;       (attrs . next-index) pair, a tagged heading or code vector,
+;;       or the symbol single-item for a one-line non-fenced item
 ;;   [6] source containing the unterminated final line, or nil
 
 (defsubst djot--ctx-links (ctx)     (aref ctx 0))
@@ -1236,7 +1249,7 @@ Return a fence match for code, nil for other non-text blocks."
       match)
      ((or (and (memq ch '(?- ?*)) (djot--thematic-break-p line))
           (and (= ch ?:) (djot--div-fence-match line))
-          (and (= ch ?|) (djot--table-row line pos))
+          (and (= ch ?|) (djot--table-row-p line pos))
           (and (= ch ?\{) (djot--try-block-attrs (vector line) 0))
           (and (= ch ?\[) (djot--link-def-match line)))
       nil)
@@ -1358,11 +1371,17 @@ a separate body for potential keys in CTX.  WIDTH bounds it in a div."
   (let* ((first (substring (aref lines start) (djot--lm-body-start marker)))
          (end (djot--indented-end lines start limit first width))
          (i (1+ start))
-         (indent (1+ (djot--lm-indent marker))) child)
+         (indent (1+ (djot--lm-indent marker)))
+         (ch (djot--first-nonblank-char first)) child)
     (while (and (< i end)
                 (not (eq (djot--first-nonblank-char (aref lines i)) ?\[)))
       (setq i (1+ i)))
-    (when (or (< i end) (eq (djot--first-nonblank-char first) ?\[))
+    ;; Keep only a one-line boundary in the existing metadata slot.
+    ;; Div limits and first-line fence indentation need the full reader.
+    (when (and (not width) (= end (1+ start))
+               (not (memq ch '(?` ?~))))
+      (aset (djot--ctx-pre ctx) start 'single-item))
+    (when (or (< i end) (eq ch ?\[))
       (let ((body (make-vector (- end start) first)))
         (dotimes (j (1- (length body)))
           (aset body (1+ j)
@@ -1446,8 +1465,12 @@ Return the child frame, or nil after resolving this source's headings."
               (let ((quote (djot--quote-body lines i n match)))
                 (setq i (cdr quote) attr-groups nil
                       child (djot--container-definitions (car quote) ctx i))))
+             ;; Handle breaks before lists, then default to a paragraph.
+             ;; All other block starts have already been tested.
+             ((or (and (memq fc '(?- ?*)) (djot--thematic-break-p line))
+                  (and (= fc ?|) (djot--table-row-p line fpos)))
+              (setq i (1+ i) attr-groups nil))
              ((and (djot--list-plausible-p line fpos)
-                   (not (and (memq fc '(?- ?*)) (djot--thematic-break-p line)))
                    (setq match (djot--list-marker-match line)))
               (let ((next (djot--prescan-item
                            lines i n match ctx (car widths))))
@@ -1455,9 +1478,7 @@ Return the child frame, or nil after resolving this source's headings."
                 (setq i next attr-groups nil)))
              (t
               (setq attr-groups nil
-                    i (if (eq (djot--block-line-kind line fpos) 'paragraph)
-                          (djot--text-end lines i n (car widths) used-ids)
-                        (1+ i)))))))))
+                    i (djot--text-end lines i n (car widths) used-ids))))))))
     (if child
         (progn
           (aset frame 1 i)
@@ -2278,8 +2299,11 @@ Return (NEXT-IDX . FRAME) with ATTRS and CTX for emission in source order."
         (let* ((line (aref lines i))
                (body (djot--lm-body-start cur-lm))
                (text (substring line body))
-               (state (djot--container-state
-                       nil text (djot--first-nonblank-pos text)))
+               (single (and top-p (= n (length lines))
+                            (eq (aref (djot--ctx-pre ctx) i) 'single-item)))
+               (state (unless single
+                        (djot--container-state
+                         nil text (djot--first-nonblank-pos text))))
                ;; A first-line fence begins at the body column.  Later
                ;; lines have already lost base-indent plus one space.
                (item-lines
@@ -2290,7 +2314,11 @@ Return (NEXT-IDX . FRAME) with ATTRS and CTX for emission in source order."
                (ended-with-sublist nil)
                (item-task (djot--lm-task cur-lm)))
           (setq i (1+ i) saw-blank nil)
-          (let ((cont t))
+          ;; Consume trailing blank lines for list tightness even
+          ;; when we already know the end of the body.
+          (let ((cont (or (not single)
+                          (and (< i n)
+                               (null (djot--line-fpos lines fpos-vec i))))))
             (while (and cont (< i n))
               (let* ((cur (aref lines i))
                      (cfp (djot--line-fpos lines fpos-vec i)))
@@ -2815,6 +2843,20 @@ or four hyphens for the final en dashes."
     (dotimes (_ (/ (- count (* 3 ems)) 2)) (push '(en-dash) events))
     events))
 
+(defun djot--plain-label-suffix (str after end)
+  "Read a simple link or reference AFTER a plain label in STR before END.
+The caller has ruled out braces and competing openers."
+  (when (< after end)
+    (let ((start (1+ after)))
+      (pcase (aref str after)
+        (?\(
+         (when-let* ((close (djot--plain-destination str start end)))
+           (vector 'inline (substring str start close) nil (1+ close))))
+        (?\[
+         (when-let* ((close (djot--plain-close str start end ?\])))
+           (vector 'reference (and (> close start) (substring str start close))
+                   nil (1+ close))))))))
+
 (defun djot--label-suffix (str after end pairs image)
   "Read the suffix AFTER a label in STR before END, using PAIRS.
 Return [kind target attributes resume] or nil.  An empty reference has
@@ -2946,16 +2988,33 @@ Leave the final hyphen of -} for the closing brace."
             (or (djot--raw-format-end str next end) next))
         end))))
 
+(defconst djot--paren-slot 0)
+(defconst djot--bracket-slot 1)
+
+(defconst djot--head-slots
+  (let ((slots (make-vector 128 nil))
+        (slot 2))
+    (dolist (c (cons ?' (cons ?\" (mapcar #'car djot--delimiter-events))))
+      (aset slots c slot)
+      (setq slot (+ slot 2)))
+    slots)
+  "Map ASCII markers to consecutive pairs of slots in a local head vector.
+The next slot holds the explicit opener.  Slots 0 and 1 are reserved
+for parentheses and brackets.")
+
+(defconst djot--head-count (+ 6 (* 2 (length djot--delimiter-events)))
+  "Two bracket stacks, four quote slots and two per delimiter.")
+
 (defsubst djot--pop-through (heads stack match)
   "Remove MATCH and all newer openers from STACK and update HEADS.
 Frames hold [kind position previous-of-kind parent].  An optional
 fifth slot is the first position of a run or the end of a link label.
 Completed pairs have left the stack and cannot be invalidated here."
   ;; Parentheses inside a completed span no longer balance the URL.
-  (let ((parens (aref heads ?\()))
+  (let ((parens (aref heads djot--paren-slot)))
     (when parens
       (while (and parens (> (car parens) (aref match 1))) (pop parens))
-      (aset heads ?\( parens)))
+      (aset heads djot--paren-slot parens)))
   (let ((rest (aref match 3)))
     (while (not (eq stack rest))
       (let ((key (aref stack 0)))
@@ -2985,9 +3044,7 @@ pass serves all child slices, including failed outer containers.
 A suffix opener maps to the key end or the decoded destination.
 An attribute opener maps to (ATTRS . END-POS), shared by all readers."
   (let ((pairs (make-hash-table :test #'eql :size 8))
-        ;; ASCII markers use their character code.  Bit 7 distinguishes
-        ;; explicit pairs, e.g. {_ can only be closed by _}.
-        (heads (make-vector 256 nil))
+        (heads (make-vector djot--head-count nil))
         (replay (cons start start))
         ;; Bracket balance is independent of opener eligibility.  A
         ;; quote can invalidate [ without deleting its literal ].
@@ -3017,14 +3074,15 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
          ((= c ?:)
           (let ((close (djot--symbol-close str i end)))
             (when close (setq after (1+ close)))))
-         ((= c ?\() (push i (aref heads ?\()))
+         ((= c ?\() (push i (aref heads djot--paren-slot)))
          ((= c ?\))
           ;; Commit only when no nested parenthesis or more recent
           ;; label still claims this closer.  All markup in the URL
           ;; stays local to the index and never emits child events.
           (cond
-           ((aref heads ?\() (pop (aref heads ?\()))
-           ((eq (aref pending 0) (aref heads ?\[))
+           ((aref heads djot--paren-slot)
+            (pop (aref heads djot--paren-slot)))
+           ((eq (aref pending 0) (aref heads djot--bracket-slot))
             (pcase-let ((`[,open ,close ,balance] pending))
               (let ((url (djot--scan-destination str (+ close 2) i pairs)))
                 (when url
@@ -3034,12 +3092,13 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                         brackets balance)))
               (setq pending nil)))))
          ((= c ?\[)
-          (setq stack (vector c i (aref heads c) stack nil))
+          (setq stack (vector djot--bracket-slot i
+                              (aref heads djot--bracket-slot) stack nil))
           (push i brackets)
-          (aset heads c stack))
+          (aset heads djot--bracket-slot stack))
          ((= c ?\])
           (let* ((raw (pop brackets))
-                 (open (aref heads ?\[))
+                 (open (aref heads djot--bracket-slot))
                  (pos (and open (aref open 1)))
                  (ref (and open (aref open 4)))
                  (note (and pos (= (aref str (1+ pos)) ?^))))
@@ -3058,14 +3117,14 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
               (when (and pending (or (eq open (aref pending 0))
                                      (eq next ?\()))
                 (setq pending nil)
-                (aset heads ?\( nil))
+                (aset heads djot--paren-slot nil))
               (setq stack (djot--pop-through heads stack open))
               (cond
                ((eq next ?\[)
                 ;; The reference is provisional.  A closer inside the
                 ;; key can still match a delimiter outside the label.
                 (aset open 4 i)
-                (aset heads ?\[ open)
+                (aset heads djot--bracket-slot open)
                 (push (1+ i) brackets)
                 (setq stack open after (+ i 2)))
                ((eq next ?\()
@@ -3082,7 +3141,7 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                     ;; the target or a competing pair discards it.
                     (setq pending (vector open i brackets)
                           stack open after start)
-                    (aset heads ?\[ open))))
+                    (aset heads djot--bracket-slot open))))
                (t
                 (when-let* ((group (djot--index-inline-attrs
                                     str after end pairs replay)))
@@ -3095,7 +3154,7 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
              ((and open (eq raw pos) brackets (aref open 2)
                    (eq (car brackets) (aref (aref open 2) 1))
                    (/= (aref str (1+ (car brackets))) ?^))
-              (aset heads ?\[ (aref open 2))))))
+              (aset heads djot--bracket-slot (aref open 2))))))
          ((= c ?\{)
           ;; _ and - can also begin keys, as in a{_lang=en}.  Keep
           ;; the marker pending, but skip the complete group once.
@@ -3105,19 +3164,21 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                              (djot--index-inline-attrs
                               str i end pairs replay))))
             (when marker
-              (let ((key (+ 128 next)))
+              (let ((key (1+ (aref djot--head-slots next))))
                 (setq stack (vector key i (aref heads key) stack)
                       after (+ i 2))
                 (aset heads key stack)))
             (when group (setq after (cdr group)))))
          (t
           (let* ((explicit (eq next ?\}))
-                 (key (if explicit (+ 128 c) c))
+                 (slot (aref djot--head-slots c))
+                 (key (if explicit (1+ slot) slot))
                  (open (aref heads key))
                  (quote-p (memq c '(?' ?\")))
                  (prev (and (> i start) (aref str (1- i)))))
             (cond
-             ((and open pending (eq (aref pending 0) (aref heads ?\[))
+             ((and open pending
+                   (eq (aref pending 0) (aref heads djot--bracket-slot))
                    (< (aref open 1) (aref pending 1))
                    (or explicit (not (djot--ws-char-p prev))))
               ;; A target cannot close a marker from outside the link.
@@ -3161,6 +3222,11 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
         (if paired '(left-single-quote paired) '(left-single-quote))
       (if paired '(right-single-quote paired) '(right-single-quote)))))
 
+(defmacro djot--unbraced-p (str checked)
+  "Cache a successful brace check for STR in CHECKED.
+On failure the caller builds the index, so neither path scans twice."
+  `(or ,checked (setq ,checked (not (string-search "{" ,str)))))
+
 (defmacro djot--pair-at (pairs str pos beg end)
   "Look up POS, indexing STR from BEG to END in PAIRS on first use.
 A simple leaf cannot have competing openers, so delay indexing
@@ -3192,7 +3258,10 @@ Nested slices share one delimiter index and an explicit stack of frames."
       (let ((i first-hit)
             (run-start (and (> first-hit beg) beg))
             (chunks nil)
-            pairs
+            ;; A later attribute can compete with an explicit opener
+            ;; like {_k=v}_}.  Skip indexing links and apostrophes
+            ;; only after ruling out braces once for the whole input.
+            pairs unbraced
             ;; A child is [start end closing-event resume-position].
             ;; Deferred references and gaps in runs need extra work at exit.
             continuation active-gaps run-gaps
@@ -3293,15 +3362,25 @@ Nested slices share one delimiter index and an explicit stack of frames."
                (let* ((image (= c ?!))
                       (open (if image (1+ i) i))
                       (start (1+ open))
-                      (close (djot--pair-at pairs str open beg len))
-                      (plain (and close
-                                  (eq close (djot--plain-close
-                                             str start len ?\]))))
+                      (simple (and (not pairs)
+                                   (djot--unbraced-p str unbraced)
+                                   (djot--plain-close str start len ?\])))
+                      (leaf (and simple (djot--plain-label-suffix
+                                         str (1+ simple) len)))
+                      ;; A later ] may still acquire a suffix.  Only
+                      ;; commit once the entire leaf is recognized.
+                      (close (if leaf simple
+                               (djot--pair-at pairs str open beg len)))
+                      (plain (or leaf
+                                 (and close
+                                      (eq close (djot--plain-close
+                                                 str start len ?\])))))
                       (after (and close (1+ close)))
                       (note (and close (= (aref str start) ?^)))
-                      (suffix (and after (not note)
-                                   (djot--label-suffix
-                                    str after len pairs image))))
+                      (suffix (or leaf
+                                  (and after (not note)
+                                       (djot--label-suffix
+                                        str after len pairs image)))))
                  (cond
                   ((and note (not image))
                    (djot--flush-text run-start i str full-len chunks events)
@@ -3400,7 +3479,15 @@ Nested slices share one delimiter index and an explicit stack of frames."
 
               ((or ?' ?\")
                (djot--flush-text run-start i str full-len chunks events)
-               (let* ((match (djot--pair-at pairs str i beg len))
+               ;; With no earlier competing opener, an apostrophe
+               ;; inside a word can only be a right quote.
+               (let* ((match
+                       (and (or pairs (= c ?\")
+                                (not (djot--unbraced-p str unbraced))
+                                (djot--quote-can-open-p
+                                 c (and (> i beg) (aref str (1- i)))
+                                 (and (< (1+ i) len) (aref str (1+ i)))))
+                            (djot--pair-at pairs str i beg len)))
                       (braced (and (< (1+ i) len) (= (aref str (1+ i)) ?\})))
                       (left (and (not braced) (not (eq match t))
                                  (or match (= c ?\")))))

@@ -2300,5 +2300,87 @@
       (should (eq (car cell) old))
       (should (equal snapshot (djot-parse original))))))
 
+(ert-deftest djot-test-table-classification ()
+  "Check the lightweight row test against the reader at a known pipe."
+  (dolist (row '("|" "|  " "||" "| a | b |  " "|:-|-:|:-:|-|\t"
+                 "|x\\|" "|x\\\\|" "|x\\|y|" "|`x|" "|``x`|y``|"
+                 "|\\``|z|" "|`a|b`|``x|y``|" "|a|b" "|a| tail"))
+    (let ((line (concat "  " row)))
+      (should (eq (not (djot--table-row-p line 2))
+                  (not (djot--table-row line))))))
+  ;; A false positive would expose the definition inside this paragraph.
+  (should (equal (djot-render-html "|oops\n[r]: /u\n\n[x][r]")
+                 "<p>|oops\n[r]: /u</p>\n<p><a>x</a></p>\n"))
+  (should (string-match-p "<caption>Title</caption>"
+                          (djot-render-html "|`a|b`|\n|:-:|\n\n^ Title"))))
+
+(ert-deftest djot-test-prescan-paragraph-fallback ()
+  "Distinguish breaks from list-like text before a possible definition."
+  (dolist (first '("---" "* * *" "  - - -" "|a|" "- item" "1. item"))
+    (should (string-search "href=\"/u\""
+                           (djot-render-html
+                            (concat first "\n[r]: /u\n\n[x][r]")))))
+  (dolist (first '("--" "*text" "1.foo" "a)word" "|bad\\|" "``word"))
+    (should-not (string-search "href=\"/u\""
+                               (djot-render-html
+                                (concat first "\n[r]: /u\n\n[x][r]"))))))
+
+(ert-deftest djot-test-private-pair-heads ()
+  "A nested parse or nonlocal exit cannot disturb another opener stack."
+  (let* ((doc "*[a `x` _b_](u)*")
+         (expected (djot-parse doc))
+         (nested (djot-parse "_[b *c*](v)_"))
+         (interrupt nil) (calls 0)
+         (probe (lambda (&rest _)
+                  (setq calls (1+ calls))
+                  (should (equal (djot-parse "_[b *c*](v)_") nested))
+                  (when interrupt (throw 'stop 'stopped)))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--pair-code-end :before probe)
+          (should (equal (djot-parse doc) expected))
+          (setq interrupt t)
+          (should (eq (catch 'stop (djot-parse doc)) 'stopped))
+          (setq interrupt nil)
+          (should (equal (djot-parse doc) expected))
+          (should (= calls 3)))
+      (advice-remove 'djot--pair-code-end probe))))
+
+(ert-deftest djot-test-plain-labels-and-apostrophes ()
+  "Skip indexing complete leaves, retaining competition elsewhere."
+  (let* ((calls 0) (count (lambda (&rest _) (setq calls (1+ calls)))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--inline-pairs :before count)
+          (should (equal (djot-render-html "don't [a](b) ![c][d] [e][]")
+                         (concat "<p>don’t <a href=\"b\">a</a> "
+                                 "<img> <a>e</a></p>\n")))
+          (should (zerop calls)))
+      (advice-remove 'djot--inline-pairs count)))
+  (should (equal (djot-render-html "[a](b){_k=v}_}")
+                 "<p><a href=\"b\">a</a><em>k=v}</em></p>\n"))
+  (should (equal (djot-render-html "don't `x`{_k=v}_}")
+                 "<p>don’t <code>x</code><em>k=v}</em></p>\n"))
+  (should (equal (djot-render-html "[a]b](x) [x](u")
+                 "<p><a href=\"x\">a]b</a> [x](u</p>\n")))
+
+(ert-deftest djot-test-single-item-boundaries ()
+  "Read the same events with and without single-line item hints."
+  (dolist (doc '("- one\n- two\n\n- three\n"
+                 "- [r]: /u\n- [x][r]\n"
+                 "- a\nlazy\n- b\n\n  child\n- c"
+                 "- `open\n- ~~~\n- next"
+                 "- ```\n  code\n  ```\n- after\n"
+                 "- a\n- b\n  - x\n  continuation\n- c"
+                 "> - inner\n> lazy\n\n- outer\n- last"
+                 "::: box\n- a\n- b\n:::\n\n- after"))
+    (let* ((parser (djot-parser-create doc))
+           (pre (djot--ctx-pre (aref parser 4)))
+           events event)
+      (dotimes (i (length pre))
+        (when (eq (aref pre i) 'single-item) (aset pre i nil)))
+      (while (setq event (djot-parser-next parser)) (push event events))
+      (should (equal (djot-parse doc) (nreverse events))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

@@ -158,11 +158,17 @@ point is missing or ambiguous.  Never write to the loaded file."
   "Check DOC with probes and report logical high-water marks for NAME."
   (let* ((djot-memory--weak (make-hash-table :test 'eq :weakness 'key))
          (djot-memory--peaks (make-hash-table :test 'eq))
-         (events (djot-memory--parse doc))
-         (remaining (djot-memory--remaining)))
+         (probes djot-memory--probes)
+         events)
+    ;; Keep the returned events alive, but not the probe's stack.
+    (djot-memory--stage
+     (lambda ()
+       (let ((djot-memory--probes probes))
+         (setq events (djot-memory--parse doc)))))
+    (when-let* ((remaining (djot-memory--remaining)))
+      (error "Retained after %s: %S" name remaining))
     (unless (equal events (djot-parse doc))
       (error "Probe changed events for %s" name))
-    (when remaining (error "Retained after %s: %S" name remaining))
     (princ (format "%s %d" name (string-bytes doc)))
     (dolist (key '(pairs heads head-slots replay entries capacity
                    openers slots brackets failed frames gaps
@@ -274,7 +280,7 @@ Only one thread touches the test buffer at a time."
                (with-current-buffer buffer
                  (funcall action)
                  t))))))
-    (unless (thread-join worker) (error "Index probe failed"))))
+    (unless (thread-join worker) (error "Memory probe failed"))))
 
 (defun djot-memory--indexes (n)
   "Exercise local edits, structural rebuilds and shutdown on N paragraphs."

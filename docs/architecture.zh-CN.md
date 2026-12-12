@@ -86,6 +86,14 @@ flowchart TD
 列表、引用和脚注共用 `djot--lazy-line-p`。例如，`- a` 之后缩进的 `[r]: /u` 仍在当前段落内，
 不缩进的同一行可结束列表并登记定义。容器中的真实定义也可供正文引用。
 
+预扫描依次识别各类块，先排除分隔线再判断列表，剩余行直接进入段落。
+`djot--table-row-p` 在已知开头是竖线时检查末尾竖线是否可见，保留转义与代码跨度的规则。
+只有读取内容时，`djot--table-row` 才构建对齐信息或单元格。
+
+`djot--prescan-item` 把已确认的单行项记为 `single-item`，复用第 5 号槽内原有的逐行记录。
+首行可能是代码围栏或处于 div 限制内时不记。`djot--parse-list` 只对同一份顶层行向量和
+完整行数使用该提示，仍消费尾随空行来判断列表松紧。子容器的同一行号可能指向完全不同的文本。
+
 `djot--table-caption` 只为有效题注消费前置属性和空行。以空行隔开的多份题注采用最后一份，
 只解析最终内容的行内事件。没有所属表格时，预扫描记录跳过位置，块读取器不产生事件，
 编辑器仍用 `caption` 标出这段源文。段落内部的 `^ caption` 仍是普通续行。
@@ -140,6 +148,11 @@ flowchart TD
 `djot--pair-at` 调用 `djot--inline-pairs`，沿当前行内输入从左向右确定配对。
 此后主循环和所有子层只读这份索引。纯文字、转义符或简单强调可以完全跳过建表。
 
+在尚未建表且整份行内输入没有 `{` 时，词内撇号和完整的简单链接、图片也能跳过建表。
+`djot--unbraced-p` 缓存检查结果。`djot--plain-label-suffix` 只接收完整的简单目标或引用键。
+只找到 `]` 仍需建表，后面的 `]` 可能另接后缀。左花括号限制同样适用于撇号，
+因为建表与否会影响后续属性和显式定界符的竞争，见[反例](history/guide-recovery.zh-CN.md#行内捷径的边界)。
+
 输入 `*[a *b*](u)*` 时，先确定内层 `*b*`，再确定链接和外层强调。
 发出事件时仍按源码顺序，先输出外层开头。
 
@@ -165,7 +178,9 @@ flowchart TD
 ### 引号、方括号与隐式引用
 
 - `"a *b" c*` 的双引号先闭合，后一个星号无法越过它与前面的星号配对。
-  `heads` 按 ASCII 标记定位最近开头，显式标记单独占一组。`stack` 按打开顺序链接所有未完成的开头。
+  `djot--head-slots` 把标记映射到私有 `heads` 向量。前两槽留给圆括号和方括号，
+  每种引号或定界符各用相邻两槽分别保存普通和显式开头，共 20 槽。
+  `stack` 按打开顺序链接所有未完成的开头。
   `djot--pop-through` 从栈顶退到配对位置，依次恢复各类开头。相邻引号不得越过栈顶凑出空配对。
   配对的引号两端各自输出事件，标签中标记为 `paired`，不修改已有事件。
 - `brackets` 单独跟踪方括号的字面平衡。`[a[b]c](u)` 中内层括号保留为文字，
@@ -291,7 +306,8 @@ emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
   -f batch-byte-compile djot.el djot-incremental.el test/djot-tests.el \
   bench/bench-scaling.el bench/bench-depth.el bench/bench-memory.el \
-  bench/bench-edit.el test/djot-spec.el test/djot-guide.el test/corpus/render.el
+  bench/bench-edit.el bench/bench-phases.el bench/bench-isolate.el test/djot-spec.el \
+  test/djot-guide.el test/corpus/render.el
 emacs -Q --batch -L . -l ./test/djot-tests.elc -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
   --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
@@ -314,6 +330,19 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 `nested-simple` 检查分散开头，`unclosed-code` 检查多层未完成图片与反引号交叉。
 [配对索引测量](history/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
 这组测试不能证明所有输入都具有线性复杂度。
+
+比较普通文档的历史版本时，按[性能基线的复现步骤](history/guide-history.zh-CN.md#复现)
+运行 [guide_history.py](../bench/guide_history.py)。各版本在新进程中使用同一份指南和计时函数，
+计时后核对两条 HTML 路径。对照相邻提交时按轮次配对，同时检查输出摘要和分配量。
+
+定位耗时时，加 `--phases` 运行[分阶段测量](history/guide-phases.zh-CN.md)。
+[阶段计时脚本](../bench/bench-phases.el)从直接渲染中分离预扫描、块读取、行内处理和写出，
+再与无插桩的入口对照。标题行内解析包含在行内时间里，配对耗时也只算一次。
+
+评估单项收益时参考[隔离实验](history/guide-isolation.zh-CN.md)。
+其中的跳过检查和结果回放只用于估算上限，不能移植到运行时。正式修改仍需重新核对
+完整输出、旧快照、默认 GC 和深层输入。正式版本的[逐项复测](history/guide-recovery.zh-CN.md)
+使用 `djot-bench-recovery`，无需替换函数。
 
 改动引用名缓存或图片事件时，运行 `djot-bench-output-sizes`。
 [等事件数的三组输入](complexity.zh-CN.md#隐式引用事件载荷与-html-展开)分别检查临时字符串、
