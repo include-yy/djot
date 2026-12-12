@@ -23,7 +23,7 @@ JS 的 UTF-16 偏移、闭区间及 AST 节点不能直接当作 Emacs 缓冲区
 | [meta.spec.ts](djot.js/src/meta.spec.ts) | 不直接移植 | 它检查 JS 测试源码中数字注释的列对齐。Elisp 没有该约定。本仓库用 `spec/links.py` 维护符号与章节索引。 |
 | [pandoc.spec.ts](djot.js/src/pandoc.spec.ts) | 暂缓，当前没有 Pandoc AST 转换器 | 将来核对任务列表、表格列信息、混合列表、缺失引用和输入不可变性。转换器专属断言不计入 Djot 语法覆盖率。 |
 | [parse.spec.ts](djot.js/src/parse.spec.ts) | 部分，`djot-test-code-block-bodies`、`djot-test-block-at-point` | 先验证同一文档中不同宽度围栏各自闭合，再检查跨批次段落边界。精确节点位置、格式化 AST 和孤立属性诊断等待对应接口。 |
-| [pathological.spec.ts](djot.js/src/pathological.spec.ts) | 部分，`djot-test-adversarial-unclosed`、增长基准 | 对照下方清单逐类测量。另核对 `constructor`、`toString`、`hasOwnProperty` 和 `__proto__` 作为链接名、脚注名及标题时的行为。 |
+| [pathological.spec.ts](djot.js/src/pathological.spec.ts) | `djot-test-adversarial-unclosed`、[20 类缩放测量](../docs/history/block-scans.zh-CN.md) | 保留原始名称和重复系数。另核对 `constructor`、`toString`、`hasOwnProperty` 和 `__proto__` 作为链接名、脚注名及标题时的行为。 |
 
 ## 优先验证的顺序
 

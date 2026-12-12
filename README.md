@@ -286,6 +286,11 @@ destinations. The `mixed-spans` case alternates strong and emphasis inside
 spans. Each step doubles the number of pairs. Compare elapsed time and
 allocations across steps to detect repeated scans.
 
+The [block scan benchmarks (中文)](docs/history/block-scans.zh-CN.md)
+measure parser creation and Pull separately, including equal-size inputs
+with and without definitions or code fences. The same guide covers scaled
+versions of all 20 upstream pathological inputs.
+
 ## Remaining work
 
 The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in order and lists verification steps for each item.

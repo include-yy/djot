@@ -272,6 +272,12 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 [配对索引测量](history/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
 这组测试不能证明所有输入都具有线性复杂度。
 
+定位多行容器的重复扫描时，按[块级测量](history/block-scans.zh-CN.md)运行
+`djot-bench-block-scans` 和 `djot-bench-block-visits`。前者分开测量解析器创建和
+后续 Pull，后者用源码统计实际跳过的空白和去前缀后的字符数。对照同字节数的
+`scan-lists` 与 `plain-tail`、`list-code` 与 `plain-code`，可以区分定义预扫描和块读取。
+`djot-bench-pathological` 另按上游 20 组构造做缩放测量。
+
 [深度基准](../bench/bench-depth.el)分开检查预扫描与完整解析。下面两条命令在上限 400 下，
 分别复测[历史失败点](history/block-depth.zh-CN.md)、每组的 N = 256 和对照组的 N = 1,024。
 始终加载基准源码，只切换解析器。要从 1 逐一查找失败点，可改用较慢的 `djot-bench-depth`。

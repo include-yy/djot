@@ -6,6 +6,9 @@
 
 ;; Run from a checkout after byte-compiling djot.el.
 ;;   emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling
+;; For block scans, also load bench/bench-depth.el.  Run
+;; djot-bench-block-scans on djot.elc and djot-bench-block-visits on
+;; djot.el so advice can observe helpers inlined by the byte compiler.
 ;;
 ;; Each row doubles a count of tokens, keys, lines or nesting levels.
 ;; Compare successive ratios for the same family.  Allocation counters
@@ -17,6 +20,8 @@
 ;;; Code:
 
 (require 'djot)
+
+(declare-function djot-bench-depth-input "bench-depth" (family n))
 
 (defconst djot-bench--families
   '((literal-tags    160 djot--push-inlines)
@@ -176,36 +181,44 @@
                         (number-sequence 1 n) "\n\n")))
     ('mixed-quotes (djot-bench--repeat n " \"a b's"))))
 
-(defun djot-bench--elapsed (doc count operation)
-  "Return milliseconds per call for COUNT repetitions of OPERATION on DOC."
-  (let ((gcs gcs-done)
-        (start (current-time)))
-    (dotimes (_ count) (funcall operation doc))
-    (prog1 (/ (* 1000 (float-time (time-since start))) count)
-      (unless (= gcs gcs-done)
-        (error "GC during timed sample, reduce input size")))))
+(defun djot-bench--elapsed (doc count operation prepare)
+  "Time COUNT calls to OPERATION in milliseconds per call.
+Apply PREPARE to DOC before timing when each call needs fresh state."
+  (let (inputs)
+    (dotimes (_ count)
+      (push (if prepare (funcall prepare doc) doc) inputs))
+    (garbage-collect)
+    (let ((gcs gcs-done)
+          (start (current-time)))
+      (dolist (input inputs) (funcall operation input))
+      (prog1 (/ (* 1000 (float-time (time-since start))) count)
+        (unless (= gcs gcs-done)
+          (error "GC during timed sample, reduce input size"))))))
 
-(defun djot-bench--measure (doc helper &optional operation)
+(defun djot-bench--measure (doc helper &optional operation prepare)
   "Time OPERATION on DOC and measure allocation and HELPER calls separately.
-OPERATION defaults to `djot-parse'."
+OPERATION defaults to `djot-parse'.  Exclude PREPARE from all three passes."
   (let ((operation (or operation #'djot-parse))
         (gc-cons-threshold (* 64 1024 1024))
         (calls 0)
         times)
-    (garbage-collect)
-    (let* ((warm (djot-bench--elapsed doc 1 operation))
-           (count (max 1 (min 100 (floor 4.0 (max 0.01 warm))))))
+    ;; A definition-only document can be expensive to prepare but yield
+    ;; no events.  Bound setup work without charging it to the Pull time.
+    (let* ((setup (if prepare (djot-bench--elapsed doc 1 prepare nil) 0))
+           (warm (djot-bench--elapsed doc 1 operation prepare))
+           (count (max 1 (min 100 (floor 4.0 (max 0.01 setup warm))))))
       (dotimes (_ 5)
-        (garbage-collect)
-        (push (djot-bench--elapsed doc count operation) times)))
-    (let ((before (memory-use-counts)))
-      (funcall operation doc)
+        (push (djot-bench--elapsed doc count operation prepare) times)))
+    (let* ((input (if prepare (funcall prepare doc) doc))
+           (before (memory-use-counts)))
+      (funcall operation input)
       (let ((after (memory-use-counts))
+            (fresh (if prepare (funcall prepare doc) doc))
             (counter (lambda (&rest _) (setq calls (1+ calls)))))
         (unwind-protect
             (progn
               (advice-add helper :before counter)
-              (funcall operation doc))
+              (funcall operation fresh))
           (advice-remove helper counter))
         (list (nth 2 (sort times #'<))
               (- (car after) (car before))
@@ -246,5 +259,164 @@ Run from the repository root.  File reading is outside timed regions."
                          (nth 1 sample) (nth 2 sample)
                          (nth 3 sample) (nth 4 sample) helper))
           (setq previous ms n (* 2 n)))))))
+
+;;;; Scaled inputs from spec/djot.js/src/pathological.spec.ts
+
+(defconst djot-bench--pathological
+  '(("nested strong emph" ("_a *a " . 65) "b" (" a* a_" . 65))
+    ("many emph closers with no openers" ("a_ " . 65))
+    ("many emph openers with no closers" ("_a " . 65))
+    ("many link closers with no openers" ("a]" . 65))
+    ("many link openers with no closers" ("[a" . 65))
+    ("mismatched openers and closers" ("*a_ " . 50))
+    ("issue cmark#389" ("*a " . 20) ("_a*_ " . 20))
+    ("openers and closers multiple of 3" "a**b" ("8* " . 50))
+    ("link openers and emph closers" ("[ a_" . 50))
+    ("pattern [ (]( repeated" ("[ (](" . 80))
+    ("nested brackets" ("[" . 50) "a" ("]" . 50))
+    ("nested block quotes" ("> " . 50) "a")
+    ("deeply nested lists" lists)
+    ("backticks" backticks)
+    ("unclosed links" ("[a](<b" . 30))
+    ("unclosed attributes" ("a{#id k=" . 30))
+    ("unclosed link destinations" ("[label](blah  " . 30))
+    ("unbalanced paren in link label" ("[label)](foo " . 30))
+    ("balanced nested parens in destinations" ("[label](foo (bar (baz)) " . 30))
+    ("footnote reference starts" ("[^" . 200)))
+  "Upstream names and input pieces in order.  Upstream uses N = 500.")
+
+(defun djot-bench--pathological-input (spec n)
+  "Build SPEC at size N, preserving literal pieces and repeat factors."
+  (mapconcat
+   (lambda (part)
+     (pcase part
+       ('lists
+        (mapconcat (lambda (i) (concat (make-string i ?\s) "* a\n"))
+                   (number-sequence 1 n) ""))
+       ('backticks
+        (mapconcat (lambda (i) (concat "e" (make-string i ?`)))
+                   (number-sequence 1 (* 5 n)) ""))
+       ((pred stringp) part)
+       (_ (djot-bench--repeat (* (cdr part) n) (car part)))))
+   (cdr spec) ""))
+
+(defun djot-bench-pathological ()
+  "Measure scaled versions of all twenty pinned djot.js parse workloads."
+  (princ (format "Emacs %s   %s\n" emacs-version (symbol-file 'djot-parse)))
+  (princ "Family\tN\tBytes\tms\tConses\tString-chars\tVector-cells\tCalls\n")
+  (dolist (spec djot-bench--pathological)
+    (dolist (n '(16 32 64))
+      (let* ((doc (djot-bench--pathological-input spec n))
+             (sample (djot-bench--measure doc 'djot--push-inlines)))
+        (princ (apply #'format "%s\t%d\t%d\t%.4f\t%d\t%d\t%d\t%d\n"
+                      (car spec) n (string-bytes doc) sample))))))
+
+;;;; Definition scans and block event generation
+
+(defconst djot-bench--block-sizes
+  '((scan-lists 64) (plain-tail 64) (list-code 64) (plain-code 64)
+    (scan-quotes 16) (scan-note-lists 16) (mixed-lists 16) (definitions 16)
+    (quotes 16) (mixed-blocks 16) (note-body 16)
+    (scan-notes 64) (div-code 64) (mixed-prefixes 64))
+  "Initial depths.  Multiline staircases have quadratic input size.")
+
+(defun djot-bench--block-input (family n)
+  "Build FAMILY at depth N, including equal-byte controls."
+  (pcase family
+    ('plain-tail
+     (string-replace "[r]: /u" "plain x"
+                     (djot-bench-depth-input 'scan-lists n)))
+    ('plain-code
+     (string-replace "~~~" "abc" (djot-bench-depth-input 'list-code n)))
+    (_ (djot-bench-depth-input family n))))
+
+(defun djot-bench--drain (parser)
+  "Consume PARSER to EOF, including any referenced footnotes."
+  (while (djot-parser-next parser)))
+
+(defun djot-bench--each-block (columns report)
+  "Print COLUMNS and call REPORT with family, depth and document."
+  (princ (format "Emacs %s   %s\n" emacs-version (symbol-file 'djot-parse)))
+  (princ (concat "Family N Phase " columns "\n"))
+  (dolist (spec djot-bench--block-sizes)
+    (let ((family (car spec)) (n (cadr spec)))
+      (dotimes (_ 3)
+        (funcall report family n (djot-bench--block-input family n))
+        (setq n (* 2 n))))))
+
+(defun djot-bench-block-scans ()
+  "Measure parser creation and subsequent Pull consumption independently."
+  (djot-bench--each-block
+   "Bytes ms Conses String-chars Vector-cells Calls"
+   (lambda (family n doc)
+     (dolist (phase '(scan pull))
+       (let ((sample (if (eq phase 'scan)
+                         (djot-bench--measure doc 'djot--scan-definitions
+                                              #'djot-parser-create)
+                       (djot-bench--measure doc 'djot--read-blocks
+                                            #'djot-bench--drain
+                                            #'djot-parser-create))))
+         (princ (apply #'format "%s %d %s %d %.4f %d %d %d %d\n"
+                       family n phase (string-bytes doc) sample)))))))
+
+(defun djot-bench--block-visits (doc phase)
+  "Count prefix checks and characters processed for DOC during PHASE.
+Observe the original helper results in a separate, untimed source run."
+  (let* ((parser (when (eq phase 'pull) (djot-parser-create doc)))
+         (calls 0) (spaces 0) (stripped 0) (quoted 0) (breaks 0)
+         (position
+          (lambda (fn line)
+            (let ((pos (funcall fn line)))
+              (setq calls (1+ calls)
+                    spaces (+ spaces (or pos (length line))))
+              pos)))
+         (strip
+          (lambda (fn line n)
+            (let ((out (funcall fn line n)))
+              (unless (eq line out) (setq stripped (+ stripped (length out))))
+              out)))
+         (count-quote
+          (lambda (lines)
+            (mapc (lambda (line) (setq quoted (+ quoted (length line))))
+                  lines)))
+         (quote-body
+          (lambda (result) (funcall count-quote (car result)) result))
+         (common
+          (lambda (fn lines)
+            (let ((depth (funcall fn lines)))
+              (when (> depth 0) (funcall count-quote lines))
+              depth)))
+         (thematic
+          (lambda (line)
+            ;; Include the first character that rejects the break.
+            (save-match-data
+              (string-match "\\`[ *\t-]*" line)
+              (let ((end (min (length line) (1+ (match-end 0)))))
+                (setq breaks (+ breaks end)))))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--first-nonblank-pos :around position)
+          (advice-add 'djot--strip-indent :around strip)
+          (advice-add 'djot--quote-body :filter-return quote-body)
+          (advice-add 'djot--strip-common-quotes :around common)
+          (advice-add 'djot--thematic-break-p :before thematic)
+          (if parser (djot-bench--drain parser) (djot-parser-create doc)))
+      (advice-remove 'djot--first-nonblank-pos position)
+      (advice-remove 'djot--strip-indent strip)
+      (advice-remove 'djot--quote-body quote-body)
+      (advice-remove 'djot--strip-common-quotes common)
+      (advice-remove 'djot--thematic-break-p thematic))
+    (list calls spaces stripped quoted breaks)))
+
+(defun djot-bench-block-visits ()
+  "Count work hidden by the frame entry counts in the timing report."
+  (unless (string-suffix-p ".el" (symbol-file 'djot-parse))
+    (error "Load djot.el explicitly to count inlined helpers"))
+  (djot-bench--each-block
+   "Fpos-calls Spaces Stripped-chars Quote-chars Break-chars"
+   (lambda (family n doc)
+     (dolist (phase '(scan pull))
+       (princ (apply #'format "%s %d %s %d %d %d %d %d\n"
+                     family n phase (djot-bench--block-visits doc phase)))))))
 
 ;;; bench-scaling.el ends here
