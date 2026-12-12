@@ -6,6 +6,8 @@
 2. 读[开发清单](docs/roadmap.zh-CN.md)的“下一项”和对应验收条件。用户说“继续”时，按清单一次推进一项。用户另有指定时按当次要求做。
 3. 改接口前看 [README](README.md)，改解析器或编辑缓存前看[维护者架构指南](docs/architecture.zh-CN.md)相关章节。若本地有 `scratch/HANDOFF.md`，它是早期实验记录，当前行为以源码和测试为准。
 
+追查代码由来时，先看[提交索引](docs/history/provenance.zh-CN.md)和[复核原则](docs/roadmap.zh-CN.md#复核原则)。区分当时的说明、今天复现的行为和对原始动机的推断。
+
 ## 目录约定
 
 在仓库根目录运行 `git ls-files --cached --others --exclude-standard` 查看当前文件，结合 `git status --short` 区分已跟踪文件和新文件。移动文件时同步核对 CI、脚本和文档链接。

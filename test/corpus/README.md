@@ -328,6 +328,23 @@ python3 test/corpus/block_stress.py --djot-js ../djot-js-reference/lib --output 
 `tests/html-ut/ut/*.test`，检查 Rust 实现自身的 52 例，再分别核对 Elisp 与 JS 的差异清单。
 这一步需要 rustc 和链接器。解释见[块结构复核](../../docs/compatibility.zh-CN.md#块结构复核)。
 
+## 首版与后续实现的用例对照
+
+[origins.py](origins.py) 只比较历史版本。它记录首版 ERT 实际传入的字符串，
+再用仓库锁定的 311 个 djot.js HTML 用例和 74 个指南示例复测。默认比较 `f73ec0e` 和
+`7cae97c`，不改变工作区。`--history` 按主线顺序运行期间改动过 `djot.el` 的 69 个版本。
+`--jotdown` 从本地仓库提取 `13f17f6` 自带的 52 个 HTML 用例，无需 Rust 编译器。
+
+```sh
+python3 -B spec/snapshot.py
+python3 -B test/corpus/origins.py
+python3 -B test/corpus/origins.py --history --jotdown ../jotdown
+```
+
+输出中的 `js/` 使用输入起始行号，`guide#` 使用指南编号，`jotdown/` 使用文件内样例编号。
+列出相同的输入只能帮助查找线索，不能确认来源。旧版本与样例的差异不计为 CI 回退。
+结果和证据边界见[设计决策记录](../../docs/history/decisions.zh-CN.md#跨版本复测)。
+
 ## 残缺输入与编辑回放
 
 [drafts.py](drafts.py) 需要 Git 历史、Emacs 和下文的 djot.js 构建。用新的输出文件运行。

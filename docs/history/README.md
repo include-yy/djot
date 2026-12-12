@@ -1,5 +1,9 @@
 # Development history
 
+The [commit index (中文)](provenance.zh-CN.md) covers the first 97 mainline commits through `7cae97c`. It links to historical tests, implementation details and measurements, with a worked example of lazy Pull parsing.
+
+The [first implementation](initial.zh-CN.md) and [design decisions](decisions.zh-CN.md) trace the original parser, the test cases shared with jotdown and djot.js, and the trade-offs behind later changes.
+
 [逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
 
 On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to
