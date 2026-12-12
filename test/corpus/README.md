@@ -68,6 +68,9 @@ python3 -B test/ci.py --expect-version 30.1
 `djot-spec-boundaries`。需要 Node.js 的实时差分另按[测试说明](../../README.md#running-tests)运行。
 
 - `check.py --baseline` 核对 `1fab2fd` 的历史输出和差异编号。
+- `djot-test-source-batch` 对三份指南和同一批 14,500 份输入开关源码记录，比较事件和 HTML，
+  逐块检查区间和父子边界，并核对公开快照和缓冲区没有附带私有文本属性。
+  该步骤使用本轮输出目录的 `sources.json`，复现命令见 `ci.log` 的 `source paths` 项。
 - `report.py --previous 86b0e07 --fail-on-regression` 对比第一阶段验收版本和工作区。
   两边都使用固定的 14,500 份输入和相同的 djot.js 参考输出。原先匹配的 14,021 例中，
   任一例变为不匹配都会导致失败，即使其他例子同时修好。原有 479 项差异本身不阻塞 CI。

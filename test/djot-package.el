@@ -18,6 +18,7 @@
 (declare-function djot-parse "djot" (str))
 (declare-function djot-incremental-mode "djot-incremental" (&optional arg))
 (declare-function djot-block-at-point "djot-incremental" ())
+(declare-function djot-source-path-at-point "djot-incremental" ())
 (declare-function djot-buffer-events "djot-incremental" ())
 
 (defun djot-package-describe ()
@@ -58,7 +59,8 @@
   (dolist (fn '(djot-parse djot-parser-create djot-parser-next
                 djot-events-to-html djot-render-html djot-render-buffer
                 djot-render-region djot-render-file djot-incremental-mode
-                djot-buffer-events djot-block-at-point djot-mode))
+                djot-buffer-events djot-block-at-point djot-source-path-at-point
+                djot-mode))
     (should (autoloadp (symbol-function fn))))
   (should (equal (djot-render-html "Hello *world*!")
                  "<p>Hello <strong>world</strong>!</p>\n"))
@@ -72,6 +74,7 @@
     (goto-char 6)
     (djot-incremental-mode 1)
     (should (equal (djot-block-at-point) '(:type paragraph :beg 6 :end 11)))
+    (should (equal (djot-source-path-at-point) (list (djot-block-at-point))))
     (let ((before (djot-buffer-events)))
       (insert "New ")
       (should (equal (djot-buffer-events) (djot-parse (buffer-string))))

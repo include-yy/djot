@@ -22,8 +22,8 @@ Deep containers and nested references can require quadratic work or space.
 ## Installation
 
 Use Emacs 30.1 or later. The core requires only `djot.el`. Install
-`djot-incremental.el` from the same revision for buffer snapshots and
-block lookup. The optional `djot-mode.el` uses both libraries.
+`djot-incremental.el` from the same revision for buffer snapshots,
+block lookup and source paths. The optional `djot-mode.el` uses both libraries.
 The current development tree still reports `0.1.0`, so
 use the Git commit to distinguish builds of that version.
 
@@ -289,6 +289,36 @@ block lookup builds a source index. Later lookups use binary search after
 refreshing any edits. Without the mode, or while narrowed, each lookup
 parses the accessible text independently.
 
+### Locating nested markup
+
+In a Djot buffer, try `M-: (djot-source-path-at-point)` inside a link.
+The path starts with the outermost block. It follows nested containers
+and markup down to the innermost element containing point.
+
+```elisp
+(with-temp-buffer
+  (insert "> - [a *b*](url)\n")
+  (goto-char 9)  ; The letter b.
+  (let ((path (djot-source-path-at-point)))
+    (list (mapcar (lambda (item) (plist-get item :type)) path)
+          (car (last path)))))
+;; => ((blockquote list list-item paragraph link strong)
+;;     (:type strong :beg 8 :end 11 :open (8 . 9) :close (10 . 11)))
+```
+
+All positions are absolute character positions with exclusive ends.
+Optional `:open` and `:close` pairs bound the opening marker and closing
+suffix. For this link, `:close` covers `](url)`. An unclosed code span
+has no `:close`. Block markers describe the first line and any closing
+fence. A multiline range includes intervening line breaks, indentation
+and continuation prefixes in the original buffer.
+
+The path describes source markup. Plain text and line breaks belong to
+their enclosing elements. Generated sections and resolved link targets
+are available through the event API. The first path query in a block
+rereads that block. With the cache enabled, later queries can reuse
+the block's relative positions even after preceding text moves.
+
 ## Public API
 
 ```mermaid
@@ -343,6 +373,7 @@ Load the editing entry points with `(require 'djot-incremental)`.
 | `(djot-incremental-mode &optional arg)` | Enables the buffer-local cache with `1`, disables it with `-1`. The first whole-buffer query builds the cache. Disabling the mode preserves snapshots already returned. |
 | `(djot-buffer-events)` | Returns a read-only event snapshot of the accessible text. A whole buffer with the mode enabled can reuse unchanged blocks. |
 | `(djot-block-at-point)` | Returns `(:type TYPE :beg BEG :end END)` for the top-level block at point, or `nil`. END is exclusive. |
+| `(djot-source-path-at-point)` | Returns a fresh [source path](#locating-nested-markup), outermost first. Returns `nil` on top-level separators and at `point-max`. |
 
 ## Running Tests
 

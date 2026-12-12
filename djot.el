@@ -50,6 +50,24 @@
 
 (require 'subr-x)
 
+;; The optional editor binds these only while reading a private source
+;; copy.  Do not allocate source records or change public event payloads
+;; during ordinary parsing.  Evaluate coordinates only when requested.
+(defvar djot--source-inline-function nil)
+(defvar djot--source-block-function nil)
+
+(defmacro djot--source-inline (type text beg end &optional from to)
+  "Report TEXT[BEG..END) of TYPE with optional body bounds FROM and TO."
+  `(when djot--source-inline-function
+     (funcall djot--source-inline-function ,type ,text ,beg ,end ,from ,to)))
+
+(defmacro djot--source-block (type line pos lines end &optional body close)
+  "Report a TYPE block from LINE at POS to just before LINES[END].
+BODY is the offset after the first marker.  CLOSE is a closing line."
+  `(when djot--source-block-function
+     (funcall djot--source-block-function ,type ,line ,pos ,lines ,end
+              ,body ,close)))
+
 ;;;; Character classes, whitespace and identifiers
 
 (put 'djot--char-table 'char-table-extra-slots 0)
@@ -617,6 +635,9 @@ prefix or lazy continuation goes through normal block parsing."
       (dotimes (j (length lines))
         (let ((line (aref lines j)) (pos 0))
           (dotimes (_ depth)
+            (when (and djot--source-block-function (zerop j))
+              (djot--source-block 'blockquote line pos lines (length lines)
+                                  (djot--quote-content-start line pos)))
             (setq pos (djot--quote-content-start line pos)))
           (aset lines j (substring line pos)))))
     depth))
@@ -872,7 +893,10 @@ checked for a visible closing pipe."
           (setq i (djot--table-code-end line hit end escaped)))
          ((and (< (1+ hit) end) (= (aref line (1+ hit)) ?|))
           (when (> hit seg) (push (substring line seg hit) parts))
-          (push "|" parts)
+          (push (if djot--source-inline-function
+                    (substring line (1+ hit) (+ hit 2))
+                  "|")
+                parts)
           (setq i (+ hit 2) seg i))
          (t (setq i (1+ hit))))))
     (and i (nreverse cells))))
@@ -1717,6 +1741,7 @@ innermost div, and only if it is at least as wide as its opener."
                                           &optional item)
   "Push LINE from START onto EVENTS using CTX.  PARTIAL means no final LF.
 ITEM selects the trimming rule for single-line list items."
+  (djot--source-inline 'paragraph line start (length line))
   (push '(start paragraph nil) events)
   (setq events
         (djot--push-inlines
@@ -1925,6 +1950,13 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
 
          ;; Memoized top-level definition or orphan caption.
          ((integerp pre)
+          (when djot--source-block-function
+            (let ((note (djot--footnote-def-match line)))
+              (djot--source-block
+               (cond ((eq (aref line fpos) ?^) 'caption)
+                     (note 'footnote-definition)
+                     (t 'link-definition))
+               line fpos lines pre (cdr note))))
           (setq i pre attr-groups nil))
 
          ;; Keep groups separate until the target block is known.
@@ -1933,12 +1965,17 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
                        (and (= (aref line fpos) ?\{)
                             (djot--try-block-attrs lines i n)))))
             (when res
+              (djot--source-block 'attributes line fpos lines (cdr res))
               (push (car res) attr-groups)
               (setq i (cdr res))
               t)))
 
          ;; Memoized top-level fenced code block / raw block
          ((and (vectorp pre) (eq (aref pre 0) 'code))
+          (djot--source-block
+           (if (string-prefix-p "=" (aref pre 1)) 'raw-block 'code-block)
+           line fpos lines (aref pre 3) (length line)
+           (and (< (aref pre 2) (aref pre 3)) (aref pre 2)))
           (setq events
                 (djot--push-code-block
                  lines (1+ i) (aref pre 2) (aref pre 4)
@@ -1954,22 +1991,27 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
             (cond
              ;; Inside a container there may be no prescan record.
              ((and (= fc ?^) (djot--caption-start line fpos))
-              (setq i (djot--text-end lines i n)))
+              (setq i (djot--text-end lines i n))
+              (djot--source-block 'caption line fpos lines i))
 
              ;; Link reference definition (inside containers)
              ((and (= fc ?\[) (not pre-vec) (djot--link-def-match line))
               (setq i (1+ i))
               (while (and (< i n) (djot--link-continuation (aref lines i) fpos))
-                (setq i (1+ i))))
+                (setq i (1+ i)))
+              (djot--source-block 'link-definition line fpos lines i))
 
              ;; Footnote definition (inside containers)
              ((and (= fc ?\[) (not pre-vec)
                    (setq match (djot--footnote-def-match line)))
               (setq i (djot--indented-end
-                       lines i n (substring line (cdr match)))))
+                       lines i n (substring line (cdr match))))
+              (djot--source-block 'footnote-definition line fpos lines i
+                                  (cdr match)))
 
              ;; Thematic break
              ((and (or (= fc ?-) (= fc ?*)) (djot--thematic-break-p line))
+              (djot--source-block 'thematic-break line fpos lines (1+ i))
               (push (if pending-attrs
                         (list 'thematic-break pending-attrs)
                       '(thematic-break nil))
@@ -1979,6 +2021,8 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
              ((and (= fc ?#)
                    (setq heading
                          (djot--block-heading lines i n source-pre)))
+              (djot--source-block 'heading line fpos lines (aref heading 2)
+                                  (+ fpos (aref heading 1)))
               (setq events
                     (djot--push-heading
                      ctx heading pending-attrs events
@@ -1998,6 +2042,9 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
                       (djot--push-code-block
                        lines start i (nth 3 match) (nth 2 match)
                        pending-attrs events ctx))
+                (djot--source-block
+                 (if (string-prefix-p "=" (nth 2 match)) 'raw-block 'code-block)
+                 line fpos lines (min (1+ i) n) (length line) (and (< i n) i))
                 (when (< i n) (setq i (1+ i)))))
 
              ;; The closing fence bounds every block reader inside the div.
@@ -2011,6 +2058,8 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
                   (let ((bounds
                          (djot--scan-div lines i n (car match) div-ends)))
                     (setq close (car bounds) div-ends (cdr bounds))))
+                (djot--source-block 'div line fpos lines (min n (1+ close))
+                                    (length line) (and (< close n) close))
                 (push (if attrs (list 'start 'div attrs) '(start div nil))
                       events)
                 (push n outer-limits)
@@ -2022,6 +2071,8 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
                           (list 'start 'blockquote pending-attrs)
                         '(start blockquote nil))
                       events)
+                (djot--source-block 'blockquote line fpos lines (cdr quote)
+                                    match)
                 (setq i (cdr quote)
                       child (vector 'body (car quote)
                                     (djot--child-context
@@ -2031,11 +2082,13 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
                    (djot--list-plausible-p line fpos)
                    (setq match (djot--list-marker-match line)))
               (let ((res (djot--parse-list lines i match pending-attrs ctx n)))
+                (djot--source-block 'list line fpos lines (car res))
                 (setq i (car res) child (cdr res))))
 
              ((and (= fc ?|) (setq match (djot--table-row line fpos)))
               (let ((res (djot--parse-table
                           lines i match pending-attrs ctx events n)))
+                (djot--source-block 'table line fpos lines (cdr res))
                 (setq events (car res) i (cdr res))))
 
              (t
@@ -2048,6 +2101,7 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
                   (let ((cur (aref lines i)))
                     (push (if (= cfp 0) cur (substring cur cfp)) para-lines))
                   (setq i (1+ i)))
+                (djot--source-block 'paragraph line fpos lines i)
                 (setq events
                       (djot--push-paragraph
                        para-lines pending-attrs ctx events
@@ -2167,12 +2221,17 @@ Keep the last marker for normal parsing, including item whitespace rules."
       ;; numbering metadata.  Neither can have siblings in this slice.
       (cond
        ((integerp pending)
+        (djot--source-block 'blockquote line last-start lines
+                            (length lines) pending)
         (push '(start blockquote nil) events)
         (push '(end blockquote) closers))
        (pending
         (when indent
           (setq consumed (+ consumed 1 (djot--lm-indent pending))))
         (when stack
+          (djot--source-block 'list line last-start lines (length lines))
+          (djot--source-block 'list-item line last-start lines (length lines)
+                              (djot--lm-body-start pending))
           (push (djot--list-start-event pending tight nil) events)
           (push (djot--list-item-start-event (djot--lm-task pending) tight)
                 events)
@@ -2278,13 +2337,15 @@ ITEM-BODY is a single line or a vector of lines in source order."
       (while (and lines (djot--blank-line-p (car lines)))
         (pop lines)))
     (push '(start term nil) (car stack))
-    (setcar stack (djot--push-inlines
-                   (mapconcat #'identity (nreverse term-lines) "\n")
-                   ctx (car stack)))
+    (let ((term (mapconcat #'identity (nreverse term-lines) "\n")))
+      (djot--source-inline 'term term 0 (length term))
+      (setcar stack (djot--push-inlines term ctx (car stack))))
     (push '(end term) (car stack))
     (push '(start definition nil) (car stack))
     (let* ((body (vconcat lines))
            (child (djot--child-context ctx item-body (length item-body) body)))
+      (when (and djot--source-block-function (> (length body) 0))
+        (djot--source-block 'definition (aref body 0) 0 body (length body)))
       (push '(end definition) (cdr stack))
       (push (vector 'body body child) (cdr stack)))))
 
@@ -2426,6 +2487,7 @@ Return (NEXT-IDX . FRAME) with ATTRS and CTX for emission in source order."
                  (t (setq cont nil))))))
           (when item-saw-internal-blank (setq tight nil))
           (setq prev-ended-with-sublist ended-with-sublist)
+          (djot--source-block 'list-item line base-indent lines i body)
           ;; A one-line item needs only its body string.
           (push (cons item-task
                       (if (cdr item-lines)
@@ -2461,6 +2523,7 @@ they belong to a caption."
           (let ((end (djot--text-end lines i limit))
                 (parts (when (< body (length line))
                          (list (substring line body)))))
+            (djot--source-block 'caption line pos lines end body)
             (setq i (1+ i))
             (while (< i end)
               (push (djot--trim-left-hws (aref lines i)) parts)
@@ -2485,6 +2548,12 @@ EVENTS and return (EVENTS . NEXT-IDX)."
     (while (and (< i n) (setq row (djot--table-row (aref lines i))))
       (push row rows)
       (setq i (1+ i)))
+    (when djot--source-block-function
+      (let ((j i))
+        (dolist (entry rows)
+          (setq j (1- j))
+          (when (eq (car entry) 'row)
+            (djot--source-block 'table-row (aref lines j) 0 lines (1+ j))))))
     (setq caption (djot--table-caption lines i n ctx))
     (when caption (setq i (aref caption 2)))
     (setq rows (nreverse rows))
@@ -2512,6 +2581,7 @@ EVENTS and return (EVENTS . NEXT-IDX)."
                   (push (djot--table-cell-start-event
                          head (or (pop al) 'default))
                         events)
+                  (djot--source-inline 'table-cell cell 0 (length cell))
                   (setq events (djot--push-inlines cell ctx events))
                   (push '(end table-cell) events)))
               (push '(end table-row) events)))))
@@ -2911,6 +2981,8 @@ opener consumes the remainder of the slice up to LIMIT."
           (push (list 'str raw) events)
           (push '(end code) events)
           (setq next (or (cdr group) next))))
+      (djot--source-inline (if format-end 'raw-inline 'code)
+                           str open next body close)
       (cons events next))))
 
 (defun djot--push-dashes (count events)
@@ -3002,6 +3074,7 @@ EVENTS, child bounds and any gaps to parse between successive closers."
              (gap (or (cdr group) after)))
         (push (if (car group) (list 'start (cadr opener) (car group)) opener)
               events)
+        (djot--source-inline (cadr opener) str start gap (1+ start) inner)
         (push (and (< gap close) (cons gap close)) gaps)
         (setq start (1+ start) close inner)))
     (vector events start close gaps)))
@@ -3035,6 +3108,8 @@ to start a separate verbatim span."
       (when close
         (let* ((after (+ close width))
                (group (djot--inline-attrs str after end pairs)))
+          (djot--source-inline (if display 'display-math 'inline-math)
+                               str pos (or (cdr group) after) body close)
           (vector (djot--slice-verbatim str body close) display
                   (car group) (or (cdr group) after)))))))
 
@@ -3384,6 +3459,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (push '(non-breaking-space) events)
                    (setq i (+ i 2)))
                   ((djot--ascii-punct-p (aref str (1+ i)))
+                   (djot--source-inline 'escape str i (+ i 2) (1+ i))
                    (when (and run-start (< run-start i))
                      (push (substring str run-start i) chunks))
                    (setq run-start (1+ i)
@@ -3424,6 +3500,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
                                (list 'start (cadr opener) (car group))
                              opener)
                            events)
+                     (djot--source-inline (cadr opener) str i resume
+                                          next close)
                      (cond
                       (plain
                        (push (list 'str (substring str next close)) events)
@@ -3466,6 +3544,9 @@ Nested slices share one delimiter index and an explicit stack of frames."
                   ((and note (not image))
                    (djot--flush-text run-start i str full-len chunks events)
                    (let ((group (djot--inline-attrs str after len pairs)))
+                     (djot--source-inline 'footnote-ref str i
+                                          (or (cdr group) after)
+                                          (1+ start) close)
                      (unless (eq label-kind 'image)
                        (let ((key (djot--normalize-ref
                                    (substring str (1+ start) close))))
@@ -3485,6 +3566,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
                                               (t '(end link)))))
                      ;; Reserve a cell for [formatted text][] so closing
                      ;; the label never needs to splice its event list.
+                     (djot--source-inline (cadr closer) str i resume
+                                          start close)
                      (push opener events)
                      (unless opener
                        (setq deferred (cons events attrs)))
@@ -3516,6 +3599,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                           (and nl (< nl len))))
                    (setq run-start i i (1+ i)))
                   ((and trailing-attrs (not (car entry)))
+                   (djot--source-inline 'comment str i (cdr entry))
                    ;; Join text across an empty group or comment.
                    (when (and run-start (< run-start i))
                      (push (substring str run-start i) chunks))
@@ -3530,6 +3614,9 @@ Nested slices share one delimiter index and an explicit stack of frames."
                                (list 'start (cadr opener) attrs)
                              opener)
                            events)
+                     (djot--source-inline (cadr opener) str i
+                                          (or (cdr attr-res) next)
+                                          (+ i 2) braced-close)
                      (setq child (vector (+ i 2) braced-close (cadr pair)
                                          (or (cdr attr-res) next)))))
                   ;; Braced smart quote opener: {' or {"
@@ -3538,8 +3625,10 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (push (djot--quote-event (= marker ?\") t
                                             (and label-kind entry))
                          events)
+                   (djot--source-inline (caar events) str i (+ i 2))
                    (setq i (+ i 2)))
                   (trailing-attrs
+                   (djot--source-inline 'attributes str i (cdr entry))
                    ;; Escapes and comments can join several fragments
                    ;; in one str event.  Only the last can own attributes.
                    (let ((tail
@@ -3573,6 +3662,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
                                  (or match (= c ?\")))))
                  (push (djot--quote-event (= c ?\") left (and label-kind match))
                        events)
+                 (djot--source-inline (caar events) str i
+                                      (+ i (if braced 2 1)))
                  (setq i (+ i (if braced 2 1)))))
 
               (?-
@@ -3582,6 +3673,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                        (unless run-start (setq run-start i))
                        (setq i (1+ i)))
                    (djot--flush-text run-start i str full-len chunks events)
+                   (djot--source-inline 'dashes str i end)
                    (setq events (djot--push-dashes (- end i) events) i end))))
 
               ;; Ellipses: ...
@@ -3592,6 +3684,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (progn
                      (djot--flush-text run-start i str full-len chunks events)
                      (push '(ellipses) events)
+                     (djot--source-inline 'ellipses str i (+ i 3))
                      (setq i (+ i 3)))
                  (unless run-start (setq run-start i))
                  (setq i (1+ i))))
@@ -3601,6 +3694,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
                  (if close
                      (progn
                        (djot--flush-text run-start i str full-len chunks events)
+                       (djot--source-inline 'symbol str i (1+ close)
+                                            (1+ i) close)
                        (push (list 'symbol (substring str (1+ i) close)) events)
                        (setq i (1+ close)))
                    (unless run-start (setq run-start i))
@@ -3624,6 +3719,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
                           (is-email (not (string-search ":" target)))
                           (href (if is-email (concat "mailto:" target) target)))
                      (djot--flush-text run-start i str full-len chunks events)
+                     (djot--source-inline 'link str i next-i
+                                          (1+ i) (1- next-i))
                      (push (list 'start 'link (list :href href :attrs nil))
                            events)
                      (push (list 'str target) events)

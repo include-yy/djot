@@ -26,6 +26,9 @@ writes a UTF-8 fragment with LF line endings.
 - The new [Djot major mode](README.md#editing-djot-files) opens `.dj`
   and `.djot` files, enables the local cache and provides commands to
   select or narrow to the current block.
+- [`djot-source-path-at-point`](README.md#locating-nested-markup) reports
+  nested block and inline ranges, including opening and closing markers.
+  The editing cache builds a source index only for requested blocks.
 - Failed or interrupted previews restore the previous text, point and
   restriction. File rendering rejects an output that names the input
   and stages a complete file before replacing an existing destination.

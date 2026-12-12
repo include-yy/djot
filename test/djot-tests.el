@@ -2589,7 +2589,8 @@
                    (djot-render-file 1 2 t)
                    (djot-incremental-mode 0 1 t)
                    (djot-buffer-events 0 0)
-                   (djot-block-at-point 0 0)))
+                   (djot-block-at-point 0 0)
+                   (djot-source-path-at-point 0 0)))
     (let ((fn (car entry)))
       (should (equal (func-arity fn) (cons (nth 1 entry) (nth 2 entry))))
       (if (nth 3 entry)
@@ -2859,6 +2860,243 @@
                 (insert-file-contents backup)
                 (should (equal (buffer-string) "<p>new</p>\n"))))))
       (delete-directory dir t))))
+
+;;;; Source paths
+
+(defun djot-test--path-types (path)
+  (mapcar (lambda (entry) (plist-get entry :type)) path))
+
+(defun djot-test--path-markers (path)
+  "Return the opening and closing source strings for each entry."
+  (mapcar (lambda (entry)
+            (mapcar (lambda (key)
+                      (when-let* ((pair (plist-get entry key)))
+                        (buffer-substring-no-properties (car pair) (cdr pair))))
+                    '(:open :close)))
+          path))
+
+(ert-deftest djot-test-source-containers ()
+  "Resolve repeated text, list indentation, quote markers and CRLF."
+  (with-temp-buffer
+    (insert "before\n\n::: box\r\n> - *中*\r\n"
+            "> - [*中\r\n>   文🙂*](url)\r\n:::\n")
+    (goto-char 1)
+    (search-forward "文")
+    (let ((pos (point)) (buffer-read-only t))
+      (dolist (mode '(-1 1))
+        (djot-incremental-mode mode)
+        (let* ((path (djot-source-path-at-point)) (leaf (car (last path))))
+          (should (= pos (point)))
+          (should (equal (djot-test--path-types path)
+                         '(div blockquote list list-item
+                               paragraph link strong)))
+          (should (equal (djot-test--path-markers path)
+                         '(("::: box" ":::") (">" nil) (nil nil) ("-" nil)
+                           (nil nil) ("[" "](url)") ("*" "*"))))
+          (should (equal (buffer-substring (plist-get leaf :beg)
+                                           (plist-get leaf :end))
+                         "*中\r\n>   文🙂*"))))
+      (search-forward "url")
+      (should (eq (plist-get (car (last (djot-source-path-at-point))) :type)
+                  'link))
+      (should-not (text-property-not-all 1 (point-max) 'djot--origin nil)))))
+
+(ert-deftest djot-test-source-chains ()
+  "Keep optimized container chains and adjacent inline pairs distinct."
+  (dolist (case '(("- - - **x**" (list list-item list list-item list
+                                       list-item paragraph strong strong))
+                  ("> > > x\n> > > y" (blockquote blockquote blockquote
+                                                   paragraph))
+                  ("- > - x" (list list-item blockquote list list-item
+                                   paragraph))
+                  ("- [x] *word*" (list list-item))
+                  ("[^n]: *x*" (footnote-definition paragraph strong))
+                  (": *x*\n\n  body" (list list-item term strong))
+                  ("::: note\n~~~\nx\n~~~\n:::" (div code-block))))
+    (with-temp-buffer
+      (insert (car case))
+      (goto-char 1)
+      (search-forward "x")
+      (backward-char)
+      (should (equal (djot-test--path-types (djot-source-path-at-point))
+                     (cadr case))))))
+
+(ert-deftest djot-test-source-inline-markers ()
+  "Use confirmed pair boundaries, including suffixes and unclosed code."
+  (dolist (case '(("x {+word+}" insert "{+" "+}")
+                  ("x _word_{.a}" emphasis "_" "_{.a}")
+                  ("x ![word](pic)" image "![" "](pic)")
+                  ("x [word]{.s}" span "[" "]{.s}")
+                  ("x [a *b* word][]" link "[" "][]")
+                  ("x [^word]" footnote-ref "[^" "]")
+                  ("x ``word``" code "``" "``")
+                  ("x `word`{=fmt}" raw-inline "`" "`{=fmt}")
+                  ("x `word" code "`" nil)
+                  ("x $`word`" inline-math "$`" "`")
+                  ("x $$`word`" display-math "$$`" "`")
+                  ("x <https://word.org>" link "<" ">")
+                  ("x :word:" symbol ":" ":")))
+    (with-temp-buffer
+      (insert (car case))
+      (goto-char 1)
+      (search-forward "wor")
+      (let ((path (djot-source-path-at-point)))
+        (should (equal (djot-test--path-types path)
+                       (list 'paragraph (cadr case))))
+        (should (equal (cadr (djot-test--path-markers path)) (cddr case))))))
+  (with-temp-buffer
+    (insert "\\*word* `*word*` *word*.")
+    (goto-char 1)
+    (dolist (expected '((paragraph) (paragraph code) (paragraph strong)))
+      (search-forward "word")
+      (should (equal expected
+                     (djot-test--path-types (djot-source-path-at-point)))))
+    (forward-char)
+    (should (equal (djot-test--path-types (djot-source-path-at-point))
+                   '(paragraph)))))
+
+(ert-deftest djot-test-source-table ()
+  "Map escaped pipes to physical columns and restore caption source order."
+  (with-temp-buffer
+    (insert "| a\\|*字* | *字* |\n|-|-|\n|x|y|\n\n^ *字*\n")
+    (djot-incremental-mode 1)
+    (goto-char 1)
+    (dolist (middle '((table-row table-cell) (table-row table-cell) (caption)))
+      (search-forward "字")
+      (let ((path (djot-source-path-at-point)))
+        (should (equal (djot-test--path-types path)
+                       (append '(table) middle '(strong))))
+        (should (= (plist-get (car (last path)) :beg) (- (point) 2)))))
+    (beginning-of-line)
+    (should (equal (djot-test--path-markers (djot-source-path-at-point))
+                   '((nil nil) ("^" nil))))))
+
+(ert-deftest djot-test-source-bounds ()
+  "Return absolute half-open positions without leaking across narrowing."
+  (with-temp-buffer
+    (insert "{#id}\n## *标题*\n\nmore")
+    (djot-incremental-mode 1)
+    (goto-char 1)
+    (let ((path (djot-source-path-at-point)))
+      (should (equal (djot-test--path-types path) '(heading attributes)))
+      (should (equal (plist-get (car path) :open) '(7 . 9))))
+    (search-forward "标")
+    (let ((pos (point)))
+      (save-restriction
+        (narrow-to-region (- pos 2) (+ pos 2))
+        (let ((path (djot-source-path-at-point)))
+          (should (equal (djot-test--path-types path) '(paragraph strong)))
+          (should (= (plist-get (cadr path) :beg) (point-min)))
+          (should (= (plist-get (cadr path) :end) (point-max))))
+        (goto-char (point-max))
+        (should-not (djot-source-path-at-point)))
+      (goto-char pos)
+      (should (equal (djot-test--path-types (djot-source-path-at-point))
+                     '(heading strong))))
+    (search-forward "\n")
+    (should-not (djot-source-path-at-point))
+    (goto-char (point-max))
+    (should-not (djot-source-path-at-point))))
+
+(ert-deftest djot-test-source-cache ()
+  "Reuse only unchanged blocks, even across edits with zero net shift."
+  (with-temp-buffer
+    (insert "first\n\ntext *word*\n")
+    (djot-incremental-mode 1)
+    (goto-char 1)
+    (djot-block-at-point)
+    (should-not djot--edit-paths)
+    (search-forward "word")
+    (let* ((before (djot-source-path-at-point))
+           (block (aref djot--edit-blocks 1))
+           (index (gethash block djot--edit-paths)))
+      (should index)
+      (should (= 1 (hash-table-count djot--edit-paths)))
+      (goto-char 2)
+      (insert "中")
+      (search-forward "word")
+      (let ((after (djot-source-path-at-point)))
+        (should (eq index (gethash block djot--edit-paths)))
+        (should (= 13 (plist-get (cadr before) :beg)))
+        (should (= 14 (plist-get (cadr after) :beg)))
+        (setcar (plist-get (cadr after) :open) 0)
+        (should (= 14 (car (plist-get (cadr (djot-source-path-at-point))
+                                     :open)))))
+      (subst-char-in-region 14 15 ?* ?!)
+      (should (equal (djot-test--path-types (djot-source-path-at-point))
+                     '(paragraph)))
+      (should-not (eq index (gethash block djot--edit-paths))))
+    (djot-incremental-mode -1)
+    (should-not djot--edit-paths)))
+
+(ert-deftest djot-test-source-deep ()
+  "Follow interval parents iteratively even in long delimiter runs."
+  (with-temp-buffer
+    (insert "p " (make-string 512 ?_) "x" (make-string 512 ?_))
+    (goto-char 515)
+    (let ((max-lisp-eval-depth 160))
+      (should (= 513 (length (djot-source-path-at-point)))))))
+
+(defun djot-test--source-check (source)
+  "Compare recording with ordinary parsing and check every indexed block."
+  (let ((events (djot-parse source))
+        (html (djot-render-html source))
+        (tagged (djot--source-tag (copy-sequence source))))
+    (let ((djot--source-inline-function #'djot--source-add-inline)
+          (djot--source-block-function #'djot--source-add-block)
+          djot--source-rows)
+      (unless (and (equal events (djot-parse tagged))
+                   (equal html (djot-render-html tagged)))
+        (error "Recording changed events or HTML")))
+    (with-temp-buffer
+      (insert source)
+      (djot-incremental-mode 1)
+      (djot-block-at-point)
+      (dotimes (i (length djot--edit-blocks))
+        (let* ((key (aref djot--edit-blocks i))
+               (size (- (aref key 1) (aref key 0))))
+          (goto-char (aref key 0))
+          (djot-source-path-at-point)
+          (let ((data (gethash key djot--edit-paths)))
+            (unless (car data) (error "No source root for %S" key))
+            (dolist (row (cons (car data) (append (cdr data) nil)))
+              (pcase-let ((`[,a ,z ,_ ,open ,close ,parent] row))
+                (unless (and (<= 0 a (or open a) (or close z) z size)
+                             (< a z)
+                             (or (not parent)
+                                 (<= z (aref (aref (cdr data) parent) 1))))
+                  (error "Invalid source row %S in %S" row key)))))))
+      (unless (and (equal-including-properties events (djot-buffer-events))
+                   (equal-including-properties source (buffer-string)))
+        (error "Source positions leaked into the buffer or snapshot"))
+      (length djot--edit-blocks))))
+
+(ert-deftest djot-test-source-output ()
+  "Exercise recording with prescan, repeated events and forward references."
+  (dolist (text '("" "\n" "a *b* *b* [x][r]\n\n[r]: /u"
+                  "# A *title*\n\n> - *bold*\n>   _next_"
+                  "see [^n]\n\n[^n]: [x](url)" "![a *b*][]"
+                  "~~~\n[not](url)\n~~~\n" "x \\* :name: ... -- 'a'"
+                  "|a\\|b|*z*|\n|-|-|\n\n^ caption"))
+    (djot-test--source-check text)))
+
+(defun djot-test-source-batch ()
+  "Check source paths for a JSON array of documents and the pinned guides."
+  (let* ((gc-cons-threshold (* 64 1024 1024))
+         (coding-system-for-read 'utf-8-unix)
+         (docs (with-temp-buffer
+                 (insert-file-contents (pop command-line-args-left))
+                 (json-parse-buffer :array-type 'list)))
+         (blocks 0) (number 0))
+    (dolist (file (directory-files "spec/djot/doc" t "\\.md\\'"))
+      (push (with-temp-buffer (insert-file-contents file) (buffer-string))
+            docs))
+    (dolist (source docs)
+      (setq number (1+ number))
+      (condition-case err
+          (setq blocks (+ blocks (djot-test--source-check source)))
+        (error (error "Source check %d: %S" number err))))
+    (message "Checked %d source blocks in %d documents" blocks number)))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
