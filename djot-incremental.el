@@ -7,9 +7,9 @@
 ;; Enable `djot-incremental-mode' in a source buffer and call
 ;; `djot-buffer-events' to obtain a read-only snapshot in document order.
 ;; The normal block reader establishes the boundaries.  Change hooks
-;; record edits, and the next request reparses the affected paragraphs or
-;; fenced code bodies.  Structural and document-wide changes rebuild the
-;; index with the same block reader.
+;; record edits, and the next request reparses the affected paragraphs,
+;; tables or fenced code bodies.  Structural and document-wide changes
+;; rebuild the index with the same block reader.
 
 ;;; Code:
 
@@ -75,17 +75,29 @@ of the reference namespace when this block began."
                     finish (aref starts closing-line)
                     rule
                     (cons 'code (djot--code-fence-match (aref lines first)))))))
+         ((and (eq (car opener) 'start) (eq (cadr opener) 'table))
+          ;; Keep leading attributes outside the editable text.  A batch
+          ;; starting with a skipped definition needs the full reader.
+          (while (and (< first end) (consp (aref pre first)))
+            (setq first (cdr (aref pre first))))
+          (when (and (< first end)
+                     (eq (djot--first-nonblank-char (aref lines first)) ?|))
+            (setq beg (aref starts first)
+                  finish (aref starts end)
+                  rule (list 'table first end link-count))))
          ((and (equal opener '(start paragraph nil))
                (or (= first 0) (djot--blank-line-p (aref lines (1- first))))
                (or (= end (length lines)) (djot--blank-line-p (aref lines end)))
                (djot--edit-paragraph-p lines first end))
           (setq beg (aref starts first)
                 finish (aref starts end)
-                rule (cons 'paragraph link-count))
-          ;; Leave the final LF outside the editable range.  An edit
-          ;; which deletes that boundary may join two blocks.
-          (when (eq (char-before finish) ?\n) (setq finish (1- finish)))))
+                rule (cons 'paragraph link-count))))
         (when rule
+          ;; Deleting the final LF may join two blocks.  Code ranges
+          ;; instead end at the beginning of the closing fence.
+          (when (and (not (eq (car rule) 'code))
+                     (eq (char-before finish) ?\n))
+            (setq finish (1- finish)))
           (vector beg finish 0 cell rule nil))))))
 
 (defun djot--edit-take-events (parser)
@@ -258,32 +270,69 @@ Only pivots strictly after SLOT need their start moved as well."
     (dolist (event events labels)
       (when (eq (car event) 'footnote-ref) (push (cadr event) labels)))))
 
-(defun djot--edit-paragraph (beg end old-events link-count)
-  "Reparse BEG..END if its reference context still matches OLD-EVENTS.
-LINK-COUNT records how many links were visible at this paragraph."
-  (let* ((text
-          (buffer-substring-no-properties
-           beg
-           (if (eq (char-after end) ?\n) (1+ end) end)))
+(defun djot--edit-text (beg end)
+  "Read BEG..END including its terminating LF if present."
+  (buffer-substring-no-properties
+   beg (if (eq (char-after end) ?\n) (1+ end) end)))
+
+(defun djot--edit-links-safe-p (text link-count)
+  "Can TEXT use the final link table given LINK-COUNT at block entry?"
+  ;; Later headings can add plain-text aliases.  The namespace only grows.
+  (or (= link-count (hash-table-count (djot--ctx-links djot--edit-context)))
+      (not (string-search "][" text))))
+
+(defun djot--edit-paragraph (beg end link-count)
+  "Reparse BEG..END if the paragraph can reuse its original LINK-COUNT."
+  (let* ((text (djot--edit-text beg end))
          (lines (djot--split-lines text)))
     (when (and (djot--edit-paragraph-p lines 0 (length lines))
-               ;; Headings encountered later can add plain-text aliases.
-               ;; The link table grows monotonically during the full parse.
-               (or (= link-count
-                      (hash-table-count (djot--ctx-links djot--edit-context)))
-                   (not (string-search "][" text))))
-      (let (parts events)
+               (djot--edit-links-safe-p text link-count))
+      (let (parts)
         (dotimes (i (length lines))
           (push (djot--trim-left-hws (aref lines i)) parts))
-        (setq events
-              (nreverse
-               ;; The buffer may have gained or lost its final LF
-               ;; since the last full parse.  Use the current text.
-               (djot--push-paragraph parts nil djot--edit-context nil
-                                     (not (string-suffix-p "\n" text)))))
-        (when (equal (djot--edit-note-labels old-events)
-                     (djot--edit-note-labels events))
-          events)))))
+        (nreverse
+         (djot--push-paragraph parts nil djot--edit-context nil
+                               (not (string-suffix-p "\n" text))))))))
+
+(defun djot--edit-table-row-p (before after)
+  "Can BEFORE become AFTER without changing the layout of a table row?
+Use the normal reader to distinguish cell boundaries from literal pipes."
+  (let ((a (djot--table-row before)) (b (djot--table-row after)))
+    (and (eq (car a) 'row) (eq (car b) 'row)
+         (= (length a) (length b))
+         (= (djot--first-nonblank-pos before)
+            (djot--first-nonblank-pos after)))))
+
+(defun djot--edit-table-lines-p (lines first limit)
+  "Check LINES against the original table at FIRST..LIMIT.
+Only data or header rows may change.  Keep indentation, row and cell
+counts, alignment separators and any caption material intact."
+  (let ((old (djot--ctx-lines djot--edit-context))
+        (i 0) (rows t) (ok (= (length lines) (- limit first))))
+    (while (and ok (< i (length lines)))
+      (let ((before (aref old (+ first i))) (after (aref lines i)))
+        ;; A caption continuation can itself look like a table row.
+        (unless (eq (djot--first-nonblank-char before) ?|) (setq rows nil))
+        (unless (equal before after)
+          (setq ok (and rows (djot--edit-table-row-p before after)))))
+      (setq i (1+ i)))
+    ok))
+
+(defun djot--edit-table (beg end attrs rule)
+  "Read a complete table at BEG..END with unchanged ATTRS and bounds in RULE."
+  (pcase-let* ((`(table ,first ,limit ,link-count) rule)
+               (text (djot--edit-text beg end))
+               (lines (djot--split-lines text)))
+    (when (and (djot--edit-links-safe-p text link-count)
+               (djot--edit-table-lines-p lines first limit))
+      ;; A caption can own the unterminated last line of this source.
+      (let ((ctx (copy-sequence djot--edit-context)))
+        (aset ctx 6 (unless (string-suffix-p "\n" text) lines))
+        (let ((result (djot--parse-table
+                       lines 0 (djot--table-row (aref lines 0)) attrs
+                       ctx nil (length lines))))
+          (when (= (cdr result) (length lines))
+            (nreverse (car result))))))))
 
 (defun djot--edit-code (beg end fence)
   "Reparse BEG..END while the original enclosing FENCE still closes it."
@@ -302,6 +351,17 @@ LINK-COUNT records how many links were visible at this paragraph."
          (djot--push-code-block
           lines 0 n (nth 3 fence) (nth 2 fence) nil nil))))))
 
+(defun djot--edit-reparse (beg end old rule)
+  "Return new events for BEG..END under RULE if note order matches OLD."
+  (let ((events
+         (pcase (car rule)
+           ('paragraph (djot--edit-paragraph beg end (cdr rule)))
+           ('table (djot--edit-table beg end (nth 2 (car old)) rule))
+           ('code (djot--edit-code beg end (cdr rule))))))
+    (when (and events (equal (djot--edit-note-labels old)
+                             (djot--edit-note-labels events)))
+      events)))
+
 (defun djot--edit-refresh ()
   "Refresh dirty ranges, rebuilding when a dependency or boundary changed."
   (if (or (not (eq djot--edit-owner (current-buffer)))
@@ -315,10 +375,7 @@ LINK-COUNT records how many links were visible at this paragraph."
                      (`[,left ,right ,_ ,cell ,rule ,_] range)
                      (beg (+ left shift))
                      (end (+ right shift))
-                     (events (if (eq (car rule) 'code)
-                                 (djot--edit-code beg end (cdr rule))
-                               (djot--edit-paragraph
-                                beg end (car cell) (cdr rule)))))
+                     (events (djot--edit-reparse beg end (car cell) rule)))
           (if events (push (cons range events) replacements) (setq failed t))))
       (if failed (djot--edit-rebuild)
         (dolist (replacement replacements)

@@ -359,4 +359,49 @@ Paragraphs alternate with read-only lists so the indexes differ in size."
             (error "Initial snapshot changed at size %d" size)))))
     (princ (format "Checked %d edits in batches of 32\n" count))))
 
+(defun djot-edit-bench--table-splice (doc pos text)
+  "Check one insertion of TEXT or a short deletion at POS in DOC.
+Return non-nil if the original index survived."
+  (with-temp-buffer
+    (insert doc)
+    (djot-incremental-mode 1)
+    (goto-char pos)
+    (djot-block-at-point)
+    (let ((old (djot-buffer-events)) (ctx djot--edit-context))
+      (if (string-empty-p text)
+          (delete-region pos (min (+ pos 2) (point-max)))
+        (insert text))
+      (let ((events (djot-buffer-events)) (source (buffer-string)))
+        (unless (and (equal events (djot-parse source))
+                     (equal (djot-events-to-html events)
+                            (djot-render-html source))
+                     (equal old (djot-parse doc)))
+          (error "Table mismatch at %d inserting %S into %S" pos text doc)))
+      (dolist (p (list pos (point) (max 1 (1- (point-max))) (point-max)))
+        (goto-char p)
+        (unless (equal (djot-block-at-point)
+                       (let ((djot-incremental-mode nil))
+                         (djot-block-at-point)))
+          (error "Block mismatch at %d after %d %S in %S" p pos text doc)))
+      (eq ctx djot--edit-context))))
+
+(defun djot-bench-edit-tables ()
+  "Replay independent edits at every position in and around pipe tables."
+  (let ((gc-cons-threshold (* 64 1024 1024)) (local 0) (rebuilt 0))
+    (dolist (doc (list "| A | B |\n|:-|-:|\n| C | D |"
+                       (concat "Intro\n\n{.grid}\n|Head|\n|---|\n|a\\|b|\n\n"
+                               "{.cap}\n^ Cap\n|more|\n\nNext")
+                       (concat "| a | [x][r] |\r\n|`a|b`|[^n]|\r\n\r\n"
+                               "[r]: /u\r\n[^n]: Hi")
+                       "| first |\n\n| second |\n\n# *Later*"
+                       "  |a|\n  |b|\n^ last\\ "
+                       "[r]: /z\n\n|x|y|\n\n- tail"))
+      (dotimes (i (1+ (length doc)))
+        (dolist (text '("x" "" " " "\n" "|" "\\" "\\|" "`" "# " "x|y"
+                        "[x][Later]" "[^n]" "\r\n" "[^z]" "中"))
+          (if (djot-edit-bench--table-splice doc (1+ i) text)
+              (setq local (1+ local))
+            (setq rebuilt (1+ rebuilt))))))
+    (princ (format "Table edits: %d local, %d rebuilt\n" local rebuilt))))
+
 ;;; bench-edit.el ends here

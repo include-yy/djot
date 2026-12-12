@@ -61,7 +61,7 @@ jobs:
         run: |
           emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc \
             -l bench/bench-edit.elc --eval "(djot-bench-edit-check '((1 32 2601)))" \
-            -f djot-bench-edit-bursts
+            -f djot-bench-edit-bursts -f djot-bench-edit-tables
 
       - name: Check upstream HTML and saved inline examples
         run: |

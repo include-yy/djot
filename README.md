@@ -126,20 +126,22 @@ Load the optional buffer cache and enable it in the Djot source buffer.
 ```
 
 The first query uses the normal block parser to index the buffer. Edits are
-collected until the next query. Changes inside eligible top-level paragraphs
-and closed fenced code bodies reparse just those ranges. Unchanged blocks
-share events with the previous snapshot. Returning the full list after an
-edit still takes time proportional to the number of events. Repeated queries
-between edits return the cached list directly.
+collected until the next query. Changes inside eligible top-level paragraphs,
+pipe tables and closed fenced code bodies reparse just those ranges.
+Unchanged blocks share events with the previous snapshot. Returning the
+full list after an edit still takes time proportional to the number of
+events. Repeated queries between edits return the cached list directly.
 
 Both indexes store integer character positions. Local edits defer shifts
 of later entries until lookup, without attaching markers to the buffer.
 See the [index rebuild measurements (中文)](docs/history/integer-offsets.zh-CN.md).
 
 Paragraphs qualify when blank lines or document edges isolate them and their
-lines can be recognized as ordinary prose. Changing block boundaries,
-definitions, headings, or the order of footnote references rebuilds the index.
-Lists, tables and ambiguous line starts also use the full parser on edit.
+lines can be recognized as ordinary prose. Editing a header or data cell
+can reparse the entire table locally when row count, indentation and cell
+counts stay stable. Changes to alignment rows, captions, block boundaries,
+definitions, headings or footnote reference order rebuild the index.
+Lists and ambiguous line starts also use the full parser on edit.
 Queries in a narrowed buffer parse its accessible text as a standalone
 document. `M-x djot-render-buffer` uses the cache when enabled and renders
 the complete HTML preview on request.
