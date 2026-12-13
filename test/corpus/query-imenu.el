@@ -10,6 +10,7 @@
 
 (require 'djot-mode)
 (require 'ert)
+(require 'outline)
 (declare-function djot-q3--compile "query-execute" (query))
 (declare-function djot-q3--map "query-execute" (plan fn &optional range))
 (declare-function djot-q2--text "query-semantics" (source))
@@ -44,11 +45,23 @@
           (push child result))))
     (nreverse result)))
 
+(defun djot-q4--check-outline (headings)
+  "Compare Outline levels and marker positions with Imenu's HEADINGS."
+  (outline-map-region
+   (lambda ()
+     (let ((level (funcall outline-level)) (record (pop headings)))
+       (unless (and record (= level (car record))
+                    (= (- (match-end 0) level) (cadr record)))
+         (error "Wrong Outline heading at %d" (point)))))
+   (point-min) (point-max))
+  (when headings (error "Missing Outline heading at %d" (cadar headings))))
+
 (defun djot-q4--compare (plan)
-  "Compare cached Imenu with Q3 records and fresh section events."
+  "Compare Imenu and Outline with Q3 records and fresh section events."
   (let ((menu (djot--imenu-index)) (direct (djot--headings))
         (depth 0) expected)
-    (when djot--edit-paths (error "Imenu opened a source index"))
+    (djot-q4--check-outline direct)
+    (when djot--edit-paths (error "Section navigation opened a source index"))
     (let ((records (djot-q4--query plan)))
       (unless (equal records direct)
         (error "Query and direct heading records differ"))
@@ -76,6 +89,7 @@
       (insert "intro text\n\n" text)
       (djot-mode)
       (djot--imenu-index)
+      (outline-on-heading-p)
       (goto-char 4)
       (insert "中文")
       (djot-q4--compare plan))))

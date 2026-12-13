@@ -70,7 +70,7 @@ python3 -B test/ci.py --expect-version 30.1
 - `installed package` 在临时目录运行[打包脚本](../release.py)。安装后在两个新进程中
   [验证加载顺序](../djot-package.el)。激活包时三个模块均未加载。第一条路径检查 13 个自动加载入口
   及其所属文件，先渲染、读取 Pull，再查块、路径和快照，全程不加载主模式。第二条路径直接访问
-  `.dj` 和 `.djot`，检查命令、Imenu 和 Font Lock。CI 只保留日志中的摘要，临时安装包随测试清理。
+  `.dj` 和 `.djot`，检查命令、Imenu、Font Lock 以及 Outline 折叠和展开。CI 只保留日志中的摘要，临时安装包随测试清理。
   如需保留 tar，单独运行 `python3 -B test/release.py --output scratch/package-check`，选择未使用的目录。
 - `check.py --baseline` 核对 `1fab2fd` 的历史输出和差异编号。
 - `djot-test-source-batch` 对三份指南和同一批 14,500 份输入开关源码记录，比较事件和 HTML，
@@ -216,6 +216,7 @@ DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-
 
 [主模式测试](../djot-mode-tests.el#L496)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
 多行属性与续行、关闭自动重扫后的真实跳转、缩窄和关闭增量缓存。
+[Outline 用例](../djot-mode-tests.el#L587)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
 [查询对照](query-imenu.el)单独运行。沿用 [Q3](#q3-查询执行器) 准备的 JSON 输入和 Bash 数组。
 
 ```bash
@@ -230,7 +231,8 @@ emacs -Q --batch -L . "${q4[@]}" -f djot-q4-check scratch/q0/blog.json
 专用遍历只读顶层标题。对照组用 `(document heading)` 选块，再取公开路径的 `:open` 检查
 级别与跳转位置。两边共用标题续行读取器。把目录中的跳转项按先序展开，用独立全量解析的
 `section` 事件检查层级、顺序和数目。再用新缓冲区在原文前加一个普通段落，建目录后在段落内插入
-两个汉字，重复核对。分开缓冲区可避免对照组已打开的标题索引影响惰性检查。
+两个汉字，重复核对。两轮都调用 `outline-map-region`，把匹配的标题级别和首个 `#` 的位置与
+Imenu 的输入逐项对照。分开缓冲区可避免对照组已打开的标题索引影响惰性检查。
 
 固定语料 14,500 份没有顶层标题，检查空目录。211 篇博客有 772 个顶层标题，
 本地 133 份 Org 转换样本有 2,209 个。另有 13 个容器内标题不参与章节分组。

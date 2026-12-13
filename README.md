@@ -11,7 +11,7 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 - **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
 - **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
-- **Optional [Djot major mode](#editing-djot-files)** — jump to sections with Imenu, highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
+- **Optional [Djot major mode](#editing-djot-files)** — jump to sections with Imenu, fold them with Outline, highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
 - **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
 - **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
 
@@ -238,6 +238,28 @@ level-one heading appears one submenu deeper. Headings inside quotes,
 lists, divs and footnotes do not open sections. Fenced examples are
 ignored. Multiline titles appear on one line with inline markup intact.
 Repeated names in the same menu get suffixes such as `(2)` and `(3)`.
+
+### Folding sections
+
+Run `M-x outline-minor-mode` in a Djot buffer. To enable folding commands
+automatically, add this to your init file.
+
+```elisp
+(add-hook 'djot-mode-hook #'outline-minor-mode)
+```
+
+| Default key | Action |
+|---|---|
+| `C-c @ C-d` / `C-c @ C-s` | Hide / show the current section and its subsections. |
+| `C-c @ C-t` / `C-c @ C-a` | Hide all bodies / show the entire buffer. |
+| `C-c @ C-n` / `C-c @ C-p` | Move to the next / previous visible heading. |
+
+Outline uses the same section headings as Imenu. The first line with
+the heading's `#` marker stays visible when you fold a section. Title
+continuations fold with the body. Attribute lines before the next heading
+can fold with the preceding section. Within a narrowed buffer, navigation
+stays inside the restriction and uses the surrounding document to
+recognize code fences and nested containers.
 
 ### Syntax highlighting
 

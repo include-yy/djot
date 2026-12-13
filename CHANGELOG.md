@@ -31,6 +31,8 @@ writes a UTF-8 fragment with LF line endings.
   uses the parser's source ranges to highlight nested markup and code.
 - [Imenu](README.md#heading-navigation) lists sections by heading level,
   distinguishes repeated names and refreshes jump positions after edits.
+- [Outline minor mode](README.md#folding-sections) can fold and navigate
+  Djot sections. Heading examples in code fences stay part of the body.
 - [`djot-source-path-at-point`](README.md#locating-nested-markup) reports
   nested block and inline ranges, including opening and closing markers.
   The editing cache builds a source index only for requested blocks.

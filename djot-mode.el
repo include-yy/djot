@@ -245,6 +245,66 @@ The next fontification checks the actual extent after refreshing."
       (or (djot--edit-provisional-damage beg end)
           (cons (point-min) (point-max))))))
 
+;;;; Outline minor mode
+
+(defvar outline-search-function)
+(defvar outline-level)
+(defvar-local djot--outline-index nil
+  "Character modification tick and sorted heading prefix ranges.")
+
+(defun djot--outline-prefixes ()
+  "Return (LINE-START . MARKER-END) pairs for document headings.
+Outline repeatedly searches one heading at a time.  Build its vector
+once per text revision and retain neither titles nor buffer markers."
+  (let ((tick (buffer-chars-modified-tick)))
+    (unless (eq tick (car djot--outline-index))
+      (save-excursion
+        (save-restriction
+          ;; A restriction may start inside a fence or a container.
+          (widen)
+          (let ((entries (vconcat (djot--headings))))
+            (dotimes (i (length entries))
+              (let ((heading (aref entries i)))
+                (goto-char (cadr heading))
+                (aset entries i (cons (line-beginning-position)
+                                      (+ (point) (car heading))))))
+            (setq djot--outline-index (cons tick entries))))))
+    (cdr djot--outline-index)))
+
+(defun djot--outline-search (&optional bound move backward looking-at)
+  "Find a section heading as specified by `outline-search-function'.
+Include indentation in the match so motion always lands at line start."
+  (let* ((backward (and backward (not looking-at)))
+         (index (djot--outline-prefixes))
+         (pos (point)) (lo 0) (hi (length index))
+         (limit (or bound (if backward (point-min) (point-max)))))
+    ;; Forward matches must start at or after POS.  Backward matches
+    ;; must end at or before POS, including the entire hash prefix.
+    (while (< lo hi)
+      (let* ((mid (/ (+ lo hi) 2)) (entry (aref index mid)))
+        (if (if backward (<= (cdr entry) pos) (< (car entry) pos))
+            (setq lo (1+ mid))
+          (setq hi mid))))
+    (let* ((i (if backward (1- lo) lo))
+           (hit (and (<= 0 i) (< i (length index)) (aref index i))))
+      (cond
+       ((and hit (<= (point-min) (car hit)) (<= (cdr hit) (point-max))
+             (cond (looking-at (= pos (car hit)))
+                   (backward (>= (car hit) limit))
+                   (t (<= (cdr hit) limit))))
+        (set-match-data (list (car hit) (cdr hit) (current-buffer)))
+        (unless looking-at (goto-char (if backward (car hit) (cdr hit))))
+        t)
+       (t (when (and move (not looking-at)) (goto-char limit))
+          nil)))))
+
+(defun djot--outline-level ()
+  "Count hashes on the heading line, ignoring indentation."
+  (save-excursion
+    (forward-line 0)
+    (skip-chars-forward " \t")
+    (skip-chars-forward "#")))
+
 (defun djot--mode-cleanup ()
   "Release the local Djot cache when leaving the mode."
   ;; The local kill hook survives a change of major mode.
@@ -256,9 +316,12 @@ The next fontification checks the actual extent after refreshing."
 ;;;###autoload
 (define-derived-mode djot-mode text-mode "Djot"
   "Major mode for editing Djot documents.
-Imenu, Font Lock and block queries share the incremental cache.
+Imenu, Outline, Font Lock and block queries share the incremental cache.
+Enable `outline-minor-mode' to fold sections.
 \\{djot-mode-map}"
   (setq-local imenu-create-index-function #'djot--imenu-index)
+  (setq-local outline-search-function #'djot--outline-search)
+  (setq-local outline-level #'djot--outline-level)
   (add-hook 'after-change-functions #'djot--imenu-after-change nil t)
   (setq-local font-lock-defaults '(djot--font-lock-keywords t))
   (setq-local font-lock-extend-region-functions

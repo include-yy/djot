@@ -345,6 +345,7 @@ flowchart TD
 | 顺序处理文档内容和渲染语义 | 核心的 Pull 和事件接口，缓存的 `djot-buffer-events` | Pull 单向消费，已返回的只读事件快照可以保留 |
 | 读取光标所在块或嵌套标记 | 缓存的 `djot-block-at-point`、`djot-source-path-at-point` | 返回独立的绝对半开坐标，编辑后重新查询 |
 | 建文档目录 | 缓存内部的 `djot--headings`，主模式的 `djot--imenu-tree` | 每次生成新记录，编辑后丢弃旧目录 |
+| 章节折叠与导航 | 主模式的 `djot--outline-search` 按 `djot--headings` 生成的前缀查找 | 正文修改后，下次搜索重建前缀向量 |
 | 按窗口着色 | 缓存内部的 `djot--map-source-blocks`，主模式的 `djot--font-lock-block` | 回调期间只读借用定位单元，不能保存私有向量 |
 
 [公开约定](../README.md#public-api)涵盖事件、块和路径。配置可以试用 `djot--` 函数，但需要自行适配版本变化。
@@ -554,7 +555,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 [djot-mode.el](../djot-mode.el) 从 `text-mode` 派生。加载主模式会加载编辑缓存和核心，
 单独加载核心或缓存不会注册文件关联。安装包通过自动加载声明关联 `.dj` 和 `.djot`。
-进入模式时启用 `djot-incremental-mode` 并设置 Imenu 和 Font Lock，首次查询或着色才建立索引。
+进入模式时启用 `djot-incremental-mode` 并设置 Imenu、Outline 和 Font Lock，首次查询或着色才建立索引。
 
 `djot-mark-block` 和 `djot-narrow-to-block` 调用 `djot-block-at-point`，共用顶层块的半开区间。
 光标在无末尾换行的文末时，命令向前取一个字符查询，底层接口在 `point-max` 仍返回 `nil`。
@@ -574,6 +575,22 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 下一次访问才重建，关闭自动重扫也不会沿用旧位置。直接持有旧目录的调用者需重新取值。
 标准 Imenu 调用会先放宽限制，直接调用索引函数则服从当前缩窄范围。
 运行时只用专用遍历。[离线对照](../test/corpus/README.md#q4-imenu-对照)另用查询和事件检查。
+
+### Outline 章节折叠
+
+`djot-mode` 设置缓冲区局部的 `outline-search-function` 和 `outline-level`。
+按需启用 [Outline minor mode](../README.md#folding-sections)，由 Emacs 管理折叠范围、可见性和键位。
+进入主模式时不加载 Outline，也不主动改变 `TAB`。折叠保留标题的第一个物理行，续行随正文折叠。
+属性行不作为标题起点，相邻章节之间的属性行可能随前一节隐藏。
+
+[首次搜索](../djot-mode.el#L255)临时放宽限制，沿用 Imenu 的顶层标题读取器，
+防止从围栏或容器内部开始缩窄时误认标题。只保留按源码排序的整数区间
+`(行首 . 最后一个 # 之后的位置)`。同一正文版本内重复搜索复用向量，着色和折叠不会使它失效。
+关闭增量模式时，构造向量所需的解析索引是临时的，Outline 仍按正文修改计数复用前缀。
+
+[双向搜索](../djot-mode.el#L274)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
+命中从行首算起，级别只数缩进后的 `#`。光标处匹配只设置匹配数据，不移动光标。
+见[命令和边界测试](../test/djot-mode-tests.el#L587)及[批量对照](../test/corpus/README.md#q4-imenu-对照)。
 
 ### Font Lock 分区着色
 

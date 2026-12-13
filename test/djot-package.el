@@ -21,6 +21,8 @@
 (declare-function djot-source-path-at-point "djot-incremental" ())
 (declare-function djot-buffer-events "djot-incremental" ())
 (defvar imenu-create-index-function)
+(declare-function outline-hide-subtree "outline" (&optional event))
+(declare-function outline-show-subtree "outline" (&optional event))
 
 (defun djot-package-describe ()
   "Write the package descriptor from the core library's headers."
@@ -115,6 +117,12 @@
             (font-lock-ensure)
             (should (eq (get-text-property 3 'face) 'djot-heading))
             (should (eq (get-text-property 11 'face) 'djot-code))
+            (goto-char 1)
+            (outline-minor-mode 1)
+            (outline-hide-subtree)
+            (should (invisible-p 11))
+            (outline-show-subtree)
+            (should-not (invisible-p 11))
             (set-buffer-modified-p nil))
         (kill-buffer buffer))))
   (message "Emacs %s verified %s" emacs-version (getenv "DJOT_PACKAGE")))
