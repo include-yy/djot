@@ -219,6 +219,8 @@ share the cache. Switching modes or killing the buffer releases it.
 | `C-c C-SPC` or `C-c C-@` | `djot-mark-block` | Select the outermost block at point, including attached attributes and any final newline. |
 | `C-c C-n` | `djot-narrow-to-block` | Restrict the buffer to that block. Use `C-x n w` to widen. |
 | `C-c C-o` | `djot-follow-link` | Follow the innermost link, image or footnote at point. Use `M-,` to return from a jump. |
+| `C-c <` | `djot-promote-heading` | Raise the heading one level. With `C-u`, include its subsections. |
+| `C-c >` | `djot-demote-heading` | Lower the heading one level. With `C-u`, include its subsections. |
 | `C-c C-p` | `djot-render-buffer` | Preview the accessible text as an HTML fragment. |
 
 For example, inside a list item, marking selects the whole list.
@@ -259,6 +261,21 @@ level-one heading appears one submenu deeper. Headings inside quotes,
 lists, divs and footnotes do not open sections. Fenced examples are
 ignored. Multiline titles appear on one line with inline markup intact.
 Repeated names in the same menu get suffixes such as `(2)` and `(3)`.
+
+### Changing heading levels
+
+Place point on any line of a section title. For example, `C-c <` changes
+`### Methods` to `## Methods`. Use `C-u C-c <` to raise the entire subtree
+by one level, preserving gaps between levels. The change stops before
+the next heading of the original level or higher. A single undo restores
+the whole edit.
+
+Both commands update repeated prefixes in multiline titles and leave
+plain continuation lines and attached attributes intact. If adjacent
+headings would merge into a multiline title, the command inserts a blank
+line between them. The commands reject edits outside the accessible
+text, promotion above level one, and attempts to edit a body line,
+fenced example or heading inside a container.
 
 ### Folding sections
 

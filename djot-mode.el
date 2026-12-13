@@ -43,6 +43,8 @@ Use \\[widen] to restore access to the whole buffer."
   "C-c C-@"   #'djot-mark-block
   "C-c C-n"   #'djot-narrow-to-block
   "C-c C-o"   #'djot-follow-link
+  "C-c <"     #'djot-promote-heading
+  "C-c >"     #'djot-demote-heading
   "C-c C-p"   #'djot-render-buffer)
 
 ;;;; Section navigation
@@ -360,6 +362,101 @@ return after a jump.  Widen if the destination is outside narrowing."
            (not (file-name-absolute-p target)))
       (user-error "Unsupported link scheme"))
      (t (djot--follow-file target)))))
+
+;;;; Heading level changes
+
+(defun djot--heading-separator (left right delta)
+  "Return an insertion if LEFT and RIGHT would become one heading.
+DELTA is the change to LEFT's level relative to RIGHT's level."
+  (when (and left right (= (+ (car left) delta) (car right)))
+    (goto-char (cadr right))
+    (let ((bol (line-beginning-position)))
+      ;; Attributes or a blank line already separate the two titles.
+      (when (= (nth 3 left) bol)
+        (let ((newline (if (eq (char-before (1- bol)) ?\r) "\r\n" "\n")))
+          (cons (- bol (length newline)) newline))))))
+
+(defun djot--heading-prefix-edits (heading delta edits)
+  "Prepend the marker edits for HEADING to EDITS, last line first."
+  (pcase-let ((`(,depth ,beg ,_ ,end) heading))
+    (goto-char beg)
+    ;; A continuation may omit the prefix or start with literal #tag.
+    (mapc (lambda (line)
+            (when (djot--heading-match line)
+              (let ((start (+ (point) (djot--first-nonblank-pos line))))
+                (push (cons (+ start depth -1) (and (> delta 0) "#")) edits)))
+            (forward-line 1))
+          (djot--edit-lines beg end)))
+  edits)
+
+(defun djot--heading-edits (delta subtree)
+  "Plan a one-level change at point in descending position order.
+An edit is (POSITION . STRING) for insertion or (POSITION) to remove
+one hash.  Inspect the full document but respect the editing restriction."
+  (let ((lower (point-min)) (upper (point-max)) edits)
+    (save-restriction
+      (widen)
+      (let ((pos (if (and (eobp) (not (bolp))) (1- (point)) (point)))
+            (rest (djot--headings t)) previous last)
+        (while (and rest (<= (nth 3 (car rest)) pos))
+          (setq previous (pop rest)))
+        (when rest (goto-char (cadar rest)))
+        (unless (and rest (<= (line-beginning-position) pos))
+          (user-error "Point is not on a Djot section heading"))
+        (let ((level (caar rest)))
+          (when (< (+ level delta) 1)
+            (user-error "Cannot promote a level-one heading"))
+          (when-let* ((gap (djot--heading-separator previous (car rest)
+                                                   (- delta))))
+            (push gap edits))
+          (while (and rest (or (not last) (and subtree (> (caar rest) level))))
+            (setq last (pop rest))
+            (let ((end (nth 3 last)))
+              (when (eq (char-before end) ?\n) (setq end (1- end)))
+              (unless (<= lower (cadr last) end upper)
+                (user-error "Heading extends outside the restriction")))
+            (setq edits (djot--heading-prefix-edits last delta edits)))
+          (when-let* ((gap (djot--heading-separator last (car rest) delta)))
+            (push gap edits)))))
+    (dolist (edit edits)
+      (unless (<= lower (car edit) upper)
+        (user-error "Separating the headings would edit outside narrowing")))
+    edits))
+
+(declare-function outline-flag-region "outline" (from to flag))
+
+(defun djot--change-heading-level (delta subtree)
+  "Shift the current heading by DELTA, including descendants with SUBTREE."
+  (barf-if-buffer-read-only)
+  (save-match-data
+    (save-excursion
+      (let ((folds (and (bound-and-true-p outline-minor-mode)
+                        (overlays-at (line-end-position))))
+            (edits (djot--heading-edits delta subtree)))
+        (atomic-change-group
+          (dolist (edit edits)
+            (goto-char (car edit))
+            (if (cdr edit) (insert (cdr edit)) (delete-char 1))))
+        ;; The old fold can now hide peers.  Leave other folds alone.
+        (dolist (fold folds)
+          (when (and (overlay-buffer fold)
+                     (eq (overlay-get fold 'invisible) 'outline))
+            (outline-flag-region (overlay-start fold) (overlay-end fold)
+                                 nil)))))))
+
+(defun djot-promote-heading (&optional subtree)
+  "Remove one hash from the current Djot section heading.
+With a prefix argument, also promote all headings in its SUBTREE.
+Insert a blank line if two adjacent headings would otherwise merge."
+  (interactive "*P")
+  (djot--change-heading-level -1 subtree))
+
+(defun djot-demote-heading (&optional subtree)
+  "Add one hash to the current Djot section heading.
+With a prefix argument, also demote all headings in its SUBTREE.
+Insert a blank line if two adjacent headings would otherwise merge."
+  (interactive "*P")
+  (djot--change-heading-level 1 subtree))
 
 (defun djot--mode-cleanup ()
   "Release the local Djot cache when leaving the mode."

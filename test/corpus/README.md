@@ -70,7 +70,7 @@ python3 -B test/ci.py --expect-version 30.1
 - `installed package` 在临时目录运行[打包脚本](../release.py)。安装后在两个新进程中
   [验证加载顺序](../djot-package.el)。激活包时三个模块均未加载。第一条路径检查 13 个自动加载入口
   及其所属文件，先渲染、读取 Pull，再查块、路径和快照，全程不加载主模式。第二条路径直接访问
-  `.dj` 和 `.djot`，检查命令、Imenu、Font Lock、Outline 折叠和标题锚点跳转。
+  `.dj` 和 `.djot`，检查命令、Imenu、Font Lock、Outline 折叠、标题锚点跳转和标题升降级。
   CI 只保留日志中的摘要，临时安装包随测试清理。
   如需保留 tar，单独运行 `python3 -B test/release.py --output scratch/package-check`，选择未使用的目录。
 - `check.py --baseline` 核对 `1fab2fd` 的历史输出和差异编号。
@@ -108,6 +108,21 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 横跨失效区域的列表、列表项和定义保留起点，末尾按长度差移动。若末段尾部空白改变，列表项与定义
 止于最后一个非空白字符之后。另将分项查询的结果逐字符与未拆分的原列表对照。
 这里验证源码位置，实际显示的 face 由 Font Lock 测试核对。
+
+### 标题升降级
+
+[主模式测试](../djot-mode-tests.el#L876)检查标题和子树的升降级、相邻标题防合并、一次撤销、
+只读位置回滚，以及 Imenu 和 Outline 的更新。可单独运行以下命令。
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
+  -l ./test/djot-mode-tests.el --eval '(ert-run-tests-batch-and-exit "djot-mode-test-heading")'
+```
+
+真实文章抽查在临时缓冲区内进行。对每份含标题的原文分别降低首个标题、降低首棵子树，
+若有二级或更深的标题，再提升第一棵符合条件的子树。每次按原始级别计算预期范围，逐项检查标题文字、
+级别和 Outline 位置。全量解析事件去掉 `section` 边界和 `heading` 的级别后应保持一致。
+每次编辑后用一次撤销核对完整原文。输入准备见[博客缓存](#matklad-真实文档)。
 
 ### 链接与脚注导航
 

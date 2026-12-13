@@ -871,4 +871,156 @@
       (when-let* ((dest (find-buffer-visiting file))) (kill-buffer dest))
       (delete-directory dir t))))
 
+;;;; Heading level changes
+
+(ert-deftest djot-mode-test-heading-multiline ()
+  "Change all repeated prefixes but leave attributes and raw text intact."
+  (dolist (cached '(t nil))
+    (with-temp-buffer
+      (let* ((attrs "{key=\"start\n ## fake\n end\"}\n{#id}\n")
+             (title "  ## *中文*\nplain\n\t## continued\n#tag\n##\n")
+             (body "\ntext\n\n### Child\n\n~~~\n## fake\n~~~\n\n> ## quoted")
+             (text (concat attrs title body)))
+        (insert text)
+        (djot-mode)
+        (unless cached (djot-incremental-mode -1))
+        (should (eq (key-binding (kbd "C-c <")) #'djot-promote-heading))
+        (should (eq (key-binding (kbd "C-c >")) #'djot-demote-heading))
+        (goto-char 1)
+        (search-forward "plain")
+        (call-interactively #'djot-promote-heading)
+        (should (equal (buffer-string)
+                       (concat attrs "  # *中文*\nplain\n"
+                               "\t# continued\n#tag\n#\n" body)))
+        (should (equal (buffer-substring (- (point) 5) (point)) "plain"))
+        (should (equal (mapcar #'car (djot--headings)) '(1 3)))
+        (call-interactively #'djot-demote-heading)
+        (should (equal (buffer-string) text))
+        (should-not djot--edit-paths)
+        (unless cached (should-not djot--edit-owner))))))
+
+(ert-deftest djot-mode-test-heading-subtree ()
+  "Shift only deeper sections, keeping skipped levels and nested syntax."
+  (with-temp-buffer
+    (let* ((inside "::: box\n# inner\n:::\n\n- # item\n\n[^n]: # note\n\n")
+           (text (concat "## Start\n\n" inside
+                         "##### Deep\n\n### Child\n### more\n\n"
+                         "## Peer\n\n# End")))
+      (insert text)
+      (djot-mode)
+      (goto-char 1)
+      (let ((current-prefix-arg '(4)))
+        (call-interactively #'djot-demote-heading))
+      (should (equal (buffer-string)
+                     (concat "### Start\n\n" inside
+                             "###### Deep\n\n#### Child\n#### more\n\n"
+                             "## Peer\n\n# End")))
+      (should (equal (mapcar #'car (djot--headings)) '(3 6 4 2 1)))
+      (djot-promote-heading t)
+      (should (equal (buffer-string) text)))))
+
+(ert-deftest djot-mode-test-heading-adjacent ()
+  "Keep both neighbors separate and undo all insertions in one step."
+  (dolist (newline '("\n" "\r\n"))
+    (with-temp-buffer
+      (let ((text (string-join '("# A" "## B" "## more" "# C") newline)))
+        (insert text)
+        (djot-mode)
+        (buffer-enable-undo)
+        (goto-char 1)
+        (search-forward "B")
+        (undo-boundary)
+        (djot-promote-heading)
+        (undo-boundary)
+        (should (equal (buffer-string)
+                       (string-join '("# A" "" "# B" "# more" "" "# C")
+                                    newline)))
+        (should (eq (char-before) ?B))
+        (should (equal (mapcar #'car (djot--headings)) '(1 1 1)))
+        (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+        (undo 1)
+        (should (equal (buffer-string) text))
+        (should (equal (djot-buffer-events) (djot-parse text))))))
+  (with-temp-buffer
+    (insert "## A\n### B\n## C")
+    (djot-mode)
+    (goto-char 1)
+    (djot-promote-heading t)
+    (should (equal (buffer-string) "# A\n## B\n\n## C"))))
+
+(ert-deftest djot-mode-test-heading-navigation ()
+  "Refresh Imenu and Outline after changing the first folded heading."
+  (with-temp-buffer
+    (insert "# A\n\n## B\n\nchild\n\n# C\n\nlast")
+    (djot-mode)
+    (outline-minor-mode 1)
+    (goto-char 1)
+    (let ((imenu-auto-rescan nil))
+      (imenu--make-index-alist)
+      (outline-hide-subtree)
+      (should (invisible-p 7))
+      (save-excursion
+        (search-forward "# C")
+        (outline-hide-subtree))
+      (djot-demote-heading)
+      (should-not (invisible-p 8))
+      (should (invisible-p (1- (point-max))))
+      (should (equal (mapcar #'car (djot--imenu-index)) '("A" "B" "C")))
+      (imenu "B")
+      (should (looking-at "## B"))
+      (outline-previous-heading)
+      (should (= (funcall outline-level) 2))
+      (outline-hide-subtree)
+      (should-not (invisible-p 8))
+      (outline-show-subtree)
+      (djot-promote-heading)
+      (outline-hide-subtree)
+      (should (invisible-p 7))
+      (should-not (invisible-p (1- (save-excursion (search-forward "# C"))))))))
+
+(ert-deftest djot-mode-test-heading-guards ()
+  "Reject non-section text, partial edits and level zero without changes."
+  (with-temp-buffer
+    (let ((text (concat "{#id}\n# Top\n\nbody\n\n~~~\n## fake\n~~~\n\n"
+                        "> ## quote\n\n::: box\n## inner\n:::\n\n"
+                        "## Final\n## title\n\n### Child")))
+      (insert text)
+      (djot-mode)
+      (goto-char 1)
+      (dolist (word '("id" "Top" "body" "fake" "quote" "inner"))
+        (search-forward word)
+        (let ((pos (point)))
+          (should-error (djot-promote-heading) :type 'user-error)
+          (should (= (point) pos))))
+      (save-restriction
+        (goto-char 1)
+        (search-forward "## fake")
+        (narrow-to-region (line-beginning-position) (line-end-position))
+        (goto-char (point-min))
+        (should-error (djot-demote-heading) :type 'user-error))
+      (search-forward "Final")
+      (save-restriction
+        (narrow-to-region (point-min) (line-end-position))
+        (should-error (djot-demote-heading) :type 'user-error))
+      (save-restriction
+        (narrow-to-region (point-min) (line-end-position 2))
+        (should-error (djot-demote-heading t) :type 'user-error))
+      (should (equal (buffer-string) text))
+      (goto-char (point-max))
+      (djot-demote-heading)
+      (should (string-suffix-p "#### Child" (buffer-string))))))
+
+(ert-deftest djot-mode-test-heading-atomic ()
+  "Roll back later lines when an earlier marker cannot be edited."
+  (with-temp-buffer
+    (insert "## A\n## B\n\n### C")
+    (djot-mode)
+    (put-text-property 1 3 'read-only t)
+    (goto-char 1)
+    (let ((old (djot-buffer-events)))
+      (should-error (djot-promote-heading t) :type 'text-read-only)
+      (should (equal (buffer-string) "## A\n## B\n\n### C"))
+      (should (= (point) 1))
+      (should (equal (djot-buffer-events) old)))))
+
 ;;; djot-mode-tests.el ends here

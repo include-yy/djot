@@ -1304,30 +1304,33 @@ buffer.  Reuse the block readers without building an inline index."
             (+ (or offset 0) (point) (djot--first-nonblank-pos (aref lines i)))
             (string-replace "\n" " " (aref heading 3))))))
 
-(defun djot--edit-headings (&optional offset)
+(defun djot--edit-headings (&optional offset with-end)
   "Collect section headings from refreshed blocks in source order."
   (let (headings)
     (dotimes (i (length djot--edit-blocks))
       (let ((block (aref djot--edit-blocks i)))
         (when (eq (aref block 3) 'heading)
-          (let ((shift (cdr (djot--edit-locate djot--edit-blocks i t))))
-            (push (djot--edit-heading (+ shift (aref block 0))
-                                      (+ shift (aref block 1)) offset)
-                  headings)))))
+          (let* ((shift (cdr (djot--edit-locate djot--edit-blocks i t)))
+                 (end (+ shift (aref block 1)))
+                 (entry (djot--edit-heading (+ shift (aref block 0))
+                                            end offset)))
+            (when with-end (nconc entry (list (+ (or offset 0) end))))
+            (push entry headings)))))
     (nreverse headings)))
 
-(defun djot--headings ()
-  "Return fresh (LEVEL POSITION TITLE) records for accessible sections."
+(defun djot--headings (&optional with-end)
+  "Return fresh (LEVEL POSITION TITLE) records for accessible sections.
+With WITH-END, append the exclusive block end for structural editing."
   (save-excursion
     (save-match-data
       (let ((case-fold-search nil))
         (if (and djot-incremental-mode (not (buffer-narrowed-p)))
-            (progn (djot--edit-refresh) (djot--edit-headings))
+            (progn (djot--edit-refresh) (djot--edit-headings 0 with-end))
           (let ((source (current-buffer)) (offset (1- (point-min))))
             (with-temp-buffer
               (insert-buffer-substring-no-properties source)
               (djot--edit-rebuild)
-              (djot--edit-headings offset))))))))
+              (djot--edit-headings offset with-end))))))))
 
 ;;;; Link navigation
 

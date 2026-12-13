@@ -36,6 +36,8 @@ writes a UTF-8 fragment with LF line endings.
 - [Follow links](README.md#following-links) with `C-c C-o`. Jump to reference
   definitions, headings and footnotes, visit local files or open web links.
   Use `M-,` to retrace jumps.
+- [Promote or demote a heading](README.md#changing-heading-levels) with
+  `C-c <` or `C-c >`. Add `C-u` to shift the entire subtree by one level.
 - [`djot-source-path-at-point`](README.md#locating-nested-markup) reports
   nested block and inline ranges, including opening and closing markers.
   The editing cache builds a source index only for requested blocks.
