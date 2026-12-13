@@ -486,7 +486,8 @@ releases the buffer's cache without invalidating previous snapshots."
   (if djot-incremental-mode
       (progn
         (add-hook 'before-change-functions #'djot--edit-before nil t)
-        (add-hook 'after-change-functions #'djot--edit-after nil t))
+        ;; Publish the pending interval before JIT Lock marks stale text.
+        (add-hook 'after-change-functions #'djot--edit-after -10 t))
     (remove-hook 'before-change-functions #'djot--edit-before t)
     (remove-hook 'after-change-functions #'djot--edit-after t)))
 
@@ -572,27 +573,32 @@ enabled, the first whole-buffer query builds a reusable block index."
 (defvar djot--source-rows nil)
 
 (defun djot--source-tag (text)
-  "Tag runs in private TEXT before the reader strips container prefixes.
-Prefixes end at horizontal whitespace.  Split at pipes and backslashes
-as well, since table cells can be sliced and joined there.  Substrings
-and concatenations carry each surviving run's original start with them."
+  "Tag the right edge of each line or table slice in private TEXT.
+Removing container prefixes preserves the last nonblank character.
+Store its exclusive end so ordinary spaces need no property boundaries.
+Pipes and backslashes split runs where the table reader may splice text."
   (let ((i 0))
-    (while (string-match "[^ \t\r\n|\\\\]+\\|[|\\\\]" text i)
+    (while (string-match "[^\r\n|\\\\]+\\|[|\\\\]" text i)
       (setq i (match-end 0))
-      (put-text-property (match-beginning 0) i 'djot--origin
-                         (match-beginning 0) text)))
+      (let ((beg (match-beginning 0)) (end i))
+        (while (and (> end beg) (djot--hspace-p (aref text (1- end))))
+          (setq end (1- end)))
+        (when (> end beg)
+          (put-text-property beg end 'djot--origin end text)))))
   text)
 
 (defun djot--source-pos (text pos)
   "Map a nonblank character at POS in a reader slice TEXT to its source."
-  (when-let* ((base (get-text-property pos 'djot--origin text)))
-    (+ base (- pos (or (previous-single-property-change
-                        (1+ pos) 'djot--origin text)
-                       0)))))
+  (when-let* ((end (get-text-property pos 'djot--origin text)))
+    (let ((local-end (next-single-property-change
+                      pos 'djot--origin text (length text))))
+      (+ pos (- end local-end)))))
 
 (defun djot--source-end (text end)
   "Map the boundary after the last source token before END in TEXT."
-  (while (and (> end 0) (not (get-text-property (1- end) 'djot--origin text)))
+  (while (and (> end 0)
+              (or (djot--hspace-p (aref text (1- end)))
+                  (not (get-text-property (1- end) 'djot--origin text))))
     (setq end (1- end)))
   (and (> end 0) (1+ (djot--source-pos text (1- end)))))
 
@@ -686,15 +692,20 @@ attributes and the final newline, comes from the top-level block index."
                                     (+ base (aref row 1))))))
     result))
 
-(defun djot--source-path (block data)
-  "Find the outer-to-inner path at point in BLOCK using DATA."
-  (let* ((base (plist-get block :beg)) (pos (- (point) base))
-         (index (cdr data)) (lo 0) (hi (length index)) path)
+(defun djot--source-next (index pos)
+  "Return the first slot in INDEX starting after POS, or its length."
+  (let ((lo 0) (hi (length index)))
     (while (< lo hi)
       (let ((mid (/ (+ lo hi) 2)))
         (if (<= (aref (aref index mid) 0) pos)
             (setq lo (1+ mid))
           (setq hi mid))))
+    lo))
+
+(defun djot--source-path (block data)
+  "Find the outer-to-inner path at point in BLOCK using DATA."
+  (let* ((base (plist-get block :beg)) (pos (- (point) base))
+         (index (cdr data)) (lo (djot--source-next index pos)) path)
     ;; A predecessor that already ended can still have an enclosing parent.
     (let ((slot (and (> lo 0) (1- lo))))
       (while slot
@@ -704,19 +715,36 @@ attributes and the final newline, comes from the top-level block index."
           (setq slot (aref row 5)))))
     (cons (djot--source-describe (car data) base block) path)))
 
-(defun djot--source-query (block &optional key)
-  "Read BLOCK at point, caching by block identity when KEY is non-nil."
+(defun djot--source-data (beg end type key)
+  "Read BEG..END of TYPE, caching by block identity when KEY is non-nil."
   (let ((data (and key djot--edit-paths (gethash key djot--edit-paths))))
     (unless data
-      (setq data (djot--source-index
-                  (buffer-substring-no-properties
-                   (plist-get block :beg) (plist-get block :end))
-                  (plist-get block :type)))
+      (setq data (djot--source-index (buffer-substring-no-properties beg end)
+                                     type))
       (when key
         (unless djot--edit-paths
           (setq djot--edit-paths (make-hash-table :test #'eq)))
         (puthash key data djot--edit-paths)))
-    (djot--source-path block data)))
+    data))
+
+(defun djot--source-query (block &optional key)
+  "Read the path at point using the source index for BLOCK and KEY."
+  (djot--source-path
+   block (djot--source-data (plist-get block :beg) (plist-get block :end)
+                            (plist-get block :type) key)))
+
+(defun djot--map-source-blocks (beg end function)
+  "Call FUNCTION with the base and source index of blocks touching BEG..END.
+The caller has already refreshed both position indexes."
+  (let ((pos beg) hit)
+    (while (and (< pos end)
+                (setq hit (djot--edit-locate djot--edit-blocks (1+ pos))))
+      (let* ((key (aref djot--edit-blocks (car hit)))
+             (base (+ (cdr hit) (aref key 0))))
+        (setq pos (+ (cdr hit) (aref key 1)))
+        (when (< base end)
+          (funcall function base
+                   (djot--source-data base pos (aref key 3) key)))))))
 
 ;;;###autoload
 (defun djot-source-path-at-point ()

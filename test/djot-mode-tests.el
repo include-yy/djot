@@ -136,4 +136,226 @@
       (kill-buffer buffer))
     (should checked)))
 
+;;;; Font Lock
+
+(defun djot-mode-test--faces ()
+  "Return one face value per character, ignoring JIT scheduling properties."
+  (let ((result (make-vector (buffer-size) nil)))
+    (dotimes (i (length result))
+      (aset result i (get-text-property (1+ i) 'face)))
+    result))
+
+(defun djot-mode-test--fresh-faces ()
+  "Fontify the full unpropertized source in a separate buffer."
+  (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+    (with-temp-buffer
+      (insert text)
+      (djot-mode)
+      (font-lock-ensure)
+      (djot-mode-test--faces))))
+
+(defun djot-mode-test--face (text)
+  "Find TEXT from the start and report the faces on its first character."
+  (save-excursion
+    (goto-char (point-min))
+    (search-forward text)
+    (let ((value (get-text-property (match-beginning 0) 'face)))
+      (if (listp value) value (list value)))))
+
+(ert-deftest djot-mode-test-font-lock-faces ()
+  "Compose nested faces, keeping code literal and markers visible."
+  (with-temp-buffer
+    (insert "# Title *bold*\n\n"
+            "Text _italic_ [a *label*](url) ![alt](img) [^n]\n"
+            "{=mark=} {+added+} {-gone-} {^sup^} {~sub~} $`math`\n"
+            "\\*escaped* `*literal*` {%comment%}\n\n"
+            "~~~elisp\n# fake *hidden*\n~~~\n\n"
+            "> - *中文*\n\n[^n]: _note_\n")
+    (djot-mode)
+    (set-buffer-modified-p nil)
+    (let ((buffer-read-only t)
+          (tick (buffer-chars-modified-tick))
+          (html (djot-render-html (buffer-string))))
+      (font-lock-ensure)
+      (should (= tick (buffer-chars-modified-tick)))
+      (should-not (buffer-modified-p))
+      (should (equal (djot-events-to-html (djot-buffer-events)) html)))
+    (dolist (case '(("Title" djot-heading) ("#" djot-markup)
+                    ("bold" bold djot-heading) ("italic" italic)
+                    ("label" bold djot-link) ("url" djot-link-target)
+                    ("alt" djot-link) ("[^n]" djot-markup) ("n]" djot-link)
+                    ("mark" highlight) ("added" success) ("gone" djot-deletion)
+                    ("sup" font-lock-constant-face)
+                    ("sub" font-lock-constant-face)
+                    ("math" font-lock-constant-face) ("escaped")
+                    ("literal" djot-code) ("comment" font-lock-comment-face)
+                    ("~~~" djot-markup) ("fake" djot-code) ("hidden" djot-code)
+                    ("中文" bold) ("note" italic)))
+      (ert-info ((car case))
+        (should (equal (djot-mode-test--face (car case)) (cdr case)))))))
+
+(ert-deftest djot-mode-test-font-lock-chunks ()
+  "Paint from the middle of a block and in reverse order, with no stale faces."
+  (with-temp-buffer
+    (insert "# Title\n\n> - [a *中\r\n>   文🙂*](url)\n\n"
+            "~~~\n# fake\n~~~\n\nlast _line_")
+    (djot-mode)
+    (let ((expected (djot-mode-test--fresh-faces)))
+      (goto-char 1)
+      (search-forward "文")
+      (font-lock-ensure (1- (point)) (point))
+      (should (equal (djot-mode-test--face "文") '(bold djot-link)))
+      (should-not (djot-mode-test--face "Title"))
+      (should-not (djot-mode-test--face "fake"))
+      (should (= 1 (hash-table-count djot--edit-paths)))
+      (let ((end (point-max)))
+        (while (> end 1)
+          (font-lock-ensure (max 1 (- end 4)) end)
+          (setq end (- end 4))))
+      (should (equal expected (djot-mode-test--faces)))
+      (font-lock-ensure)
+      (should (equal expected (djot-mode-test--faces))))))
+
+(defun djot-mode-test--repaint (jit)
+  "Verify partial refresh against a fresh buffer, with JIT on or off."
+  (with-temp-buffer
+    (insert "before\n\np *one\ncontinued*\n\n~~~\n# fake\n"
+            "~~~\n\n# Later\n\n*last*")
+    (djot-mode)
+    ;; Batch Emacs normally disables Font Lock in temporary buffers.
+    (when jit
+      (setq-local font-lock-mode t)
+      (font-lock-mode-internal t))
+    (unwind-protect
+        (progn
+          (font-lock-ensure)
+          (goto-char 1)
+          (search-forward "continued*")
+          (delete-char -1)
+          (djot-buffer-events)
+          (font-lock-ensure (1- (point)) (point))
+          (should-not (djot-mode-test--face "one"))
+          (should (equal (djot-mode-test--faces)
+                         (djot-mode-test--fresh-faces)))
+          (insert "*")
+          (font-lock-ensure (1- (point)) (point))
+          (should (equal (djot-mode-test--face "one") '(bold)))
+          (search-forward "fake\n~~~")
+          (delete-char -1)
+          (djot-source-path-at-point)
+          (font-lock-ensure (1- (point)) (point))
+          (should (equal (djot-mode-test--face "Later") '(djot-code)))
+          (should (equal (djot-mode-test--faces)
+                         (djot-mode-test--fresh-faces)))
+          (insert "~")
+          (font-lock-ensure (1- (point)) (point))
+          (should (equal (djot-mode-test--face "Later") '(djot-heading)))
+          (should (equal (djot-mode-test--face "last") '(bold)))
+          (should (equal (djot-mode-test--faces)
+                         (djot-mode-test--fresh-faces))))
+      (when jit (font-lock-mode -1)))))
+
+(ert-deftest djot-mode-test-font-lock-edits ()
+  "Refresh both sides of multiline markup and remote fence changes."
+  (djot-mode-test--repaint nil)
+  (djot-mode-test--repaint t))
+
+(ert-deftest djot-mode-test-font-lock-distant-first ()
+  "Revisit already displayed text before the line that changed its syntax."
+  (dolist (source '("ordinary" "~~~\n~~\n~~~"))
+    (with-temp-buffer
+      (insert "intro\n\n" source "\n\n# After\n")
+      (djot-mode)
+      (setq-local font-lock-mode t)
+      (font-lock-mode-internal t)
+      (unwind-protect
+          (progn
+            (font-lock-ensure)
+            (goto-char 8)
+            (if (looking-at "~")
+                (progn (forward-line 1) (insert "~"))
+              (insert "~~~\n"))
+            (should djot--edit-dirty)
+            (font-lock-ensure (- (point-max) 3) (point-max))
+            (should (equal (djot-mode-test--face "After") '(djot-code)))
+            (should (equal (djot-mode-test--faces)
+                           (djot-mode-test--fresh-faces))))
+        (font-lock-mode -1)))))
+
+(ert-deftest djot-mode-test-font-lock-no-cache ()
+  "Honor disabled caching and preserve the user's restriction."
+  (with-temp-buffer
+    (insert "~~~\n# fake\n~~~\n\np *real*")
+    (djot-mode)
+    (djot-incremental-mode -1)
+    (save-restriction
+      (narrow-to-region 5 11)
+      (font-lock-ensure)
+      (should (buffer-narrowed-p))
+      (should (equal (djot-mode-test--face "fake") '(djot-code))))
+    (font-lock-ensure)
+    (should-not djot--edit-owner)
+    (should-not djot--edit-paths)
+    (should (equal (djot-mode-test--face "real") '(bold)))
+    (font-lock-unfontify-region 1 (point-max))
+    (should-not (text-property-not-all 1 (point-max) 'face nil))))
+
+(ert-deftest djot-mode-test-font-lock-lifecycle ()
+  "Keep unrelated JIT text valid and leave no faces after a mode switch."
+  (let ((buffer (generate-new-buffer "Djot fontification test")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (insert "first\n\np *word*\n\n# tail\n")
+          (djot-mode)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (font-lock-ensure)
+          (should (eq font-lock-ensure-function #'jit-lock-fontify-now))
+          (goto-char 12)
+          (insert "文")
+          (should-not (get-text-property (point) 'fontified))
+          (should (get-text-property (point-min) 'fontified))
+          (should (get-text-property (1- (point-max)) 'fontified))
+          (font-lock-ensure)
+          (should (equal (djot-mode-test--face "文") '(bold)))
+          (text-mode)
+          (should-not (text-property-not-all 1 (point-max) 'face nil))
+          (should-not (memq #'djot--font-lock-extend
+                            font-lock-extend-region-functions))
+          (djot-mode-test--check-cleanup))
+      (kill-buffer buffer))))
+
+(defun djot-mode-test-font-lock-replay ()
+  "Compare partial and fresh face values after each insertion and deletion."
+  (let ((gc-cons-threshold (* 64 1024 1024)) (edits 0))
+    (dolist (jit '(nil t))
+      (dolist (text '("a *b* _c_ [x](u)" "a *line\nnext*" "`a _y_` and _b_"
+                      "> - *abc*\n>   d\n> - e" "one\n\ntwo"
+                      "a b\n\n# Head\n\nbody"
+                      "~~~\nx\n~~~\n\n*after*" "::: note\n*abc*\n:::"
+                      "|a|b|\n|-|-|\n|x|y|\n\n^ cap" "note[^n]\n\n[^n]: *body*"
+                      "end\r\n\r\np *x*"))
+        (with-temp-buffer
+          (insert "start\n\n" text "\n\n# tail")
+          (djot-mode)
+          (when jit
+            (setq-local font-lock-mode t)
+            (font-lock-mode-internal t))
+          (unwind-protect
+              (progn
+                (font-lock-ensure)
+                (dotimes (i (1+ (length text)))
+                  (goto-char (+ 8 i))
+                  (dolist (piece '("z" "*" "`" "\n" "\n\n" "~~~\n"))
+                    (dotimes (step 2)
+                      (if (zerop step) (insert piece)
+                        (delete-char (- (length piece))))
+                      (font-lock-ensure (1- (point)) (1+ (point)))
+                      (unless (equal (djot-mode-test--faces)
+                                     (djot-mode-test--fresh-faces))
+                        (error "Face mismatch JIT %S at %d in %S, %S step %d"
+                               jit i text piece step))
+                      (setq edits (1+ edits))))))
+            (when jit (font-lock-mode -1))))))
+    (message "Checked %d Font Lock edits against full fontification" edits)))
+
 ;;; djot-mode-tests.el ends here

@@ -101,6 +101,62 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 外的每个字符，核对原文、所有外层容器及开闭标记位置，后缀仅允许整体平移。
 这里验证源码位置，实际显示的 face 由 Font Lock 测试核对。
 
+### Font Lock 着色回放
+
+离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。
+在 11 段输入的每个字符边界插入文字、星号、反引号、换行、空行或围栏，再删除。
+普通 Font Lock 和 JIT Lock 各验证 2,340 次修改。每次只对编辑点附近调用
+`font-lock-ensure`，然后逐字符比较当前缓冲区和独立缓冲区从头着色的 `face`。
+另有 ERT 覆盖从跨行标记中间开始、反向分区、修改围栏后先显示远处标题和切换模式。
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
+  -l ./test/djot-mode-tests.el -f djot-mode-test-font-lock-replay
+```
+
+## matklad 真实文档
+
+这组测试覆盖 [matklad 博客的固定提交](https://github.com/matklad/matklad.github.io/tree/7ebf762dee4baa9cffd506495021c998fc29a02b)
+中的 207 篇文章和 4 个独立页面。只读取 `content/` 下的 `.dj`，共 1,854,986 字节。
+根目录空的 `bugs.dj` 不属于网站正文。作者的[说明](https://github.com/matklad/matklad.github.io/blob/7ebf762dee4baa9cffd506495021c998fc29a02b/content/about.dj#L8)
+明确提到代码样例的许可。本仓库只保存[版本与摘要](matklad.json)，不随包分发文章或渲染后的 HTML。
+
+从仓库根目录运行。第一次显式下载到本地忽略目录，之后可离线复测。
+
+```sh
+python3 -B test/corpus/matklad.py --fetch
+python3 -B test/corpus/matklad.py
+python3 -B test/corpus/matklad.py --bench
+```
+
+- [驱动脚本](matklad.py)默认读 `scratch/matklad.git`。也可以用 `--repo PATH` 指向已有的普通或裸仓库。
+  按提交读取，忽略工作区修改。先检查路径集合，再核对按路径排序的「路径到 UTF-8 原文」对象经
+  `check.compact` 编码后的 SHA-256。不运行上游构建脚本。
+- `--emacs PATH` 选择 Emacs。每次都在临时目录严格编译当前工作区的三个模块及测试。
+  [Emacs 端](matklad.el)对照全量事件、Pull 和直接渲染，检查记录源码位置前后的输出和块边界，
+  每 197 字符从后往前着色，再在每篇正文中点插入一个汉字，比较快照、全量事件和逐字符 face。
+- 每篇的参考值为默认 HTML 片段的 UTF-8 字节摘要。`--js PATH` 可用本地 djot.js 0.3.2
+  和 Node.js 重新验证全部参考值。博客的[自定义渲染器](https://github.com/matklad/matklad.github.io/blob/7ebf762dee4baa9cffd506495021c998fc29a02b/src/djot.ts)
+  会加日期、标题链接和代码着色，因此不直接对照网页。
+- `--bench` 额外测量《Why Not Rust?》第 3 行普通段落和第 82 行定义列表中的一次输入。
+  分步计数与整次输入独立测量，详见[位置标记与分配量](../../docs/history/source-allocation.zh-CN.md)。
+  默认 CI 严格编译测试入口，并离线检查清单与差异判定。只有显式运行本脚本才检查外部文章。
+
+### 已知的列表差异
+
+[Basic Things](https://github.com/matklad/matklad.github.io/blob/7ebf762dee4baa9cffd506495021c998fc29a02b/content/posts/2024-03-22-basic-things.dj#L36-L42)
+中两处空行分隔的字母列表在 `c)` 前断开。可用以下短例复现。
+
+```djot
+b) x
+
+c) y
+```
+
+djot.el 把 `c)` 当成罗马数字 100。djot.js 0.3.2 和 jotdown `13f17f6` 在这个例子中延续字母列表。
+参见[列表类型的歧义规则](../../spec/djot/doc/syntax.md#list)。当前 210/211 份 HTML 与参考逐字节相同。
+仅该文的已知输出摘要也允许通过，修正为参考值时报告 211/211。任何其他差异都返回非零状态并给出路径。
+
 ## 逐例差分报告
 
 [report.py](report.py) 比较前一版和工作区的 `djot.el`，两者共用固定的 djot.js

@@ -88,7 +88,8 @@ def main():
                 "(ert-run-tests-batch-and-exit '(not (member djot-spec-differential)))"])
 
         ert("el")
-        files = [name + ".el" for name in SUITES] + ["test/corpus/render.el"]
+        files = [name + ".el" for name in SUITES]
+        files.extend(["test/corpus/render.el", "test/corpus/matklad.el"])
         files += sorted(str(f.relative_to(ROOT)) for f in (ROOT / "bench").glob("*.el"))
         if run("strict compilation", [*emacs, "--eval",
                "(setq byte-compile-warnings t byte-compile-error-on-warn t)",
@@ -100,6 +101,9 @@ def main():
                                  "./djot-incremental.elc", "-l", "./test/djot-tests.elc",
                                  "-f", "djot-test-source-batch", sources,
                                  "-f", "djot-test-source-edits"])
+            run("Font Lock", [*emacs, "-l", "./djot.elc", "-l", "./djot-incremental.elc",
+                              "-l", "./djot-mode.elc", "-l", "./test/djot-mode-tests.elc",
+                              "-f", "djot-mode-test-font-lock-replay"])
             run("depth", [*emacs, "-l", "./djot.elc", "-l", "./bench/bench-depth.el",
                           "-f", "djot-bench-depth-check"])
             run("edits", [*emacs, "-l", "./djot.elc", "-l", "./djot-incremental.elc",

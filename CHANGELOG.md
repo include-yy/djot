@@ -25,7 +25,8 @@ writes a UTF-8 fragment with LF line endings.
   or fenced code body. Structural edits can rebuild the whole document.
 - The new [Djot major mode](README.md#editing-djot-files) opens `.dj`
   and `.djot` files, enables the local cache and provides commands to
-  select or narrow to the current block.
+  select or narrow to the current block. [Font Lock](README.md#syntax-highlighting)
+  uses the parser's source ranges to highlight nested markup and code.
 - [`djot-source-path-at-point`](README.md#locating-nested-markup) reports
   nested block and inline ranges, including opening and closing markers.
   The editing cache builds a source index only for requested blocks.
@@ -62,7 +63,8 @@ incomplete markup and do not measure compatibility on typical documents.
   A footnote backlink can occupy a separate paragraph.
 - Pull still reads the entire source during setup. Deep containers and
   nested references can require [quadratic work or space](docs/complexity.zh-CN.md).
-- Syntax highlighting and live preview are still planned.
+- Live preview is still planned. Use `C-c C-p` in Djot mode to refresh
+  the HTML preview on demand.
 
 ## 0.1.0 — initial implementation
 

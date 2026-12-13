@@ -11,7 +11,7 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 - **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
 - **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
-- **Optional [Djot major mode](#editing-djot-files)** — select or narrow to a top-level block and preview the accessible text.
+- **Optional [Djot major mode](#editing-djot-files)** — highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
 - **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
 - **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
 
@@ -209,8 +209,8 @@ Escape literal brackets in URLs, for example `[local](http://\[::1\]/)`.
 After package activation or loading `djot-mode.el`, open a `.dj` or
 `.djot` file, or run `M-x djot-mode` in an existing buffer. The mode
 derives from `text-mode` and inherits its `RET` and `TAB` bindings.
-It enables `djot-incremental-mode` locally. The first whole-buffer query
-builds the cache. Switching modes or killing the buffer releases it.
+It enables `djot-incremental-mode` locally. Highlighting and block queries
+share the cache. Switching modes or killing the buffer releases it.
 
 | Key | Command | Action |
 |---|---|---|
@@ -223,6 +223,20 @@ On a separator, both block commands signal a user error. At the end of
 a file without a final newline, they use the last character. A narrowed
 preview treats the visible text as a separate document, so definitions
 outside the restriction are unavailable.
+
+### Syntax highlighting
+
+With Font Lock enabled, `djot-mode` highlights headings, inline formatting,
+links, image descriptions, footnotes, math and code. The markup stays
+visible. Nested styles combine, so a strong word in a link label keeps
+the link style. A `#` or `*` inside a code fence stays literal. Code
+bodies use a single face regardless of the language tag.
+
+Use `M-x customize-group RET djot RET` to adjust the faces. They inherit
+from your theme. The first request builds the top-level index, then
+reads nested ranges for the blocks being displayed. After an edit,
+highlighting can extend beyond the current line, for example when
+removing a closing fence turns later headings into code.
 
 ### Repeated parsing in an editing buffer
 
@@ -446,6 +460,13 @@ To compare your working tree with a trusted revision, run
 and open `index.html` in the new directory. The [per-case report](test/corpus/README.md#逐例差分报告)
 keeps the source and all three HTML strings, with separate JSONL files for
 regressions, new matches and persistent differences.
+
+For an optional [real-document check](test/corpus/README.md#matklad-真实文档),
+run `python3 -B test/corpus/matklad.py --fetch` once to fetch a pinned
+blog revision. Omit `--fetch` for offline runs. The check covers 207 posts
+and four other pages, including HTML, source ranges, partial highlighting
+and edits. Add `--bench` to measure allocations and time for two edits.
+Only the revision and digests are stored in this repository.
 
 Run `python3 test/corpus/reduce.py --replay --output scratch/reports/minima`
 to inspect the [saved reductions](test/corpus/README.md#自动缩减失败样本)

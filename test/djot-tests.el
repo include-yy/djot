@@ -3326,5 +3326,36 @@ and complete source path, allowing for the shift of the suffix."
     (djot-test--source-bursts t)
     (djot-test--source-bursts nil)))
 
+(ert-deftest djot-test-source-right-edge ()
+  "One origin run spans prose, even when its leading text is removed."
+  (let* ((text (djot--source-tag (copy-sequence "> - 中 文 *x y*  \t\r\n")))
+         (cut (substring text 4 13)))
+    (should (= 13 (next-single-property-change 0 'djot--origin text)))
+    (should (= 4 (djot--source-pos cut 0)))
+    (should (= 12 (djot--source-pos cut 8)))
+    (should (= 13 (djot--source-end text (length text))))
+    ;; The whitespace inside the run must not extend an opening marker.
+    (should (= 1 (djot--source-end text 2)))
+    (should (= 3 (djot--source-end text 4)))))
+
+(ert-deftest djot-test-source-trimmed-slices ()
+  "Keep raw positions through multiple trims, joins and escaped pipes."
+  (dolist (case '(("> - first few *x y*  \t\r\n" "*" "*")
+                  ("## words before _x y_\t \n" "_" "_")
+                  ("| a \\| b |  aa \\| *x y*   | end |\n" "*" "*")
+                  ("| a | a *x y*\\|last |\n" "*" "*")
+                  ("[a *x y*](url) \\\nnext\n" "*" "*")
+                  ("[^n]: first words *x y*  \n" "*" "*")))
+    (with-temp-buffer
+      (insert (car case))
+      (goto-char 1)
+      (search-forward "x y")
+      (let* ((leaf (car (last (djot-source-path-at-point))))
+             (beg (- (point) 4)) (end (1+ (point))))
+        (should (= (plist-get leaf :beg) beg))
+        (should (= (plist-get leaf :end) end))
+        (should (equal (car (djot-test--path-markers (list leaf)))
+                       (cdr case)))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

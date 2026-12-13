@@ -85,7 +85,12 @@
       (unwind-protect
           (with-current-buffer buffer
             (should (eq major-mode 'djot-mode))
-            (should (bound-and-true-p djot-incremental-mode)))
+            (should (bound-and-true-p djot-incremental-mode))
+            (insert "# Title\n\n`code`\n")
+            (font-lock-ensure)
+            (should (eq (get-text-property 3 'face) 'djot-heading))
+            (should (eq (get-text-property 11 'face) 'djot-code))
+            (set-buffer-modified-p nil))
         (kill-buffer buffer))))
   (message "Emacs %s verified %s" emacs-version (getenv "DJOT_PACKAGE")))
 
