@@ -33,7 +33,8 @@
          (paragraph (lambda (beg end _)
                       (setq reads (+ reads (- end beg)
                                      (if (eq (char-after end) ?\n) 1 0)))))
-         (index (lambda (text _) (setq source (+ source (length text)))))
+         (index (lambda (beg end &optional tag)
+                  (when tag (setq source (+ source (- end beg))))))
          (rebuild (lambda (&rest _) (setq rebuilds (1+ rebuilds))))
          (bounds (lambda (result)
                    (setq painted (- (cddr result) (cadr result)))
@@ -41,14 +42,14 @@
     (unwind-protect
         (progn
           (advice-add 'djot--edit-paragraph :before paragraph)
-          (advice-add 'djot--source-index :before index)
+          (advice-add 'djot--edit-parser :before index)
           (advice-add 'djot--edit-rebuild :before rebuild)
           (add-function :filter-return
                         (local 'font-lock-fontify-region-function) bounds)
           (djot-def-bench--edit nil))
       (remove-function (local 'font-lock-fontify-region-function) bounds)
       (advice-remove 'djot--edit-rebuild rebuild)
-      (advice-remove 'djot--source-index index)
+      (advice-remove 'djot--edit-parser index)
       (advice-remove 'djot--edit-paragraph paragraph))
     (unless (and (zerop rebuilds) (> reads 0) (> source 0) painted)
       (error "Unexpected reads %S" (list rebuilds reads source painted)))

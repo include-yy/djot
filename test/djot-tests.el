@@ -3041,7 +3041,8 @@
   "Compare every position with the unsplit list, including separators."
   (let* ((beg (plist-get block :beg)) (end (plist-get block :end))
          (text (buffer-substring-no-properties beg end))
-         (whole (djot--source-index text 'list)))
+         (whole (djot--source-index (djot-parser-create (djot--source-tag text))
+                                    'list)))
     (save-excursion
       (goto-char beg)
       (while (< (point) end)
@@ -3484,6 +3485,69 @@ and complete source path, allowing for the shift of the suffix."
         (djot-test--check-item-paths (djot-block-at-point))
         (djot-test--source-edit (lambda () (insert "x")))
         (should-not (eq ctx djot--edit-context))))))
+
+(ert-deftest djot-test-edit-line-slices ()
+  "Compare all buffer slices with splitting an independent string."
+  (with-temp-buffer
+    (insert "a\r\n\n中\t文🙂\n   x\\|y\r\r\nz\r")
+    (put-text-property 1 (point-max) 'face 'bold)
+    (let ((original (point)) (buffer-read-only t))
+      (dotimes (i (buffer-size))
+        (let ((beg (1+ i)))
+          (dotimes (n (1+ (- (point-max) beg)))
+            (let* ((end (+ beg n))
+                   (s (buffer-substring-no-properties beg end))
+                   (lines (djot--split-lines s))
+                   (tagged (djot--split-lines (djot--source-tag s))))
+              (should (equal-including-properties
+                       (djot--edit-lines beg end) lines))
+              (should (equal-including-properties
+                       (djot--edit-lines beg end 'source) tagged))
+              (dotimes (j (1- (length lines)))
+                (aset lines (1+ j) (djot--trim-left-hws (aref lines (1+ j)))))
+              (should (equal-including-properties
+                       (djot--edit-lines beg end 'paragraph) lines))))))
+      (should (= original (point)))
+      (should-not (text-property-not-all 1 (point-max) 'djot--origin nil)))))
+
+(ert-deftest djot-test-definition-prefix-slices ()
+  "Preserve body offsets and relative indentation in later nested blocks."
+  (dolist (prefix '("  " "\t " "    "))
+    (let* ((plain "中 [link *x y*](u)  ")
+           (first (concat ": term\r\n\r\n" prefix plain "\r\n\r\n"))
+           (tail "  - outer\n    - inner\n\n  ~~~\n    text\n  ~~~\n")
+           (doc (concat first tail)))
+      (should (equal (djot-parse doc)
+                     (djot-parse (concat ": term\n\n " plain "\n\n" tail))))
+      (with-temp-buffer
+        (insert doc)
+        (goto-char 1)
+        (search-forward "x y")
+        (let ((path (djot-source-path-at-point)))
+          (should (equal (djot-test--path-types path)
+                         '(list list-item definition paragraph link strong)))
+          (should (= (plist-get (car (last path)) :beg) (- (point) 4)))
+          (should (equal (car (last (djot-test--path-markers path)))
+                         '("*" "*"))))))))
+
+(ert-deftest djot-test-edit-slice-continuations ()
+  "Keep original positions when joining indented lines or escaped cells."
+  (dolist (doc '("前 *word\r\n \t 中🙂文* end\r\n"
+                 ": term\n\n  first *word\r\n    中🙂文* end\n"
+                 "| a\\|b | *中🙂文* |\r\n|-----|-----|\r\n| x | y |\r\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (goto-char 1)
+      (search-forward "中🙂")
+      (djot-test--source-edit (lambda () (insert "新")))
+      (let* ((leaf (car (last (djot-source-path-at-point))))
+             (close (plist-get leaf :close)))
+        (should (eq (plist-get leaf :type) 'strong))
+        (should (= (car close) (1+ (point))))
+        (should (equal (djot-events-to-html (djot-buffer-events))
+                       (djot-render-html (buffer-string))))))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

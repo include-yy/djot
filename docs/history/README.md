@@ -18,6 +18,8 @@ The [incremental editing study (中文)](incremental-architecture.zh-CN.md) isol
 
 The [definition list measurements (中文)](definition-edits.zh-CN.md) cover the editor implementation, with first, middle and last item edits and full-parse fallback tests.
 
+The [string copying study (中文)](string-copies.zh-CN.md) separates buffer extraction, line splitting, prefix trimming, table cells and multiline joins. It also checks whether retaining a small result keeps the original document alive.
+
 [逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
 
 On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to

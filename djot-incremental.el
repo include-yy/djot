@@ -316,12 +316,42 @@ attributes.  Keep item coordinates relative to the public outer BLOCK."
             (push events groups))
           (list groups ranges (vconcat (nreverse items))))))))
 
+(defun djot--edit-lines (beg end &optional purpose)
+  "Read BEG..END as physical lines, with the rules of `djot--split-lines'.
+Keep each slice as two buffer positions until it needs its own string.
+For PURPOSE `source', tag positions relative to BEG.  For `paragraph',
+skip continuation indentation before copying, leaving the first line
+intact so the usual paragraph boundary check can reject new indentation."
+  (if (= beg end) (vector "")
+    (save-excursion
+      (goto-char beg)
+      (let (lines)
+        (while (< (point) end)
+          (when (and lines (eq purpose 'paragraph))
+            (skip-chars-forward " \t" end))
+          (let ((start (point)))
+            (skip-chars-forward "^\n" end)
+            (let* ((stop (if (and (< (point) end) (> (point) start)
+                                  (eq (char-before) ?\r))
+                             (1- (point)) (point)))
+                   (text (if (= start stop) ""
+                           (buffer-substring-no-properties start stop))))
+              (when (eq purpose 'source)
+                (djot--source-tag text (- start beg)))
+              (push text lines)))
+          (when (< (point) end) (forward-char)))
+        (vconcat (nreverse lines))))))
+
+(defun djot--edit-parser (beg end &optional tag)
+  "Build a parser for BEG..END, optionally marking source slices with TAG."
+  (let* ((lines (djot--edit-lines beg end (and tag 'source)))
+         (partial (or (= beg end) (not (eq (char-before end) ?\n)))))
+    (djot--make-parser lines (djot--prescan lines partial))))
+
 (defun djot--edit-rebuild (&optional index-blocks)
   "Rebuild events and editable ranges, adding source ranges for INDEX-BLOCKS."
   (let* ((index-blocks (or index-blocks djot--edit-blocks))
-         (parser
-          (djot-parser-create
-           (buffer-substring-no-properties (point-min) (point-max))))
+         (parser (djot--edit-parser (point-min) (point-max)))
          (ctx (aref parser 4))
          (count (length (aref parser 2)))
          (starts (make-vector (1+ count) (point-max)))
@@ -502,29 +532,28 @@ inside that token is safe only while it remains alphanumeric."
     (dolist (event events labels)
       (when (eq (car event) 'footnote-ref) (push (cadr event) labels)))))
 
-(defun djot--edit-text (beg end)
-  "Read BEG..END including its terminating LF if present."
-  (buffer-substring-no-properties
-   beg (if (eq (char-after end) ?\n) (1+ end) end)))
-
-(defun djot--edit-links-safe-p (text link-count)
-  "Can TEXT use the final link table given LINK-COUNT at block entry?"
+(defun djot--edit-links-safe-p (lines link-count)
+  "Can LINES use the final link table given LINK-COUNT at block entry?"
   ;; Later headings can add plain-text aliases.  The namespace only grows.
   (or (= link-count (hash-table-count (djot--ctx-links djot--edit-context)))
-      (not (string-search "][" text))))
+      (let ((i 0))
+        (while (and (< i (length lines))
+                    (not (string-search "][" (aref lines i))))
+          (setq i (1+ i)))
+        (= i (length lines)))))
 
 (defun djot--edit-paragraph (beg end link-count)
   "Reparse BEG..END if the paragraph can reuse its original LINK-COUNT."
-  (let* ((text (djot--edit-text beg end))
-         (lines (djot--split-lines text)))
+  (let* ((limit (if (eq (char-after end) ?\n) (1+ end) end))
+         (lines (djot--edit-lines beg limit 'paragraph)))
     (when (and (djot--edit-paragraph-p lines 0 (length lines))
-               (djot--edit-links-safe-p text link-count))
+               (djot--edit-links-safe-p lines link-count))
       (let (parts)
         (dotimes (i (length lines))
-          (push (djot--trim-left-hws (aref lines i)) parts))
+          (push (aref lines i) parts))
         (nreverse
          (djot--push-paragraph parts nil djot--edit-context nil
-                               (not (string-suffix-p "\n" text))))))))
+                               (not (eq (char-before limit) ?\n))))))))
 
 (defun djot--edit-table-row-p (before after)
   "Can BEFORE become AFTER without changing the layout of a table row?
@@ -553,13 +582,13 @@ counts, alignment separators and any caption material intact."
 (defun djot--edit-table (beg end attrs rule)
   "Read a complete table at BEG..END with unchanged ATTRS and bounds in RULE."
   (pcase-let* ((`(table ,first ,limit ,link-count) rule)
-               (text (djot--edit-text beg end))
-               (lines (djot--split-lines text)))
-    (when (and (djot--edit-links-safe-p text link-count)
+               (stop (if (eq (char-after end) ?\n) (1+ end) end))
+               (lines (djot--edit-lines beg stop)))
+    (when (and (djot--edit-links-safe-p lines link-count)
                (djot--edit-table-lines-p lines first limit))
       ;; A caption can own the unterminated last line of this source.
       (let ((ctx (copy-sequence djot--edit-context)))
-        (aset ctx 6 (unless (string-suffix-p "\n" text) lines))
+        (aset ctx 6 (unless (eq (char-before stop) ?\n) lines))
         (let ((result (djot--parse-table
                        lines 0 (djot--table-row (aref lines 0)) attrs
                        ctx nil (length lines))))
@@ -569,10 +598,7 @@ counts, alignment separators and any caption material intact."
 (defun djot--edit-code (beg end fence)
   "Reparse BEG..END while the original enclosing FENCE still closes it."
   (when (or (= beg end) (eq (char-before end) ?\n))
-    (let* ((lines (if (= beg end)
-                      []
-                    (djot--split-lines
-                     (buffer-substring-no-properties beg end))))
+    (let* ((lines (if (= beg end) [] (djot--edit-lines beg end)))
            (n (length lines)) (i 0))
       (while (and (< i n)
                   (not (djot--code-fence-close-p
@@ -714,8 +740,9 @@ enabled, the first whole-buffer query builds a reusable block index."
 ;; are character offsets relative to the block, never buffer markers.
 (defvar djot--source-rows nil)
 
-(defun djot--source-tag (text)
+(defun djot--source-tag (text &optional offset)
   "Tag the right edge of each line or table slice in private TEXT.
+OFFSET is the original start of TEXT relative to its block.
 Removing container prefixes preserves the last nonblank character.
 Store its exclusive end so ordinary spaces need no property boundaries.
 Pipes and backslashes split runs where the table reader may splice text."
@@ -726,7 +753,8 @@ Pipes and backslashes split runs where the table reader may splice text."
         (while (and (> end beg) (djot--hspace-p (aref text (1- end))))
           (setq end (1- end)))
         (when (> end beg)
-          (put-text-property beg end 'djot--origin end text)))))
+          (put-text-property beg end 'djot--origin (+ (or offset 0) end)
+                             text)))))
   text)
 
 (defun djot--source-pos (text pos)
@@ -790,12 +818,11 @@ BODY follows the first marker and CLOSE names the optional closing line."
         (t (< (djot--source-rank (aref a 2))
               (djot--source-rank (aref b 2))))))
 
-(defun djot--source-index (text type)
-  "Read a private block TEXT of TYPE and return (ROOT . DESCENDANTS).
+(defun djot--source-index (parser type)
+  "Read a tagged block of TYPE from PARSER, returning (ROOT . DESCENDANTS).
 ROOT retains its marker positions.  Its full extent, including attached
 attributes and the final newline, comes from the top-level block index."
-  (let* ((parser (djot-parser-create (djot--source-tag text)))
-         (ctx (aref parser 4))
+  (let* ((ctx (aref parser 4))
          ;; Record only after prescan to avoid duplicate heading labels.
          (djot--source-inline-function #'djot--source-add-inline)
          (djot--source-block-function #'djot--source-add-block)
@@ -861,8 +888,7 @@ attributes and the final newline, comes from the top-level block index."
   "Read BEG..END of TYPE, caching by block identity when KEY is non-nil."
   (let ((data (and key djot--edit-paths (gethash key djot--edit-paths))))
     (unless data
-      (setq data (djot--source-index (buffer-substring-no-properties beg end)
-                                     type))
+      (setq data (djot--source-index (djot--edit-parser beg end t) type))
       (when key
         (unless djot--edit-paths
           (setq djot--edit-paths (make-hash-table :test #'eq)))

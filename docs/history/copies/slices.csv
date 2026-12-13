@@ -1,0 +1,13 @@
+emacs,chars,reader,ms,conses,string_units,vector_cells
+30.1,75,djot-copy--read-trimmed,0.001900,11,602,0
+30.1,75,djot-copy--read-slice,0.001400,11,199,0
+30.1,1035,djot-copy--read-trimmed,0.007650,11,9242,0
+30.1,1035,djot-copy--read-slice,0.005800,11,3079,0
+30.1,16395,djot-copy--read-trimmed,0.126750,11,147482,0
+30.1,16395,djot-copy--read-slice,0.137000,11,49159,0
+32.0.50,75,djot-copy--read-trimmed,0.001303,11,602,0
+32.0.50,75,djot-copy--read-slice,0.001045,11,199,0
+32.0.50,1035,djot-copy--read-trimmed,0.007300,11,9242,0
+32.0.50,1035,djot-copy--read-slice,0.005055,11,3079,0
+32.0.50,16395,djot-copy--read-trimmed,0.116942,11,147482,0
+32.0.50,16395,djot-copy--read-slice,0.082085,11,49159,0

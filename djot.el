@@ -1938,7 +1938,12 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
 
          ;; An isolated paragraph needs no continuation scan or line list.
          ((and (not attr-groups)
-               (or (= (1+ i) n) (and fpos-vec (null (aref fpos-vec (1+ i)))))
+               (or (= (1+ i) n)
+                   (if fpos-vec
+                       (null (aref fpos-vec (1+ i)))
+                     ;; Child vectors lack prescan positions.  Pass the
+                     ;; body start directly instead of copying a suffix.
+                     (and (> fpos 0) (djot--blank-line-p (aref lines (1+ i))))))
                (or (eq pre 'paragraph)
                    (and (not pre)
                         (not (aref djot--subblock-starter-table
@@ -2453,6 +2458,10 @@ Return (NEXT-IDX . FRAME) with ATTRS and CTX for emission in source order."
                         text)))
                (item-saw-internal-blank nil)
                (ended-with-sublist nil)
+               ;; Plain definition text will lose all indentation when
+               ;; read as a term or paragraph.  Keep the original line
+               ;; until a nested block might need the relative indent.
+               (plain (and (eq kind 'definition) (not (consp state))))
                ;; Definition items have no task status.  During indexing
                ;; use that slot to carry the item's original line number.
                (item-task (if (and djot--definition-item-function top-p
@@ -2492,7 +2501,13 @@ Return (NEXT-IDX . FRAME) with ATTRS and CTX for emission in source order."
                             i j))
                      (t (setq saw-blank t i j cont nil)))))
                  ((> cfp base-indent)
-                  (push (djot--strip-indent cur (1+ base-indent)) item-lines)
+                  (when (and plain
+                             (or (aref djot--subblock-starter-table
+                                       (aref cur cfp))
+                                 (djot--list-plausible-p cur cfp)))
+                    (setq plain nil))
+                  (push (if plain cur (djot--strip-indent cur (1+ base-indent)))
+                        item-lines)
                   (setq state (djot--container-state state cur cfp)
                         i (1+ i)))
                  ((djot--lazy-line-p state cur cfp)
