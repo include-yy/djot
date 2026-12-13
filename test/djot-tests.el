@@ -3820,5 +3820,71 @@ and complete source path, allowing for the shift of the suffix."
         (djot-test--source-edit (lambda () (insert "new-")))
         (should-not (eq ctx djot--edit-context))))))
 
+(defun djot-test--interrupt-refresh (fn call)
+  "Interrupt after CALL returns from FN, before publishing the replacement."
+  (let* ((count 0)
+         (stop (lambda (&rest _)
+                 (when (= (setq count (1+ count)) call)
+                   (throw 'interrupted t)))))
+    (unwind-protect
+        (progn
+          (advice-add fn :after stop)
+          (should (catch 'interrupted (djot-source-path-at-point) nil)))
+      (advice-remove fn stop))))
+
+(ert-deftest djot-test-paragraph-repartition-retry ()
+  "Retry interrupted splits and joins with both indexes still unpublished."
+  (dolist (split '(t nil))
+    (dolist (call '(1 2))
+      (with-temp-buffer
+        (insert "lead text\n\nword *one" (if split "" "\n\n")
+                "Two*\n\n: term\n\n  last *word*\n")
+        (djot-incremental-mode 1)
+        (djot--edit-take-damage)
+        (goto-char 4)
+        (djot-test--source-edit (lambda () (insert "文")))
+        (search-forward "one")
+        (let ((ctx djot--edit-context))
+          (djot-test--source-edit
+           (lambda ()
+             (if split (insert "\n\n") (delete-char 2))
+             (let ((ranges djot--edit-index) (blocks djot--edit-blocks)
+                   (paths djot--edit-paths)
+                   (groups (copy-tree djot--edit-groups)))
+               (djot-test--interrupt-refresh 'djot--edit-resize call)
+               (should (eq ranges djot--edit-index))
+               (should (eq blocks djot--edit-blocks))
+               (should (eq paths djot--edit-paths))
+               (should (equal groups djot--edit-groups)))))
+          (should (eq ctx djot--edit-context))
+          (should (equal (djot-events-to-html (djot-buffer-events))
+                         (djot-render-html (buffer-string)))))))))
+
+(ert-deftest djot-test-edit-refresh-retry ()
+  "Retry a dirty batch or a rebuild after a nonlocal exit."
+  (dolist (case '(1 2 rebuild))
+    (with-temp-buffer
+      (insert "first *one*\n\nthen *two*\n\n~~~\nbody\n~~~\n\n# Last\n")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (goto-char 1)
+      (let ((ctx djot--edit-context))
+        (djot-test--source-edit
+         (lambda ()
+           (if (eq case 'rebuild)
+               (progn
+                 (search-forward "body\n~~~")
+                 (delete-char -1)
+                 (djot-test--interrupt-refresh 'djot--edit-rebuilt-damage 1))
+             (search-forward "one")
+             (insert "中")
+             (search-forward "two")
+             (insert "!")
+             (let ((groups (copy-tree djot--edit-groups)))
+               (djot-test--interrupt-refresh 'djot--edit-reparse case)
+               (should (equal groups djot--edit-groups))
+               (should (= 2 (length djot--edit-dirty)))))))
+        (should (eq (eq ctx djot--edit-context) (not (eq case 'rebuild))))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

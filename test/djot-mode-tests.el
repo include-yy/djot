@@ -456,4 +456,41 @@
             (when jit (font-lock-mode -1))))))
     (message "Checked %d Font Lock edits against full fontification" edits)))
 
+(ert-deftest djot-mode-test-provisional-damage ()
+  "JIT notification neither refreshes the cache nor consumes the interval."
+  (with-temp-buffer
+    (insert "intro\n\ntext *word*\n\nother text\n")
+    (djot-mode)
+    (setq-local font-lock-mode t)
+    (font-lock-mode-internal t)
+    (unwind-protect
+        (progn
+          (font-lock-ensure)
+          (goto-char 1)
+          (search-forward "word")
+          (let ((fail (lambda (&rest _) (error "Eager refresh"))))
+            (unwind-protect
+                (progn
+                  (advice-add 'djot--edit-refresh :before fail)
+                  (insert "X")
+                  (let* ((end (point)) (beg (1- end))
+                         (bounds (cons (line-beginning-position)
+                                       (1+ (line-end-position)))))
+                    (should (equal bounds (djot--edit-provisional-damage
+                                           beg end)))
+                    (save-restriction
+                      (narrow-to-region beg end)
+                      (should (equal bounds
+                                     (djot--font-lock-after-change beg end 0)))
+                      (should (buffer-narrowed-p)))
+                    (should (= end (point)))))
+              (advice-remove 'djot--edit-refresh fail)))
+          (djot-buffer-events)
+          (should-not (djot--edit-provisional-damage (1- (point)) (point)))
+          (should (equal (djot--edit-take-damage)
+                         (cons (line-beginning-position)
+                               (1+ (line-end-position)))))
+          (should-not (djot--edit-take-damage)))
+      (font-lock-mode -1))))
+
 ;;; djot-mode-tests.el ends here

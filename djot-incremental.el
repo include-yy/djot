@@ -58,6 +58,28 @@ Include the shifted block or definition paragraph at SLOT in INDEX."
       (unless djot--edit-tick
         (aset state 3 (+ (aref state 3) delta))))))
 
+(defun djot--edit-provisional-damage (beg end)
+  "Return a safe local repaint interval for BEG..END, or nil if uncertain.
+Called after the change hook in the widened buffer.  Do not refresh or
+consume damage here.  The next fontification checks the final extent."
+  (when-let* ((state djot--edit-damage)
+              (start (aref state 1))
+              (slot (car djot--edit-dirty))
+              (_ (and djot--edit-tick (not (cdr djot--edit-dirty))))
+              (rule (aref (aref djot--edit-index slot) 4)))
+    ;; Definition edits passed both line checks.  For ordinary paragraphs
+    ;; only trust edits past the first word on the first line.  Otherwise
+    ;; even one changed character could open a fence.
+    (when (or (eq (car rule) 'definition)
+              (and (eq (car rule) 'paragraph)
+                   (save-excursion
+                     (goto-char end)
+                     (when (= (line-beginning-position) start)
+                       (goto-char start)
+                       (skip-chars-forward "^ \t\n" beg)
+                       (< (point) beg)))))
+      (cons start (aref state 2)))))
+
 (defun djot--edit-expand-offsets (index offsets lo hi offset)
   "Fill OFFSETS[LO..HI) with the pending shifts in INDEX.
 Descend the same balanced partitions as `djot--edit-locate'.  Stack
@@ -703,67 +725,88 @@ PATHS under their new keys without modifying the live index."
          (= limit (+ (cdr last) (aref final 1)))
          slot)))
 
-(defun djot--edit-replace-prose (slot beg end delta &optional gap)
-  "Replace one or two paragraphs at SLOT by the prose at BEG..END.
-GAP splits one paragraph at a blank line.  Without it, join two.
-DELTA is the length change not already applied to the indexes."
-  (let* ((count (if gap 1 2))
-         (left (aref djot--edit-index slot))
-         (right (aref djot--edit-index (+ slot count -1)))
-         (rule (aref left 4))
-         (head (aref right 3)) (tail (aref left 3))
-         (limit (if (eq (char-after end) ?\n) (1+ end) end))
-         (block (djot--edit-prose-block beg (- limit delta) count)))
-    ;; Adjacent event groups and equal link counts rule out intervening
-    ;; definitions, section boundaries and later heading aliases.
-    (when (and block (eq (car rule) 'paragraph) (equal rule (aref right 4))
-               (or gap (eq (cdr head) tail))
-               (not (djot--edit-note-labels (car head)))
-               (or gap (not (djot--edit-note-labels (car tail))))
-               (not (eq (char-before end) ?\n)))
-      (let* ((cut (if gap (car gap) end))
-             (first (djot--edit-paragraph beg cut (cdr rule)))
-             (last (and first gap
-                        (djot--edit-paragraph (cdr gap) end (cdr rule)))))
-        (when (and first (or (not gap) last)
-                   (not (djot--edit-note-labels first))
-                   (not (djot--edit-note-labels last)))
-          ;; Groups run backwards.  Keep HEAD attached to the unchanged
-          ;; suffix, inserting or removing only the private cell below it.
-          (let* ((prev (if gap (cons first (cdr tail)) (cdr tail)))
-                 (ranges (list (vector beg cut 0 (if gap prev head) rule nil)))
-                 (blocks (list (vector beg (if gap (1+ cut) limit)
-                                       0 'paragraph)))
-                 ;; Item keys inside unchanged lists remain valid.
-                 (paths (and djot--edit-paths
-                             (copy-hash-table djot--edit-paths))))
-            (when gap
-              (push (vector (cdr gap) end 0 head rule nil) ranges)
-              (push (vector (cdr gap) limit 0 'paragraph) blocks))
-            (let ((new (djot--edit-resize djot--edit-index slot count
-                                          (nreverse ranges) delta))
-                  (top (djot--edit-resize djot--edit-blocks block count
-                                          (nreverse blocks) delta paths)))
-              (let ((inhibit-quit t))
-                (setcar head (or last first))
-                (setcdr head prev)
-                (setq djot--edit-index new djot--edit-blocks top
-                      djot--edit-paths paths djot--edit-dirty nil
-                      djot--edit-join nil
-                      djot--edit-tick (buffer-chars-modified-tick))
-                (when-let* ((state djot--edit-damage) (start (aref state 1)))
-                  (aset state 1 (min start beg))
-                  (aset state 2 (max (aref state 2) limit))
-                  (aset state 3 0)))
-              t)))))))
+(defun djot--edit-prose-compatible-p (left right)
+  "Can the paragraphs from LEFT to RIGHT share one reading context?
+For a split both entries are identical.  For a join the private group
+cells must be adjacent in reverse document order."
+  (let ((rule (aref left 4)) (head (aref right 3)) (tail (aref left 3)))
+    (and (eq (car rule) 'paragraph)
+         (equal rule (aref right 4))
+         (or (eq left right) (eq (cdr head) tail))
+         (not (djot--edit-note-labels (car head)))
+         (or (eq left right) (not (djot--edit-note-labels (car tail)))))))
 
-(defun djot--edit-try-split (slot beg end)
-  "Try one internal blank separator inside the former paragraph BEG..END."
-  (save-excursion
-    (goto-char beg)
-    (when (and (re-search-forward "\n[ \t]*\n" end t) (< (point) end))
-      (djot--edit-replace-prose slot beg end 0
-                                (cons (match-beginning 0) (point))))))
+(defun djot--edit-prose-events (beg end rule)
+  "Read a plain paragraph at BEG..END under RULE, rejecting note references."
+  (let ((events (djot--edit-paragraph beg end (cdr rule))))
+    (unless (djot--edit-note-labels events) events)))
+
+(defun djot--edit-prepare-prose (slot beg end delta &optional gap)
+  "Prepare an unpublished replacement for SLOT at BEG..END, or nil.
+GAP splits one paragraph at a blank line.  Without it, join two.
+DELTA is the length change not already applied to the indexes.
+Only `djot--edit-commit-prose' may install the returned values."
+  (when-let* ((count (if gap 1 2))
+              (left (aref djot--edit-index slot))
+              (right (aref djot--edit-index (+ slot count -1)))
+              (_ (djot--edit-prose-compatible-p left right))
+              (_ (not (eq (char-before end) ?\n)))
+              (limit (if (eq (char-after end) ?\n) (1+ end) end))
+              (block (djot--edit-prose-block beg (- limit delta) count))
+              (rule (aref left 4))
+              (cut (if gap (car gap) end))
+              (first (djot--edit-prose-events beg cut rule))
+              (last (if gap (djot--edit-prose-events (cdr gap) end rule)
+                      first)))
+    ;; Keep HEAD attached to the unchanged suffix.  Its new cdr skips
+    ;; the old left group on a join or adds a private group on a split.
+    (let* ((head (aref right 3))
+           (tail (cdr (aref left 3)))
+           (prev (if gap (cons first tail) tail))
+           (ranges (list (vector beg cut 0 (if gap prev head) rule nil)))
+           (blocks (list (vector beg (if gap (1+ cut) limit) 0 'paragraph)))
+           (paths (and djot--edit-paths (copy-hash-table djot--edit-paths))))
+      (when gap
+        (push (vector (cdr gap) end 0 head rule nil) ranges)
+        (push (vector (cdr gap) limit 0 'paragraph) blocks))
+      (vector head last prev
+              (djot--edit-resize djot--edit-index slot count
+                                 (nreverse ranges) delta)
+              (djot--edit-resize djot--edit-blocks block count
+                                 (nreverse blocks) delta paths)
+              paths beg limit))))
+
+(defun djot--edit-commit-prose (change)
+  "Publish CHANGE in one step, or rebuild if preparation failed."
+  (if (not change) (djot--edit-rebuild)
+    (pcase-let ((`[,head ,events ,prev ,ranges ,blocks ,paths ,beg ,limit]
+                 change)
+                (inhibit-quit t))
+      (setcar head events)
+      (setcdr head prev)
+      (setq djot--edit-index ranges djot--edit-blocks blocks
+            djot--edit-paths paths djot--edit-dirty nil djot--edit-join nil
+            djot--edit-tick (buffer-chars-modified-tick))
+      (when-let* ((state djot--edit-damage) (start (aref state 1)))
+        (aset state 1 (min start beg))
+        (aset state 2 (max (aref state 2) limit))
+        (aset state 3 0)))))
+
+(defun djot--edit-try-split ()
+  "Prepare a split only if a single dirty paragraph failed to reparse.
+The change hook has already shifted both indexes for this paragraph."
+  (when-let* ((slot (car djot--edit-dirty))
+              (_ (not (cdr djot--edit-dirty)))
+              (range (aref djot--edit-index slot))
+              (_ (eq (car (aref range 4)) 'paragraph))
+              (offset (cdr (djot--edit-locate djot--edit-index slot t)))
+              (beg (+ offset (aref range 0)))
+              (end (+ offset (aref range 1))))
+    (save-excursion
+      (goto-char beg)
+      (when (and (re-search-forward "\n[ \t]*\n" end t) (< (point) end))
+        (djot--edit-prepare-prose slot beg end 0
+                                  (cons (match-beginning 0) (point)))))))
 
 (defun djot--edit-try-join ()
   "Check a single deletion against the original paragraph boundaries."
@@ -777,46 +820,51 @@ DELTA is the length change not already applied to the indexes."
                 (offset (cdr (djot--edit-locate djot--edit-index slot t))))
       (when (and (<= (+ offset (aref left 1)) beg)
                  (<= end (+ (cdr hit) (aref right 0))))
-        (djot--edit-replace-prose
+        (djot--edit-prepare-prose
          slot (+ offset (aref left 0))
          (+ (cdr hit) (aref right 1) delta) delta)))))
+
+(defun djot--edit-refresh-ranges (request)
+  "Refresh existing ranges for REQUEST if every replacement succeeds.
+Return nil on failure, leaving the event groups and dirty queue intact."
+  (let ((dirty djot--edit-dirty) replacements failed)
+    (while (and dirty (not failed))
+      (pcase-let* ((slot (pop dirty))
+                   (range (aref djot--edit-index slot))
+                   (shift (cdr (djot--edit-locate djot--edit-index slot t)))
+                   (`[,left ,right ,_ ,cell ,rule ,saved] range)
+                   (beg (+ left shift))
+                   (end (+ right shift))
+                   (events
+                    (if (djot--edit-reuse-p saved request beg end)
+                        (progn
+                          ;; Transfer sole ownership before any mutation.
+                          ;; A quit leaves no stale index for a retry.
+                          (aset range 5 t)
+                          (djot--edit-with-path beg end (car cell) rule saved))
+                      (djot--edit-reparse beg end (car cell) rule))))
+        (if events (push (cons range events) replacements) (setq failed t))))
+    (unless failed
+      (dolist (replacement replacements)
+        (let ((range (car replacement)))
+          (setcar (aref range 3) (cdr replacement))
+          (aset range 5 nil)))
+      (setq djot--edit-dirty nil)
+      t)))
 
 (defun djot--edit-refresh (&optional request)
   "Refresh dirty ranges, rebuilding when a dependency or boundary changed.
 REQUEST is `paint' for highlighting, a position for a path, or nil."
-  (if (or (not (eq djot--edit-owner (current-buffer)))
-          (not (eq djot--edit-tick (buffer-chars-modified-tick))))
-      (unless (and djot--edit-join (eq djot--edit-owner (current-buffer))
-                   (djot--edit-try-join))
-        (djot--edit-rebuild))
-    (let ((dirty djot--edit-dirty) replacements failed)
-      (while (and dirty (not failed))
-        (pcase-let* ((slot (pop dirty))
-                     (range (aref djot--edit-index slot))
-                     (shift (cdr (djot--edit-locate djot--edit-index slot t)))
-                     (`[,left ,right ,_ ,cell ,rule ,saved] range)
-                     (beg (+ left shift))
-                     (end (+ right shift))
-                     (events
-                      (if (djot--edit-reuse-p saved request beg end)
-                          (progn
-                            ;; Transfer sole ownership before any mutation.
-                            ;; A quit leaves no stale index for a retry.
-                            (aset range 5 t)
-                            (djot--edit-with-path
-                             beg end (car cell) rule saved))
-                        (djot--edit-reparse beg end (car cell) rule))))
-          (cond
-           (events (push (cons range events) replacements))
-           ((and (not (cdr djot--edit-dirty)) (eq (car rule) 'paragraph)
-                 (djot--edit-try-split slot beg end)))
-           (t (setq failed t)))))
-      (if failed (djot--edit-rebuild)
-        (dolist (replacement replacements)
-          (let ((range (car replacement)))
-            (setcar (aref range 3) (cdr replacement))
-            (aset range 5 nil)))
-        (setq djot--edit-dirty nil)))))
+  (cond
+   ((not (eq djot--edit-owner (current-buffer))) (djot--edit-rebuild))
+   ((not (eq djot--edit-tick (buffer-chars-modified-tick)))
+    ;; A separator deletion still refers to the pre-edit indexes.
+    (if djot--edit-join
+        (djot--edit-commit-prose (djot--edit-try-join))
+      (djot--edit-rebuild)))
+   (djot--edit-dirty
+    (unless (djot--edit-refresh-ranges request)
+      (djot--edit-commit-prose (djot--edit-try-split))))))
 
 ;;;###autoload
 (define-minor-mode djot-incremental-mode

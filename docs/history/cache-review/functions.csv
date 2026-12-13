@@ -1,0 +1,66 @@
+name,line,lines,controls,depth,short_circuit_edges,array_ops,literal_slots,mutations,local_variables_mentioned,local_variables_setq,local_functions_referenced
+djot--edit-note-change,43,17,3,2,3,11,10,4,djot--edit-damage djot--edit-tick,djot--edit-damage,djot--edit-locate
+djot--edit-expand-offsets,61,10,1,1,0,3,1,1,,,djot--edit-expand-offsets
+djot--edit-same-block-p,72,5,0,0,2,6,6,0,,,
+djot--edit-rebuilt-damage,78,30,6,3,7,19,9,0,djot--edit-blocks djot--edit-damage djot--edit-owner,,djot--edit-expand-offsets djot--edit-same-block-p
+djot--edit-clear,111,7,0,0,0,0,0,0,djot--edit-blocks djot--edit-context djot--edit-damage djot--edit-dirty djot--edit-groups djot--edit-index djot--edit-join djot--edit-owner djot--edit-paths djot--edit-pending djot--edit-result djot--edit-tick,djot--edit-blocks djot--edit-context djot--edit-damage djot--edit-dirty djot--edit-groups djot--edit-index djot--edit-join djot--edit-owner djot--edit-paths djot--edit-pending djot--edit-result djot--edit-tick,
+djot--edit-paragraph-p,119,17,1,1,8,5,0,0,,,
+djot--edit-range,137,50,10,4,17,19,5,0,,,djot--edit-paragraph-p
+djot--edit-take-events,188,8,2,2,0,2,2,1,,,
+djot--edit-block,197,7,2,2,1,3,0,0,,,
+djot--edit-index-batch,205,34,6,4,2,7,4,0,,,djot--edit-block
+djot--edit-definition-ranges,240,31,10,4,5,7,1,0,,,djot--edit-paragraph-p
+djot--edit-definitions,272,45,10,5,0,12,7,3,,,djot--edit-definition-ranges
+djot--edit-lines,318,25,7,3,3,0,0,0,,,djot--source-tag
+djot--edit-parser,344,5,0,0,2,0,0,0,,,djot--edit-lines
+djot--edit-rebuild,350,55,6,4,4,11,10,3,djot--edit-blocks djot--edit-context djot--edit-damage djot--edit-groups djot--edit-index djot--edit-owner djot--edit-tick,djot--edit-blocks djot--edit-context djot--edit-damage djot--edit-groups djot--edit-index djot--edit-owner djot--edit-tick,djot--edit-clear djot--edit-definitions djot--edit-index-batch djot--edit-parser djot--edit-range djot--edit-rebuilt-damage djot--edit-take-events
+djot--edit-locate,406,17,4,2,0,3,2,0,,,
+djot--edit-shift,424,17,3,3,0,7,6,3,,,
+djot--edit-containing,442,7,1,1,2,3,2,0,,,djot--edit-locate
+djot--edit-stable-word-p,450,9,0,0,2,0,0,0,,,
+djot--edit-definition-safe-p,460,15,1,1,2,1,0,0,,,djot--edit-stable-word-p
+djot--edit-before,476,21,6,3,5,4,3,1,djot--edit-blocks djot--edit-damage djot--edit-dirty djot--edit-index djot--edit-join djot--edit-owner djot--edit-pending djot--edit-tick,djot--edit-damage djot--edit-join djot--edit-pending,djot--edit-containing djot--edit-definition-safe-p
+djot--edit-invalidate-path,498,14,1,1,2,5,5,3,djot--edit-dirty djot--edit-paths,,
+djot--edit-after,513,39,9,3,13,7,4,1,djot--edit-blocks djot--edit-damage djot--edit-dirty djot--edit-index djot--edit-join djot--edit-paths djot--edit-pending djot--edit-result djot--edit-tick,djot--edit-join djot--edit-pending djot--edit-result djot--edit-tick,djot--edit-definition-safe-p djot--edit-invalidate-path djot--edit-note-change djot--edit-shift
+djot--edit-note-labels,553,5,2,2,0,0,0,0,,,
+djot--edit-links-safe-p,559,9,1,1,2,1,0,0,djot--edit-context,,
+djot--edit-paragraph,569,12,3,2,1,1,0,0,djot--edit-context,,djot--edit-lines djot--edit-links-safe-p djot--edit-paragraph-p
+djot--edit-table-row-p,582,8,0,0,3,0,0,0,,,
+djot--edit-table-lines-p,591,14,3,2,2,2,0,0,djot--edit-context,,djot--edit-table-row-p
+djot--edit-table,606,15,4,2,1,2,2,1,djot--edit-context,,djot--edit-lines djot--edit-links-safe-p djot--edit-table-lines-p
+djot--edit-code,622,13,4,2,2,1,0,0,,,djot--edit-lines
+djot--edit-reparse,636,14,2,1,2,0,0,0,,,djot--edit-code djot--edit-note-labels djot--edit-paragraph djot--edit-table
+djot--edit-reuse-p,651,8,0,0,6,0,0,0,djot--edit-dirty,,
+djot--edit-resize,662,31,8,3,4,11,6,8,,,djot--edit-expand-offsets
+djot--edit-prose-block,694,11,1,1,4,6,4,0,djot--edit-blocks,,djot--edit-locate
+djot--edit-replace-prose,706,53,10,3,16,11,9,5,djot--edit-blocks djot--edit-damage djot--edit-dirty djot--edit-index djot--edit-join djot--edit-paths djot--edit-tick,djot--edit-blocks djot--edit-dirty djot--edit-index djot--edit-join djot--edit-paths djot--edit-tick,djot--edit-note-labels djot--edit-paragraph djot--edit-prose-block djot--edit-resize
+djot--edit-try-split,760,7,1,1,1,0,0,0,,,djot--edit-replace-prose
+djot--edit-try-join,768,15,2,2,1,6,4,0,djot--edit-index djot--edit-join,,djot--edit-locate djot--edit-replace-prose
+djot--edit-refresh,784,36,7,3,6,4,3,3,djot--edit-dirty djot--edit-index djot--edit-join djot--edit-owner djot--edit-tick,djot--edit-dirty,djot--edit-locate djot--edit-rebuild djot--edit-reparse djot--edit-reuse-p djot--edit-try-join djot--edit-try-split djot--edit-with-path
+djot-incremental-mode,822,14,1,1,0,0,0,0,,,djot--edit-after djot--edit-before djot--edit-clear djot-incremental-mode
+djot--edit-take-damage,837,18,3,2,1,5,5,2,djot--edit-damage,djot--edit-damage,djot--edit-refresh djot-incremental-mode
+djot-buffer-events,857,15,2,2,2,0,0,0,djot--edit-groups djot--edit-result,djot--edit-result,djot--edit-refresh djot-incremental-mode
+djot--block-lookup,873,12,3,3,0,4,3,0,djot--edit-blocks,,djot--edit-locate djot--source-query
+djot--cached-block,886,4,0,0,1,0,0,0,,,djot--block-lookup djot--edit-refresh
+djot-block-at-point,892,17,1,1,1,0,0,0,,,djot--block-lookup djot--cached-block djot--edit-rebuild djot-incremental-mode
+djot--source-tag,916,16,3,2,2,1,0,0,,,
+djot--source-pos,933,6,1,1,0,0,0,0,,,
+djot--source-end,940,7,1,1,3,1,0,0,,,djot--source-pos
+djot--source-add-inline,948,8,1,1,3,0,0,0,,,djot--source-end djot--source-pos
+djot--source-add-block,957,20,4,3,3,2,0,0,,,djot--source-end djot--source-pos
+djot--source-rank,978,8,1,1,5,0,0,0,,,
+djot--source-before,987,6,1,1,0,10,10,0,,,djot--source-rank
+djot--source-fill,994,9,2,2,1,7,4,2,,,
+djot--source-index,1004,21,2,2,1,3,3,0,,,djot--source-add-block djot--source-add-inline djot--source-before djot--source-fill
+djot--source-describe,1026,14,2,1,3,9,9,0,,,
+djot--source-next,1041,9,2,2,0,2,1,0,,,
+djot--source-line-map,1053,16,2,1,0,0,0,0,,,
+djot--source-offset,1070,4,1,1,0,2,1,0,,,djot--source-next
+djot--source-move-tail,1075,14,6,5,2,6,2,2,,,
+djot--source-splice,1090,29,7,4,1,10,7,1,,,djot--source-fill djot--source-move-tail djot--source-next
+djot--edit-with-path,1120,40,7,2,3,5,3,1,djot--edit-blocks djot--edit-paths,,djot--edit-locate djot--edit-reparse djot--source-before djot--source-fill djot--source-line-map djot--source-offset djot--source-splice
+djot--source-path,1163,12,2,2,2,3,2,0,,,djot--source-describe djot--source-next
+djot--source-data,1176,10,3,3,2,0,0,1,djot--edit-paths,djot--edit-paths,djot--edit-parser djot--source-index
+djot--source-query,1187,18,2,2,3,4,3,0,,,djot--edit-locate djot--source-data djot--source-path
+djot--map-source-blocks,1206,17,3,3,3,5,4,0,djot--edit-blocks,,djot--edit-locate djot--map-source-blocks djot--source-data
+djot-source-path-at-point,1225,14,2,2,1,0,0,0,,,djot--cached-block djot--source-query djot-block-at-point djot-incremental-mode
