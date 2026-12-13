@@ -324,6 +324,41 @@
           (djot-mode-test--check-cleanup))
       (kill-buffer buffer))))
 
+(ert-deftest djot-mode-test-definition-jit ()
+  "Bound ordinary JIT changes to one item and widen on structural edits."
+  (with-temp-buffer
+    (insert "intro\n\n: one\n\n  *first*\n\n: two\n\n  text *second*\n\n"
+            ": three\n\n  *third*\n\n# After\n")
+    (djot-mode)
+    (setq-local font-lock-mode t)
+    (font-lock-mode-internal t)
+    (unwind-protect
+        (progn
+          (font-lock-ensure)
+          (let ((ctx djot--edit-context))
+            (goto-char 1)
+            (search-forward "second*")
+            (delete-char -1)
+            (should-not (get-text-property (1- (point)) 'fontified))
+            (save-excursion
+              (search-backward "first")
+              (should (get-text-property (point) 'fontified))
+              (search-forward "third")
+              (should (get-text-property (point) 'fontified)))
+            (font-lock-ensure (1- (point)) (point))
+            (should-not (djot-mode-test--face "second"))
+            (should (eq ctx djot--edit-context))
+            (should (equal (djot-mode-test--faces)
+                           (djot-mode-test--fresh-faces)))
+            (beginning-of-line)
+            (insert "~~~\n")
+            (font-lock-ensure (- (point-max) 3) (point-max))
+            (should-not (eq ctx djot--edit-context))
+            (should (equal (djot-mode-test--face "After") '(djot-code)))
+            (should (equal (djot-mode-test--faces)
+                           (djot-mode-test--fresh-faces)))))
+      (font-lock-mode -1))))
+
 (defun djot-mode-test-font-lock-replay ()
   "Compare partial and fresh face values after each insertion and deletion."
   (let ((gc-cons-threshold (* 64 1024 1024)) (edits 0))
@@ -333,6 +368,7 @@
                       "a b\n\n# Head\n\nbody"
                       "~~~\nx\n~~~\n\n*after*" "::: note\n*abc*\n:::"
                       "|a|b|\n|-|-|\n|x|y|\n\n^ cap" "note[^n]\n\n[^n]: *body*"
+                      ": one\n\n  text *abc*\n\n: two\n\n  next"
                       "end\r\n\r\np *x*"))
         (with-temp-buffer
           (insert "start\n\n" text "\n\n# tail")

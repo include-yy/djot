@@ -23,6 +23,8 @@ writes a UTF-8 fragment with LF line endings.
 - The optional `djot-incremental` module provides read-only event snapshots
   and top-level block lookup. Eligible edits reparse a paragraph, table
   or fenced code body. Structural edits can rebuild the whole document.
+- Ordinary edits in eligible definition list bodies now refresh paragraph
+  events and item-local highlighting while retaining the outer list range.
 - The new [Djot major mode](README.md#editing-djot-files) opens `.dj`
   and `.djot` files, enables the local cache and provides commands to
   select or narrow to the current block. [Font Lock](README.md#syntax-highlighting)

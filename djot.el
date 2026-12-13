@@ -55,6 +55,8 @@
 ;; during ordinary parsing.  Evaluate coordinates only when requested.
 (defvar djot--source-inline-function nil)
 (defvar djot--source-block-function nil)
+(defvar djot--definition-item-function nil
+  "Optional observer of top-level definition items during editor indexing.")
 
 (defmacro djot--source-inline (type text beg end &optional from to)
   "Report TEXT[BEG..END) of TYPE with optional body bounds FROM and TO."
@@ -2317,10 +2319,11 @@ Keep the last marker for normal parsing, including item whitespace rules."
             first-lm))
       first-lm)))
 
-(defun djot--push-definition-item (item-body ctx stack)
-  "Emit a term and schedule the definition from ITEM-BODY with CTX on STACK.
-ITEM-BODY is a single line or a vector of lines in source order."
-  (let* ((lines (if (stringp item-body)
+(defun djot--push-definition-item (item ctx stack)
+  "Emit a term and schedule the definition from ITEM with CTX on STACK.
+The car holds an optional source line, the cdr a string or line vector."
+  (let* ((item-body (cdr item))
+         (lines (if (stringp item-body)
                     (list item-body)
                   (append item-body nil)))
          (first-line (or (car lines) ""))
@@ -2344,6 +2347,13 @@ ITEM-BODY is a single line or a vector of lines in source order."
     (push '(start definition nil) (car stack))
     (let* ((body (vconcat lines))
            (child (djot--child-context ctx item-body (length item-body) body)))
+      ;; The body is a suffix of the item.  After the batch is reversed
+      ;; the saved cons leads directly to the events for this definition.
+      (when (car item)
+        (let ((end (+ (car item)
+                      (if (stringp item-body) 1 (length item-body)))))
+          (funcall djot--definition-item-function
+                   (car item) (- end (length body)) end (car stack))))
       (when (and djot--source-block-function (> (length body) 0))
         (djot--source-block 'definition (aref body 0) 0 body (length body)))
       (push '(end definition) (cdr stack))
@@ -2376,7 +2386,7 @@ Consume the opener once and handle simple items without suspending."
       (let* ((item (pop items))
              (body (cdr item)))
         (if definition
-            (setq pending body)
+            (setq pending item)
           (push (djot--list-item-start-event (car item) tight) (car stack))
           (if (vectorp body)
               (setq pending body)
@@ -2443,7 +2453,11 @@ Return (NEXT-IDX . FRAME) with ATTRS and CTX for emission in source order."
                         text)))
                (item-saw-internal-blank nil)
                (ended-with-sublist nil)
-               (item-task (djot--lm-task cur-lm)))
+               ;; Definition items have no task status.  During indexing
+               ;; use that slot to carry the item's original line number.
+               (item-task (if (and djot--definition-item-function top-p
+                                   (eq kind 'definition))
+                              i (djot--lm-task cur-lm))))
           (setq i (1+ i) saw-blank nil)
           ;; Consume trailing blank lines for list tightness even
           ;; when we already know the end of the body.

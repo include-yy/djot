@@ -16,6 +16,8 @@ The [editing allocation study (中文)](source-allocation.zh-CN.md) measures a l
 
 The [incremental editing study (中文)](incremental-architecture.zh-CN.md) isolates event updates, source ranges and JIT Lock invalidation in definition lists from 10 KiB to 10 MiB. The prototype runs only in benchmark buffers.
 
+The [definition list measurements (中文)](definition-edits.zh-CN.md) cover the editor implementation, with first, middle and last item edits and full-parse fallback tests.
+
 [逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
 
 On Djot’s 25,518-byte syntax guide, full parsing went from **2.38 to

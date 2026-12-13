@@ -193,19 +193,21 @@ The next fontification checks the actual extent after refreshing."
         ;; of a paragraph on its first line.  Otherwise even a single
         ;; change can open a fence.  Let JIT revisit distant text before
         ;; the edited line is displayed, without eagerly painting it.
-        (if (and djot--edit-tick djot--edit-damage djot--edit-dirty
-                 (null (cdr djot--edit-dirty))
-                 (eq (car (aref (aref djot--edit-index
-                                      (car djot--edit-dirty)) 4))
-                     'paragraph)
-                 (progn (goto-char end)
-                        (= (line-beginning-position)
-                           (aref djot--edit-damage 1)))
-                 (progn (goto-char (aref djot--edit-damage 1))
-                        (skip-chars-forward "^ \t\n" beg)
-                        (< (point) beg)))
-            (cons (aref djot--edit-damage 1) (aref djot--edit-damage 2))
-          (cons (point-min) (point-max)))))))
+        (let ((kind (and djot--edit-tick djot--edit-damage djot--edit-dirty
+                         (null (cdr djot--edit-dirty))
+                         (car (aref (aref djot--edit-index
+                                          (car djot--edit-dirty)) 4)))))
+          ;; Definition edits have already passed both line checks.
+          (if (or (eq kind 'definition)
+                  (and (eq kind 'paragraph)
+                       (progn (goto-char end)
+                              (= (line-beginning-position)
+                                 (aref djot--edit-damage 1)))
+                       (progn (goto-char (aref djot--edit-damage 1))
+                              (skip-chars-forward "^ \t\n" beg)
+                              (< (point) beg))))
+              (cons (aref djot--edit-damage 1) (aref djot--edit-damage 2))
+            (cons (point-min) (point-max))))))))
 
 (defun djot--mode-cleanup ()
   "Release the local Djot cache when leaving the mode."

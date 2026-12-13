@@ -254,7 +254,8 @@ enable it in the Djot source buffer.
 
 The first query uses the normal block parser to index the buffer. Edits are
 collected until the next query. Changes inside eligible top-level paragraphs,
-pipe tables and closed fenced code bodies reparse just those ranges.
+definition list paragraphs, pipe tables and closed fenced code bodies
+reparse just those ranges.
 Unchanged blocks share events with the previous snapshot. Returning the
 full list after an edit still takes time proportional to the number of
 events. Repeated queries between edits return the cached list directly.
@@ -268,7 +269,12 @@ lines can be recognized as ordinary prose. Editing a header or data cell
 can reparse the entire table locally when row count, indentation and cell
 counts stay stable. Changes to alignment rows, captions, block boundaries,
 definitions, headings or footnote reference order rebuild the index.
-Lists and ambiguous line starts also use the full parser on edit.
+In an unindented top-level definition list, editing ordinary prose can
+refresh just the paragraph's events and the item's highlighting. Block
+commands and the outermost source range still refer to the whole list.
+Edits to terms, indentation, line breaks or nested blocks, and edits in
+other list types, use the full parser. Ambiguous cases also fall back
+to a full parse.
 Queries in a narrowed buffer parse its accessible text as a standalone
 document. `M-x djot-render-buffer` uses the cache when enabled and renders
 the complete HTML preview on request.

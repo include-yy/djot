@@ -3037,6 +3037,21 @@
     (let ((max-lisp-eval-depth 160))
       (should (= 513 (length (djot-source-path-at-point)))))))
 
+(defun djot-test--check-item-paths (block)
+  "Compare every position with the unsplit list, including separators."
+  (let* ((beg (plist-get block :beg)) (end (plist-get block :end))
+         (text (buffer-substring-no-properties beg end))
+         (whole (djot--source-index text 'list)))
+    (save-excursion
+      (goto-char beg)
+      (while (< (point) end)
+        (unless (and (equal block (djot-block-at-point))
+                     (equal (djot--source-path block whole)
+                            (djot-source-path-at-point)))
+          (error "List path differs from unsplit source at %d" (point)))
+        (forward-char)))
+    whole))
+
 (defun djot-test--source-check (source)
   "Compare recording with ordinary parsing and check every indexed block."
   (let ((events (djot-parse source))
@@ -3057,7 +3072,9 @@
                (size (- (aref key 1) (aref key 0))))
           (goto-char (aref key 0))
           (djot-source-path-at-point)
-          (let ((data (gethash key djot--edit-paths)))
+          (let ((data (if (> (length key) 4)
+                          (djot-test--check-item-paths (djot-block-at-point))
+                        (gethash key djot--edit-paths))))
             (unless (car data) (error "No source root for %S" key))
             (dolist (row (cons (car data) (append (cdr data) nil)))
               (pcase-let ((`[,a ,z ,_ ,open ,close ,parent] row))
@@ -3109,15 +3126,24 @@
         (aset paths i (djot-source-path-at-point)))
       (cons (djot-buffer-events) paths))))
 
-(defun djot-test--check-shifted-path (before after shift)
+(defun djot-test--check-shifted-path (before after shift &optional damage delta)
   "Compare all bounds in BEFORE and AFTER outside a repaint interval."
   (unless (= (length before) (length after))
     (error "Changed path outside invalidation: %S -> %S" before after))
   (while before
-    (let ((old (pop before)) (new (pop after)))
+    (let* ((old (pop before)) (new (pop after))
+           ;; Siblings outside an edited item retain their own positions
+           ;; modulo SHIFT, but the enclosing list also changes length.
+           (outer (and damage (< (car damage) (cdr damage))
+                       (eq (plist-get new :type) 'list)
+                       (<= (plist-get new :beg) (car damage))
+                       (>= (plist-get new :end) (cdr damage)))))
+      (setq damage nil)
       (unless (and (eq (plist-get old :type) (plist-get new :type))
-                   (= (+ shift (plist-get old :beg)) (plist-get new :beg))
-                   (= (+ shift (plist-get old :end)) (plist-get new :end)))
+                   (= (+ (if outer 0 shift) (plist-get old :beg))
+                      (plist-get new :beg))
+                   (= (+ (if outer delta shift) (plist-get old :end))
+                      (plist-get new :end)))
         (error "Changed bounds outside invalidation: %S -> %S" old new))
       (dolist (key '(:open :close))
         (let ((a (plist-get old key)) (b (plist-get new key)))
@@ -3156,7 +3182,7 @@ and complete source path, allowing for the shift of the suffix."
             (unless (= (aref text j) (aref now i))
               (error "Changed text outside %S at %d" damage (1+ i)))
             (djot-test--check-shifted-path
-             (aref (cdr before) j) (aref (cdr after) i) shift))))
+             (aref (cdr before) j) (aref (cdr after) i) shift damage delta))))
       damage)))
 
 (ert-deftest djot-test-source-local-damage ()
@@ -3305,6 +3331,8 @@ and complete source path, allowing for the shift of the suffix."
                         "one\n\ntwo" "x\n\n# Head\n\nbody"
                         "~~~\nx\n~~~\n\n*after*" "::: note\n*abc*\n:::"
                         "|a|b|\n|-|-|\n|x|y|\n\n^ cap"
+                        ": one\n\n  text *abc*\n\n: two\n\n  next"
+                        ": t\n\n  a word\n  more\n\n  last\n\n: b\n\n  second"
                         "note[^n]\n\n[^n]: *body*" "end\r\n\r\np *x*"))
       (with-temp-buffer
         (insert "start\n\n" fragment "\n\ntail")
@@ -3356,6 +3384,106 @@ and complete source path, allowing for the shift of the suffix."
         (should (= (plist-get leaf :end) end))
         (should (equal (car (djot-test--path-markers (list leaf)))
                        (cdr case)))))))
+
+;;;; Local edits in definition lists
+
+(ert-deftest djot-test-source-definition-items ()
+  "Update one paragraph without changing the public list or sibling paths."
+  (with-temp-buffer
+    (let ((item ": same\n\n  First *word*\n  more words\n\n  Last words\n")
+          (prefix "intro\n\n"))
+      (insert prefix item "\n" item "\n" item "\nafter")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let* ((block (aref djot--edit-blocks 1))
+             (items (aref block 4))
+             (ctx djot--edit-context))
+        (should (= (length items) 3))
+        (dotimes (i 3)
+          (goto-char 1)
+          (search-forward "more " nil nil (1+ i))
+          (let* ((first (save-excursion (search-backward ": same")))
+                 (other (aref items (% (1+ i) 3)))
+                 (_ (djot-test--check-item-paths (djot-block-at-point)))
+                 (data (gethash other djot--edit-paths))
+                 (region (djot-test--source-edit (lambda () (insert "中文")))))
+            (should data)
+            (should (eq data (gethash other djot--edit-paths)))
+            (should (equal region (cons first (+ first (length item) 2))))
+            (should (eq ctx djot--edit-context))
+            (should (equal (djot-block-at-point)
+                           (list :type 'list :beg (1+ (length prefix))
+                                 :end (- (point-max) 6))))
+            (djot-test--check-item-paths (djot-block-at-point))))))))
+
+(ert-deftest djot-test-source-definition-batch ()
+  "Move two lists with pending edits in different and repeated items."
+  (dolist (paths '(nil t))
+    (with-temp-buffer
+      (insert "intro\n\n: A\n\n  alpha beta\n\n: B\n\n  gamma delta\n\n"
+              "break\n\n: C\n\n  hello world\n\n: D\n\n  another line")
+      (djot-incremental-mode 1)
+      (when paths (djot--edit-take-damage))
+      (let ((src (buffer-string)) (old (djot-buffer-events))
+            (ctx djot--edit-context))
+        (goto-char 1)
+        (search-forward "world")
+        (insert "!")
+        (search-backward "delta")
+        (insert "文")
+        (search-backward "beta")
+        (insert "a")
+        (insert "b")
+        (goto-char 3)
+        (insert "new")
+        (should (= (length djot--edit-dirty) 4))
+        (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+        (should (eq ctx djot--edit-context))
+        (should (equal old (djot-parse src)))
+        (should (equal (djot-events-to-html (djot-buffer-events))
+                       (djot-render-html (buffer-string))))
+        (dolist (term '(": A" ": C"))
+          (search-forward term)
+          (djot-test--check-item-paths (djot-block-at-point)))))))
+
+(ert-deftest djot-test-source-definition-fallback ()
+  "Reject edits affecting structural boundaries or shared note order."
+  (dolist (step '(("  target" 8 "target") ("other" 0 "\n\n: new\n\n  ")
+                  ("target" 0 "\n\n  - nested") ("other" 0 "\n\n  ~~~\n")
+                  ("other" 0 "[^n]") ("target" 6 "~~~")
+                  ("other" 5 "\nnot indented")))
+    (with-temp-buffer
+      (insert ": A\n\n  first text\n\n: B\n\n  target other\n\n"
+              ": C\n\n  third text\n\n[^n]: note")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let ((ctx djot--edit-context))
+        (goto-char 1)
+        (search-forward (car step))
+        (djot-test--source-edit
+         (lambda ()
+           (delete-char (- (nth 1 step)))
+           (insert (nth 2 step))))
+        (should-not (eq ctx djot--edit-context))
+        (should (equal (djot-events-to-html (djot-buffer-events))
+                       (djot-render-html (buffer-string))))))))
+
+(ert-deftest djot-test-source-definition-complex ()
+  "Keep lazy text, nested blocks and shadowed note definitions intact."
+  (dolist (doc '(": A\n\n  first line\nlazy text\n\n: B\n\n  ok text"
+                 ": A\n\n  - first text\n  - end\n\n: B\n\n  ok text"
+                 ": A\n\n  [^x]: text\n\n: B\n\n  [^x]: b\n\n: C\n\n  ok"
+                 "{.special}\n: A\n\n  first text\n\n: B\n\n  ok text"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (goto-char 1)
+      (search-forward "text")
+      (let ((ctx djot--edit-context))
+        (djot-test--check-item-paths (djot-block-at-point))
+        (djot-test--source-edit (lambda () (insert "x")))
+        (should-not (eq ctx djot--edit-context))))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

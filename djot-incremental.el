@@ -19,7 +19,7 @@
 ;; indexes are sorted vectors.  Each entry starts with [beg end shift],
 ;; where SHIFT applies to the right half of a binary search below it.
 ;; INDEX adds [group-cell rule dirty] for independently editable ranges.
-;; BLOCKS optionally adds [type] for all top-level blocks.
+;; BLOCKS adds [type] and optionally a block-relative definition item index.
 (defvar-local djot--edit-blocks nil)
 (defvar-local djot--edit-paths nil)
 (defvar-local djot--edit-groups nil)
@@ -39,9 +39,9 @@
 ;; length changes not already applied to the old block index.
 (defvar-local djot--edit-damage nil)
 
-(defun djot--edit-note-change (beg end delta block)
+(defun djot--edit-note-change (beg end delta block item)
   "Merge a change at BEG..END with length difference DELTA.
-Include the entire shifted BLOCK when the local edit has a valid slot."
+Include the shifted BLOCK or just its edited definition ITEM."
   (let ((state djot--edit-damage))
     (if (aref state 0)
         ;; No corresponding before-change notification.
@@ -49,8 +49,14 @@ Include the entire shifted BLOCK when the local edit has a valid slot."
       (when (and djot--edit-tick block)
         (let* ((entry (aref djot--edit-blocks block))
                (offset (cdr (djot--edit-locate djot--edit-blocks block t))))
-          (setq beg (+ offset (aref entry 0))
-                end (+ offset (aref entry 1)))))
+          (if item
+              (let* ((items (aref entry 4))
+                     (row (aref items item))
+                     (hit (djot--edit-locate items item t))
+                     (base (+ offset (aref entry 0) (cdr hit))))
+                (setq beg (+ base (aref row 0)) end (+ base (aref row 1))))
+            (setq beg (+ offset (aref entry 0))
+                  end (+ offset (aref entry 1))))))
       (aset state 0 (buffer-chars-modified-tick))
       (aset state 1 (min beg (or (aref state 1) beg)))
       (aset state 2 (max end (+ (or (aref state 2) 0) delta)))
@@ -115,16 +121,17 @@ Check both ends against the old index before discarding it."
         djot--edit-tick nil djot--edit-result nil djot--edit-dirty nil
         djot--edit-pending nil djot--edit-owner nil))
 
-(defun djot--edit-paragraph-p (lines start end)
+(defun djot--edit-paragraph-p (lines start end &optional offset)
   "Can LINES from START up to END be parsed as an isolated paragraph?
+OFFSET is the body's first column inside an indented definition.
 Exclude starts that can extend a preceding list, table caption or note.
 Keep lines with potential block syntax on the full rebuild path."
-  (let ((first (aref lines start)) (i start))
-    (and (eq (djot--first-nonblank-pos first) 0)
-         (/= (aref first 0) ?^)
-         (not (aref djot--subblock-starter-table (aref first 0)))
-         (not (and (djot--list-plausible-p first 0)
-                   (djot--list-marker-match first t)))
+  (let ((first (aref lines start)) (i start) (pos (or offset 0)))
+    (and (eq (djot--first-nonblank-pos first) pos)
+         (/= (aref first pos) ?^)
+         (not (aref djot--subblock-starter-table (aref first pos)))
+         (not (and (djot--list-plausible-p first pos)
+                   (djot--list-marker-match first t pos)))
          (progn
            (while (and (< i end)
                        (let ((ch (djot--first-nonblank-char (aref lines i))))
@@ -230,6 +237,85 @@ A pull can consume several definitions before the first visible event."
           (setq first end)))))
     blocks))
 
+(defun djot--edit-definition-ranges (record slot lines starts links)
+  "Identify plain paragraphs in a definition body recorded by the parser.
+Pair each blank-separated run with the next direct paragraph in the
+actual event stream.  Reject the item on any mismatch or lazy line."
+  (pcase-let* ((`[,_ ,i ,limit ,anchor] record)
+               (events (cdr anchor))
+               (ranges nil))
+    (catch 'complex
+      (while (< i limit)
+        (unless (equal (car events) '(start paragraph nil))
+          (throw 'complex nil))
+        (let ((first i)
+              (offset (djot--first-nonblank-pos (aref lines i))))
+          (while (and (< i limit) (not (djot--blank-line-p (aref lines i))))
+            (unless (djot--hspace-p (aref (aref lines i) 0))
+              (throw 'complex nil))
+            (setq i (1+ i)))
+          (while (and events (not (equal (car events) '(end paragraph))))
+            (setq events (cdr events)))
+          (unless events (throw 'complex nil))
+          (when (and offset (djot--edit-paragraph-p lines first i offset))
+            (let ((beg (+ (aref starts first) offset)) (end (aref starts i)))
+              (when (eq (char-before end) ?\n) (setq end (1- end)))
+              ;; Save the cells before and at the end of this paragraph.
+              (push (vector beg end 0 (cons anchor events)
+                            (list 'definition links slot) nil)
+                    ranges))))
+        (setq anchor events events (cdr events))
+        (while (and (< i limit) (djot--blank-line-p (aref lines i)))
+          (setq i (1+ i))))
+      (and (equal (car events) '(end definition)) (nreverse ranges)))))
+
+(defun djot--edit-definitions (records lines starts links groups ranges block)
+  "Partition a top-level definition list before publishing its events.
+Each record holds the item, body and end line numbers and the list cell
+of the definition opener.  Use only unindented lists without attached
+attributes.  Keep item coordinates relative to the public outer BLOCK."
+  (let* ((base (aref starts (aref (car records) 0)))
+         (slot 0) items parts)
+    (when (or (not block) (= base (aref block 0)))
+      (catch 'unsupported
+        (dolist (record records)
+          (let* ((first (aref record 0)) (end (aref record 2)) (i first))
+            (unless (eq (aref (aref lines first) 0) ?:)
+              (throw 'unsupported nil))
+            ;; Two items may define the same note.  Reading each one on
+            ;; its own would expose a body hidden by the full list.
+            (while (< i end)
+              (when (string-search "]:" (aref lines i))
+                (throw 'unsupported nil))
+              (setq i (1+ i)))
+            (when block
+              (push (vector (- (aref starts first) base)
+                            (- (aref starts end) base) 0 'list)
+                    items))
+            (dolist (range (djot--edit-definition-ranges
+                           record slot lines starts links))
+              (push range parts)))
+          (setq slot (1+ slot)))
+        (when parts
+          ;; Split only the private event spine.  Each range owns one
+          ;; group cell, so a later edit replaces just that paragraph.
+          (let ((events (pop groups)) previous)
+            (dolist (range (nreverse parts))
+              (let* ((bounds (aref range 3))
+                     (before (car bounds)) (last (cdr bounds)))
+                ;; Adjacent paragraphs have no intervening event group.
+                (unless (eq before previous)
+                  (push events groups)
+                  (setq events (cdr before))
+                  (setcdr before nil))
+                (push events groups)
+                (setq events (cdr last) previous last)
+                (setcdr last nil)
+                (aset range 3 groups)
+                (push range ranges)))
+            (push events groups))
+          (list groups ranges (vconcat (nreverse items))))))))
+
 (defun djot--edit-rebuild (&optional index-blocks)
   "Rebuild events and editable ranges, adding source ranges for INDEX-BLOCKS."
   (let* ((index-blocks (or index-blocks djot--edit-blocks))
@@ -239,7 +325,10 @@ A pull can consume several definitions before the first visible event."
          (ctx (aref parser 4))
          (count (length (aref parser 2)))
          (starts (make-vector (1+ count) (point-max)))
-         groups ranges blocks)
+         records groups ranges blocks
+         (djot--definition-item-function
+          (lambda (first body end cell)
+            (push (vector first body end cell) records))))
     (save-excursion
       (goto-char (point-min))
       (dotimes (i count)
@@ -248,16 +337,31 @@ A pull can consume several definitions before the first visible event."
     (while (< (aref parser 3) count)
       (let ((first (aref parser 3))
             (link-count (hash-table-count (djot--ctx-links ctx))))
+        (setq records nil)
         (djot--parse-block-batch parser 0)
         (aset parser 1 (nreverse (aref parser 1)))
         (when index-blocks
           (setq blocks (djot--edit-index-batch parser starts first blocks)))
         (when (aref parser 1)
           (push (djot--edit-take-events parser) groups)
-          (let ((range
-                 (djot--edit-range
-                  parser starts first (aref parser 3) groups link-count)))
-            (when range (push range ranges))))))
+          (let* ((opener (caar groups))
+                 (parts
+                  (and records (eq (cadr opener) 'list)
+                       (eq (plist-get (nth 2 opener) :kind) 'definition)
+                       (not (plist-get (nth 2 opener) :attrs))
+                       (djot--edit-definitions
+                        (nreverse records) (aref parser 2) starts link-count
+                        groups ranges (and index-blocks (car blocks))))))
+            (if parts
+                (progn
+                  (setq groups (car parts) ranges (cadr parts))
+                  (when index-blocks
+                    (setcar blocks
+                            (vconcat (car blocks) (list (nth 2 parts))))))
+              (when-let* ((range (djot--edit-range
+                                  parser starts first (aref parser 3)
+                                  groups link-count)))
+                (push range ranges)))))))
     ;; Closing sections and footnote bodies come from the normal pull
     ;; reader.  A footnote may itself enqueue another referenced note.
     (while (progn (djot--parser-refill parser) (aref parser 1))
@@ -316,6 +420,32 @@ Only pivots strictly after SLOT need their start moved as well."
          (<= end (+ (cdr hit) (aref entry 1)))
          (car hit))))
 
+(defun djot--edit-stable-word-p (beg)
+  "At the first token, check that BEG cannot change a block marker."
+  (let ((first (point)))
+    (skip-chars-forward "^ \t\n" beg)
+    (or (< (point) beg)
+        (progn
+          (goto-char first)
+          (skip-chars-forward "[:alnum:]")
+          (or (eolp) (djot--hspace-p (char-after)))))))
+
+(defun djot--edit-definition-safe-p (beg end)
+  "Check one side of a list edit at BEG..END without parsing in the hook.
+Preserve indentation, line breaks and a plain first token.  An edit
+inside that token is safe only while it remains alphanumeric."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char beg)
+      (skip-chars-forward "^\r\n" end)
+      (when (= (point) end)
+        (beginning-of-line)
+        (skip-chars-forward " \t" beg)
+        (and (< (point) beg)
+             (not (aref djot--subblock-starter-table (char-after)))
+             (djot--edit-stable-word-p beg))))))
+
 (defun djot--edit-before (beg end)
   "Remember the pre-edit slots containing BEG..END."
   (setq djot--edit-pending nil)
@@ -328,32 +458,43 @@ Only pivots strictly after SLOT need their start moved as well."
              (eq djot--edit-tick (buffer-chars-modified-tick)))
     (when-let* ((slot (djot--edit-containing djot--edit-index beg end)))
       (let ((block (and djot--edit-blocks
-                        (djot--edit-containing djot--edit-blocks beg end))))
-        (when (or block (not djot--edit-blocks))
+                        (djot--edit-containing djot--edit-blocks beg end)))
+            (rule (aref (aref djot--edit-index slot) 4)))
+        (when (and (or block (not djot--edit-blocks))
+                   (or (not (eq (car rule) 'definition))
+                       (djot--edit-definition-safe-p beg end)))
           (setq djot--edit-pending
                 (list slot block beg (- end beg) (buffer-size))))))))
 
 (defun djot--edit-after (beg end old-length)
   "Update both position indexes for a replacement of OLD-LENGTH at BEG..END."
-  (pcase-let ((`(,slot ,block ,old-beg ,size ,total) djot--edit-pending)
-              (delta (- end beg old-length)))
+  (pcase-let* ((`(,slot ,block ,old-beg ,size ,total) djot--edit-pending)
+               (delta (- end beg old-length))
+               (range (and slot (aref djot--edit-index slot)))
+               (rule (and range (aref range 4)))
+               (item (and (eq (car rule) 'definition) (nth 2 rule))))
     (setq djot--edit-pending nil djot--edit-result nil)
     ;; A combined or mismatched notification can span several blocks.
     (if (not (and slot (= beg old-beg) (= old-length size)
-                  (= (buffer-size) (+ total delta))))
+                  (= (buffer-size) (+ total delta))
+                  (or (not item) (djot--edit-definition-safe-p beg end))))
         (setq djot--edit-tick nil)
-      (when (and block djot--edit-paths)
-        (remhash (aref djot--edit-blocks block) djot--edit-paths))
+      (when block
+        (let* ((key (aref djot--edit-blocks block))
+               (items (and item (aref key 4))))
+          (when djot--edit-paths
+            (remhash (if items (aref items item) key) djot--edit-paths))
+          (when (and items (not (zerop delta)))
+            (djot--edit-shift items item delta))))
       (unless (zerop delta)
         (djot--edit-shift djot--edit-index slot delta)
         (when block (djot--edit-shift djot--edit-blocks block delta)))
-      (let ((range (aref djot--edit-index slot)))
-        (unless (aref range 5)
-          (aset range 5 t)
-          (push slot djot--edit-dirty)))
+      (unless (aref range 5)
+        (aset range 5 t)
+        (push slot djot--edit-dirty))
       (setq djot--edit-tick (buffer-chars-modified-tick)))
     (when djot--edit-damage
-      (djot--edit-note-change beg end delta block))))
+      (djot--edit-note-change beg end delta block item))))
 
 (defun djot--edit-note-labels (events)
   "Collect the footnote reference labels in EVENTS for comparison."
@@ -447,6 +588,7 @@ counts, alignment separators and any caption material intact."
   (let ((events
          (pcase (car rule)
            ('paragraph (djot--edit-paragraph beg end (cdr rule)))
+           ('definition (djot--edit-paragraph beg end (nth 1 rule)))
            ('table (djot--edit-table beg end (nth 2 (car old)) rule))
            ('code (djot--edit-code beg end (cdr rule))))))
     (when (and events (equal (djot--edit-note-labels old)
@@ -702,9 +844,9 @@ attributes and the final newline, comes from the top-level block index."
           (setq hi mid))))
     lo))
 
-(defun djot--source-path (block data)
-  "Find the outer-to-inner path at point in BLOCK using DATA."
-  (let* ((base (plist-get block :beg)) (pos (- (point) base))
+(defun djot--source-path (block data &optional item-base)
+  "Find the path in BLOCK using DATA, relative to ITEM-BASE if given."
+  (let* ((base (or item-base (plist-get block :beg))) (pos (- (point) base))
          (index (cdr data)) (lo (djot--source-next index pos)) path)
     ;; A predecessor that already ended can still have an enclosing parent.
     (let ((slot (and (> lo 0) (1- lo))))
@@ -729,22 +871,39 @@ attributes and the final newline, comes from the top-level block index."
 
 (defun djot--source-query (block &optional key)
   "Read the path at point using the source index for BLOCK and KEY."
-  (djot--source-path
-   block (djot--source-data (plist-get block :beg) (plist-get block :end)
-                            (plist-get block :type) key)))
+  (let ((base (plist-get block :beg)))
+    (if (> (length key) 4)
+        (let* ((items (aref key 4))
+               (hit (djot--edit-locate items (1+ (- (point) base))))
+               (item (and hit (aref items (car hit))))
+               (beg (and item (+ base (cdr hit) (aref item 0)))))
+          ;; Separators between items still belong to the outer list.
+          (if (and beg (<= beg (point)))
+              (djot--source-path
+               block (djot--source-data beg (+ base (cdr hit) (aref item 1))
+                                        'list item)
+               beg)
+            (list block)))
+      (djot--source-path
+       block (djot--source-data base (plist-get block :end)
+                                (plist-get block :type) key)))))
 
-(defun djot--map-source-blocks (beg end function)
+(defun djot--map-source-blocks (beg end function &optional items offset)
   "Call FUNCTION with the base and source index of blocks touching BEG..END.
 The caller has already refreshed both position indexes."
-  (let ((pos beg) hit)
-    (while (and (< pos end)
-                (setq hit (djot--edit-locate djot--edit-blocks (1+ pos))))
-      (let* ((key (aref djot--edit-blocks (car hit)))
-             (base (+ (cdr hit) (aref key 0))))
+  (let* ((index (or items djot--edit-blocks)) (offset (or offset 0))
+         (pos (- beg offset)) (limit (- end offset)) hit)
+    (while (and (< pos limit)
+                (setq hit (djot--edit-locate index (1+ pos))))
+      (let* ((key (aref index (car hit)))
+             (base (+ offset (cdr hit) (aref key 0))))
         (setq pos (+ (cdr hit) (aref key 1)))
         (when (< base end)
-          (funcall function base
-                   (djot--source-data base pos (aref key 3) key)))))))
+          (if (> (length key) 4)
+              (djot--map-source-blocks beg end function (aref key 4) base)
+            (funcall function base
+                     (djot--source-data base (+ pos offset)
+                                        (aref key 3) key))))))))
 
 ;;;###autoload
 (defun djot-source-path-at-point ()
