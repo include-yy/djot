@@ -145,6 +145,25 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 整批入口比较父子、双向兄弟遍历与独立缓冲区的直接枚举，输出文档数和逻辑节点数。
 计数去掉虚拟文档根，每个顶层块只计一次。有效期、坐标及限制见[设计记录](../../docs/history/query-nodes.zh-CN.md)。
 
+### Q2 查询语义
+
+[实验约定](../../docs/history/query-semantics.zh-CN.md)中的查询只用于离线对照。
+[测试文件](query-semantics.el)复用 Q0 的原始样例和 Q1 的遍历，另有独立的逐字符路径参照。
+在根目录依次加载三个探针。第一条命令执行 Q1 和 Q2 的 ERT，第二条单独枚举所有区间。
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
+  -l ./test/corpus/query-audit.el -l ./test/corpus/query-nodes.el \
+  -l ./test/corpus/query-semantics.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
+  -l ./test/corpus/query-audit.el -l ./test/corpus/query-nodes.el \
+  -l ./test/corpus/query-semantics.el -f djot-q2-check-ranges
+```
+
+复测字节码时先严格编译上述五个文件，再将加载参数的 `.el` 换成 `.elc`。
+`djot-q2--cases` 每项含用例名、原文或 Q0 样例键、查询、范围和预期捕获序列。
+`djot-q2--invalid` 保存查询错误用例。后续执行器可以共用这两张表，无须重写期望结果。
+
 ### Font Lock 着色回放
 
 离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。
