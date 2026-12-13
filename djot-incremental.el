@@ -496,6 +496,21 @@ inside that token is safe only while it remains alphanumeric."
           (setq djot--edit-pending
                 (list slot block beg (- end beg) (buffer-size))))))))
 
+(defun djot--edit-invalidate-path (range block key delta)
+  "Evict KEY, retaining one warm paragraph's index until refresh.
+The dirty slot is normally t.  A vector holds the displaced index and
+the total length change within this paragraph of BLOCK.  An edit in a
+different range makes the saved coordinates ineligible for reuse."
+  (let ((data (gethash key djot--edit-paths))
+        (dirty (aref range 5)))
+    (remhash key djot--edit-paths)
+    (cond
+     ((vectorp dirty)
+      (aset dirty 3 (+ delta (aref dirty 3))))
+     ((and (not (cdr djot--edit-dirty)) (car data)
+           (memq (car (aref range 4)) '(paragraph definition)))
+      (aset range 5 (vector key data block delta))))))
+
 (defun djot--edit-after (beg end old-length)
   "Update both position indexes for a replacement of OLD-LENGTH at BEG..END."
   (pcase-let* ((`(,slot ,block ,old-beg ,size ,total) djot--edit-pending)
@@ -509,19 +524,20 @@ inside that token is safe only while it remains alphanumeric."
                   (= (buffer-size) (+ total delta))
                   (or (not item) (djot--edit-definition-safe-p beg end))))
         (setq djot--edit-tick nil)
+      (unless (aref range 5)
+        (aset range 5 t)
+        (push slot djot--edit-dirty))
       (when block
         (let* ((key (aref djot--edit-blocks block))
                (items (and item (aref key 4))))
           (when djot--edit-paths
-            (remhash (if items (aref items item) key) djot--edit-paths))
+            (djot--edit-invalidate-path
+             range block (if items (aref items item) key) delta))
           (when (and items (not (zerop delta)))
             (djot--edit-shift items item delta))))
       (unless (zerop delta)
         (djot--edit-shift djot--edit-index slot delta)
         (when block (djot--edit-shift djot--edit-blocks block delta)))
-      (unless (aref range 5)
-        (aset range 5 t)
-        (push slot djot--edit-dirty))
       (setq djot--edit-tick (buffer-chars-modified-tick)))
     (when djot--edit-damage
       (djot--edit-note-change beg end delta block item))))
@@ -621,8 +637,18 @@ counts, alignment separators and any caption material intact."
                              (djot--edit-note-labels events)))
       events)))
 
-(defun djot--edit-refresh ()
-  "Refresh dirty ranges, rebuilding when a dependency or boundary changed."
+(defun djot--edit-reuse-p (saved request beg end)
+  "Can REQUEST use SAVED while reading the dirty paragraph BEG..END?
+Do not combine coordinates from different dirty ranges.  Leave bare
+CRs, CRLF and a newly inserted final LF to the tagged line reader."
+  (and (vectorp saved) (not (cdr djot--edit-dirty))
+       (or (eq request 'paint) (and request (<= beg request end)))
+       (not (eq (char-before end) ?\n))
+       (not (save-excursion (goto-char beg) (search-forward "\r" end t)))))
+
+(defun djot--edit-refresh (&optional request)
+  "Refresh dirty ranges, rebuilding when a dependency or boundary changed.
+REQUEST is `paint' for highlighting, a position for a path, or nil."
   (if (or (not (eq djot--edit-owner (current-buffer)))
           (not (eq djot--edit-tick (buffer-chars-modified-tick))))
       (djot--edit-rebuild)
@@ -631,10 +657,18 @@ counts, alignment separators and any caption material intact."
         (pcase-let* ((slot (pop dirty))
                      (range (aref djot--edit-index slot))
                      (shift (cdr (djot--edit-locate djot--edit-index slot t)))
-                     (`[,left ,right ,_ ,cell ,rule ,_] range)
+                     (`[,left ,right ,_ ,cell ,rule ,saved] range)
                      (beg (+ left shift))
                      (end (+ right shift))
-                     (events (djot--edit-reparse beg end (car cell) rule)))
+                     (events
+                      (if (djot--edit-reuse-p saved request beg end)
+                          (progn
+                            ;; Transfer sole ownership before any mutation.
+                            ;; A quit leaves no stale index for a retry.
+                            (aset range 5 t)
+                            (djot--edit-with-path
+                             beg end (car cell) rule saved))
+                        (djot--edit-reparse beg end (car cell) rule))))
           (if events (push (cons range events) replacements) (setq failed t))))
       (if failed (djot--edit-rebuild)
         (dolist (replacement replacements)
@@ -667,7 +701,7 @@ accessible buffer.  A narrowed read never consumes whole-buffer changes."
     (if (or (not djot-incremental-mode) (buffer-narrowed-p))
         (cons (point-min) (point-max))
       (let ((case-fold-search nil))
-        (if djot--edit-blocks (djot--edit-refresh)
+        (if djot--edit-blocks (djot--edit-refresh 'paint)
           (djot--edit-rebuild t)))
       (let ((state djot--edit-damage))
         (unless state
@@ -711,7 +745,7 @@ WITH-PATH requests a cached source path in the current full buffer."
 
 (defun djot--cached-block (&optional with-path)
   "Refresh the full buffer and look up point, optionally WITH-PATH."
-  (if djot--edit-blocks (djot--edit-refresh)
+  (if djot--edit-blocks (djot--edit-refresh (and with-path (point)))
     (djot--edit-rebuild t))
   (djot--block-lookup (point) 0 with-path))
 
@@ -818,6 +852,16 @@ BODY follows the first marker and CLOSE names the optional closing line."
         (t (< (djot--source-rank (aref a 2))
               (djot--source-rank (aref b 2))))))
 
+(defun djot--source-fill (index i rows &optional parent)
+  "Install sorted, private ROWS at I in INDEX, starting under PARENT."
+  (dolist (row rows)
+    (while (and parent (>= (aref row 0) (aref (aref index parent) 1)))
+      (setq parent (aref (aref index parent) 5)))
+    (aset row 5 parent)
+    (aset index i row)
+    (setq parent i i (1+ i)))
+  index)
+
 (defun djot--source-index (parser type)
   "Read a tagged block of TYPE from PARSER, returning (ROOT . DESCENDANTS).
 ROOT retains its marker positions.  Its full extent, including attached
@@ -826,7 +870,7 @@ attributes and the final newline, comes from the top-level block index."
          ;; Record only after prescan to avoid duplicate heading labels.
          (djot--source-inline-function #'djot--source-add-inline)
          (djot--source-block-function #'djot--source-add-block)
-         djot--source-rows root parent)
+         djot--source-rows root)
     (djot--parse-block-batch parser (length (aref parser 2)))
     ;; Include unreferenced notes, without relying on rendered note order.
     (maphash (lambda (_ body)
@@ -837,14 +881,8 @@ attributes and the final newline, comes from the top-level block index."
       (while (and rows (not root))
         (let ((row (pop rows)))
           (when (eq type (aref row 2)) (setq root row)))))
-    (let ((index (vconcat (delq root djot--source-rows))))
-      (dotimes (i (length index))
-        (let ((row (aref index i)))
-          (while (and parent (>= (aref row 0) (aref (aref index parent) 1)))
-            (setq parent (aref (aref index parent) 5)))
-          (aset row 5 parent)
-          (setq parent i)))
-      (cons root index))))
+    (let ((rows (delq root djot--source-rows)))
+      (cons root (djot--source-fill (make-vector (length rows) nil) 0 rows)))))
 
 (defun djot--source-describe (row base &optional block)
   "Return a fresh description of ROW relative to BASE, or extend BLOCK."
@@ -870,6 +908,118 @@ attributes and the final newline, comes from the top-level block index."
             (setq lo (1+ mid))
           (setq hi mid))))
     lo))
+
+;;;; Updating a warm source index with the paragraph's event read
+
+(defun djot--source-line-map (text end base)
+  "Map offsets in joined paragraph TEXT to buffer positions minus BASE.
+The reader can skip plain lines before the first markup and retain a
+leading newline.  Align from the final physical line at END.  Keep
+all source information separate from the strings in published events."
+  (save-excursion
+    (goto-char end)
+    (let ((starts '(0)) (i 0) map)
+      (while (setq i (string-search "\n" text i))
+        (push (setq i (1+ i)) starts))
+      (beginning-of-line)
+      (dolist (offset starts)
+        (skip-chars-forward " \t")
+        (push (vector offset (- (point) base offset)) map)
+        (forward-line -1))
+      (vconcat map))))
+
+(defun djot--source-offset (lines pos)
+  "Translate POS with a paragraph's LINES, preserving absent markers."
+  (when pos
+    (+ pos (aref (aref lines (1- (djot--source-next lines pos))) 1))))
+
+(defun djot--source-move-tail (index tail delta shift)
+  "Move private rows from TAIL by DELTA characters and SHIFT slots.
+Only parents in the suffix changed slots.  Earlier ancestors enclosing
+both the edited paragraph and later paragraphs keep their numbers."
+  (unless (and (zerop delta) (zerop shift))
+    (let ((i (+ tail shift)))
+      (while (< i (length index))
+        (let* ((row (aref index i)) (parent (aref row 5)))
+          (unless (zerop delta)
+            (dolist (k '(0 1 3 4))
+              (when (aref row k) (aset row k (+ delta (aref row k))))))
+          (when (and parent (>= parent tail))
+            (aset row 5 (+ parent shift))))
+        (setq i (1+ i))))))
+
+(defun djot--source-splice (data start finish delta rows)
+  "Consume evicted DATA, replacing a paragraph with sorted inline ROWS.
+START and FINISH are new item-relative bounds.  DELTA includes any
+change in trailing whitespace.  The rows belong to this item alone.
+Public paths contain fresh plists and never reference these vectors."
+  (let* ((old (cdr data))
+         (slot (djot--source-next old (1- start)))
+         (limit (djot--source-next old start)))
+    ;; The enclosing definition can begin at the very same character.
+    (while (and (< slot limit) (not (eq (aref (aref old slot) 2) 'paragraph)))
+      (setq slot (1+ slot)))
+    (when (< slot limit)
+      (let* ((para (aref old slot))
+             (stop (aref para 1))
+             (tail (djot--source-next old (1- stop)))
+             (shift (- (+ slot 1 (length rows)) tail))
+             (index (if (zerop shift) old
+                      (vconcat (substring old 0 (1+ slot))
+                               (make-vector (length rows) nil)
+                               (substring old tail))))
+             (row para))
+        ;; Containers ending with this paragraph exclude trailing spaces.
+        (while row
+          (aset row 1 (if (= (aref row 1) stop) finish (+ (aref row 1) delta)))
+          (setq row (if (aref row 5) (aref old (aref row 5))
+                      (unless (eq row (car data)) (car data)))))
+        (djot--source-fill index (1+ slot) rows slot)
+        (djot--source-move-tail index tail delta shift)
+        (cons (car data) index)))))
+
+(defun djot--edit-with-path (beg end old rule saved)
+  "Reparse BEG..END and replace the evicted source index in SAVED.
+Only called for a single dirty paragraph.  Publish positions only
+after the same dependency checks against OLD and RULE as an event read."
+  (pcase-let* ((`[,key ,data ,block ,delta] saved)
+               (item (and (eq (car rule) 'definition) (nth 2 rule)))
+               (entry (aref djot--edit-blocks block))
+               (base (if (not item) beg
+                       (+ (aref entry 0) (aref key 0)
+                          (cdr (djot--edit-locate djot--edit-blocks block t))
+                          (cdr (djot--edit-locate (aref entry 4) item t))))))
+    (let* (source lines rows ambiguous
+           (djot--source-inline-function
+            (lambda (kind text a z open close)
+              (unless source
+                (setq source text lines (djot--source-line-map text end base)))
+              (if (not (eq text source)) (setq ambiguous t)
+                ;; Unclosed verbatim spans can include trailing whitespace.
+                (while (and (> z a) (djot--hspace-p (aref text (1- z))))
+                  (setq z (1- z)))
+                (push (vector (djot--source-offset lines a)
+                              (djot--source-offset lines z) kind
+                              (djot--source-offset lines open)
+                              (djot--source-offset lines close) nil)
+                      rows))))
+           (events (djot--edit-reparse beg end old rule)))
+      (when (and events (not ambiguous))
+        (let* ((finish (save-excursion
+                         (goto-char end)
+                         (skip-chars-backward " \t" beg)
+                         (- (point) base)))
+               (sorted (sort rows #'djot--source-before))
+               (new (if item
+                        (djot--source-splice data (- beg base) finish delta
+                                             sorted)
+                      (cons (vector 0 finish 'paragraph nil nil nil)
+                            (djot--source-fill
+                             (make-vector (length sorted) nil) 0 sorted)))))
+          (when new (puthash key new djot--edit-paths))))
+      events)))
+
+;;;; Point queries and range traversal
 
 (defun djot--source-path (block data &optional item-base)
   "Find the path in BLOCK using DATA, relative to ITEM-BASE if given."
@@ -916,7 +1066,8 @@ attributes and the final newline, comes from the top-level block index."
 
 (defun djot--map-source-blocks (beg end function &optional items offset)
   "Call FUNCTION with the base and source index of blocks touching BEG..END.
-The caller has already refreshed both position indexes."
+The caller has already refreshed both position indexes.  FUNCTION borrows
+private rows for this call only.  They can be reused on the next edit."
   (let* ((index (or items djot--edit-blocks)) (offset (or offset 0))
          (pos (- beg offset)) (limit (- end offset)) hit)
     (while (and (< pos limit)

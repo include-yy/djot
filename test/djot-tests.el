@@ -3549,5 +3549,82 @@ and complete source path, allowing for the shift of the suffix."
         (should (equal (djot-events-to-html (djot-buffer-events))
                        (djot-render-html (buffer-string))))))))
 
+;;;; Sharing the paragraph read between events and positions
+
+(ert-deftest djot-test-edit-warm-positions ()
+  "Reuse a warm index across multiple edits and changes in child count."
+  (dolist (doc '("plain first\n  next *line\n\t  here* and _more_\n"
+                 "plain first\n  next `open\t \n"
+                 ": topic\n\n  plain first\n   next *line\n  here*\n\n  last\n"
+                 ": topic\n\n  next word\n\n  last [a *b*](u)\n"
+                 ": topic\n\n  first\n\n  next word   \n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let* ((old (djot-test--source-state))
+             (saved (copy-tree old t)))
+        (goto-char 1)
+        (search-forward "next ")
+        (dolist (step '(add delete))
+          (if (eq step 'add)
+              (progn (insert "中") (insert "*bold* "))
+            (delete-char -8))
+          (should (= 0 (hash-table-count djot--edit-paths)))
+          (djot--edit-take-damage)
+          ;; No path query has yet had a chance to fill a missing index.
+          (should (= 1 (hash-table-count djot--edit-paths)))
+          (let ((text (buffer-string)))
+            (should (equal-including-properties (djot-parse text)
+                                                (djot-buffer-events)))
+            (should (equal (djot-test--source-state)
+                           (with-temp-buffer
+                             (insert text)
+                             (djot-incremental-mode 1)
+                             (djot-test--source-state)))))
+          (should (equal-including-properties old saved)))
+        (should (equal (buffer-string) doc))))))
+
+(ert-deftest djot-test-edit-position-demand ()
+  "Keep cold and preview-only reads lazy, including after a warm edit."
+  (with-temp-buffer
+    (insert "first *word*\n\nlast _word_\n")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (goto-char 3)
+    (insert "a")
+    (djot--edit-take-damage)
+    (should-not djot--edit-paths)
+    (djot-source-path-at-point)
+    (insert "b")
+    (should (equal (djot-render-html (buffer-string))
+                   (djot-events-to-html (djot-buffer-events))))
+    (should (zerop (hash-table-count djot--edit-paths)))
+    (djot-source-path-at-point)
+    (insert "c")
+    (search-forward "last")
+    (djot-source-path-at-point)
+    (should (= 1 (hash-table-count djot--edit-paths)))
+    (should (gethash (aref djot--edit-blocks 1) djot--edit-paths))))
+
+(ert-deftest djot-test-edit-position-retry ()
+  "An interrupted splice cannot leave a half-updated index for a retry."
+  (with-temp-buffer
+    (insert ": topic\n\n  first *word*\n\n  last [a *b*](u)\n")
+    (djot-incremental-mode 1)
+    (goto-char 1)
+    (search-forward "first ")
+    (djot-source-path-at-point)
+    (insert "_new_ ")
+    (let ((fail (lambda (&rest _) (error "Interrupted"))))
+      (unwind-protect
+          (progn
+            (advice-add 'djot--source-move-tail :after fail)
+            (should-error (djot-source-path-at-point)))
+        (advice-remove 'djot--source-move-tail fail)))
+    (should (zerop (hash-table-count djot--edit-paths)))
+    (djot-test--check-item-paths (djot-block-at-point))
+    (should (equal (djot-parse (buffer-string)) (djot-buffer-events)))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
