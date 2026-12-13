@@ -127,6 +127,24 @@ git diff --no-index -- docs/history/query-audit.txt scratch/q0/result.txt
 在 Python 中从 `test/corpus` 导入 `matklad`，使用 `matklad.documents` 返回值中按原顺序排列的正文作为输入数组。
 这组输入的汇总数字见审查报告，勿将全文加入仓库。
 
+### Q1 节点遍历实验
+
+[节点探针](query-nodes.el)只在实验进程加载，不随包安装。先加载 Q0 的手写样例，再跑 6 个 ERT。
+在仓库根目录执行，整批遍历使用[上一步](#q0-源码索引审查)生成的 JSON 输入。
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
+  -l ./test/corpus/query-audit.el -l ./test/corpus/query-nodes.el \
+  -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
+  -l ./test/corpus/query-audit.el -l ./test/corpus/query-nodes.el \
+  -f djot-q1-check scratch/q0/input.json
+```
+
+复测字节码时先严格编译上面四份文件，把加载参数的 `.el` 换成 `.elc`。
+整批入口比较父子、双向兄弟遍历与独立缓冲区的直接枚举，输出文档数和逻辑节点数。
+计数去掉虚拟文档根，每个顶层块只计一次。有效期、坐标及限制见[设计记录](../../docs/history/query-nodes.zh-CN.md)。
+
 ### Font Lock 着色回放
 
 离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。
