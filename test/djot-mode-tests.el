@@ -493,4 +493,91 @@
           (should-not (djot--edit-take-damage)))
       (font-lock-mode -1))))
 
+(ert-deftest djot-mode-test-imenu-tree ()
+  "Keep source order, skipped levels and a jump to every parent."
+  (with-temp-buffer
+    (insert "### Root\n\n##### Child\n\n#### Peer\n\n#### Peer\n\n# End\n\n#")
+    (djot-mode)
+    (should (eq imenu-create-index-function #'djot--imenu-index))
+    (should (equal (funcall imenu-create-index-function)
+                   '(("Root" (".." . 1) ("Child" . 11)
+                      ("Peer" . 24) ("Peer (2)" . 35))
+                     ("End" . 46) ("(untitled)" . 53))))
+    (should-not djot--edit-paths)))
+
+(ert-deftest djot-mode-test-imenu-sections ()
+  "Skip nested headings and fake headings without locating inline syntax."
+  (with-temp-buffer
+    (insert "> # quoted\n\n::: box\n## inner\n:::\n\n- # item\n\n"
+            "[^n]: # note\n\n~~~\n# fake\n~~~\n\nparagraph *body*\n")
+    (djot-mode)
+    (should-not (djot--imenu-index))
+    (insert "\n{key=\"first\n # fake\n last\"}\n{.c}\n  ")
+    (let ((pos (point)))
+      (insert "## *中文*\r\n## next\r\n  last\r\n")
+      (let ((end (point)))
+        (string-match "a" "abc")
+        (should (equal (djot--imenu-index)
+                       (list (cons "*中文* next last" pos))))
+        (should (equal (match-string 0 "abc") "a"))
+        (should (= end (point)))
+        (should-not djot--edit-paths)))))
+
+(ert-deftest djot-mode-test-imenu-names ()
+  "Keep duplicate titles distinct within each submenu, even if truncated."
+  (with-temp-buffer
+    (insert "# Same\n\n## ..\n\n## abcdefg1\n\n## abcdefg2\n\n"
+            "# Same (2)\n\n# Same\n\n## ..\n")
+    (djot-mode)
+    (let* ((imenu-max-item-length 8)
+           (menu (djot--imenu-index)))
+      (should (equal (mapcar #'car menu) '("Same" "Same (2)" "Same (3)")))
+      (should (equal (mapcar #'car (cdar menu))
+                     '(".." ".. (2)" "abcdefg1" "abcdefg2")))
+      (should (equal (mapcar #'car (cdr (nth 2 menu))) '(".." ".. (2)"))))
+    (let ((imenu-max-item-length 7))
+      (should (equal (mapcar #'car (cdar (djot--imenu-index)))
+                     '(".." ".. (2)" "abcdefg" "abc (2)"))))))
+
+(ert-deftest djot-mode-test-imenu-refresh ()
+  "Check actual Imenu caching, pending offsets and structural changes."
+  (with-temp-buffer
+    (insert "intro text\n\n{#s}\n# Start\n\n# Start")
+    (djot-mode)
+    (let ((imenu-auto-rescan nil))
+      (imenu "Start (2)")
+      (should (looking-at "# Start\\'"))
+      (should imenu--index-alist)
+      (let ((blocks djot--edit-blocks))
+        (goto-char 4)
+        (insert "中文")
+        (should-not imenu--index-alist)
+        (imenu "Start")
+        (should (eq blocks djot--edit-blocks))
+        (should (looking-at "# Start\n"))
+        (should-not djot--edit-paths))
+      (forward-char 2)
+      (insert "New ")
+      (imenu "Start")
+      (should (looking-at "# Start\\'"))
+      (imenu "New Start")
+      (should (looking-at "# New Start\n"))
+      (goto-char 1)
+      (insert "~~~\n")
+      (should-not (djot--imenu-index)))))
+
+(ert-deftest djot-mode-test-imenu-accessible ()
+  "A direct restricted scan leaves the whole-buffer index undisturbed."
+  (with-temp-buffer
+    (insert "~~~\n# Hidden\n~~~\n\n# Visible")
+    (djot-mode)
+    (let ((snapshot (djot-buffer-events)))
+      (save-restriction
+        (narrow-to-region 5 14)
+        (should (equal (djot--imenu-index) '(("Hidden" . 5)))))
+      (should (eq snapshot (djot-buffer-events))))
+    (djot-incremental-mode -1)
+    (should (equal (djot--imenu-index) '(("Visible" . 19))))
+    (should-not djot--edit-owner)))
+
 ;;; djot-mode-tests.el ends here

@@ -11,7 +11,7 @@
 
 ### 1. 主模式需要知道脏队列的内部布局
 
-基线的[变更通知](../../djot-mode.el#L185)直接读 `djot--edit-tick`、`djot--edit-damage`、
+基线的[变更通知](../../djot-mode.el#L239)直接读 `djot--edit-tick`、`djot--edit-damage`、
 `djot--edit-dirty` 和 `djot--edit-index`。为了判断能否只标记一个段落，它要知道队列保存序号、
 规则在条目第 4 槽、规则的首元素是类型，失效向量的第 1、2 槽是边界。这里和下文均从 0 计数。
 同一处还依赖[定义列表行首检查](../../djot-incremental.el#L482)已经在变更前后各执行一次。

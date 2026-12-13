@@ -204,6 +204,30 @@ DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-
 两种输出都按捕获名、类型和绝对半开坐标核对。基准中 `new_keys` 是本次查询增加的定位单元数，
 三种方法和各缓存状态的定义见[结果与限制](../../docs/history/query-execution.zh-CN.md)。
 
+### Q4 Imenu 对照
+
+[主模式测试](../djot-mode-tests.el#L496)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
+多行属性与续行、关闭自动重扫后的真实跳转、缩窄和关闭增量缓存。
+[查询对照](query-imenu.el)单独运行。沿用 [Q3](#q3-查询执行器) 准备的 JSON 输入和 Bash 数组。
+
+```bash
+emacs -Q --batch -L . --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
+  -f batch-byte-compile djot-mode.el test/corpus/query-imenu.el
+q4=("${loads[@]}" -l ./djot-mode.elc -l ./test/corpus/query-imenu.elc)
+emacs -Q --batch -L . "${q4[@]}" -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . "${q4[@]}" -f djot-q4-check scratch/q0/input.json
+emacs -Q --batch -L . "${q4[@]}" -f djot-q4-check scratch/q0/blog.json
+```
+
+专用遍历只读顶层标题。对照组用 `(document heading)` 选块，再取公开路径的 `:open` 检查
+级别与跳转位置。两边共用标题续行读取器。把目录中的跳转项按先序展开，用独立全量解析的
+`section` 事件检查层级、顺序和数目。再用新缓冲区在原文前加一个普通段落，建目录后在段落内插入
+两个汉字，重复核对。分开缓冲区可避免对照组已打开的标题索引影响惰性检查。
+
+固定语料 14,500 份没有顶层标题，检查空目录。211 篇博客有 772 个顶层标题，
+本地 133 份 Org 转换样本有 2,209 个。另有 13 个容器内标题不参与章节分组。
+两版字节码分别复核原文和编辑后的全部输入。仅使用 Imenu 时均未打开块内定位单元。
+
 ### Font Lock 着色回放
 
 离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。

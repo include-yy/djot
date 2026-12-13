@@ -209,7 +209,7 @@ Escape literal brackets in URLs, for example `[local](http://\[::1\]/)`.
 After package activation or loading `djot-mode.el`, open a `.dj` or
 `.djot` file, or run `M-x djot-mode` in an existing buffer. The mode
 derives from `text-mode` and inherits its `RET` and `TAB` bindings.
-It enables `djot-incremental-mode` locally. Highlighting and block queries
+It enables `djot-incremental-mode` locally. Imenu, highlighting and block queries
 share the cache. Switching modes or killing the buffer releases it.
 
 | Key | Command | Action |
@@ -223,6 +223,19 @@ On a separator, both block commands signal a user error. At the end of
 a file without a final newline, they use the last character. A narrowed
 preview treats the visible text as a separate document, so definitions
 outside the restriction are unavailable.
+
+### Heading navigation
+
+Use `M-x imenu` to jump to a section. A heading with subsections opens a
+submenu. Choose `..` there to jump to the parent heading itself. A jump
+lands on the first `#`, even when attributes precede the heading. Editing
+the buffer clears the menu so the next lookup uses current positions.
+
+Imenu follows Djot sections. A level-three heading directly under a
+level-one heading appears one submenu deeper. Headings inside quotes,
+lists, divs and footnotes do not open sections. Fenced examples are
+ignored. Multiline titles appear on one line with inline markup intact.
+Repeated names in the same menu get suffixes such as `(2)` and `(3)`.
 
 ### Syntax highlighting
 

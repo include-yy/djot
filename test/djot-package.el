@@ -20,6 +20,7 @@
 (declare-function djot-block-at-point "djot-incremental" ())
 (declare-function djot-source-path-at-point "djot-incremental" ())
 (declare-function djot-buffer-events "djot-incremental" ())
+(defvar imenu-create-index-function)
 
 (defun djot-package-describe ()
   "Write the package descriptor from the core library's headers."
@@ -87,6 +88,8 @@
             (should (eq major-mode 'djot-mode))
             (should (bound-and-true-p djot-incremental-mode))
             (insert "# Title\n\n`code`\n")
+            (should (equal (funcall imenu-create-index-function)
+                           '(("Title" . 1))))
             (font-lock-ensure)
             (should (eq (get-text-property 3 'face) 'djot-heading))
             (should (eq (get-text-property 11 'face) 'djot-code))

@@ -1285,5 +1285,49 @@ Narrowed text is an independent document."
         (when-let* ((block (djot-block-at-point)))
           (djot--source-query block))))))
 
+;;;; Document headings
+
+(defun djot--edit-heading (beg end &optional offset)
+  "Read (LEVEL POSITION TITLE) from a known heading block at BEG..END.
+POSITION points at the first #, adjusted by OFFSET for a temporary
+buffer.  Reuse the block readers without building an inline index."
+  (let* ((lines (djot--edit-lines beg end)) (n (length lines))
+         (i 0) attrs)
+    ;; An attribute value can itself contain a line starting with #.
+    (while (and (< i n) (eq (djot--first-nonblank-char (aref lines i)) ?\{)
+                (setq attrs (djot--try-block-attrs lines i n)))
+      (setq i (cdr attrs)))
+    (let ((heading (djot--block-heading lines i n nil)))
+      (goto-char beg)
+      (forward-line i)
+      (list (aref heading 1)
+            (+ (or offset 0) (point) (djot--first-nonblank-pos (aref lines i)))
+            (string-replace "\n" " " (aref heading 3))))))
+
+(defun djot--edit-headings (&optional offset)
+  "Collect section headings from refreshed blocks in source order."
+  (let (headings)
+    (dotimes (i (length djot--edit-blocks))
+      (let ((block (aref djot--edit-blocks i)))
+        (when (eq (aref block 3) 'heading)
+          (let ((shift (cdr (djot--edit-locate djot--edit-blocks i t))))
+            (push (djot--edit-heading (+ shift (aref block 0))
+                                      (+ shift (aref block 1)) offset)
+                  headings)))))
+    (nreverse headings)))
+
+(defun djot--headings ()
+  "Return fresh (LEVEL POSITION TITLE) records for accessible sections."
+  (save-excursion
+    (save-match-data
+      (let ((case-fold-search nil))
+        (if (and djot-incremental-mode (not (buffer-narrowed-p)))
+            (progn (djot--edit-refresh) (djot--edit-headings))
+          (let ((source (current-buffer)) (offset (1- (point-min))))
+            (with-temp-buffer
+              (insert-buffer-substring-no-properties source)
+              (djot--edit-rebuild)
+              (djot--edit-headings offset))))))))
+
 (provide 'djot-incremental)
 ;;; djot-incremental.el ends here

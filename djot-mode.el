@@ -11,6 +11,7 @@
 
 (require 'djot-incremental)
 (require 'font-lock)
+(require 'imenu)
 
 (defun djot--current-block ()
   "Return the top-level block at point or signal a user error.
@@ -42,6 +43,59 @@ Use \\[widen] to restore access to the whole buffer."
   "C-c C-@"   #'djot-mark-block
   "C-c C-n"   #'djot-narrow-to-block
   "C-c C-p"   #'djot-render-buffer)
+
+;;;; Section navigation
+
+(defun djot--imenu-label (title suffix)
+  "Leave space for SUFFIX when Imenu limits the length of TITLE."
+  (let ((room (and imenu-max-item-length
+                   (max 0 (- imenu-max-item-length (length suffix))))))
+    (concat (if (and room (> (length title) room))
+                (substring title 0 room)
+              title)
+            suffix)))
+
+(defun djot--imenu-siblings (items)
+  "Distinguish sibling ITEMS even after Imenu truncates long titles."
+  (let ((seen (make-hash-table :test #'equal)))
+    (puthash "*Rescan*" 1 seen)
+    (dolist (item items)
+      (let* ((key (djot--imenu-label (car item) ""))
+             (label key) (n (gethash key seen 1)))
+        (while (gethash label seen)
+          (setq n (1+ n)
+                label (djot--imenu-label key (format " (%d)" n))))
+        (puthash label 1 seen)
+        (puthash key n seen)
+        (setcar item label))))
+  items)
+
+(defun djot--imenu-tree (headings)
+  "Group fresh HEADINGS under the closest preceding lower level.
+Work backwards so children are complete when their parent is visited."
+  (let (stack)
+    (dolist (heading (nreverse headings))
+      (pcase-let ((`(,level ,pos ,title) heading)
+                  (children nil))
+        (while (and stack (> (caar stack) level))
+          (push (cdr (pop stack)) children))
+        (when (string-empty-p title) (setq title "(untitled)"))
+        (let ((target (if children
+                          (djot--imenu-siblings
+                           (cons (cons ".." pos) (nreverse children)))
+                        pos)))
+          (push (cons level (cons title target)) stack))))
+    (djot--imenu-siblings (mapcar #'cdr stack))))
+
+(defun djot--imenu-index ()
+  "Build an Imenu index of the document's top-level section headings."
+  (djot--imenu-tree (djot--headings)))
+
+(defun djot--imenu-after-change (_beg _end _old-length)
+  "Drop integer jump positions on edits, leaving the next scan to Imenu."
+  (when (and imenu--index-alist
+             (eq imenu-create-index-function #'djot--imenu-index))
+    (setq imenu--index-alist nil)))
 
 ;;;; Parser-driven Font Lock
 
@@ -202,8 +256,10 @@ The next fontification checks the actual extent after refreshing."
 ;;;###autoload
 (define-derived-mode djot-mode text-mode "Djot"
   "Major mode for editing Djot documents.
-Font Lock and block queries share the incremental cache.
+Imenu, Font Lock and block queries share the incremental cache.
 \\{djot-mode-map}"
+  (setq-local imenu-create-index-function #'djot--imenu-index)
+  (add-hook 'after-change-functions #'djot--imenu-after-change nil t)
   (setq-local font-lock-defaults '(djot--font-lock-keywords t))
   (setq-local font-lock-extend-region-functions
               (cons #'djot--font-lock-extend font-lock-extend-region-functions))
