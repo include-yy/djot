@@ -33,6 +33,9 @@ writes a UTF-8 fragment with LF line endings.
   distinguishes repeated names and refreshes jump positions after edits.
 - [Outline minor mode](README.md#folding-sections) can fold and navigate
   Djot sections. Heading examples in code fences stay part of the body.
+- [Follow links](README.md#following-links) with `C-c C-o`. Jump to reference
+  definitions, headings and footnotes, visit local files or open web links.
+  Use `M-,` to retrace jumps.
 - [`djot-source-path-at-point`](README.md#locating-nested-markup) reports
   nested block and inline ranges, including opening and closing markers.
   The editing cache builds a source index only for requested blocks.

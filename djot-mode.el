@@ -42,6 +42,7 @@ Use \\[widen] to restore access to the whole buffer."
   "C-c C-SPC" #'djot-mark-block
   "C-c C-@"   #'djot-mark-block
   "C-c C-n"   #'djot-narrow-to-block
+  "C-c C-o"   #'djot-follow-link
   "C-c C-p"   #'djot-render-buffer)
 
 ;;;; Section navigation
@@ -304,6 +305,61 @@ Include indentation in the match so motion always lands at line start."
     (forward-line 0)
     (skip-chars-forward " \t")
     (skip-chars-forward "#")))
+
+;;;; Following links
+
+(declare-function xref-push-marker-stack "xref" (&optional marker))
+(declare-function outline-show-entry "outline" ())
+
+(defun djot--visit-link (buffer pos)
+  "Visit POS in BUFFER, saving the origin in the standard xref history."
+  (require 'xref)
+  (xref-push-marker-stack)
+  (unless (eq buffer (current-buffer)) (switch-to-buffer buffer))
+  (when pos
+    (unless (<= (point-min) pos (point-max)) (widen))
+    (goto-char pos)
+    (when (and (bound-and-true-p outline-minor-mode)
+               (eq (get-char-property pos 'invisible) 'outline))
+      (save-restriction
+        (widen)
+        (outline-show-entry)))))
+
+(defun djot--follow-file (target)
+  "Visit an existing local file, optionally at a Djot heading."
+  (let* ((hash (string-search "#" target))
+         (path (djot--decode-link (substring target 0 hash)))
+         (file (expand-file-name path))
+         (fragment (and hash (djot--decode-link (substring target (1+ hash))))))
+    (unless (and (not (file-remote-p file)) (file-regular-p file)
+                 (file-readable-p file))
+      (user-error "No readable local file: %s" path))
+    (let* ((buffer (find-file-noselect file))
+           (pos (when fragment
+                  (with-current-buffer buffer
+                    (and (derived-mode-p 'djot-mode)
+                         (djot--link-at-point fragment))))))
+      (when (and fragment (not pos))
+        (user-error "No Djot heading with ID %s" fragment))
+      (djot--visit-link buffer pos))))
+
+(defun djot-follow-link ()
+  "Follow the innermost Djot link, image or footnote at point.
+Jump to a reference definition or heading, visit a local file, or
+open a web or mail link with `browse-url'.  Use \\[xref-go-back] to
+return after a jump.  Widen if the destination is outside narrowing."
+  (interactive)
+  (let ((target (djot--link-at-point))
+        (case-fold-search t))
+    (cond
+     ((not target) (user-error "No resolved Djot link at point"))
+     ((integerp target) (djot--visit-link (current-buffer) target))
+     ((string-match-p "\\`\\(?:https?://\\|mailto:\\)" target)
+      (browse-url target))
+     ((and (string-match-p "\\`[a-z][a-z0-9+.-]*:" target)
+           (not (file-name-absolute-p target)))
+      (user-error "Unsupported link scheme"))
+     (t (djot--follow-file target)))))
 
 (defun djot--mode-cleanup ()
   "Release the local Djot cache when leaving the mode."

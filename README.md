@@ -218,6 +218,7 @@ share the cache. Switching modes or killing the buffer releases it.
 |---|---|---|
 | `C-c C-SPC` or `C-c C-@` | `djot-mark-block` | Select the outermost block at point, including attached attributes and any final newline. |
 | `C-c C-n` | `djot-narrow-to-block` | Restrict the buffer to that block. Use `C-x n w` to widen. |
+| `C-c C-o` | `djot-follow-link` | Follow the innermost link, image or footnote at point. Use `M-,` to return from a jump. |
 | `C-c C-p` | `djot-render-buffer` | Preview the accessible text as an HTML fragment. |
 
 For example, inside a list item, marking selects the whole list.
@@ -225,6 +226,26 @@ On a separator, both block commands signal a user error. At the end of
 a file without a final newline, they use the last character. A narrowed
 preview treats the visible text as a separate document, so definitions
 outside the restriction are unavailable.
+
+### Following links
+
+Put point on a label or its destination and press `C-c C-o`. For example,
+in `[read *this*][guide]`, pressing it on `this` jumps to the effective
+`[guide]:` definition. Implicit references such as `[guide][]` and
+footnotes such as `[^note]` work in either direction in the document.
+
+- Heading references and inline fragments such as `[intro](#Introduction)`
+  jump to the heading marker. A jump can reveal folded text or widen the
+  buffer if the target is outside the restriction.
+- HTTP, HTTPS and mail links use Emacs's `browse-url`. Local paths visit
+  existing files. A path such as `notes.dj#Introduction` can also select
+  a heading in another Djot file.
+- Press `M-,` (`xref-go-back`) repeatedly to retrace jumps in Emacs.
+  Returning restores the position. It does not restore earlier folds
+  or narrowing. Browser launches do not add an Emacs jump.
+
+Navigation reads the whole document on demand. Missing definitions,
+unknown heading IDs and literal examples inside fences leave point in place.
 
 ### Heading navigation
 

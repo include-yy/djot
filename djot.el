@@ -57,6 +57,16 @@
 (defvar djot--source-block-function nil)
 (defvar djot--definition-item-function nil
   "Optional observer of top-level definition items during editor indexing.")
+(defvar djot--definition-function nil
+  "Optional observer of definition writes during a navigation scan.
+Called with TABLE, KEY, LINE and marker offset.  TABLE is the symbol
+`heading' for an emitted ID.  When merging notes, LINE is the source
+table and the offset is nil.")
+
+(defmacro djot--record-definition (table key line pos)
+  "Report the position of KEY to the optional definition observer."
+  `(when djot--definition-function
+     (funcall djot--definition-function ,table ,key ,line ,pos)))
 
 (defmacro djot--source-inline (type text beg end &optional from to)
   "Report TEXT[BEG..END) of TYPE with optional body bounds FROM and TO."
@@ -992,14 +1002,16 @@ Return (LABEL . BODY-START) without copying the body, or nil."
 TAIL contains ordinary lazy lines belonging to the innermost paragraph.
 A note containing only another definition has no visible body.  Direct
 definitions replace earlier entries, nested ones only fill missing keys."
-  (let ((direct t) child)
+  (let ((direct t) (start 0) child)
     (while (and (< (cdr def) (length line))
                 (= (aref line (cdr def)) ?\[)
                 (setq child (djot--footnote-def-match line (cdr def))))
       (when (or direct (not (gethash (car def) notes)))
+        (djot--record-definition notes (car def) line start)
         (puthash (car def) [] notes))
-      (setq direct nil def child))
+      (setq direct nil start (cdr def) def child))
     (when (or direct (not (gethash (car def) notes)))
+      (djot--record-definition notes (car def) line start)
       (let ((first (substring line (cdr def))))
         (puthash (car def) (if tail (vconcat (cons first tail)) (vector first))
                  notes)))))
@@ -1125,10 +1137,10 @@ Return the limits in document order.  Blank lines do not end a note."
            (not (and (djot--list-plausible-p text 0)
                      (djot--list-marker-match text t))))))
 
-(defun djot--register-note-body (label first reversed notes indent column)
+(defun djot--register-note-body (label first reversed notes indent column line)
   "Register LABEL with FIRST and its REVERSED continuation lines in NOTES.
 INDENT is the minimum indentation of an explicit continuation.
-COLUMN is the position of the first character after the marker.
+COLUMN is the position of the first character after the marker on LINE.
 Peel complete child definitions together.  Leave siblings, dedented
 continuations and complex leading blocks to the ordinary prescan.
 Return (BODY . NESTED) for the innermost body and its rescan flag."
@@ -1147,8 +1159,9 @@ Return (BODY . NESTED) for the innermost body and its rescan flag."
                 (setq child (djot--footnote-def-match (car next) indent))
                 (> (car limits) (djot--first-nonblank-pos (car next))))
       (when (or direct (not (gethash label notes)))
+        (djot--record-definition notes label line 0)
         (puthash label (vector first) notes))
-      (setq direct nil label (car child)
+      (setq direct nil label (car child) line (car next)
             column (cdr child) first (substring (car next) column)
             lines (cdr next) limits (cdr limits)
             indent (1+ (djot--first-nonblank-pos (car next)))))
@@ -1168,6 +1181,7 @@ Return (BODY . NESTED) for the innermost body and its rescan flag."
           (when (and pos (> pos 0))
             (aset body (1+ i) (substring line (min pos indent))))))
       (when (or direct (not (gethash label notes)))
+        (djot--record-definition notes label line 0)
         (puthash label body notes))
       (cons body nested))))
 
@@ -1229,6 +1243,7 @@ continuation in LINES, cache its first text position in FPOS-VEC."
       (push (substring (aref lines i) text-start) parts)
       (setq i (1+ i)))
     (when parts (setq url (apply #'concat url (nreverse parts))))
+    (djot--record-definition links label (aref lines start) indent)
     (puthash label (cons url (djot--finish-attrs attr-groups)) links)
     i))
 
@@ -1366,7 +1381,7 @@ Inside a note, queue nested bodies in CHILDREN instead."
         (setq body (djot--register-note-line line match notes (nreverse tail)))
       (let* ((indent (1+ (djot--first-nonblank-pos line)))
              (result (djot--register-note-body
-                      (car match) first tail notes indent (cdr match))))
+                      (car match) first tail notes indent (cdr match) line)))
         (setq body (car result) nested (cdr result))))
     ;; A definition chain may have peeled several labels.  Only the
     ;; final body owns the end of the physical input.
@@ -1579,6 +1594,8 @@ gaps, after all direct definitions in the current body are known."
       (aset ctx 6 owner))
     (maphash (lambda (key value)
                (unless (and queue (gethash key notes))
+                 (djot--record-definition notes key (djot--ctx-footnotes local)
+                                          nil)
                  (puthash key value notes)))
              (djot--ctx-footnotes local))
     (when queue
@@ -1790,7 +1807,7 @@ CTX distinguishes an unterminated final line from a container boundary."
         (push (list 'str body) events))
       (cons '(end code-block) events))))
 
-(defun djot--push-heading (ctx heading attrs events section-owner)
+(defun djot--push-heading (ctx heading attrs events section-owner line pos)
   "Push HEADING with ATTRS onto reversed EVENTS using CTX.
 Only top-level headings have a SECTION-OWNER parser.  Nested headings
 carry their own ID instead of putting it on a section."
@@ -1810,6 +1827,7 @@ carry their own ID instead of putting it on a section."
           (cond
            ((and nested (not explicit-id)) (cons (cons "id" id) attrs))
            ((or nested (not explicit-id)) attrs))))
+    (djot--record-definition 'heading id line pos)
     ;; Inline markup can give a heading a second, plain-text reference label.
     (unless registered
       (let ((links (djot--ctx-links ctx)) (label (djot--normalize-ref plain)))
@@ -2033,7 +2051,7 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
               (setq events
                     (djot--push-heading
                      ctx heading pending-attrs events
-                     (unless outer-limits parser))
+                     (unless outer-limits parser) line fpos)
                     i (aref heading 2)))
 
              ;; Fenced code and raw blocks inside containers.

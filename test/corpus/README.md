@@ -70,7 +70,8 @@ python3 -B test/ci.py --expect-version 30.1
 - `installed package` 在临时目录运行[打包脚本](../release.py)。安装后在两个新进程中
   [验证加载顺序](../djot-package.el)。激活包时三个模块均未加载。第一条路径检查 13 个自动加载入口
   及其所属文件，先渲染、读取 Pull，再查块、路径和快照，全程不加载主模式。第二条路径直接访问
-  `.dj` 和 `.djot`，检查命令、Imenu、Font Lock 以及 Outline 折叠和展开。CI 只保留日志中的摘要，临时安装包随测试清理。
+  `.dj` 和 `.djot`，检查命令、Imenu、Font Lock、Outline 折叠和标题锚点跳转。
+  CI 只保留日志中的摘要，临时安装包随测试清理。
   如需保留 tar，单独运行 `python3 -B test/release.py --output scratch/package-check`，选择未使用的目录。
 - `check.py --baseline` 核对 `1fab2fd` 的历史输出和差异编号。
 - `djot-test-source-batch` 对三份指南和同一批 14,500 份输入开关源码记录，比较事件和 HTML，
@@ -107,6 +108,22 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 横跨失效区域的列表、列表项和定义保留起点，末尾按长度差移动。若末段尾部空白改变，列表项与定义
 止于最后一个非空白字符之后。另将分项查询的结果逐字符与未拆分的原列表对照。
 这里验证源码位置，实际显示的 face 由 Font Lock 测试核对。
+
+### 链接与脚注导航
+
+[主模式用例](../djot-mode-tests.el#L718)覆盖同名定义、嵌套脚注、带格式的隐式引用、标题 ID、
+围栏和未完成的输入。在独立的 xref 历史中连续跳转，修改前文后逐次返回。相对路径用临时目录里的
+Djot 文件验证，测试结束即清理。外部链接由测试函数接收，不启动浏览器。
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
+  -l ./test/djot-mode-tests.el --eval '(ert-run-tests-batch-and-exit "djot-mode-test-link")'
+```
+
+另做整批对照时，使用 [Q0](#q0-源码索引审查) 的固定语料和博客输入。按[导航读取顺序](../../docs/architecture.zh-CN.md#链接与脚注导航)
+解析一次，在行内回调中对每个链接和图片调用 `djot--navigation-target`。定义位置按登记的坐标
+换回链接表中的 URL，保留缺失目标的 `nil`。按原顺序与 `djot-parse` 中的 `:href`、`:src` 逐项比较。
+这项检查核对目标值，定义跳转位置由手写用例另行验证。
 
 ### Q0 源码索引审查
 
@@ -214,9 +231,9 @@ DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-
 
 ### Q4 Imenu 对照
 
-[主模式测试](../djot-mode-tests.el#L496)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
+[主模式测试](../djot-mode-tests.el#L498)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
 多行属性与续行、关闭自动重扫后的真实跳转、缩窄和关闭增量缓存。
-[Outline 用例](../djot-mode-tests.el#L587)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
+[Outline 用例](../djot-mode-tests.el#L589)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
 [查询对照](query-imenu.el)单独运行。沿用 [Q3](#q3-查询执行器) 准备的 JSON 输入和 Bash 数组。
 
 ```bash

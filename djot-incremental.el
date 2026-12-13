@@ -1329,5 +1329,114 @@ buffer.  Reuse the block readers without building an inline index."
               (djot--edit-rebuild)
               (djot--edit-headings offset))))))))
 
+;;;; Link navigation
+
+(defun djot--navigation-record (locations table key source offset)
+  "Mirror a parser definition write or note merge in LOCATIONS.
+Each parser table has its own map from normalized names to positions."
+  (let* ((positions (or (gethash table locations)
+                        (puthash table (make-hash-table :test #'equal)
+                                 locations)))
+         (pos (if offset
+                  (when-let* ((start (string-match-p "[^ \t]" source offset))
+                              (index (djot--source-pos source start)))
+                    (1+ index))
+                (when-let* ((child (gethash source locations)))
+                  (gethash key child)))))
+    ;; An explicit ID can be repeated.  A fragment selects its first use.
+    (unless (and (eq table 'heading) (gethash key positions))
+      (puthash key pos positions))))
+
+(defun djot--navigation-lookup (locations table key)
+  (when-let* ((positions (gethash table locations)))
+    (gethash key positions)))
+
+(defun djot--navigation-target (ctx locations type text beg end from to)
+  "Read a confirmed link in logical TEXT, without container prefixes.
+Resolve references now, before later headings add plain-text aliases.
+Only the occurrence at point needs its suffix and implicit label read."
+  (cond
+   ((eq type 'footnote-ref)
+    (djot--navigation-lookup locations (djot--ctx-footnotes ctx)
+                             (djot--normalize-ref (substring text from to))))
+   ((eq (aref text beg) ?<)
+    (let ((url (substring text from to)))
+      (if (string-search ":" url) url (concat "mailto:" url))))
+   (t
+    (let* ((djot--source-inline-function nil)
+           (pairs (djot--inline-pairs text beg end))
+           (suffix (djot--label-suffix text (1+ to) end pairs (eq type 'image)))
+           (target (and suffix (aref suffix 1))))
+      (pcase (and suffix (aref suffix 0))
+        ('inline target)
+        ('reference
+         (let* ((label (or target (djot--heading-id-text
+                                   (substring text from to) ctx)))
+                (key (djot--normalize-ref label))
+                (links (djot--ctx-links ctx))
+                (entry (and (not (string-empty-p key)) (gethash key links))))
+           (when entry
+             (or (djot--navigation-lookup locations links key)
+                 (car entry))))))))))
+
+(defun djot--decode-link (text)
+  "Decode percent escapes in a local path or fragment as UTF-8."
+  (decode-coding-string (url-unhex-string (encode-coding-string text 'utf-8))
+                        'utf-8))
+
+(defun djot--navigation-unused-notes (parser)
+  "Read links inside definitions not reached by PARSER."
+  ;; Unpublished notes can contain links but cannot supply HTML anchors.
+  (let ((ctx (aref parser 4))
+        (djot--definition-function nil)
+        (seen (and (aref parser 7) (aref (aref parser 7) 1))))
+    (maphash (lambda (key body)
+               (unless (and seen (gethash key seen))
+                 (djot--run-blocks (list nil (vector 'body body ctx)))))
+             (djot--ctx-footnotes ctx))))
+
+(defun djot--link-at-point (&optional fragment)
+  "Return an absolute destination position or URL for the link at point.
+With FRAGMENT, locate that heading ID instead of reading a link.
+Use a private tagged parse on demand.  The normal editing cache does
+not retain definition origins or the logical text of multiline links."
+  (save-excursion
+    (save-match-data
+      (save-restriction
+        (widen)
+        (when (and (eobp) (not (bolp))) (backward-char))
+        (let* ((case-fold-search nil)
+               (pos (1- (point)))
+               (locations (make-hash-table :test #'eq))
+               (djot--definition-function
+                (lambda (table key line offset)
+                  (djot--navigation-record locations table key line offset)))
+               (parser (djot--edit-parser 1 (point-max) t))
+               (ctx (aref parser 4))
+               target
+               (djot--source-inline-function
+                (lambda (type text beg end from to)
+                  ;; Outer labels are reported before their children.
+                  (when-let* (((not fragment))
+                              ((memq type '(link image footnote-ref)))
+                              (a (djot--source-pos text beg))
+                              ((<= a pos))
+                              (b (djot--source-end text end))
+                              ((< pos b)))
+                    (setq target (djot--navigation-target
+                                  ctx locations type text beg end from to))))))
+          ;; Keep the renderer's first-reference order for heading IDs.
+          (while (djot-parser-next parser))
+          (unless (or fragment target)
+            (djot--navigation-unused-notes parser))
+          (cond
+           (fragment (djot--navigation-lookup locations 'heading fragment))
+           ((integerp target) target)
+           ((or (null target) (string-empty-p target)) nil)
+           ((string-prefix-p "#" target)
+            (djot--navigation-lookup locations 'heading
+                                     (djot--decode-link (substring target 1))))
+           (t (substring-no-properties target))))))))
+
 (provide 'djot-incremental)
 ;;; djot-incremental.el ends here

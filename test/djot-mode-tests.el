@@ -23,7 +23,8 @@
 
 (ert-deftest djot-mode-test-commands ()
   "Keep block commands local and inherit ordinary text editing."
-  (dolist (fn '(djot-mode djot-mark-block djot-narrow-to-block))
+  (dolist (fn '(djot-mode djot-mark-block djot-narrow-to-block
+                djot-follow-link))
     (should (commandp fn))
     (should (equal (func-arity fn) '(0 . 0))))
   (with-temp-buffer
@@ -36,6 +37,7 @@
     (should (eq (key-binding (kbd "C-c C-SPC")) #'djot-mark-block))
     (should (eq (key-binding (kbd "C-c C-@")) #'djot-mark-block))
     (should (eq (key-binding (kbd "C-c C-n")) #'djot-narrow-to-block))
+    (should (eq (key-binding (kbd "C-c C-o")) #'djot-follow-link))
     (should (eq (key-binding (kbd "C-c C-p")) #'djot-render-buffer))))
 
 (ert-deftest djot-mode-test-mark-and-narrow ()
@@ -708,5 +710,165 @@
       (should (outline-on-heading-p))
       (should-not djot--edit-paths)
       (unless cached (should-not djot--edit-owner)))))
+
+;;;; Link navigation
+
+(require 'xref)
+
+(ert-deftest djot-mode-test-link-definition ()
+  "Follow the parser's effective definition, including forward references."
+  (dolist (case
+           '(("[see *more*][ref]\n\n[ref]: old\n\n> [ref]: new"
+              "more" "[ref]: new")
+             ("![a *word*][]\n\n[a word]: photo.png" "word" "[a word]:")
+             ("> [*two*\n> lines][]\n\n[two lines]: /ok" "lines" "[two lines]:")
+             ("[a][key]{.c}\n\n[key]: #id\n\n{#id}\n# Name"
+              ".c" "[key]:")
+             ("[call][A]\n\n# A\n\n[A]: /explicit" "call" "[A]:")
+             ("[A][]\n\n# A\n\n# A" "[A]" "# A")
+             ("[go](#A-1)\n\n# A\n\n# A\n\nlast" "go" "# A\n\nlast")
+             ("[go](#x)\n\n{#x}\n   ## 中文" "go" "## 中文")
+             ("[go](#%E4%B8%AD)\n\n# 中" "go" "# 中")
+             ("[go](#Title)\n\n> # Title" "go" "# Title")
+             ("[^a]\n\n[^a]: old\n\n[^a]: new" "^a" "[^a]: new")
+             ("[^b]\n\n[^a]: [^b]: nested" "^b" "[^b]: nested")
+             ("[^b]\n\n[^a]: text\n\n  [^b]: nested" "^b" "[^b]: nested")
+             ("[^b]\n\n[^b]: main\n\n[^a]: [^b]: nested" "^b" "[^b]: main")
+             ("[^b]\n\n> [^b]: quoted" "^b" "[^b]: quoted")
+             ("[^a]: [go][r]\n\n[r]: url" "go" "[r]:")))
+    (pcase-let ((`(,source ,needle ,destination) case))
+      (ert-info ((format "Source %S" source))
+        (with-temp-buffer
+          (insert source)
+          (djot-mode)
+          (goto-char 1)
+          (search-forward needle)
+          (backward-char)
+          (let ((pos (point)) (target (djot--link-at-point)))
+            (should (= (point) pos))
+            (goto-char 1)
+            (search-forward destination)
+            (should (equal target (match-beginning 0)))))))))
+
+(ert-deftest djot-mode-test-link-inline ()
+  "Pass decoded inline links to the configured browser without opening it."
+  (dolist (case '(("[*go*](https://a.org/a\\(b\\)){.c}" "go"
+                   "https://a.org/a(b)")
+                  ("<foo@example.org>" "foo" "mailto:foo@example.org")
+                  ("[![x](https://a.org/i)](https://a.org/p)" "x"
+                   "https://a.org/i")
+                  ("[![x](https://a.org/i)](https://a.org/p)" "/p"
+                   "https://a.org/p")))
+    (with-temp-buffer
+      (insert (car case))
+      (djot-mode)
+      (goto-char 1)
+      (search-forward (cadr case))
+      (let* ((pos (point)) seen
+             (capture (lambda (url &rest _) (setq seen url))))
+        (unwind-protect
+            (progn
+              (advice-add 'browse-url :override capture)
+              (djot-follow-link))
+          (advice-remove 'browse-url capture))
+        (should (equal seen (nth 2 case)))
+        (should (= pos (point)))))))
+
+(ert-deftest djot-mode-test-link-return ()
+  "Return twice, following edits, without polluting the user's history."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "[go](#Next)\n\n# Next\n\nnote[^n]\n\n[^n]: body")
+      (djot-mode)
+      (let* ((history (cons nil nil))
+             (xref-history-storage (lambda () history)))
+        (goto-char 2)
+        (djot-follow-link)
+        (should (looking-at "# Next"))
+        (search-forward "[^n")
+        (djot-follow-link)
+        (should (looking-at "\\[\\^n\\]: body"))
+        (save-excursion (goto-char 1) (insert "intro\n\n"))
+        (xref-go-back)
+        (should (looking-at "]\n\n"))
+        (xref-go-back)
+        (should (looking-at "go]"))
+        (should-not (car history))))))
+
+(ert-deftest djot-mode-test-link-invalid ()
+  "Failure leaves point, the restriction and xref history alone."
+  (dolist (text '("[x][missing]" "[x](#missing)" "[^missing]" "[x]()"
+                  "~~~\n[x](url)\n~~~" "`[x](url)`" "[x](javascript:bad)"
+                  "[x](no-such-djot-test-file.dj)" "[x](unfinished"
+                  "[a][]\n\n# *a*" "[x](#Hidden)\n\n[^n]: # Hidden"))
+    (with-temp-buffer
+      (insert text)
+      (djot-mode)
+      (goto-char 1)
+      (search-forward "[")
+      (let* ((history (cons nil nil)) (pos (point))
+             (xref-history-storage (lambda () history)))
+        (should-error (djot-follow-link) :type 'user-error)
+        (should (= pos (point)))
+        (should-not (car history))))))
+
+(ert-deftest djot-mode-test-link-updated ()
+  "Use current coordinates, even with a narrowed or folded source."
+  (with-temp-buffer
+    (insert "# Top\n\n[go](#Top)")
+    (should (equal 1 (djot--link-at-point)))
+    (should (eobp)))
+  (with-temp-buffer
+    (insert "# Top\n\n[see][r]\n\n[r]: old\n")
+    (djot-mode)
+    (outline-minor-mode 1)
+    (let* ((history (cons nil nil))
+           (xref-history-storage (lambda () history))
+           (events (djot-buffer-events)))
+      (goto-char 9)
+      (should (= 18 (djot--link-at-point)))
+      (should (eq events (djot-buffer-events)))
+      (save-excursion (goto-char (point-max)) (insert "\n[r]: new"))
+      (narrow-to-region 8 16)
+      (djot-follow-link)
+      (should (looking-at "\\[r\\]: new"))
+      (goto-char 1)
+      (outline-hide-subtree)
+      (goto-char 10)
+      (djot-follow-link)
+      (should-not (invisible-p (point)))
+      (should (looking-at "\\[r\\]: new")))))
+
+(ert-deftest djot-mode-test-link-file ()
+  "Follow a relative file link to a heading and return to the source."
+  (let* ((dir (make-temp-file "djot-follow-" t))
+         (file (expand-file-name "my page.dj" dir))
+         (history (cons nil nil))
+         (xref-history-storage (lambda () history)))
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-file file (insert "# First\n\n# Second"))
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (setq default-directory (file-name-as-directory dir))
+            (insert "[go](my%20page.dj#Second) [bad](my%20page.dj#absent)")
+            (djot-mode)
+            (goto-char 2)
+            (let ((origin (current-buffer)))
+              (djot-follow-link)
+              (should (file-equal-p buffer-file-name file))
+              (should (looking-at "# Second"))
+              (xref-go-back)
+              (should (eq (current-buffer) origin))
+              (should (= (point) 2))
+              (search-forward "bad")
+              (let ((pos (point)))
+                (should-error (djot-follow-link) :type 'user-error)
+                (should (eq (current-buffer) origin))
+                (should (= (point) pos))
+                (should-not (car history))))))
+      (when-let* ((dest (find-buffer-visiting file))) (kill-buffer dest))
+      (delete-directory dir t))))
 
 ;;; djot-mode-tests.el ends here
