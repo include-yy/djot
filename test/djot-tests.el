@@ -1865,9 +1865,12 @@
       (should-not djot--edit-dirty))))
 
 (ert-deftest djot-test-incremental-structural-edits ()
-  "Rebuild when blanks, definitions, section IDs or note order can change."
-  (dolist (case '(("First line\nanother\n\nLast" "line" "line\n\nsplit")
-                  ("First\n\nLast" "\n\n" "\n")
+  "Rebuild for ambiguous splits, definitions, headings and note order."
+  (dolist (case '(("First text\n\nLast" "text" "a\n\n# Title")
+                  ("First text\n\nLast" "text" "a\n\n  - nested")
+                  ("First text\n\nLast" "text" "a\n\n[ref]: /target")
+                  ("First text\n\nLast" "text" "a\n\nbody[^note]")
+                  ("First[^n]\n\nLast\n\n[^n]: note" "\n\n" "\n")
                   ("See [Name][].\n\n# Name" "# Name" "# New name")
                   ("See [x][r].\n\n[r]: /old" "/old" "/new")
                   ("First[^a]\n\n[^a]: A\n[^b]: B" "[^a]" "[^b]")
@@ -3730,6 +3733,92 @@ and complete source path, allowing for the shift of the suffix."
     (should (zerop (hash-table-count djot--edit-paths)))
     (djot-test--check-item-paths (djot-block-at-point))
     (should (equal (djot-parse (buffer-string)) (djot-buffer-events)))))
+
+;;;; Local structural changes
+
+(ert-deftest djot-test-paragraph-split-and-join ()
+  "Repartition private groups without shifting unrelated public snapshots."
+  (dolist (case '(("First line\nanother\n\nLast" "line" "line\n\nsplit")
+                  ("First\n\nLast" "\n\n" "\n")
+                  ("First\n\nLast" "\n\n" "")
+                  ("a *oneTwo*\n\nlast" "Two" "\n\nTwo")))
+    (with-temp-buffer
+      (insert (car case))
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let ((ctx djot--edit-context))
+        (goto-char 1)
+        (search-forward (nth 1 case))
+        (djot-test--source-edit (lambda () (replace-match (nth 2 case) t t)))
+        (should (eq ctx djot--edit-context))))))
+
+(ert-deftest djot-test-paragraph-repartition-offsets ()
+  "Keep shifted blocks, list items and table rules valid after repartition."
+  (with-temp-buffer
+    (insert "intro text\n\n# Title\n\nfirst *oneTwo*\n\n"
+            ": term\n\n  plain *body*\n\n| cell |\n\nlast text\n")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (let ((ctx djot--edit-context))
+      (goto-char 4)
+      (djot-test--source-edit (lambda () (insert "文")))
+      (search-forward "one")
+      (dotimes (_ 3)
+        (djot-test--source-edit (lambda () (insert "\n\n")))
+        (djot-test--source-edit (lambda () (delete-char -2))))
+      (search-forward "plain ")
+      (djot-test--source-edit (lambda () (insert "new ")))
+      (search-forward "cell")
+      (djot-test--source-edit (lambda () (insert "x")))
+      (should (eq ctx djot--edit-context))
+      (should (equal (djot-events-to-html (djot-buffer-events))
+                     (djot-render-html (buffer-string)))))))
+
+(ert-deftest djot-test-paragraph-split-undo ()
+  "Undo a split and reject stale separator information after a second edit."
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "first second\n\nlast")
+    (djot-incremental-mode 1)
+    (let ((old (djot-buffer-events)) (ctx djot--edit-context))
+      (goto-char 7)
+      (undo-boundary)
+      (insert "\n\n")
+      (undo-boundary)
+      (djot-test--check-buffer-events)
+      (undo 1)
+      (should (equal old (djot-test--check-buffer-events)))
+      (should (eq ctx djot--edit-context))
+      (goto-char 1)
+      (search-forward "\n\n")
+      (delete-char -1)
+      (should djot--edit-join)
+      (insert "# New\n")
+      (djot-test--check-buffer-events)
+      (should-not (eq ctx djot--edit-context))
+      (should-not djot--edit-join))))
+
+(ert-deftest djot-test-attributed-code-edit ()
+  "Only the body can reuse a fence's language and attribute groups."
+  (dolist (block '("{.lisp}\n```\n(+ 1 2)\n```"
+                   "{}\n\n{.lisp}\n{#a key=\"v\"}\n~~~ elisp\n(+ 1 2)\n~~~"
+                   "{.lisp}\r\n  ~~~ elisp\r\n  (+ 1 2)\r\n  ~~~"
+                   "{.lisp}\n~~~ =html\n(+ 1 2)\n~~~"))
+    (with-temp-buffer
+      (insert "lead\n\n" block "\n\n# After\n")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let ((ctx djot--edit-context))
+        (goto-char 1)
+        (search-forward "(+ 1")
+        (djot-test--source-edit (lambda () (insert "2")))
+        (should (eq ctx djot--edit-context))
+        (should (equal (djot-events-to-html (djot-buffer-events))
+                       (djot-render-html (buffer-string))))
+        (search-backward ".lisp")
+        (forward-char 1)
+        (djot-test--source-edit (lambda () (insert "new-")))
+        (should-not (eq ctx djot--edit-context))))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

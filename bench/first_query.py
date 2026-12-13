@@ -117,15 +117,20 @@ def measure(root, emacs, env):
                 op = row[2]
                 full, source, local, slots, keys = map(int, row[7:])
                 expected = 0 if op == "pull" else 1
-                if (op == "split-path" or (op == "edit-path" and variant != "current")
+                # Only the intro splits into two independently editable runs.
+                # Dense would start the second paragraph with "*this*".
+                if ((op == "split-path" and (variant != "current" or row[1] != "intro"))
+                        or (op == "edit-path" and variant != "current")
                         or (variant == "base" and op in ("preview-path", "preview-paint"))):
                     expected = 2
                 reads = int(op not in ("preview", "pull"))
-                # Top-level paragraphs try a local read before rejecting a split.
-                attempt = op == "edit-path" or (op == "split-path" and row[1] != "body")
+                # E6 first tries the old paragraph, then reads the two halves.
+                attempts = int(op == "edit-path")
+                if op == "split-path" and row[1] != "body":
+                    attempts = 3
                 indexed = op != "pull" and (op != "preview" or variant != "base")
                 if (full != expected or source != reads or keys != reads
-                        or local != int(attempt and variant == "current")
+                        or local != (attempts if variant == "current" else 0)
                         or bool(slots) != indexed):
                     raise ValueError(f"Unexpected reads for {variant}: {row}")
                 queries.append([variant, turn, *row])

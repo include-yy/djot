@@ -267,9 +267,13 @@ of later entries until lookup, without attaching markers to the buffer.
 See the [index rebuild measurements (中文)](docs/history/integer-offsets.zh-CN.md).
 
 Paragraphs qualify when blank lines or document edges isolate them and their
-lines can be recognized as ordinary prose. Editing a header or data cell
+lines can be recognized as ordinary prose. Splitting one such paragraph
+into two or joining two neighbors can reuse the surrounding events. These
+edits still resize the position indexes. Closed top-level fences can have
+attached attributes. Editing the body retains those attributes and the
+language tag. Editing a header or data cell
 can reparse the entire table locally when row count, indentation and cell
-counts stay stable. Changes to alignment rows, captions, block boundaries,
+counts stay stable. Changes to alignment rows, captions, fence boundaries,
 definitions, headings or footnote reference order rebuild the index.
 In an unindented top-level definition list, editing ordinary prose can
 refresh just the paragraph's events and highlighting. Block

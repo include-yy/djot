@@ -62,7 +62,7 @@ Otherwise measure elapsed time.  Each edit starts with the original text."
                       (djot-bench--elapsed nil (or repeats 1) op nil))))
               (push (list name (not (eq before djot--edit-context)) result)
                     rows)))))
-    ;; Only the editable-range index is needed for snapshots and previews.
+    ;; Start with an event snapshot before any explicit block query.
     (with-temp-buffer
       (insert doc)
       (djot-edit-bench--locate start (car djot-edit-bench--targets))
@@ -103,7 +103,7 @@ Otherwise measure elapsed time.  Each edit starts with the original text."
                (lambda () (insert "x") (djot-block-at-point)))
       (when djot--edit-result (error "Block lookup materialized a snapshot"))
       (funcall sample 'assemble #'djot-buffer-events))
-    ;; Start each snapshot edit with exactly one fresh range index.
+    ;; Start each snapshot edit with a fresh pair of indexes.
     (dolist (target djot-edit-bench--targets)
       (with-temp-buffer
         (insert doc)

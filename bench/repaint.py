@@ -14,14 +14,13 @@ import copies
 BASE = "31930951b319e0f6d8fa9e33761d4c2862a842e0"
 
 
-def build(work, emacs, variant):
+def build(work, emacs, variant, revision=BASE, drivers=("bench/bench-repaint.el",)):
     work.mkdir()
     sources = []
-    for path in (*copies.LIBS, "bench/bench-copies.el", "test/djot-mode-tests.el",
-                 "bench/bench-repaint.el"):
+    for path in (*copies.LIBS, "bench/bench-copies.el", "test/djot-mode-tests.el", *drivers):
         name = Path(path).name
-        if variant == "base" and path in copies.LIBS:
-            data = subprocess.check_output(["git", "show", f"{BASE}:{path}"], cwd=copies.ROOT)
+        if variant == "base" and path not in drivers:
+            data = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=copies.ROOT)
         else:
             data = (copies.ROOT / path).read_bytes()
         (work / name).write_bytes(data)
@@ -62,8 +61,8 @@ def measure(root, emacs, env):
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(run=measure, description=__doc__):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--emacs")
     parser.add_argument("--repo", type=Path, default=copies.matklad.CACHE)
     parser.add_argument("--output", type=Path, required=True)
@@ -77,7 +76,7 @@ def main():
         article = root / "sample.dj"
         article.write_bytes(articles[copies.ARTICLE].encode())
         env = dict(os.environ, DJOT_COPY_ARTICLE=str(article))
-        results = measure(root, copies.check.find_emacs(args.emacs), env)
+        results = run(root, copies.check.find_emacs(args.emacs), env)
     args.output.mkdir(parents=True)
     for name, (header, rows) in results.items():
         with (args.output / f"{name}.csv").open("x", encoding="ascii", newline="") as f:
