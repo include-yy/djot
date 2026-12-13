@@ -228,6 +228,49 @@ emacs -Q --batch -L . "${q4[@]}" -f djot-q4-check scratch/q0/blog.json
 本地 133 份 Org 转换样本有 2,209 个。另有 13 个容器内标题不参与章节分组。
 两版字节码分别复核原文和编辑后的全部输入。仅使用 Imenu 时均未打开块内定位单元。
 
+### Q5 声明式高亮
+
+[高亮探针](query-font-lock.el)只在批处理进程中临时替换着色函数。每次在独立缓冲区从头着色时恢复主线画法，
+让编辑回放能发现两种画法的差异。以下 Bash 命令从仓库根目录运行，使用同一个 Emacs 编译和加载字节码。
+
+```bash
+files=(djot djot-incremental djot-mode test/djot-{tests,mode-tests}
+       test/corpus/query-{audit,nodes,semantics,execute,font-lock}
+       test/corpus/matklad bench/bench-{scaling,copies,repaint,query-font-lock})
+emacs -Q --batch -L . --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
+  -f batch-byte-compile "${files[@]/%/.el}"
+q5=(emacs -Q --batch -L . --eval '(setq native-comp-jit-compilation nil)')
+for file in "${files[@]}"; do q5+=(-l "./$file.elc"); done
+"${q5[@]}" --eval '(ert-run-tests-batch-and-exit "^djot-q5")'
+"${q5[@]}" -f djot-q5-replay
+```
+
+有[固定博客缓存](#matklad-真实文档)时可复查分区着色、编辑和[局部及全文基准](../../bench/bench-query-font-lock.el)。
+以下命令沿用上面的数组。选择空目录保留本次结果。每个版本独立运行。
+
+```bash
+export Q5_DIR=scratch/q5-run
+python -B - <<'PY'
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, "test/corpus")
+import matklad as m
+dest = Path(os.environ["Q5_DIR"])
+dest.mkdir(parents=True)
+docs = m.documents(m.CACHE, json.loads(m.MANIFEST.read_bytes()))
+(dest / "blog.json").write_bytes(m.check.compact(list(docs.items())))
+(dest / "why.dj").write_bytes(docs["content/posts/2020-09-20-why-not-rust.dj"].encode())
+PY
+DJOT_COPY_ARTICLE="$Q5_DIR/why.dj" "${q5[@]}" -f djot-q5-bench > "$Q5_DIR/paint.csv"
+for method in direct capture closure table; do
+  "${q5[@]}" --eval "(djot-q5--run '$method #'djot-matklad-check)" \
+    "$Q5_DIR/blog.json" "$Q5_DIR/$method.json" bench
+done
+```
+
+`direct` 是主线，`capture` 共享回调，`closure` 为每个候选行创建闭包，`table` 预先查好样式。
+博客命令输出 HTML 到本地文件，计时报告写到终端。方法和取舍见[实验记录](../../docs/history/query-font-lock.zh-CN.md)。
+
 ### Font Lock 着色回放
 
 离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。
