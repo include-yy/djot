@@ -135,6 +135,14 @@
             (should (looking-at "## Title"))
             (call-interactively #'djot-promote-heading)
             (should (looking-at "# Title"))
+            (goto-char (point-max))
+            (insert "\n\nMissing [^note]")
+            (save-current-buffer
+              (save-window-excursion
+                (let ((report (call-interactively #'djot-lint)))
+                  (unwind-protect
+                      (should (looking-at "[0-9]+:9  Undefined footnote"))
+                    (kill-buffer report)))))
             (set-buffer-modified-p nil))
         (kill-buffer buffer))))
   (message "Emacs %s verified %s" emacs-version (getenv "DJOT_PACKAGE")))

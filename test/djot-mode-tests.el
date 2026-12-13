@@ -1023,4 +1023,152 @@
       (should (= (point) 1))
       (should (equal (djot-buffer-events) old)))))
 
+;;;; On-demand reference checks
+
+(defun djot-mode-test--lint-text ()
+  "Return the exact source of each diagnostic, in order."
+  (mapcar (lambda (item)
+            (buffer-substring-no-properties (car item) (cadr item)))
+          (djot--lint-collect)))
+
+(ert-deftest djot-mode-test-lint-resolution ()
+  "Check the actual resolution order, including late plain-text aliases."
+  (with-temp-buffer
+    (insert "[plain][] [*plain*][] [see][forward] ![good][pic] [^note]\n\n"
+            "# *plain*\n\n[plain][] [a *word*][] [*missing*][]\n\n"
+            "[forward]: #gone\n\n> [forward]: #plain\n\n"
+            "[a word]: /ok\n\n[pic]: image.png\n\n[^note]: OK")
+    (let ((html (djot-render-html (buffer-string))))
+      (should (string-search "<a>plain</a> <a><strong>plain</strong></a>" html))
+      (should (string-match-p (regexp-quote "href=\"#plain\">see") html))
+      (should (equal (djot-mode-test--lint-text)
+                     '("[plain][]" "[*plain*][]" "[*missing*][]"))))))
+
+(ert-deftest djot-mode-test-lint-empty-and-literal ()
+  "An empty URL is defined.  Literal syntax and remote paths need no I/O."
+  (with-temp-buffer
+    (insert "[x]() ![y]() [x][empty] ![y][empty] [top](#)\n\n"
+            "[empty]:\n\n[external](https://example.org/#missing) "
+            "[local](absent.dj#missing) <x@example.org>\n\n"
+            "`[a][b]` {% [x][bad] %} ![alt [^ignored]](photo)\n\n"
+            "~~~\n[broken][x] [^lost]\n~~~\n\n"
+            "``` =html\n[missing][y]\n```\n")
+    (should-not (djot--lint-collect))))
+
+(ert-deftest djot-mode-test-lint-fragments ()
+  "Resolve local IDs after all headings and published notes are known."
+  (with-temp-buffer
+    (insert "[a](#A) [b](#A-1) [c](#id) [d](#%E4%B8%AD) [e](#span) "
+            "[f](#fn1) [g](#fnref1) [h](#Note) [^n] [i](#Unused)\n\n"
+            "# A\n\n# A\n\n{#id}\n# Other\n\n# 中\n\n[text]{#span}\n\n"
+            "[^n]: # Note\n\n[^u]: # Unused\n\n"
+            "[ok](#missing){href=\"#id\"} [bad](#id){href=\"#gone\"} "
+            "[via][key]\n\n[key]: #missing")
+    (should (equal (djot-mode-test--lint-text)
+                   '("[i](#Unused)" "[bad](#id){href=\"#gone\"}"
+                     "[via][key]")))))
+
+(ert-deftest djot-mode-test-lint-order ()
+  "Report every occurrence in physical order, including nested footnotes."
+  (with-temp-buffer
+    (insert "[^b] [^a] [^c] [^lost]\n\n"
+            "[^a]: [first][oops]\n\n  [^c]: ![second][missing]\n\n"
+            "[^b]: [^undefined]\n\n[^unused]: [a](#nowhere)\n\n"
+            "> [*中*\r\n> 文][ref]{.x}\n\n"
+            "| a\\|b [x][r] | [x][r] |\n|---|---|\n")
+    (should (equal (djot-mode-test--lint-text)
+                   '("[^lost]" "[first][oops]" "![second][missing]"
+                     "[^undefined]" "[a](#nowhere)"
+                     "[*中*\r\n> 文][ref]{.x}" "[x][r]" "[x][r]")))))
+
+(ert-deftest djot-mode-test-lint-report ()
+  "Follow a finding, return, reject stale positions and refresh in place."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "intro\n\n中 [x][bad] ![i][pic] [^n] [a](#End)")
+      (djot-mode)
+      (let* ((source (current-buffer)) (history (cons nil nil))
+             (xref-history-storage (lambda () history))
+             (old (djot-buffer-events))
+             report)
+        (unwind-protect
+            (progn
+              (narrow-to-region 1 6)
+              (goto-char 3)
+              (call-interactively #'djot-lint)
+              (setq report (current-buffer))
+              (should buffer-read-only)
+              (should (looking-at "3:3  Undefined link reference"))
+              (should (string-search "Undefined image reference"
+                                     (buffer-string)))
+              (should (string-search "Undefined footnote" (buffer-string)))
+              (should (string-search "Unknown document anchor" (buffer-string)))
+              (with-current-buffer source
+                (should (= (point) 3))
+                (should (buffer-narrowed-p))
+                (save-restriction
+                  (widen)
+                  (should (eq old (djot-buffer-events)))
+                  (should-not djot--edit-paths)))
+              (call-interactively (key-binding (kbd "RET")))
+              (should (eq source (current-buffer)))
+              (should (looking-at (regexp-quote "[x][bad]")))
+              (xref-go-back)
+              (should (eq report (current-buffer)))
+              (with-current-buffer source (goto-char 1) (insert "new\n"))
+              (should-error (push-button) :type 'user-error)
+              (should-not (car history))
+              (call-interactively (key-binding "g"))
+              (should (eq report (current-buffer)))
+              (should (looking-at "4:3  Undefined link reference"))
+              (with-current-buffer source
+                (goto-char (point-max))
+                (insert "\n\n[bad]: url\n\n[pic]: img\n\n[^n]: note\n\n# End"))
+              (djot-lint)
+              (should (eq report (current-buffer)))
+              (should (looking-at "No unresolved references"))
+              (should-not (next-button (point-min))))
+          (when (buffer-live-p report) (kill-buffer report)))))))
+
+(ert-deftest djot-mode-test-lint-single-scan ()
+  "Many diagnostics require just one private parser and no edit cache."
+  (with-temp-buffer
+    (djot-mode)
+    (dotimes (_ 50) (insert "[*word*][] ![alt][ref] [^n] [a](#lost)\n\n"))
+    (let* ((count 0) (observe (lambda (&rest _) (setq count (1+ count)))))
+      (unwind-protect
+          (progn
+            (advice-add 'djot--edit-parser :before observe)
+            (should (= 200 (length (djot--lint-collect))))
+            (should (= 1 count)))
+        (advice-remove 'djot--edit-parser observe)))
+    (should-not djot--edit-owner)))
+
+(ert-deftest djot-mode-test-lint-ownership ()
+  "Keep reports separate and refuse to visit a dead source."
+  (save-window-excursion
+    (let ((first (generate-new-buffer " *lint first*"))
+          (second (generate-new-buffer " *lint second*"))
+          one two)
+      (unwind-protect
+          (progn
+            (switch-to-buffer first)
+            (djot-mode)
+            (insert "[^a]")
+            (setq one (djot-lint))
+            (switch-to-buffer second)
+            (djot-mode)
+            (insert "[ref][]")
+            (setq two (djot-lint))
+            (should-not (eq one two))
+            (should (looking-at "1:1  Undefined link"))
+            (kill-buffer first)
+            (switch-to-buffer one)
+            (should (looking-at "1:1  Undefined footnote"))
+            (should-error (push-button) :type 'user-error)
+            (should-error (djot-lint) :type 'user-error))
+        (dolist (buffer (list first second one two))
+          (when (buffer-live-p buffer) (kill-buffer buffer)))))))
+
 ;;; djot-mode-tests.el ends here

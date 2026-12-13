@@ -3439,6 +3439,11 @@ until a complex case."
   `(gethash ,pos (or ,pairs
                      (setq ,pairs (djot--inline-pairs ,str ,beg ,end)))))
 
+(defvar djot--reference-function nil
+  "Optional observer of links, images and notes in a private source scan.
+Called with the text, start, end and the event cell.  A formatted
+implicit label fills the cell's car only when its closing event is read.")
+
 (defun djot--push-inlines (str ctx events &optional terminated start end
                                label-kind)
   "Push inline events for STR[START..END) onto reversed EVENTS using CTX.
@@ -3600,7 +3605,10 @@ Nested slices share one delimiter index and an explicit stack of frames."
                          (push (if (car group)
                                    (list 'footnote-ref key (car group))
                                  (list 'footnote-ref key))
-                               events)))
+                               events)
+                         (when djot--reference-function
+                           (funcall djot--reference-function str i
+                                    (or (cdr group) after) events))))
                      (setq i (or (cdr group) after))))
                   (suffix
                    (djot--flush-text run-start i str full-len chunks events)
@@ -3616,6 +3624,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
                      (djot--source-inline (cadr closer) str i resume
                                           start close)
                      (push opener events)
+                     (when (and djot--reference-function (not (eq kind 'span)))
+                       (funcall djot--reference-function str i resume events))
                      (unless opener
                        (setq deferred (cons events attrs)))
                      (if plain

@@ -97,7 +97,7 @@ E0 至 E6 净增 475 行，E1、E3 和 E6 分别增加 159、151 和 149 行。
 
 **文件边界建议。** 主模式加载编辑缓存，编辑缓存加载核心。缓存引用核心的 24 个函数或内联定义、
 三个动态回调变量和一张块起始字符表。核心只在启用缓存的预览中通过
-[`djot-buffer-events`](../../djot.el#L4508) 取得快照。反向回调用来记录源码和定义项位置。
+[`djot-buffer-events`](../../djot.el#L4518) 取得快照。反向回调用来记录源码和定义项位置。
 
 [源码定位部分](../../djot-incremental.el#L958)在基线中从第 910 行开始，但前半段读行要调用 `djot--source-tag`，
 刷新要调用 `djot--edit-with-path`，后者又调用 `djot--edit-reparse` 和 `djot--edit-locate`。

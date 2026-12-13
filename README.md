@@ -249,6 +249,28 @@ footnotes such as `[^note]` work in either direction in the document.
 Navigation reads the whole document on demand. Missing definitions,
 unknown heading IDs and literal examples inside fences leave point in place.
 
+### Checking references
+
+Run `M-x djot-lint` in a Djot buffer to check the entire document,
+including unsaved changes and text outside a narrowing. The read-only
+`*Djot Lint*` report lists missing link, image and footnote definitions
+and unresolved local anchors such as `[jump](#missing)` in source order.
+Line and character numbers start at one.
+
+| Key | Action |
+|---|---|
+| `TAB` / `S-TAB` | Move between findings. |
+| `RET` | Visit the reference in the source buffer. Use `M-,` to return. |
+| `g` | Recheck the source and replace the report. |
+| `q` | Quit the report window. |
+
+After editing the source, refresh with `g` before visiting a finding.
+Each source buffer has its own report. The check runs only on request.
+It accepts empty inline destinations, skips literal code and checks
+references inside unused footnotes. It checks IDs supplied by Djot,
+including generated heading IDs. It does not inspect raw HTML, visit
+files or contact external sites.
+
 ### Heading navigation
 
 Use `M-x imenu` to jump to a section. A heading with subsections opens a

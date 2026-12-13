@@ -458,6 +458,149 @@ Insert a blank line if two adjacent headings would otherwise merge."
   (interactive "*P")
   (djot--change-heading-level 1 subtree))
 
+;;;; On-demand reference checks
+
+(defun djot--lint-add-ids (event ids)
+  "Collect Djot anchors from published EVENT, including footnote links."
+  (let* ((attrs
+          (pcase (car event)
+            ('start
+             (let ((meta (nth 2 event)))
+               (when (eq (cadr event) 'footnote-item)
+                 (let ((number (plist-get meta :num)))
+                   (puthash (format "fn%d" number) t ids)
+                   (puthash (format "fnref%d" number) t ids)))
+               (if (keywordp (car-safe meta)) (plist-get meta :attrs) meta)))
+            ('thematic-break (cadr event))
+            ('footnote-ref (nth 2 event))))
+         (id (cdr (assoc "id" attrs))))
+    (when id (puthash id t ids))))
+
+(defun djot--lint-problem (event notes ids)
+  "Return a diagnostic for EVENT, or nil for a resolved reference."
+  (if (eq (car event) 'footnote-ref)
+      (unless (gethash (cadr event) notes) "Undefined footnote")
+    (let* ((image (eq (cadr event) 'image))
+           (meta (nth 2 event))
+           (target (plist-get meta (if image :src :href)))
+           (url (and (not image)
+                     (or (cdr (assoc "href" (plist-get meta :attrs)))
+                         target))))
+      ;; An empty destination is a valid string.  Only nil means that
+      ;; the reader failed to resolve a reference definition.
+      (cond
+       ((not target) (if image "Undefined image reference"
+                       "Undefined link reference"))
+       ((and url (> (length url) 1) (eq (aref url 0) ?#)
+             (not (gethash (djot--decode-link (substring url 1)) ids)))
+        (format "Unknown document anchor %s"
+                (string-truncate-left (substring-no-properties url) 60)))))))
+
+(defun djot--lint-collect ()
+  "Read the widened buffer once and return (BEG END MESSAGE) in source order."
+  (let* ((case-fold-search nil)
+         (parser (djot--edit-parser (point-min) (point-max) t))
+         (notes (djot--ctx-footnotes (aref parser 4)))
+         (ids (make-hash-table :test #'equal))
+         (images 0) refs problems event
+         ;; Bind only after prescan.  The cell for an implicit reference
+         ;; may still be pending when we first see its source range.
+         (djot--reference-function
+          (lambda (text beg end cell)
+            (when-let* ((a (djot--source-pos text beg))
+                        (b (djot--source-end text end)))
+              (push (list (1+ a) (1+ b) cell) refs)))))
+    (while (setq event (djot-parser-next parser))
+      ;; Markup within an image description contributes only alt text.
+      (when (zerop images) (djot--lint-add-ids event ids))
+      (when (eq (cadr event) 'image)
+        (setq images (+ images (if (eq (car event) 'start) 1 -1)))))
+    ;; Check the source of unused notes too, without publishing their IDs.
+    (djot--navigation-unused-notes parser)
+    (dolist (ref refs)
+      (pcase-let ((`(,beg ,end ,cell) ref))
+        (when-let* ((problem (djot--lint-problem (car cell) notes ids)))
+          (push (list beg end problem) problems))))
+    (sort problems (lambda (a b) (< (car a) (car b))))))
+
+(defvar-local djot--lint-report nil)
+(defvar-local djot--lint-source nil)
+(defvar-local djot--lint-tick nil)
+
+(defun djot--lint-visit (button)
+  "Visit the source location of BUTTON if the report is still current."
+  (unless (buffer-live-p djot--lint-source)
+    (user-error "The Djot source buffer has been killed"))
+  (unless (eq djot--lint-tick (buffer-chars-modified-tick djot--lint-source))
+    (user-error "Source changed. Press g to check again"))
+  (djot--visit-link djot--lint-source (button-get button 'djot-beg)))
+
+(defvar-keymap djot--lint-map
+  :parent special-mode-map
+  "g" #'djot-lint
+  "TAB" #'forward-button
+  "<backtab>" #'backward-button)
+
+(defun djot--lint-display (problems)
+  "List PROBLEMS in a read-only buffer belonging to the current buffer."
+  (unless (and (buffer-live-p djot--lint-report)
+               (not (buffer-local-value 'buffer-file-name djot--lint-report))
+               (eq (buffer-local-value 'djot--lint-source djot--lint-report)
+                   (current-buffer)))
+    (setq djot--lint-report (generate-new-buffer "*Djot Lint*"))
+    (with-current-buffer djot--lint-report
+      (special-mode)
+      (buffer-disable-undo)
+      (use-local-map djot--lint-map)))
+  (let ((source (current-buffer)) (line 1) (previous (point-min)))
+    (with-current-buffer djot--lint-report
+      (setq djot--lint-source source
+            djot--lint-tick (buffer-chars-modified-tick source))
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "Djot references in %s (%d unresolved)\n"
+                        (buffer-name source) (length problems))
+                "RET visit   M-, return   g refresh   q quit\n\n")
+        (if (not problems)
+            (insert "No unresolved references.\n")
+          (dolist (problem problems)
+            (pcase-let ((`(,beg ,end ,description) problem))
+              (insert-text-button
+               (with-current-buffer source
+                 (goto-char beg)
+                 (setq line (+ line (count-lines previous (pos-bol)))
+                       previous (pos-bol))
+                 (replace-regexp-in-string
+                  "[\r\n\t]+" " "
+                  (format "%d:%d  %s  %s" line (1+ (- beg previous)) description
+                          (string-truncate-left
+                           (buffer-substring-no-properties
+                            (max beg (- end 81)) end) 80))))
+               'djot-beg beg 'djot-end end 'action #'djot--lint-visit
+               'follow-link t)
+              (insert "\n"))))
+        (goto-char (point-min))
+        (forward-line 3)
+        (set-buffer-modified-p nil))))
+  djot--lint-report)
+
+(defun djot-lint ()
+  "Check the entire current Djot buffer for unresolved references.
+Check links, images, footnotes and local anchors without accessing
+external resources.  In the report, press RET to visit a reference,
+\\[xref-go-back] to return, g to refresh and q to quit."
+  (interactive)
+  (let ((source (or djot--lint-source (current-buffer))))
+    (unless (buffer-live-p source)
+      (user-error "The Djot source buffer has been killed"))
+    (pop-to-buffer
+     (with-current-buffer source
+       (save-excursion
+         (save-match-data
+           (save-restriction
+             (widen)
+             (djot--lint-display (djot--lint-collect)))))))))
+
 (defun djot--mode-cleanup ()
   "Release the local Djot cache when leaving the mode."
   ;; The local kill hook survives a change of major mode.

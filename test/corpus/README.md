@@ -70,7 +70,7 @@ python3 -B test/ci.py --expect-version 30.1
 - `installed package` 在临时目录运行[打包脚本](../release.py)。安装后在两个新进程中
   [验证加载顺序](../djot-package.el)。激活包时三个模块均未加载。第一条路径检查 13 个自动加载入口
   及其所属文件，先渲染、读取 Pull，再查块、路径和快照，全程不加载主模式。第二条路径直接访问
-  `.dj` 和 `.djot`，检查命令、Imenu、Font Lock、Outline 折叠、标题锚点跳转和标题升降级。
+  `.dj` 和 `.djot`，检查命令、Imenu、Font Lock、Outline 折叠、标题锚点跳转、标题升降级和引用检查。
   CI 只保留日志中的摘要，临时安装包随测试清理。
   如需保留 tar，单独运行 `python3 -B test/release.py --output scratch/package-check`，选择未使用的目录。
 - `check.py --baseline` 核对 `1fab2fd` 的历史输出和差异编号。
@@ -139,6 +139,22 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
 解析一次，在行内回调中对每个链接和图片调用 `djot--navigation-target`。定义位置按登记的坐标
 换回链接表中的 URL，保留缺失目标的 `nil`。按原顺序与 `djot-parse` 中的 `:href`、`:src` 逐项比较。
 这项检查核对目标值，定义跳转位置由手写用例另行验证。
+
+### 按需检查引用
+
+[引用检查测试](../djot-mode-tests.el#L1034)覆盖前向引用、覆盖定义、带格式的隐式标签、空目标、
+嵌套和未引用的脚注、标题 ID、属性覆盖与围栏。交互测试从缩窄缓冲区打开报告，跳回原文再返回，
+修改正文后拒绝旧坐标，重查后核对位置和问题清除。200 处错误的样例只创建一次私有解析器。
+
+```sh
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
+  -l ./test/djot-mode-tests.el --eval '(ert-run-tests-batch-and-exit "djot-mode-test-lint")'
+```
+
+整批复核使用 [Q0](#q0-源码索引审查) 的 JSON 输入，逐份插入临时缓冲区，调用 `djot--lint-collect`。
+检查结果按起点排序，每个范围非空且起始字符为 `[` 或 `!`。将缺失链接和图片定义的合计数与
+`djot-parse` 中 `:href` 或 `:src` 为 `nil` 的对应开始事件数逐篇比较，空字符串不计入。
+此计数对照只适用于没有未引用脚注内额外缺失链接的输入，未引用脚注的行为由手写用例检查。
 
 ### Q0 源码索引审查
 
