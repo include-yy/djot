@@ -77,6 +77,9 @@ def main():
 
         run("snapshot", [*python, "spec/snapshot.py"])
         run("links", [*python, "spec/links.py"])
+        with tempfile.TemporaryDirectory(prefix="djot-install-") as package_dir:
+            run("installed package", [*python, "test/release.py", "--emacs", env["EMACS"],
+                                      "--output", package_dir])
         run("Python tests", [*python, "-m", "unittest", "discover", "-s", "test/corpus"])
         run("historical baseline", [*python, "test/corpus/check.py", "--baseline"])
         run("working tree", [*python, "test/corpus/report.py", "--previous", REVIEW,
@@ -89,7 +92,8 @@ def main():
 
         ert("el")
         files = [name + ".el" for name in SUITES]
-        files.extend(["test/corpus/render.el", "test/corpus/matklad.el"])
+        files.extend(["test/djot-package.el", "test/corpus/render.el",
+                      "test/corpus/matklad.el"])
         files += sorted(str(f.relative_to(ROOT)) for f in (ROOT / "bench").glob("*.el"))
         if run("strict compilation", [*emacs, "--eval",
                "(setq byte-compile-warnings t byte-compile-error-on-warn t)",

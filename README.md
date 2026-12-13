@@ -11,7 +11,7 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 - **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
 - **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
-- **Optional [Djot major mode](#editing-djot-files)** — highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
+- **Optional [Djot major mode](#editing-djot-files)** — jump to sections with Imenu, highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
 - **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
 - **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
 
@@ -63,8 +63,10 @@ python3 -B test/release.py
 ```
 
 The [build script](test/release.py) checks the [snapshot](spec/versions.json),
-installs the tar in a temporary package directory and starts a fresh Emacs
-to [verify the autoloads and examples](test/djot-package.el). It prints a
+installs the tar in a temporary package directory and starts two fresh
+Emacs processes to [check the installed package](test/djot-package.el).
+One exercises the parser and buffer APIs. The other opens a Djot file
+before calling any parser function. The script prints a
 SHA-256 digest and writes `scratch/release/djot-0.1.0.tar` only after those
 checks pass. Use `--emacs` to select an executable or `--output` to select
 a different directory. Existing archives are left intact.
@@ -414,6 +416,16 @@ Load the editing entry points with `(require 'djot-incremental)`.
 | `(djot-block-at-point)` | Returns `(:type TYPE :beg BEG :end END)` for the top-level block at point, or `nil`. END is exclusive. |
 | `(djot-source-path-at-point)` | Returns a fresh [source path](#locating-nested-markup), outermost first. Returns `nil` on top-level separators and at `point-max`. |
 
+Block and path results describe the text at the time of the call.
+After an edit, query again for current positions. For a section list,
+use [Imenu](#heading-navigation) in `djot-mode`. Load the mode with
+`(require 'djot-mode)` to use its [block commands](#editing-djot-files).
+
+For personal configuration, prefer these documented entry points.
+Names starting with `djot--` are private and can change between revisions.
+The structural query experiments in `test/corpus/` stay in the checkout.
+The package provides no query language or Tree-sitter compatibility layer.
+
 ## Running Tests
 
 Run a single [CI job](.github/workflows/ci.yml) offline with Python 3,
@@ -430,6 +442,8 @@ and output in `ci.log` and writes the [per-case comparison](test/corpus/README.m
 to `report/`. Each GitHub job uploads these files for 14 days, including
 on test failure. The offline job ignores `DJOT_JS` and `DJOT_TEST_DIR`,
 uses strict guide comparisons, and runs ERT on both source and bytecode.
+It also tests a temporary package installation. To keep a tar, use the
+[standalone build command](#with-packageel).
 
 For a quick source-only check of the core and editing tests, run
 

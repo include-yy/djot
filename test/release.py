@@ -53,13 +53,13 @@ def main():
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
 
-        # Neither process has the checkout or the loose sources on load-path.
+        # No process has the checkout or the loose sources on load-path.
         home = work / "home"
         home.mkdir()
         subprocess.run([*command, "-f", "djot-package-install", archive],
                        cwd=home, env=env, check=True)
-        subprocess.run([*command, "-f", "djot-package-check"],
-                       cwd=home, env=env, check=True)
+        for entry in ("djot-package-check", "djot-package-check-mode"):
+            subprocess.run([*command, "-f", entry], cwd=home, env=env, check=True)
         data = archive.read_bytes()
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("xb") as output:

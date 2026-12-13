@@ -67,6 +67,11 @@ python3 -B test/ci.py --expect-version 30.1
 指南启用严格比较。本地边界样本有独立的数量检查，新增样本时同步更新
 `djot-spec-boundaries`。需要 Node.js 的实时差分另按[测试说明](../../README.md#running-tests)运行。
 
+- `installed package` 在临时目录运行[打包脚本](../release.py)。安装后在两个新进程中
+  [验证加载顺序](../djot-package.el)。激活包时三个模块均未加载。第一条路径检查 13 个自动加载入口
+  及其所属文件，先渲染、读取 Pull，再查块、路径和快照，全程不加载主模式。第二条路径直接访问
+  `.dj` 和 `.djot`，检查命令、Imenu 和 Font Lock。CI 只保留日志中的摘要，临时安装包随测试清理。
+  如需保留 tar，单独运行 `python3 -B test/release.py --output scratch/package-check`，选择未使用的目录。
 - `check.py --baseline` 核对 `1fab2fd` 的历史输出和差异编号。
 - `djot-test-source-batch` 对三份指南和同一批 14,500 份输入开关源码记录，比较事件和 HTML，
   逐块检查区间和父子边界，并核对公开快照和缓冲区没有附带私有文本属性。
@@ -104,6 +109,9 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 这里验证源码位置，实际显示的 face 由 Font Lock 测试核对。
 
 ### Q0 源码索引审查
+
+以下 Q0～Q5 探针使用内部接口，按需在独立批处理进程中运行。它们不进入安装包，也不随常规 ERT 加载。
+运行时的选择和回退方式见[结构查询的边界](../../docs/architecture.zh-CN.md#结构查询的边界)。
 
 [离线探针](query-audit.el)对照顶层块、内部区间、事件和选定位置的公开路径，详见
 [结果与反例](../../docs/history/query-index.zh-CN.md)。在根目录运行，选择尚未使用的输出目录。

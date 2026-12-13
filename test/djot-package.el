@@ -49,27 +49,39 @@
   (should-not (locate-library "djot"))
   (package-install-file (pop command-line-args-left)))
 
-(defun djot-package-check ()
-  "Verify autoloads and examples in a new process using the installed copy."
+(defun djot-package--activate ()
+  "Check that activating the installed copy loads no Djot modules."
   (djot-package-initialize)
   (let ((dir (expand-file-name (getenv "DJOT_PACKAGE") package-user-dir)))
-    (dolist (lib '("djot" "djot-incremental" "djot-mode"))
-      (should (file-equal-p (locate-library lib)
-                            (expand-file-name (concat lib ".elc") dir))))
-    (should (file-exists-p (expand-file-name "LICENSE" dir))))
-  (dolist (fn '(djot-parse djot-parser-create djot-parser-next
-                djot-events-to-html djot-render-html djot-render-buffer
-                djot-render-region djot-render-file djot-incremental-mode
-                djot-buffer-events djot-block-at-point djot-source-path-at-point
-                djot-mode))
-    (should (autoloadp (symbol-function fn))))
+    (dolist (module '(djot djot-incremental djot-mode))
+      (let ((lib (symbol-name module)))
+        (should-not (featurep module))
+        (should (file-equal-p (locate-library lib)
+                              (expand-file-name (concat lib ".elc") dir)))))
+    (should (file-exists-p (expand-file-name "LICENSE" dir)))))
+
+(defun djot-package-check ()
+  "Verify the installed core and buffer APIs without loading the mode."
+  (djot-package--activate)
+  (dolist (group '(("djot" djot-parse djot-parser-create djot-parser-next
+                    djot-events-to-html djot-render-html djot-render-buffer
+                    djot-render-region djot-render-file)
+                   ("djot-incremental" djot-incremental-mode djot-buffer-events
+                    djot-block-at-point djot-source-path-at-point)
+                   ("djot-mode" djot-mode)))
+    (dolist (fn (cdr group))
+      (let ((definition (symbol-function fn)))
+        (should (autoloadp definition))
+        (should (equal (cadr definition) (car group))))))
   (should (equal (djot-render-html "Hello *world*!")
                  "<p>Hello <strong>world</strong>!</p>\n"))
-  (should-not (featurep 'djot-incremental))
   (let ((parser (djot-parser-create "One\n\nTwo")))
     (dotimes (_ 3) (djot-parser-next parser))
     (should (equal (djot-events-to-html parser) "<p>Two</p>\n"))
     (should-not (djot-parser-next parser)))
+  (should (featurep 'djot))
+  (should-not (featurep 'djot-incremental))
+  (should-not (featurep 'djot-mode))
   (with-temp-buffer
     (insert "# A\n\nBody\n")
     (goto-char 6)
@@ -80,13 +92,23 @@
       (insert "New ")
       (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
       (should (equal before (djot-parse "# A\n\nBody\n")))))
-  (should-not (featurep 'djot-mode))
+  (should (featurep 'djot-incremental))
+  (should-not (featurep 'djot-mode)))
+
+(defun djot-package-check-mode ()
+  "Visit a Djot file before any parser or editing call can load a module."
+  (djot-package--activate)
   (dolist (file '("example.dj" "example.djot"))
     (let ((buffer (find-file-noselect file)))
       (unwind-protect
           (with-current-buffer buffer
             (should (eq major-mode 'djot-mode))
+            (should (featurep 'djot))
+            (should (featurep 'djot-incremental))
+            (should (featurep 'djot-mode))
             (should (bound-and-true-p djot-incremental-mode))
+            (should (commandp 'djot-mark-block))
+            (should (commandp 'djot-narrow-to-block))
             (insert "# Title\n\n`code`\n")
             (should (equal (funcall imenu-create-index-function)
                            '(("Title" . 1))))

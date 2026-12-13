@@ -18,7 +18,8 @@
 | 只在编辑之后出错 | `djot--edit-before`、`djot--edit-after`、`djot--edit-refresh` | `djot-test-incremental-local-edits`、`djot-test-block-index-edits` |
 | 选区或模式切换异常 | `djot--current-block`、`djot--mode-cleanup` | `djot-mode-test-mark-and-narrow`、`djot-mode-test-switch`、`djot-mode-test-kill` |
 
-核心代码见 [djot.el](../djot.el)，编辑缓存见 [djot-incremental.el](../djot-incremental.el)。
+核心代码见 [djot.el](../djot.el)，编辑缓存见 [djot-incremental.el](../djot-incremental.el)，
+主模式见 [djot-mode.el](../djot-mode.el)。
 在 Emacs 中用 `M-x imenu` 跳转到符号。公开调用约定见 [README](../README.md#public-api)。
 
 ## 一份输入的三条读取路径
@@ -335,9 +336,28 @@ flowchart TD
 
 ### 结构查询的边界
 
-按查询目标选择已有索引。查单点路径时使用 `djot-source-path-at-point`。
-Font Lock 按窗口范围调用 `djot--map-source-blocks`，允许为进入该范围的块建立内部区间。
-如果要列出全文的顶层标题，沿用这个入口会连普通段落、列表和代码块也重读一遍。
+**保留三个运行时模块，按使用场景读取索引。** 主模式加载编辑缓存，编辑缓存加载核心。
+核心预览只在当前缓冲区已启用缓存且未缩窄时调用 `djot-buffer-events`。
+仅使用 Pull 或 HTML 不会加载编辑模块。安装后的文件关联由自动加载声明提供。
+
+| 任务 | 入口及归属 | 结果的有效期 |
+|---|---|---|
+| 顺序处理文档内容和渲染语义 | 核心的 Pull 和事件接口，缓存的 `djot-buffer-events` | Pull 单向消费，已返回的只读事件快照可以保留 |
+| 读取光标所在块或嵌套标记 | 缓存的 `djot-block-at-point`、`djot-source-path-at-point` | 返回独立的绝对半开坐标，编辑后重新查询 |
+| 建文档目录 | 缓存内部的 `djot--headings`，主模式的 `djot--imenu-tree` | 每次生成新记录，编辑后丢弃旧目录 |
+| 按窗口着色 | 缓存内部的 `djot--map-source-blocks`，主模式的 `djot--font-lock-block` | 回调期间只读借用定位单元，不能保存私有向量 |
+
+[公开约定](../README.md#public-api)涵盖事件、块和路径。配置可以试用 `djot--` 函数，但需要自行适配版本变化。
+节点身份、父序号、向量布局和内部回调签名均不承诺兼容。仓库中的[节点](history/query-nodes.zh-CN.md)、
+[路径语法](history/query-semantics.zh-CN.md)和[捕获执行器](history/query-execution.zh-CN.md)
+仅供离线对照。安装包不提供 `djot-query` 模块或 Tree-sitter 查询兼容承诺。
+
+[Imenu 对照](../test/corpus/README.md#q4-imenu-对照)表明，列出章节只需筛选顶层标题。
+沿用着色遍历会连普通段落、列表和代码块也重读一遍。[高亮实验](history/query-font-lock.zh-CN.md)
+表明，着色需要标记边界和跨窗口祖先，单靠捕获的起止位置不足。现有样式按类型即可决定。
+如果以后需要按祖先改变样式，可以在现有窗口遍历中试验父链匹配，复跑逐字符对照和局部重画基准。
+撤回实验时直接使用主模式的匹配函数。个人配置里的私有调用失效时，单点操作可退回公开路径，
+章节跳转可交给 Imenu。公开路径不提供全文枚举或跨编辑跟踪。
 
 [章节读取](../djot-incremental.el#L1319)由 `djot--headings` 返回按源码顺序排列的
 `(级别 绝对位置 标题源码)`。这与 `djot--push-heading` 只为顶层标题开启章节的规则一致。
@@ -404,7 +424,8 @@ Font Lock 按窗口范围调用 `djot--map-source-blocks`，允许为进入该�
 - 顶层段落直接生成新索引。定义列表项用 `djot--source-splice` 替换对应段落的子区间，
   调整祖先末尾和后续行的位置、父序号。行数相同时复用区间向量。仅操作已移出缓存的私有数据，
   开始前把脏槽改回 `t`，即使被中断也不会再次使用部分更新的旧索引。
-  `djot--map-source-blocks` 的回调只可在当次调用内借用区间，跨编辑保存位置应使用公开路径。
+  `djot--map-source-blocks` 的回调只可在当次调用内借用区间。公开路径保留的是查询当时的位置，
+  编辑后要重新定位，见[路径缓存测试](../test/djot-tests.el#L3057)。
 
 超长单项仍可能需要平移许多后续区间。[段落重画](history/paragraph-repaint.zh-CN.md)将这部分开销和着色分开测量。
 
