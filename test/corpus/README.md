@@ -103,6 +103,30 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 止于最后一个非空白字符之后。另将分项查询的结果逐字符与未拆分的原列表对照。
 这里验证源码位置，实际显示的 face 由 Font Lock 测试核对。
 
+### Q0 源码索引审查
+
+[离线探针](query-audit.el)对照顶层块、内部区间、事件和选定位置的公开路径，详见
+[结果与反例](../../docs/history/query-index.zh-CN.md)。在根目录运行，选择尚未使用的输出目录。
+
+```sh
+python -B -c "from pathlib import Path; Path('scratch/q0').mkdir(parents=True)"
+python -B test/corpus/generate.py scratch/q0/input.json
+emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
+  -l ./test/corpus/query-audit.el -f djot-query-audit \
+  scratch/q0/input.json scratch/q0/result.txt
+git diff --no-index -- docs/history/query-audit.txt scratch/q0/result.txt
+```
+
+第一个参数是按顺序排列的 JSON 字符串数组，第二个是新输出文件。探针只对内置的手写样例打印全文，
+输入文件中的文档只输出汇总。每次先按顶层类型筛选，再展开候选容器，最后与全文定位的标题起点列表比较。
+`keys` 为三个阶段的累计块内索引数，`missing` 为没有内部根行的定位单元数。
+`blocks` 统计顶层条目，`roots` 和 `descendants` 分别统计定位单元的根行与后代行，
+`open` 和 `close` 统计有相应标记的行。事件列按开始事件的类型和独立事件的名字计数，不重复计结束事件。
+
+复核 [matklad 文章](#matklad-真实文档)时，先准备固定版本的博客缓存。
+在 Python 中从 `test/corpus` 导入 `matklad`，使用 `matklad.documents` 返回值中按原顺序排列的正文作为输入数组。
+这组输入的汇总数字见审查报告，勿将全文加入仓库。
+
 ### Font Lock 着色回放
 
 离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。
