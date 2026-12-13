@@ -39,24 +39,18 @@
 ;; length changes not already applied to the old block index.
 (defvar-local djot--edit-damage nil)
 
-(defun djot--edit-note-change (beg end delta block item)
+(defun djot--edit-note-change (beg end delta index slot)
   "Merge a change at BEG..END with length difference DELTA.
-Include the shifted BLOCK or just its edited definition ITEM."
+Include the shifted block or definition paragraph at SLOT in INDEX."
   (let ((state djot--edit-damage))
     (if (aref state 0)
         ;; No corresponding before-change notification.
         (setq djot--edit-damage nil)
-      (when (and djot--edit-tick block)
-        (let* ((entry (aref djot--edit-blocks block))
-               (offset (cdr (djot--edit-locate djot--edit-blocks block t))))
-          (if item
-              (let* ((items (aref entry 4))
-                     (row (aref items item))
-                     (hit (djot--edit-locate items item t))
-                     (base (+ offset (aref entry 0) (cdr hit))))
-                (setq beg (+ base (aref row 0)) end (+ base (aref row 1))))
-            (setq beg (+ offset (aref entry 0))
-                  end (+ offset (aref entry 1))))))
+      (when (and djot--edit-tick slot)
+        (let ((entry (aref index slot))
+              (offset (cdr (djot--edit-locate index slot t))))
+          (setq beg (+ offset (aref entry 0))
+                end (+ offset (aref entry 1)))))
       (aset state 0 (buffer-chars-modified-tick))
       (aset state 1 (min beg (or (aref state 1) beg)))
       (aset state 2 (max end (+ (or (aref state 2) 0) delta)))
@@ -540,7 +534,11 @@ different range makes the saved coordinates ineligible for reuse."
         (when block (djot--edit-shift djot--edit-blocks block delta)))
       (setq djot--edit-tick (buffer-chars-modified-tick)))
     (when djot--edit-damage
-      (djot--edit-note-change beg end delta block item))))
+      ;; A definition edit passed the line checks on both sides.  Its
+      ;; inline markers can span the paragraph but not the blank separator.
+      (if item
+          (djot--edit-note-change beg end delta djot--edit-index slot)
+        (djot--edit-note-change beg end delta djot--edit-blocks block)))))
 
 (defun djot--edit-note-labels (events)
   "Collect the footnote reference labels in EVENTS for comparison."

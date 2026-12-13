@@ -325,7 +325,7 @@
       (kill-buffer buffer))))
 
 (ert-deftest djot-mode-test-definition-jit ()
-  "Bound ordinary JIT changes to one item and widen on structural edits."
+  "Keep sibling items warm and widen on structural edits."
   (with-temp-buffer
     (insert "intro\n\n: one\n\n  *first*\n\n: two\n\n  text *second*\n\n"
             ": three\n\n  *third*\n\n# After\n")
@@ -357,6 +357,46 @@
             (should (equal (djot-mode-test--face "After") '(djot-code)))
             (should (equal (djot-mode-test--faces)
                            (djot-mode-test--fresh-faces)))))
+      (font-lock-mode -1))))
+
+(ert-deftest djot-mode-test-definition-paragraph-jit ()
+  "Repaint a multiline paragraph without visiting its sibling paragraphs."
+  (with-temp-buffer
+    (insert ": topic\n\n  lead *first*\n\n"
+            "  check *multi\n  another line* end\n\n"
+            "  final _third_\n\n# After\n")
+    (djot-mode)
+    (setq-local font-lock-mode t)
+    (font-lock-mode-internal t)
+    (unwind-protect
+        (progn
+          (font-lock-ensure)
+          (goto-char 1)
+          (search-forward "line*")
+          (dolist (add '(nil t))
+            (if add (insert "*") (delete-char -1))
+            (save-excursion
+              (search-backward "multi")
+              (should-not (get-text-property (point) 'fontified))
+              (search-backward "first")
+              (should (get-text-property (point) 'fontified))
+              (search-forward "third")
+              (should (get-text-property (point) 'fontified)))
+            ;; A preview can consume the dirty queue before redisplay.
+            (when add (djot-buffer-events))
+            (font-lock-ensure (- (point-max) 3) (point-max))
+            (font-lock-ensure (1- (point)) (point))
+            (should (equal (djot-mode-test--face "multi") (and add '(bold))))
+            (should (equal (djot-mode-test--faces)
+                           (djot-mode-test--fresh-faces))))
+          ;; Coalesce edits in reverse order, then visit the far end first.
+          (search-forward "third_")
+          (delete-char -1)
+          (search-backward "first*")
+          (delete-region (+ (point) 5) (+ (point) 6))
+          (font-lock-ensure (- (point-max) 3) (point-max))
+          (should (equal (djot-mode-test--faces)
+                         (djot-mode-test--fresh-faces))))
       (font-lock-mode -1))))
 
 (defun djot-mode-test-font-lock-replay ()

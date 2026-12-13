@@ -3127,30 +3127,40 @@
         (aset paths i (djot-source-path-at-point)))
       (cons (djot-buffer-events) paths))))
 
-(defun djot-test--check-shifted-path (before after shift &optional damage delta)
+(defun djot-test--same-bound-p (old new shift damage delta)
+  "Compare a boundary before and after edits at a point shifted by SHIFT.
+For a container spanning DAMAGE, check each endpoint on its own side.
+Between coalesced edits the total DELTA cannot predict a partial shift.
+The independent full parse checks the exact coordinates there."
+  (cond ((not damage) (= (+ old shift) new))
+        ((< old (car damage)) (= old new))
+        ((> (+ old delta) (cdr damage)) (= (+ old delta) new))
+        (t (<= (car damage) new (cdr damage)))))
+
+(defun djot-test--check-shifted-path (before after shift damage delta)
   "Compare all bounds in BEFORE and AFTER outside a repaint interval."
   (unless (= (length before) (length after))
     (error "Changed path outside invalidation: %S -> %S" before after))
   (while before
     (let* ((old (pop before)) (new (pop after))
-           ;; Siblings outside an edited item retain their own positions
-           ;; modulo SHIFT, but the enclosing list also changes length.
-           (outer (and damage (< (car damage) (cdr damage))
-                       (eq (plist-get new :type) 'list)
-                       (<= (plist-get new :beg) (car damage))
-                       (>= (plist-get new :end) (cdr damage)))))
-      (setq damage nil)
-      (unless (and (eq (plist-get old :type) (plist-get new :type))
-                   (= (+ (if outer 0 shift) (plist-get old :beg))
-                      (plist-get new :beg))
-                   (= (+ (if outer delta shift) (plist-get old :end))
-                      (plist-get new :end)))
-        (error "Changed bounds outside invalidation: %S -> %S" old new))
+           (span (and (memq (plist-get new :type) '(list list-item definition))
+                      (< (plist-get new :beg) (cdr damage))
+                      (> (plist-get new :end) (car damage))
+                      damage)))
+      (unless (eq (plist-get old :type) (plist-get new :type))
+        (error "Changed type outside invalidation: %S -> %S" old new))
+      (dolist (key '(:beg :end))
+        (unless (djot-test--same-bound-p
+                 (plist-get old key) (plist-get new key) shift span delta)
+          (error "Changed %s outside invalidation: %S -> %S" key old new)))
       (dolist (key '(:open :close))
         (let ((a (plist-get old key)) (b (plist-get new key)))
           (unless (or (not (or a b))
-                      (and a b (= (+ shift (car a)) (car b))
-                           (= (+ shift (cdr a)) (cdr b))))
+                      (and a b
+                           (djot-test--same-bound-p (car a) (car b)
+                                                    shift span delta)
+                           (djot-test--same-bound-p (cdr a) (cdr b)
+                                                    shift span delta)))
             (error "Changed %s outside invalidation: %S -> %S" key a b)))))))
 
 (defun djot-test--source-edit (action)
@@ -3403,19 +3413,61 @@ and complete source path, allowing for the shift of the suffix."
         (dotimes (i 3)
           (goto-char 1)
           (search-forward "more " nil nil (1+ i))
-          (let* ((first (save-excursion (search-backward ": same")))
+          (let* ((first (save-excursion (search-backward "First")))
                  (other (aref items (% (1+ i) 3)))
                  (_ (djot-test--check-item-paths (djot-block-at-point)))
                  (data (gethash other djot--edit-paths))
                  (region (djot-test--source-edit (lambda () (insert "中文")))))
             (should data)
             (should (eq data (gethash other djot--edit-paths)))
-            (should (equal region (cons first (+ first (length item) 2))))
+            (should (equal region (cons first (line-end-position))))
             (should (eq ctx djot--edit-context))
             (should (equal (djot-block-at-point)
                            (list :type 'list :beg (1+ (length prefix))
                                  :end (- (point-max) 6))))
             (djot-test--check-item-paths (djot-block-at-point))))))))
+
+(ert-deftest djot-test-source-definition-paragraph-damage ()
+  "Use shifted paragraph bounds even when the enclosing item changes size."
+  (with-temp-buffer
+    (insert "before\n\n: topic\n\n  alpha text\n\n  middle *word*\n\n"
+            "  final text   \n\nafter")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (goto-char 3)
+    (djot-test--source-edit (lambda () (insert "abc")))
+    (search-forward "final text")
+    (let ((start (- (point) (length "final text"))))
+      (should (equal (djot-test--source-edit (lambda () (insert " ")))
+                     (cons start (line-end-position)))))
+    (insert "中文")
+    (search-backward "middle")
+    (let ((start (point)))
+      (search-forward "word*")
+      (delete-char -1)
+      (djot-buffer-events)
+      (search-forward "final")
+      (should (equal (djot--edit-take-damage)
+                     (cons start (line-end-position))))
+      (should-not (djot--edit-take-damage))
+      (djot-test--check-item-paths (djot-block-at-point)))))
+
+(ert-deftest djot-test-source-definition-damage-across-items ()
+  "An item between two edits can move by only part of the total shift."
+  (with-temp-buffer
+    (insert ": one\n\n  first word\n\n  next line\n\n"
+            ": two\n\n  more words\n\n  final end\n")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (goto-char 1)
+    (let ((damage (djot-test--source-edit
+                   (lambda ()
+                     (search-forward "first ")
+                     (insert "x")
+                     (search-forward "more ")
+                     (insert "x")))))
+      (should (equal damage (cons (save-excursion (search-backward "first"))
+                                  (line-end-position)))))))
 
 (ert-deftest djot-test-source-definition-batch ()
   "Move two lists with pending edits in different and repeated items."

@@ -51,7 +51,8 @@
       (advice-remove 'djot--edit-rebuild rebuild)
       (advice-remove 'djot--edit-parser index)
       (advice-remove 'djot--edit-paragraph paragraph))
-    (unless (and (zerop rebuilds) (> reads 0) (> source 0) painted)
+    ;; Since E3 a warm paragraph can supply positions with no second read.
+    (unless (and (zerop rebuilds) (> reads 0) painted)
       (error "Unexpected reads %S" (list rebuilds reads source painted)))
     (djot-def-bench--undo)
     (list reads source painted rebuilds)))
