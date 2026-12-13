@@ -81,16 +81,20 @@ fail a constraint that a more distant ancestor satisfies."
           (push name seen))))
     (nreverse seen)))
 
-(defun djot-q2--reference (query &optional range)
-  "Return (NAME TYPE BEG END) tuples for comparison with future probes.
-RANGE is nil for the accessible text or (BEG END POLICY)."
-  (djot-q2--validate query)
+(defun djot-q2--validate-range (range)
+  "Check RANGE against the accessible text before opening any index."
   (unless (or (null range)
               (pcase range
                 (`(,(and (pred integerp) a) ,(and (pred integerp) b) ,policy)
                  (and (<= (point-min) a b (point-max))
                       (memq policy '(:intersect :contained))))))
-    (signal 'djot-q2-range-error (list range)))
+    (signal 'djot-q2-range-error (list range))))
+
+(defun djot-q2--reference (query &optional range)
+  "Return (NAME TYPE BEG END) tuples for comparison with future probes.
+RANGE is nil for the accessible text or (BEG END POLICY)."
+  (djot-q2--validate query)
+  (djot-q2--validate-range range)
   (pcase-let ((`(,beg ,end ,policy)
                (or range (list (point-min) (point-max) :intersect)))
               (result nil))
@@ -271,7 +275,7 @@ RANGE is nil for the accessible text or (BEG END POLICY)."
                       :type 'djot-q2-range-error))
       (should-not (djot-q2--reference query)))))
 
-(defun djot-q2--check-interval (id rows beg end)
+(defun djot-q2--check-interval (id rows beg end check)
   "Cross-check both interval policies for one Q1 walk of sample ID."
   (let (overlap contained)
     (dolist (row rows)
@@ -281,16 +285,18 @@ RANGE is nil for the accessible text or (BEG END POLICY)."
         (when (> size 0) (push hit overlap))
         (when (= size (- b a)) (push hit contained))))
     (dolist (mode '(:intersect :contained))
-      (let ((range (list beg end mode)))
-        (unless (equal (djot-q2--reference '((_) @n) range)
-                       (if (eq mode :intersect)
-                           (nreverse overlap)
-                         (nreverse contained)))
-          (error "Range mismatch %S %S" id range))))))
+      (let ((range (list beg end mode))
+            (expected (if (eq mode :intersect)
+                          (nreverse overlap)
+                        (nreverse contained))))
+        (unless (equal (djot-q2--reference '((_) @n) range) expected)
+          (error "Range mismatch %S %S" id range))
+        (when check (funcall check expected range))))))
 
-(defun djot-q2-check-ranges ()
+(defun djot-q2-check-ranges (&optional check)
   "Check both policies at every pair of accessible boundaries in Q0.
 Use Q1 preorder and clipped lengths as the independent expectation.
+If supplied, call CHECK with the expected captures and the range.
 Keep this exhaustive check separate from the small ERT examples."
   (let ((checks 0))
     (dolist (sample djot-audit--examples)
@@ -302,7 +308,7 @@ Keep this exhaustive check separate from the small ERT examples."
           (while (<= beg (point-max))
             (let ((end beg))
               (while (<= end (point-max))
-                (djot-q2--check-interval (car sample) rows beg end)
+                (djot-q2--check-interval (car sample) rows beg end check)
                 (setq checks (+ checks 2) end (1+ end))))
             (setq beg (1+ beg))))))
     (message "Checked %d range queries on %d documents"

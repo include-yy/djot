@@ -162,7 +162,47 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 
 复测字节码时先严格编译上述五个文件，再将加载参数的 `.el` 换成 `.elc`。
 `djot-q2--cases` 每项含用例名、原文或 Q0 样例键、查询、范围和预期捕获序列。
-`djot-q2--invalid` 保存查询错误用例。后续执行器可以共用这两张表，无须重写期望结果。
+`djot-q2--invalid` 保存查询错误用例。执行器共用这两张表，无须重写期望结果。
+
+### Q3 查询执行器
+
+[执行器](query-execute.el)与[专用遍历基准](../../bench/bench-query.el)均为离线实验。
+先按 [Q0](#q0-源码索引审查) 生成 `scratch/q0/input.json`。以下命令在仓库根目录用 Bash 运行。
+要复核源码 ERT，把循环中的 `$file.elc` 改为 `$file.el`。性能数据使用字节码。
+
+```bash
+files=(djot djot-incremental test/corpus/query-{audit,nodes,semantics,execute}
+       bench/bench-{scaling,query})
+emacs -Q --batch -L . --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
+  -f batch-byte-compile "${files[@]/%/.el}"
+loads=()
+for file in "${files[@]}"; do loads+=(-l "./$file.elc"); done
+emacs -Q --batch -L . "${loads[@]}" -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . "${loads[@]}" -f djot-q3-check-ranges \
+  -f djot-q3-check scratch/q0/input.json
+emacs -Q --batch -L . "${loads[@]}" -f djot-bq-run
+```
+
+最后一条默认只测合成输入。复测真实文章时，先准备 [matklad 缓存](#matklad-真实文档)，
+再从固定提交取出与编辑基准相同的文章。下列命令还会按清单顺序生成整批查询输入。
+
+```bash
+python -B - <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "test/corpus")
+import matklad as m
+docs = m.documents(m.CACHE, json.loads(m.MANIFEST.read_bytes()))
+Path("scratch/q0/blog.json").write_bytes(m.check.compact(list(docs.values())))
+article = docs["content/posts/2020-09-20-why-not-rust.dj"]
+Path("scratch/q0/why.dj").write_bytes(article.encode())
+PY
+emacs -Q --batch -L . "${loads[@]}" -f djot-q3-check scratch/q0/blog.json
+DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-bq-run
+```
+
+两种输出都按捕获名、类型和绝对半开坐标核对。基准中 `new_keys` 是本次查询增加的定位单元数，
+三种方法和各缓存状态的定义见[结果与限制](../../docs/history/query-execution.zh-CN.md)。
 
 ### Font Lock 着色回放
 

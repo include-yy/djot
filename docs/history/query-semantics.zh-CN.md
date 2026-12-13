@@ -93,11 +93,11 @@ x 的父节点是链接。y 的父节点是强调，链接是它的祖先。z �
 
 ## 复核与交接
 
-[手写用例](../../test/corpus/query-semantics.el#L120)给出 31 组查询和完整预期序列，
-[反例](../../test/corpus/query-semantics.el#L185)包含 21 组无效查询。另检查 6 组无效范围、
+[手写用例](../../test/corpus/query-semantics.el#L124)给出 31 组查询和完整预期序列，
+[反例](../../test/corpus/query-semantics.el#L189)包含 21 组无效查询。另检查 6 组无效范围、
 错误优先级、缩窄语义及空区间。Q3 的回调与收集方式可以直接共用这些用例。
 
-[离线参照](../../test/corpus/query-semantics.el#L84)逐字符读取公开路径，只在节点起点处理一次，
+[离线参照](../../test/corpus/query-semantics.el#L93)逐字符读取公开路径，只在节点起点处理一次，
 用路径上所有可行深度判断规则。这个办法刻意不使用 Q1 的兄弟遍历，也不做惰性筛选。
 在 [Q0 样例](../../test/corpus/query-audit.el#L14)上，通配符结果与 Q1 先序遍历一致。
 对 20 份样例枚举所有合法端点组合，用 Q1 节点与选区的重叠长度独立计算期望，
