@@ -252,10 +252,12 @@ enable it in the Djot source buffer.
 (djot-render-buffer)
 ```
 
-The first query uses the normal block parser to index the buffer. Edits are
-collected until the next query. Changes inside eligible top-level paragraphs,
-definition list paragraphs, pipe tables and closed fenced code bodies
-reparse just those ranges.
+The first whole-buffer query builds the editable ranges and top-level block
+index together, even when the query is an HTML preview. Nested source ranges
+are computed only for blocks requested by a path lookup or highlighting.
+Edits are collected until the next query. Eligible edits reparse only the
+affected top-level paragraph, definition list paragraph, pipe table or
+closed fenced code body.
 Unchanged blocks share events with the previous snapshot. Returning the
 full list after an edit still takes time proportional to the number of
 events. Repeated queries between edits return the cached list directly.
@@ -270,7 +272,7 @@ can reparse the entire table locally when row count, indentation and cell
 counts stay stable. Changes to alignment rows, captions, block boundaries,
 definitions, headings or footnote reference order rebuild the index.
 In an unindented top-level definition list, editing ordinary prose can
-refresh just the paragraph's events and the item's highlighting. Block
+refresh just the paragraph's events and highlighting. Block
 commands and the outermost source range still refer to the whole list.
 Edits to terms, indentation, line breaks or nested blocks, and edits in
 other list types, use the full parser. Ambiguous cases also fall back
@@ -304,9 +306,9 @@ a literal caret at the start of a paragraph.
   (djot-block-at-point))  ; => (:type paragraph :beg 6 :end 11)
 ```
 
-Enable `djot-incremental-mode` for repeated queries. The first whole-buffer
-block lookup builds a source index. Later lookups use binary search after
-refreshing any edits. Without the mode, or while narrowed, each lookup
+Enable `djot-incremental-mode` for repeated queries. Block lookups use
+binary search after refreshing any edits. A lookup after a preview reuses
+the same index. Without the mode, or while narrowed, each lookup
 parses the accessible text independently.
 
 ### Locating nested markup

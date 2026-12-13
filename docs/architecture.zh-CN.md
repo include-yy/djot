@@ -323,9 +323,15 @@ flowchart TD
 才能一起替换。段落边界、引用上下文、脚注顺序或围栏发生变化时需要重新验证。
 
 `djot-buffer-events` 可以共享未修改的事件，但编辑后首次返回完整列表仍需遍历事件。
-无编辑的重复查询直接返回缓存。`djot-block-at-point` 另按需建立顶层块索引，
+无编辑的重复查询直接返回缓存。首次全文查询时，`djot--edit-rebuild` 同时建立可编辑范围和顶层块索引。
 两个索引都用整数记录字符位置，不为边界创建 Emacs marker。
 缩窄缓冲区时把可见文本当成独立文档，返回的缓冲区位置仍然是绝对位置。
+
+预览、块查询、路径查询和高亮都通过 `djot--edit-refresh` 刷新缓存。每批事件按文档顺序排列后，
+`djot--edit-index-batch` 结合预扫描结果登记这一批的顶层块，包括没有公开事件的定义和独立题注。
+定义列表在切分私有事件组时一并保存项边界。空文档也有两个空向量。首次预览会多保存这些边界，
+随后首次定位不再重建全文，块内区间和高亮失效跟踪仍各自按需建立。
+参阅[首次查询成本对照](history/first-query.zh-CN.md)。
 
 ### 从缓冲区读取行
 
@@ -400,7 +406,7 @@ flowchart TD
 B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B，才把 2 加到 C 的起止位置。
 查 B 时不能再加 B 自己的 `shift`。向左查找更早的候选项时，需保留当前候选项自己的偏移。
 
-- `djot--edit-before` 分别定位编辑范围和可选的块条目。编辑允许在范围末端插入，
+- `djot--edit-before` 分别定位编辑范围和对应的块条目。编辑允许在范围末端插入，
   块查询使用半开区间，查找第一个结束位置严格大于光标位置的块，再检查起点。
 - `djot--edit-after` 检查修改位置、原长度和缓冲区长度变化。通过后，`djot--edit-shift`
   沿同一条二分路径调整中点，跳过整片后续条目。每套索引的更新和查找都是 O(log n)。
@@ -603,7 +609,7 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 
 修改编辑缓存时，按[大文档编辑与索引重建](history/buffer-edit.zh-CN.md#复现)运行
 [编辑基准](../bench/bench-edit.el)。`djot-bench-edit` 分离首次建索引、重复查询、编辑和完整预览。
-`djot-bench-edit-rebuild` 分别在有无块位置索引时统计清理旧索引的耗时。
+`djot-bench-edit-rebuild` 分别在先查块和先取事件时统计清理旧索引的耗时。
 `djot-bench-edit-check` 用固定种子回放修改，检查事件、块位置、HTML 和旧快照。
 [整数索引复测](history/integer-offsets.zh-CN.md)另检查多次编辑后才查询的情况，以及重建后的回收成本。
 

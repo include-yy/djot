@@ -151,7 +151,7 @@ The closing suffix includes the destination of a link or image."
         (let ((source (current-buffer)) (offset (1- (point-min))))
           (with-temp-buffer
             (insert-buffer-substring-no-properties source)
-            (let ((case-fold-search nil)) (djot--edit-rebuild t))
+            (let ((case-fold-search nil)) (djot--edit-rebuild))
             (djot--map-source-blocks
              (- start offset) (- limit offset)
              (lambda (base data)
@@ -168,8 +168,8 @@ The closing suffix includes the destination of a link or image."
 
 (defun djot--font-lock-extend ()
   "Extend a Font Lock request to cover pending source changes.
-On the first request there are no old faces to repair.  Build only
-the block indexes needed for the requested portion of the buffer."
+On the first request there are no old faces to repair.  Read nested
+positions only for the requested portion of the buffer."
   (let* ((tick (buffer-chars-modified-tick))
          (damage (djot--edit-take-damage))
          (changed (and djot--font-lock-tick

@@ -194,6 +194,27 @@
       (ert-info ((car case))
         (should (equal (djot-mode-test--face (car case)) (cdr case)))))))
 
+(ert-deftest djot-mode-test-preview-and-first-paint ()
+  "Share the initial parse in either order and leave other blocks cold."
+  (dolist (preview-first '(nil t))
+    (with-temp-buffer
+      (insert "text *bold*\n\nother _word_\n\n# Last\n")
+      (djot-mode)
+      (if preview-first
+          (progn (djot-buffer-events) (should-not djot--edit-paths))
+        (font-lock-ensure 1 2))
+      (let ((ctx djot--edit-context) (blocks djot--edit-blocks))
+        (when preview-first (font-lock-ensure 1 2))
+        (should (equal (djot-events-to-html (djot-buffer-events))
+                       (djot-render-html
+                        (buffer-substring-no-properties 1 (point-max)))))
+        (should (eq ctx djot--edit-context))
+        (should (eq blocks djot--edit-blocks))
+        (should (equal (djot-mode-test--face "bold") '(bold)))
+        (should (= 1 (hash-table-count djot--edit-paths)))
+        (should (gethash (aref blocks 0) djot--edit-paths))
+        (should-not (djot-mode-test--face "word"))))))
+
 (ert-deftest djot-mode-test-font-lock-chunks ()
   "Paint from the middle of a block and in reverse order, with no stale faces."
   (with-temp-buffer

@@ -61,7 +61,10 @@ def measure(work, emacs, env, prototype):
         base = trace[("base", *key[1:])]
         op = key[3]
         expected = {"edit": 1, "path-first": 1, "burst": 10}.get(op, 0)
-        if (sample[:2] != base[:2] or sample[-3:] != base[-3:]
+        # E5 builds the block index with the first preview.
+        fewer = int(not prototype and op == "preview-path")
+        if (int(sample[0]) + fewer != int(base[0]) or sample[1] != base[1]
+                or sample[-3:] != base[-3:]
                 or int(sample[6]) != expected
                 or int(sample[2]) + expected != int(base[2])):
             raise ValueError(f"Unexpected reuse or cache shape: {key}, {base}, {sample}")

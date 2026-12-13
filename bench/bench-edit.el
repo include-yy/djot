@@ -229,7 +229,7 @@ Use the Park-Miller generator with SEED for reproducible positions."
                (princ (format "%s %d %d\n" kind (aref count 0) (aref count 1))))
              totals)))
 
-;;;; Timing a rebuild with and without the optional block index
+;;;; Timing a rebuild after a block lookup or an event snapshot
 
 (defun djot-edit-bench--markers ()
   "Count actual index markers for comparisons with older parsers."
@@ -245,7 +245,7 @@ Use the Park-Miller generator with SEED for reproducible positions."
   "Measure how much of a list edit is spent releasing the old index."
   (let ((unit (djot-edit-bench--unit))
         (gc-cons-threshold (* 64 1024 1024)))
-    (princ "Copies Blocks Markers Trial Total-ms Clear-ms\n")
+    (princ "Copies Block-first Markers Trial Total-ms Clear-ms\n")
     (dolist (n '(1 10 41))
       (dolist (blocks '(nil t))
         (with-temp-buffer

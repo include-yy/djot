@@ -270,7 +270,7 @@ of the definition opener.  Use only unindented lists without attached
 attributes.  Keep item coordinates relative to the public outer BLOCK."
   (let* ((base (aref starts (aref (car records) 0)))
          (slot 0) items parts)
-    (when (or (not block) (= base (aref block 0)))
+    (when (= base (aref block 0))
       (catch 'unsupported
         (dolist (record records)
           (let* ((first (aref record 0)) (end (aref record 2)) (i first))
@@ -282,10 +282,9 @@ attributes.  Keep item coordinates relative to the public outer BLOCK."
               (when (string-search "]:" (aref lines i))
                 (throw 'unsupported nil))
               (setq i (1+ i)))
-            (when block
-              (push (vector (- (aref starts first) base)
-                            (- (aref starts end) base) 0 'list)
-                    items))
+            (push (vector (- (aref starts first) base)
+                          (- (aref starts end) base) 0 'list)
+                  items)
             (dolist (range (djot--edit-definition-ranges
                            record slot lines starts links))
               (push range parts)))
@@ -342,10 +341,11 @@ intact so the usual paragraph boundary check can reject new indentation."
          (partial (or (= beg end) (not (eq (char-before end) ?\n)))))
     (djot--make-parser lines (djot--prescan lines partial))))
 
-(defun djot--edit-rebuild (&optional index-blocks)
-  "Rebuild events and editable ranges, adding source ranges for INDEX-BLOCKS."
-  (let* ((index-blocks (or index-blocks djot--edit-blocks))
-         (parser (djot--edit-parser (point-min) (point-max)))
+(defun djot--edit-rebuild ()
+  "Build events, editable ranges and top-level blocks in the same pass.
+Only this pass has the original batch boundaries and definition records.
+Nested source positions remain lazy."
+  (let* ((parser (djot--edit-parser (point-min) (point-max)))
          (ctx (aref parser 4))
          (count (length (aref parser 2)))
          (starts (make-vector (1+ count) (point-max)))
@@ -364,8 +364,7 @@ intact so the usual paragraph boundary check can reject new indentation."
         (setq records nil)
         (djot--parse-block-batch parser 0)
         (aset parser 1 (nreverse (aref parser 1)))
-        (when index-blocks
-          (setq blocks (djot--edit-index-batch parser starts first blocks)))
+        (setq blocks (djot--edit-index-batch parser starts first blocks))
         (when (aref parser 1)
           (push (djot--edit-take-events parser) groups)
           (let* ((opener (caar groups))
@@ -375,13 +374,11 @@ intact so the usual paragraph boundary check can reject new indentation."
                        (not (plist-get (nth 2 opener) :attrs))
                        (djot--edit-definitions
                         (nreverse records) (aref parser 2) starts link-count
-                        groups ranges (and index-blocks (car blocks))))))
+                        groups ranges (car blocks)))))
             (if parts
                 (progn
                   (setq groups (car parts) ranges (cadr parts))
-                  (when index-blocks
-                    (setcar blocks
-                            (vconcat (car blocks) (list (nth 2 parts))))))
+                  (setcar blocks (vconcat (car blocks) (list (nth 2 parts)))))
               (when-let* ((range (djot--edit-range
                                   parser starts first (aref parser 3)
                                   groups link-count)))
@@ -390,8 +387,8 @@ intact so the usual paragraph boundary check can reject new indentation."
     ;; reader.  A footnote may itself enqueue another referenced note.
     (while (progn (djot--parser-refill parser) (aref parser 1))
       (push (djot--edit-take-events parser) groups))
-    (let* ((new (and index-blocks (vconcat (nreverse blocks))))
-           (damage (and new (djot--edit-rebuilt-damage new))))
+    (let* ((new (vconcat (nreverse blocks)))
+           (damage (djot--edit-rebuilt-damage new)))
       (djot--edit-clear)
       (setq djot--edit-owner (current-buffer)
             djot--edit-blocks new djot--edit-damage damage
@@ -480,15 +477,13 @@ inside that token is safe only while it remains alphanumeric."
       (setq djot--edit-damage nil)))
   (when (and (eq djot--edit-owner (current-buffer))
              (eq djot--edit-tick (buffer-chars-modified-tick)))
-    (when-let* ((slot (djot--edit-containing djot--edit-index beg end)))
-      (let ((block (and djot--edit-blocks
-                        (djot--edit-containing djot--edit-blocks beg end)))
-            (rule (aref (aref djot--edit-index slot) 4)))
-        (when (and (or block (not djot--edit-blocks))
-                   (or (not (eq (car rule) 'definition))
-                       (djot--edit-definition-safe-p beg end)))
-          (setq djot--edit-pending
-                (list slot block beg (- end beg) (buffer-size))))))))
+    (when-let* ((slot (djot--edit-containing djot--edit-index beg end))
+                (block (djot--edit-containing djot--edit-blocks beg end))
+                (rule (aref (aref djot--edit-index slot) 4)))
+      (when (or (not (eq (car rule) 'definition))
+                (djot--edit-definition-safe-p beg end))
+        (setq djot--edit-pending
+              (list slot block beg (- end beg) (buffer-size)))))))
 
 (defun djot--edit-invalidate-path (range block key delta)
   "Evict KEY, retaining one warm paragraph's index until refresh.
@@ -521,17 +516,16 @@ different range makes the saved coordinates ineligible for reuse."
       (unless (aref range 5)
         (aset range 5 t)
         (push slot djot--edit-dirty))
-      (when block
-        (let* ((key (aref djot--edit-blocks block))
-               (items (and item (aref key 4))))
-          (when djot--edit-paths
-            (djot--edit-invalidate-path
-             range block (if items (aref items item) key) delta))
-          (when (and items (not (zerop delta)))
-            (djot--edit-shift items item delta))))
+      (let* ((key (aref djot--edit-blocks block))
+             (items (and item (aref key 4))))
+        (when djot--edit-paths
+          (djot--edit-invalidate-path
+           range block (if items (aref items item) key) delta))
+        (when (and items (not (zerop delta)))
+          (djot--edit-shift items item delta)))
       (unless (zerop delta)
         (djot--edit-shift djot--edit-index slot delta)
-        (when block (djot--edit-shift djot--edit-blocks block delta)))
+        (djot--edit-shift djot--edit-blocks block delta))
       (setq djot--edit-tick (buffer-chars-modified-tick)))
     (when djot--edit-damage
       ;; A definition edit passed the line checks on both sides.  Its
@@ -699,8 +693,7 @@ accessible buffer.  A narrowed read never consumes whole-buffer changes."
     (if (or (not djot-incremental-mode) (buffer-narrowed-p))
         (cons (point-min) (point-max))
       (let ((case-fold-search nil))
-        (if djot--edit-blocks (djot--edit-refresh 'paint)
-          (djot--edit-rebuild t)))
+        (djot--edit-refresh 'paint))
       (let ((state djot--edit-damage))
         (unless state
           (setq djot--edit-damage
@@ -743,8 +736,7 @@ WITH-PATH requests a cached source path in the current full buffer."
 
 (defun djot--cached-block (&optional with-path)
   "Refresh the full buffer and look up point, optionally WITH-PATH."
-  (if djot--edit-blocks (djot--edit-refresh (and with-path (point)))
-    (djot--edit-rebuild t))
+  (djot--edit-refresh (and with-path (point)))
   (djot--block-lookup (point) 0 with-path))
 
 ;;;###autoload
@@ -763,7 +755,7 @@ enabled, the first whole-buffer query builds a reusable block index."
               (pos (point)))
           (with-temp-buffer
             (insert-buffer-substring-no-properties source)
-            (djot--edit-rebuild t)
+            (djot--edit-rebuild)
             (djot--block-lookup (- pos offset) offset)))))))
 
 ;;;; Source paths within one top-level block

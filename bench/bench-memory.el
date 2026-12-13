@@ -333,7 +333,7 @@ Only one thread touches the test buffer at a time."
     (unwind-protect
         (progn
           (advice-add 'djot--edit-rebuild :override probe)
-          (princ (concat "N Ranges Both Entries Old-line Peak-slots "
+          (princ (concat "N Snapshot Lookup Entries Old-line Peak-slots "
                          "Peak-entries Lifetime\n"))
           (dolist (n '(64 256 1024)) (djot-memory--indexes n)))
       (advice-remove 'djot--edit-rebuild probe))))

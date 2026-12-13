@@ -1994,6 +1994,52 @@
       (djot-test--check-buffer-events)
       (should-not (eq context djot--edit-context)))))
 
+(ert-deftest djot-test-snapshot-before-lookup ()
+  "Index skipped definitions and blank documents without a second parse."
+  (dolist (text '("" "\n\n" "[ref]: /dest\n\n[^n]: note\n\n^ caption\n"
+                  "{.a}\n# A\n\ntext [ref][]\n\n[ref]: /url\n"))
+    (with-temp-buffer
+      (insert text)
+      (djot-incremental-mode 1)
+      (let ((events (djot-buffer-events))
+            (context djot--edit-context))
+        (should (vectorp djot--edit-blocks))
+        (dotimes (i (1+ (length text)))
+          (goto-char (1+ i))
+          (should (equal (djot-block-at-point)
+                         (let ((djot-incremental-mode nil))
+                           (djot-block-at-point)))))
+        (should (eq context djot--edit-context))
+        (should (eq events (djot-buffer-events)))
+        (should-not djot--edit-paths)))))
+
+(ert-deftest djot-test-snapshot-before-list-edit ()
+  "Shift an unseen list and its items before the first path lookup."
+  (with-temp-buffer
+    (insert "intro text\n\n: one\n\n  alpha *first*\n\n"
+            ": two\n\n  beta *last*\n")
+    (djot-incremental-mode 1)
+    (let* ((text (buffer-string)) (old (djot-buffer-events))
+           (ctx djot--edit-context))
+      (goto-char 4)
+      (insert "中")
+      (search-forward "alpha ")
+      (insert "new ")
+      (search-forward "last")
+      (should-not djot--edit-paths)
+      (let ((leaf (car (last (djot-source-path-at-point)))))
+        (should (eq (plist-get leaf :type) 'strong))
+        (should (= (plist-get leaf :beg) (- (point) 5))))
+      (should (= 1 (hash-table-count djot--edit-paths)))
+      (should (eq ctx djot--edit-context))
+      (should (equal-including-properties old (djot-parse text)))
+      (djot-test--check-buffer-events)
+      (beginning-of-line)
+      (insert "~~~\n")
+      (should (eq (plist-get (djot-block-at-point) :type) 'code-block))
+      (should-not (eq ctx djot--edit-context))
+      (djot-test--check-buffer-events))))
+
 (ert-deftest djot-test-incremental-preview ()
   "Render the refreshed snapshot through the interactive preview command."
   (skip-unless (not (get-buffer "*djot-html*")))
@@ -2003,7 +2049,14 @@
     (let ((preview (djot-render-buffer)))
       (unwind-protect
           (progn
-            (should djot--edit-context)
+            (let ((ctx djot--edit-context))
+              (should ctx)
+              (should-not djot--edit-paths)
+              (goto-char 1)
+              (search-forward "marked")
+              (djot-source-path-at-point)
+              (should (eq ctx djot--edit-context))
+              (should (= 1 (hash-table-count djot--edit-paths))))
             (goto-char (point-max))
             (insert " & more")
             (should (eq preview (djot-render-buffer)))
