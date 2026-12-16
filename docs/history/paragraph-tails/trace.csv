@@ -1,0 +1,169 @@
+variant,emacs,case,stage,chars,result,rebuilds,reasons,structure,triggers,before,after,reads,paint,sha256
+base,30.1,eof,1,20,local,0,,,paint,20:20,20:21:0,paragraph:10:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,30.1,eof,2,21,full,1,reparse-rejected,,paint,21:21,21:22:0,paragraph:10:22 lines:1:22 source:10:21,9:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+base,30.1,eof,3,22,full,1,no-slot,,paint,22:22,22:23:0,lines:1:23 source:22:23,21:23,82bc8aa4041da60beef5b8aa2b585225463a7a2d46e77fd46f0acd3ad5ce58de
+base,30.1,eof,4,23,local,0,,,paint,23:23,23:24:0,paragraph:22:24,22:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+base,30.1,eof,each-undo,19,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+base,30.1,eof,burst,23,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+base,30.1,eof,burst-undo,19,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+base,30.1,lf,1,21,full,1,reparse-rejected,,paint,20:20,20:21:0,paragraph:10:22 lines:1:22 source:10:21,9:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+base,30.1,lf,2,22,full,1,no-slot,,paint,21:21,21:22:0,lines:1:23,21:23,1a974d7c9edcd11090969c9e48dceec3c97ef74db4e13014294372a420825d8c
+base,30.1,lf,3,23,full,1,no-slot,,paint,22:22,22:23:0,lines:1:24 source:22:24,21:24,8a61df2a9fee547decba21e83556fb2e7985f61071be4fe0971122795650d69d
+base,30.1,lf,4,24,local,0,,,paint,23:23,23:24:0,paragraph:22:25,22:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+base,30.1,lf,each-undo,20,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,30.1,lf,burst,24,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+base,30.1,lf,burst-undo,20,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,30.1,between,1,32,full,1,reparse-rejected,,paint,20:20,20:21:0,paragraph:10:22 lines:1:33 source:10:21,9:23,38902adb2ad2ec0bbeeeabe82f5420030adf481d1cb2310fa50a52945d3ea50a
+base,30.1,between,2,33,full,1,no-slot,,paint,21:21,21:22:0,lines:1:34,21:24,d27ed8befa8908e69ae8f4e9755df077a58488d54a15e351153053995e38f992
+base,30.1,between,3,34,full,1,no-slot,,paint,22:22,22:23:0,lines:1:35 source:22:24,21:25,e11f267eae02155fef7267c9327db08934588f26ffb7a7ced0e617d4729c9a81
+base,30.1,between,4,35,local,0,,,paint,23:23,23:24:0,paragraph:22:25,22:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+base,30.1,between,each-undo,31,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+base,30.1,between,burst,35,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+base,30.1,between,burst-undo,31,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+base,30.1,eof,paste,23,structure,0,,split,paint,20:20 20:24 23:24,20:24:0 20:24:4 23:24:1,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+base,30.1,eof,paste-undo,19,full,1,no-slot,,paint,23:24 20:24,23:24:1 20:20:4,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+base,30.1,eof-back,1,22,local,0,,,paint,23:24,23:23:1,paragraph:22:23,22:23,82bc8aa4041da60beef5b8aa2b585225463a7a2d46e77fd46f0acd3ad5ce58de
+base,30.1,eof-back,2,21,full,1,reparse-rejected,,paint,22:23,22:22:1,paragraph:22:22 lines:1:22,21:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+base,30.1,eof-back,3,20,full,1,join-rejected,,paint,21:22,21:21:1,lines:1:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,30.1,eof-back,4,19,full,1,join-rejected,,paint,20:21,20:20:1,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+base,30.1,eof-back,each-undo,23,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+base,30.1,lf,paste,24,structure,0,,split,paint,20:20 20:24 23:24,20:24:0 20:24:4 23:24:1,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+base,30.1,lf,paste-undo,20,full,1,no-slot,,paint,23:24 20:24,23:24:1 20:20:4,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,30.1,lf-back,1,23,local,0,,,paint,23:24,23:23:1,paragraph:22:24,22:24,8a61df2a9fee547decba21e83556fb2e7985f61071be4fe0971122795650d69d
+base,30.1,lf-back,2,22,full,1,reparse-rejected,,paint,22:23,22:22:1,paragraph:22:23 lines:1:23,21:23,1a974d7c9edcd11090969c9e48dceec3c97ef74db4e13014294372a420825d8c
+base,30.1,lf-back,3,21,full,1,join-rejected,,paint,21:22,21:21:1,lines:1:22 source:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+base,30.1,lf-back,4,20,full,1,join-rejected,,paint,20:21,20:20:1,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,30.1,lf-back,each-undo,24,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+base,30.1,between,paste,35,structure,0,,split,paint,20:20 20:24 23:24,20:24:0 20:24:4 23:24:1,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+base,30.1,between,paste-undo,31,full,1,no-slot,,paint,23:24 20:24,23:24:1 20:20:4,lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+base,30.1,between-back,1,34,local,0,,,paint,23:24,23:23:1,paragraph:22:24,22:24,e11f267eae02155fef7267c9327db08934588f26ffb7a7ced0e617d4729c9a81
+base,30.1,between-back,2,33,full,1,reparse-rejected,,paint,22:23,22:22:1,paragraph:22:23 lines:1:34,21:24,d27ed8befa8908e69ae8f4e9755df077a58488d54a15e351153053995e38f992
+base,30.1,between-back,3,32,full,1,join-rejected,,paint,21:22,21:21:1,paragraph:10:33 lines:1:33 source:10:21,10:23,38902adb2ad2ec0bbeeeabe82f5420030adf481d1cb2310fa50a52945d3ea50a
+base,30.1,between-back,4,31,full,1,join-rejected,,paint,20:21,20:20:1,paragraph:10:32 lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+base,30.1,between-back,each-undo,35,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+current,30.1,eof,1,20,local,0,,,paint,20:20,20:21:0,paragraph:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,30.1,eof,2,21,local,0,,,paint,21:21,21:22:0,paragraph:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+current,30.1,eof,3,22,structure,0,,split,paint,22:22,22:23:0,paragraph:10:23 paragraph:10:21 paragraph:22:23 source:10:21 source:22:23,10:23,82bc8aa4041da60beef5b8aa2b585225463a7a2d46e77fd46f0acd3ad5ce58de
+current,30.1,eof,4,23,local,0,,,paint,23:23,23:24:0,paragraph:22:24,22:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+current,30.1,eof,each-undo,19,structure,0,,join,paint,20:24,20:20:4,paragraph:10:20 source:10:20,10:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+current,30.1,eof,burst,23,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+current,30.1,eof,burst-undo,19,structure,0,,join,paint,20:24,20:20:4,paragraph:10:20 source:10:20,10:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+current,30.1,lf,1,21,local,0,,,paint,20:20,20:21:0,paragraph:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+current,30.1,lf,2,22,local,0,,,paint,21:21,21:22:0,paragraph:10:21,10:23,1a974d7c9edcd11090969c9e48dceec3c97ef74db4e13014294372a420825d8c
+current,30.1,lf,3,23,structure,0,,split,paint,22:22,22:23:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,8a61df2a9fee547decba21e83556fb2e7985f61071be4fe0971122795650d69d
+current,30.1,lf,4,24,local,0,,,paint,23:23,23:24:0,paragraph:22:25,22:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+current,30.1,lf,each-undo,20,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,30.1,lf,burst,24,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+current,30.1,lf,burst-undo,20,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,30.1,between,1,32,local,0,,,paint,20:20,20:21:0,paragraph:10:21,10:22,38902adb2ad2ec0bbeeeabe82f5420030adf481d1cb2310fa50a52945d3ea50a
+current,30.1,between,2,33,local,0,,,paint,21:21,21:22:0,paragraph:10:21,10:23,d27ed8befa8908e69ae8f4e9755df077a58488d54a15e351153053995e38f992
+current,30.1,between,3,34,structure,0,,split,paint,22:22,22:23:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,e11f267eae02155fef7267c9327db08934588f26ffb7a7ced0e617d4729c9a81
+current,30.1,between,4,35,local,0,,,paint,23:23,23:24:0,paragraph:22:25,22:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+current,30.1,between,each-undo,31,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+current,30.1,between,burst,35,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+current,30.1,between,burst-undo,31,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+current,30.1,eof,paste,23,structure,0,,split,paint,20:20 20:24 23:24,20:24:0 20:24:4 23:24:1,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+current,30.1,eof,paste-undo,19,full,1,no-slot,,paint,23:24 20:24,23:24:1 20:20:4,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+current,30.1,eof-back,1,22,local,0,,,paint,23:24,23:23:1,paragraph:22:23,22:23,82bc8aa4041da60beef5b8aa2b585225463a7a2d46e77fd46f0acd3ad5ce58de
+current,30.1,eof-back,2,21,structure,0,,join,paint,22:23,22:22:1,paragraph:22:22 paragraph:10:21 source:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+current,30.1,eof-back,3,20,local,0,,,paint,21:22,21:21:1,paragraph:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,30.1,eof-back,4,19,local,0,,,paint,20:21,20:20:1,paragraph:10:20,10:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+current,30.1,eof-back,each-undo,23,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+current,30.1,lf,paste,24,structure,0,,split,paint,20:20 20:24 23:24,20:24:0 20:24:4 23:24:1,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+current,30.1,lf,paste-undo,20,full,1,no-slot,,paint,23:24 20:24,23:24:1 20:20:4,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,30.1,lf-back,1,23,local,0,,,paint,23:24,23:23:1,paragraph:22:24,22:24,8a61df2a9fee547decba21e83556fb2e7985f61071be4fe0971122795650d69d
+current,30.1,lf-back,2,22,structure,0,,join,paint,22:23,22:22:1,paragraph:22:23 paragraph:10:21 source:10:21,10:23,1a974d7c9edcd11090969c9e48dceec3c97ef74db4e13014294372a420825d8c
+current,30.1,lf-back,3,21,local,0,,,paint,21:22,21:21:1,paragraph:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+current,30.1,lf-back,4,20,local,0,,,paint,20:21,20:20:1,paragraph:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,30.1,lf-back,each-undo,24,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+current,30.1,between,paste,35,structure,0,,split,paint,20:20 20:24 23:24,20:24:0 20:24:4 23:24:1,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+current,30.1,between,paste-undo,31,full,1,no-slot,,paint,23:24 20:24,23:24:1 20:20:4,lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+current,30.1,between-back,1,34,local,0,,,paint,23:24,23:23:1,paragraph:22:24,22:24,e11f267eae02155fef7267c9327db08934588f26ffb7a7ced0e617d4729c9a81
+current,30.1,between-back,2,33,structure,0,,join,paint,22:23,22:22:1,paragraph:22:23 paragraph:10:21 source:10:21,10:23,d27ed8befa8908e69ae8f4e9755df077a58488d54a15e351153053995e38f992
+current,30.1,between-back,3,32,local,0,,,paint,21:22,21:21:1,paragraph:10:21,10:22,38902adb2ad2ec0bbeeeabe82f5420030adf481d1cb2310fa50a52945d3ea50a
+current,30.1,between-back,4,31,local,0,,,paint,20:21,20:20:1,paragraph:10:21,10:21,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+current,30.1,between-back,each-undo,35,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+base,32.0.50,eof,1,20,local,0,,,paint,20:20,20:21:0,paragraph:10:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,32.0.50,eof,2,21,full,1,reparse-rejected,,paint,21:21,21:22:0,paragraph:10:22 lines:1:22 source:10:21,9:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+base,32.0.50,eof,3,22,full,1,no-slot,,paint,22:22,22:23:0,lines:1:23 source:22:23,21:23,82bc8aa4041da60beef5b8aa2b585225463a7a2d46e77fd46f0acd3ad5ce58de
+base,32.0.50,eof,4,23,local,0,,,paint,23:23,23:24:0,paragraph:22:24,22:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+base,32.0.50,eof,each-undo,19,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+base,32.0.50,eof,burst,23,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+base,32.0.50,eof,burst-undo,19,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+base,32.0.50,lf,1,21,full,1,reparse-rejected,,paint,20:20,20:21:0,paragraph:10:22 lines:1:22 source:10:21,9:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+base,32.0.50,lf,2,22,full,1,no-slot,,paint,21:21,21:22:0,lines:1:23,21:23,1a974d7c9edcd11090969c9e48dceec3c97ef74db4e13014294372a420825d8c
+base,32.0.50,lf,3,23,full,1,no-slot,,paint,22:22,22:23:0,lines:1:24 source:22:24,21:24,8a61df2a9fee547decba21e83556fb2e7985f61071be4fe0971122795650d69d
+base,32.0.50,lf,4,24,local,0,,,paint,23:23,23:24:0,paragraph:22:25,22:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+base,32.0.50,lf,each-undo,20,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,32.0.50,lf,burst,24,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+base,32.0.50,lf,burst-undo,20,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,32.0.50,between,1,32,full,1,reparse-rejected,,paint,20:20,20:21:0,paragraph:10:22 lines:1:33 source:10:21,9:23,38902adb2ad2ec0bbeeeabe82f5420030adf481d1cb2310fa50a52945d3ea50a
+base,32.0.50,between,2,33,full,1,no-slot,,paint,21:21,21:22:0,lines:1:34,21:24,d27ed8befa8908e69ae8f4e9755df077a58488d54a15e351153053995e38f992
+base,32.0.50,between,3,34,full,1,no-slot,,paint,22:22,22:23:0,lines:1:35 source:22:24,21:25,e11f267eae02155fef7267c9327db08934588f26ffb7a7ced0e617d4729c9a81
+base,32.0.50,between,4,35,local,0,,,paint,23:23,23:24:0,paragraph:22:25,22:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+base,32.0.50,between,each-undo,31,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+base,32.0.50,between,burst,35,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+base,32.0.50,between,burst-undo,31,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+base,32.0.50,eof,paste,23,structure,0,,split,paint,20:20,20:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+base,32.0.50,eof,paste-undo,19,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+base,32.0.50,eof-back,1,22,local,0,,,paint,23:24,23:23:1,paragraph:22:23,22:23,82bc8aa4041da60beef5b8aa2b585225463a7a2d46e77fd46f0acd3ad5ce58de
+base,32.0.50,eof-back,2,21,full,1,reparse-rejected,,paint,22:23,22:22:1,paragraph:22:22 lines:1:22,21:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+base,32.0.50,eof-back,3,20,full,1,join-rejected,,paint,21:22,21:21:1,lines:1:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,32.0.50,eof-back,4,19,full,1,join-rejected,,paint,20:21,20:20:1,lines:1:20 source:10:20,9:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+base,32.0.50,eof-back,each-undo,23,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+base,32.0.50,lf,paste,24,structure,0,,split,paint,20:20,20:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+base,32.0.50,lf,paste-undo,20,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,32.0.50,lf-back,1,23,local,0,,,paint,23:24,23:23:1,paragraph:22:24,22:24,8a61df2a9fee547decba21e83556fb2e7985f61071be4fe0971122795650d69d
+base,32.0.50,lf-back,2,22,full,1,reparse-rejected,,paint,22:23,22:22:1,paragraph:22:23 lines:1:23,21:23,1a974d7c9edcd11090969c9e48dceec3c97ef74db4e13014294372a420825d8c
+base,32.0.50,lf-back,3,21,full,1,join-rejected,,paint,21:22,21:21:1,lines:1:22 source:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+base,32.0.50,lf-back,4,20,full,1,join-rejected,,paint,20:21,20:20:1,lines:1:21 source:10:21,9:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+base,32.0.50,lf-back,each-undo,24,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+base,32.0.50,between,paste,35,structure,0,,split,paint,20:20,20:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+base,32.0.50,between,paste-undo,31,full,1,join-rejected,,paint,20:24,20:20:4,lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+base,32.0.50,between-back,1,34,local,0,,,paint,23:24,23:23:1,paragraph:22:24,22:24,e11f267eae02155fef7267c9327db08934588f26ffb7a7ced0e617d4729c9a81
+base,32.0.50,between-back,2,33,full,1,reparse-rejected,,paint,22:23,22:22:1,paragraph:22:23 lines:1:34,21:24,d27ed8befa8908e69ae8f4e9755df077a58488d54a15e351153053995e38f992
+base,32.0.50,between-back,3,32,full,1,join-rejected,,paint,21:22,21:21:1,paragraph:10:33 lines:1:33 source:10:21,10:23,38902adb2ad2ec0bbeeeabe82f5420030adf481d1cb2310fa50a52945d3ea50a
+base,32.0.50,between-back,4,31,full,1,join-rejected,,paint,20:21,20:20:1,paragraph:10:32 lines:1:32 source:10:21,9:22,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+base,32.0.50,between-back,each-undo,35,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+current,32.0.50,eof,1,20,local,0,,,paint,20:20,20:21:0,paragraph:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,32.0.50,eof,2,21,local,0,,,paint,21:21,21:22:0,paragraph:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+current,32.0.50,eof,3,22,structure,0,,split,paint,22:22,22:23:0,paragraph:10:23 paragraph:10:21 paragraph:22:23 source:10:21 source:22:23,10:23,82bc8aa4041da60beef5b8aa2b585225463a7a2d46e77fd46f0acd3ad5ce58de
+current,32.0.50,eof,4,23,local,0,,,paint,23:23,23:24:0,paragraph:22:24,22:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+current,32.0.50,eof,each-undo,19,structure,0,,join,paint,20:24,20:20:4,paragraph:10:20 source:10:20,10:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+current,32.0.50,eof,burst,23,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+current,32.0.50,eof,burst-undo,19,structure,0,,join,paint,20:24,20:20:4,paragraph:10:20 source:10:20,10:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+current,32.0.50,lf,1,21,local,0,,,paint,20:20,20:21:0,paragraph:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+current,32.0.50,lf,2,22,local,0,,,paint,21:21,21:22:0,paragraph:10:21,10:23,1a974d7c9edcd11090969c9e48dceec3c97ef74db4e13014294372a420825d8c
+current,32.0.50,lf,3,23,structure,0,,split,paint,22:22,22:23:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,8a61df2a9fee547decba21e83556fb2e7985f61071be4fe0971122795650d69d
+current,32.0.50,lf,4,24,local,0,,,paint,23:23,23:24:0,paragraph:22:25,22:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+current,32.0.50,lf,each-undo,20,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,32.0.50,lf,burst,24,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+current,32.0.50,lf,burst-undo,20,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,32.0.50,between,1,32,local,0,,,paint,20:20,20:21:0,paragraph:10:21,10:22,38902adb2ad2ec0bbeeeabe82f5420030adf481d1cb2310fa50a52945d3ea50a
+current,32.0.50,between,2,33,local,0,,,paint,21:21,21:22:0,paragraph:10:21,10:23,d27ed8befa8908e69ae8f4e9755df077a58488d54a15e351153053995e38f992
+current,32.0.50,between,3,34,structure,0,,split,paint,22:22,22:23:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,e11f267eae02155fef7267c9327db08934588f26ffb7a7ced0e617d4729c9a81
+current,32.0.50,between,4,35,local,0,,,paint,23:23,23:24:0,paragraph:22:25,22:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+current,32.0.50,between,each-undo,31,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+current,32.0.50,between,burst,35,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+current,32.0.50,between,burst-undo,31,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+current,32.0.50,eof,paste,23,structure,0,,split,paint,20:20,20:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+current,32.0.50,eof,paste-undo,19,structure,0,,join,paint,20:24,20:20:4,paragraph:10:20 source:10:20,10:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+current,32.0.50,eof-back,1,22,local,0,,,paint,23:24,23:23:1,paragraph:22:23,22:23,82bc8aa4041da60beef5b8aa2b585225463a7a2d46e77fd46f0acd3ad5ce58de
+current,32.0.50,eof-back,2,21,structure,0,,join,paint,22:23,22:22:1,paragraph:22:22 paragraph:10:21 source:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+current,32.0.50,eof-back,3,20,local,0,,,paint,21:22,21:21:1,paragraph:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,32.0.50,eof-back,4,19,local,0,,,paint,20:21,20:20:1,paragraph:10:20,10:20,19ae52ed78ef09916e1946ca6b78c62b067b1ddd21421e6845ef7a7a07e277d8
+current,32.0.50,eof-back,each-undo,23,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:24 paragraph:10:21 paragraph:22:24 source:10:21 source:22:24,10:24,983a0beac86b8d24cffaa570da041ac8c7d46ba7e1afaab30aae9448c124226c
+current,32.0.50,lf,paste,24,structure,0,,split,paint,20:20,20:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+current,32.0.50,lf,paste-undo,20,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,32.0.50,lf-back,1,23,local,0,,,paint,23:24,23:23:1,paragraph:22:24,22:24,8a61df2a9fee547decba21e83556fb2e7985f61071be4fe0971122795650d69d
+current,32.0.50,lf-back,2,22,structure,0,,join,paint,22:23,22:22:1,paragraph:22:23 paragraph:10:21 source:10:21,10:23,1a974d7c9edcd11090969c9e48dceec3c97ef74db4e13014294372a420825d8c
+current,32.0.50,lf-back,3,21,local,0,,,paint,21:22,21:21:1,paragraph:10:21,10:22,1f1ad6a9a17fb72db596ead70fc7f14b7bed0f7b3ebe373390dab19c111c89ab
+current,32.0.50,lf-back,4,20,local,0,,,paint,20:21,20:20:1,paragraph:10:21,10:21,ad5dc9b1aa46beaab67a81b34a582464bf1184d3c7f25bd1775fbf1b283c549a
+current,32.0.50,lf-back,each-undo,24,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,6c6cb90102b1bddfb83de3b3175bcab5660b7516f06495a9d5caf943e19e14be
+current,32.0.50,between,paste,35,structure,0,,split,paint,20:20,20:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb
+current,32.0.50,between,paste-undo,31,structure,0,,join,paint,20:24,20:20:4,paragraph:10:21 source:10:21,10:21,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+current,32.0.50,between-back,1,34,local,0,,,paint,23:24,23:23:1,paragraph:22:24,22:24,e11f267eae02155fef7267c9327db08934588f26ffb7a7ced0e617d4729c9a81
+current,32.0.50,between-back,2,33,structure,0,,join,paint,22:23,22:22:1,paragraph:22:23 paragraph:10:21 source:10:21,10:23,d27ed8befa8908e69ae8f4e9755df077a58488d54a15e351153053995e38f992
+current,32.0.50,between-back,3,32,local,0,,,paint,21:22,21:21:1,paragraph:10:21,10:22,38902adb2ad2ec0bbeeeabe82f5420030adf481d1cb2310fa50a52945d3ea50a
+current,32.0.50,between-back,4,31,local,0,,,paint,20:21,20:20:1,paragraph:10:21,10:21,a1a71b7ed38d0bb3dd362af4d05abee0f0a9808fcaba8b58400a555247c286eb
+current,32.0.50,between-back,each-undo,35,structure,0,,split,paint,20:20 21:21 22:22 23:23,20:21:0 21:22:0 22:23:0 23:24:0,paragraph:10:25 paragraph:10:21 paragraph:22:25 source:10:21 source:22:25,10:25,1435f837b3a3d333625683e2126b060e45f8e1f06a7967a99ef75c8a923a2fbb

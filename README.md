@@ -364,9 +364,10 @@ of later entries until lookup, without attaching markers to the buffer.
 See the [index rebuild measurements (中文)](docs/history/integer-offsets.zh-CN.md).
 
 Paragraphs qualify when blank lines or document edges isolate them and their
-lines can be recognized as ordinary prose. Splitting one such paragraph
-into two or joining two neighbors can reuse the surrounding events. These
-edits still resize the position indexes. Closed top-level fences can have
+lines can be recognized as ordinary prose. Adding blank lines at the end of
+such a paragraph can update its bounds locally. Typing the first word of
+a new paragraph can then reuse the surrounding events. Splitting or joining
+paragraphs still resizes the position indexes. Closed top-level fences can have
 attached attributes. Editing the body retains those attributes and the
 language tag. Editing a header or data cell
 can reparse the entire table locally when row count, indentation and cell
