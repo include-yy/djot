@@ -165,7 +165,10 @@ paragraph with many words to wrap.~" fill)
            (list 'djot--edit-rebuild :before
                  (lambda ()
                    (setq count (1+ count))
-                   (push (cond (djot--edit-join 'join-rejected)
+                   (push (cond ((bound-and-true-p djot--edit-span)
+                                'span-rejected)
+                               ((bound-and-true-p djot--edit-join)
+                                'join-rejected)
                                ((not djot--edit-tick) (or failure 'invalid))
                                (djot--edit-dirty 'reparse-rejected)
                                (t 'stale))
@@ -174,10 +177,12 @@ paragraph with many words to wrap.~" fill)
            (list 'djot--edit-commit-prose :before
                  (lambda (change)
                    (when change
-                     (push (if (< (length (aref change 3))
-                                  (length djot--edit-index))
-                               'join 'split)
-                           structure)
+                     (let ((n (length (aref change 3)))
+                           (old-n (length djot--edit-index)))
+                       (push (cond ((< n old-n) 'join)
+                                   ((> n old-n) 'split)
+                                   (t 'replace))
+                             structure))
                      (setq failure nil))))
            (list 'djot--edit-lines :before
                  (lambda (beg end &optional purpose)
@@ -298,6 +303,23 @@ paragraph with many words to wrap.~" fill)
     (dolist (case djot-commands--selections)
       (djot-commands--replay (car case) (cadr case) (cddr case)))))
 
+(defconst djot-commands--spans
+  '((cut-three "First ^word.\n\nMiddle.\n\nLast word~ here." cut)
+    (cut-whole "^First.\n\nMiddle.\n\nLast.~" cut)
+    (replace-many "First ^word.\n\nMiddle.\n\nLast word~ here."
+                  erase (yank "a\n\nb\n\nc\n\nd"))
+    (redefine "First ^word.\n\nMiddle.\n\nLast word~ here."
+              erase (yank "a\n\n[r]: /link\n\nb"))
+    (refence "First ^word.\n\nMiddle.\n\nLast word~ here."
+             erase (yank "a\n\n~~~\nbody\n~~~\n\nb"))))
+
+(defun djot-commands-spans ()
+  "Replay edits across three ordinary paragraphs, including fallbacks."
+  (let ((interprogram-cut-function nil) (interprogram-paste-function nil)
+        (inhibit-message t))
+    (dolist (case djot-commands--spans)
+      (djot-commands--replay (car case) (cadr case) (cddr case)))))
+
 (defun djot-commands-counters ()
   "Probe all three counters before interpreting zero as no allocation."
   (let ((counts (djot-bench--event-allocations
@@ -378,12 +400,77 @@ paragraph with many words to wrap.~" fill)
       (djot-commands--dense (assq name djot-commands--cases) pad))
     (dolist (case djot-commands--selections)
       (djot-commands--dense case pad))
+    (dolist (case djot-commands--spans)
+      (djot-commands--dense case pad))
     (dolist (case '((each "Text here.^" ret paint ret paint type paint type)
                     (burst "Text here.^" ret ret type type)
                     (paste "Text here.^" (yank "\n\nxx"))
                     (back "Text here.\n\nxx^" backspace paint backspace
                           paint backspace paint backspace)))
       (djot-commands--dense case pad))))
+
+(defun djot-commands--phases (case pad)
+  "Time paragraph reads and vector resizing within refresh, then paint.
+Run instrumented trials separately from the end-to-end measurements."
+  (let ((times (make-vector 4 nil)))
+    (dotimes (_ 7)
+      (sleep-for 0.001)
+      (with-temp-buffer
+        (let* ((kill-ring nil) (kill-ring-yank-pointer nil)
+               (last-command nil) (this-command nil)
+               (end (djot-commands--prepare (cadr case) pad
+                                            (concat "\n\n" pad)))
+               (start (point))
+               (cost (make-vector 4 0.0))
+               (updates (if (fboundp 'djot--edit-overwrite)
+                            '(djot--edit-localize djot--edit-overwrite
+                              djot--edit-resize)
+                          '(djot--edit-resize)))
+               (timer (lambda (slot)
+                        (lambda (fn &rest args)
+                          (let ((t0 (current-time)))
+                            (prog1 (apply fn args)
+                              (aset cost slot
+                                    (+ (aref cost slot)
+                                       (float-time (time-since t0)))))))))
+               (read (funcall timer 0)) (resize (funcall timer 1)))
+          (unwind-protect
+              (progn
+                (djot-commands--warm)
+                (dolist (step (cddr case))
+                  (djot-commands--act step start end))
+                (advice-add 'djot--edit-paragraph :around read)
+                (dolist (fn updates) (advice-add fn :around resize))
+                (garbage-collect)
+                (let ((gc gcs-done) (t0 (current-time)) (case-fold-search nil))
+                  (djot--edit-refresh 'paint)
+                  (aset cost 2 (float-time (time-since t0)))
+                  (setq t0 (current-time))
+                  (djot-commands--paint)
+                  (aset cost 3 (float-time (time-since t0)))
+                  (unless (= gc gcs-done) (error "GC during phase sample")))
+                (dotimes (i 4)
+                  (aset times i (cons (* 1000 (aref cost i))
+                                      (aref times i)))))
+            (advice-remove 'djot--edit-paragraph read)
+            (dolist (fn updates) (advice-remove fn resize))
+            (font-lock-mode -1)))))
+    (princ (format "%s,%s" emacs-version (car case)))
+    (mapc (lambda (samples)
+            (princ (format ",%.6f" (nth 3 (sort samples #'<)))))
+          times)
+    (terpri)))
+
+(defun djot-commands-phases ()
+  "Break down a structural command in a warm thousand-paragraph buffer."
+  (let ((gc-cons-threshold (* 64 1024 1024))
+        (interprogram-cut-function nil) (interprogram-paste-function nil)
+        (inhibit-message t)
+        (pad (djot-bench--repeat 500 "Edit sample *paragraph*.\n\n")))
+    (dolist (name '(yank-three cut-cross kill-para upper-single replace-many))
+      (djot-commands--phases (or (assq name djot-commands--cases)
+                                 (assq name djot-commands--spans))
+                             pad))))
 
 (provide 'bench-commands)
 ;;; bench-commands.el ends here

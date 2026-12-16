@@ -27,7 +27,7 @@ def check_trace(rows):
                 or (kind == "structure" and not structure)
                 or (kind != "none" and not triggers)):
             raise ValueError(f"Inconsistent refresh trace: {row}")
-    if stages != {"edit": 67, "undo": 63, "1": 6, "2": 6, "3": 6, "4": 6,
+    if stages != {"edit": 72, "undo": 68, "1": 6, "2": 6, "3": 6, "4": 6,
                   "each-undo": 6, "burst": 3, "burst-undo": 3, "paste": 3, "paste-undo": 3}:
         raise ValueError(f"Incomplete scenarios: {stages}")
     for row in rows:
@@ -63,11 +63,12 @@ def measure(root, emacs, env, baseline=BASE):
     missing = [i for i, n in enumerate(counts) if int(n) < 1000]
     if missing:
         print("Inactive allocation counters will be marked NA.", flush=True)
-    traces, article, dense, bursts = {}, [], [], []
+    traces, article, dense, bursts, phases = {}, [], [], [], []
     for variant, program in programs.items():
         rows = copies.run(program, "djot-commands-run", env)
         rows += copies.run(program, "djot-commands-endings", env)
         rows += copies.run(program, "djot-commands-selections", env)
+        rows += copies.run(program, "djot-commands-spans", env)
         outputs = check_trace(rows)
         if variant == "base":
             original = outputs
@@ -82,12 +83,13 @@ def measure(root, emacs, env, baseline=BASE):
             print(f"Pass {turn}: {variant}", flush=True)
             for target, function, size in (
                     (article, "djot-commands-article", 2),
-                    (dense, "djot-commands-time", 18),
+                    (dense, "djot-commands-time", 23),
+                    (phases, "djot-commands-phases", 5),
                     (bursts, "djot-copy-burst", 2)):
                 rows = copies.run(programs[variant], function, env)
                 if len(rows) != size:
                     raise ValueError(f"Missing {function} measurements")
-                if target is not bursts:
+                if target is article or target is dense:
                     start = 7 if target is article else 5
                     for row in rows:
                         for i in missing:
@@ -101,6 +103,8 @@ def measure(root, emacs, env, baseline=BASE):
                     "string_units,vector_cells,reads", article),
         "dense": ("variant,pass,emacs,case,chars,rebuild,ms,conses,string_units,"
                   "vector_cells", dense),
+        "phases": ("variant,pass,emacs,case,paragraph_ms,resize_ms,refresh_ms,paint_ms",
+                   phases),
         "bursts": ("variant,pass,emacs,site,threshold,percentage,gcs,gc_ms,p50_ms,p95_ms",
                    bursts),
     }

@@ -92,7 +92,7 @@
                   djot--edit-groups
                   djot--edit-index djot--edit-context djot--edit-tick
                   djot--edit-result djot--edit-dirty djot--edit-pending
-                  djot--edit-join)))
+                  djot--edit-span)))
 
 (ert-deftest djot-mode-test-switch ()
   "Build lazily, then leave the mode without affecting existing snapshots."

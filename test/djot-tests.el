@@ -1999,7 +1999,7 @@
                  (progn (upcase-region 3 8) (upcase-region 10 19))
                (upcase-region 3 19))))
           (push (buffer-string) results)
-          (should (eq separate (eq ctx djot--edit-context))))))
+          (should (eq ctx djot--edit-context)))))
     (should (equal (car results) (cadr results)))))
 
 (ert-deftest djot-test-contained-change-containers ()
@@ -3914,11 +3914,11 @@ and complete source path, allowing for the shift of the suffix."
       (goto-char 1)
       (search-forward "\n\n")
       (delete-char -1)
-      (should djot--edit-join)
+      (should djot--edit-span)
       (insert "# New\n")
       (djot-test--check-buffer-events)
       (should-not (eq ctx djot--edit-context))
-      (should-not djot--edit-join))))
+      (should-not djot--edit-span))))
 
 (ert-deftest djot-test-attributed-code-edit ()
   "Only the body can reuse a fence's language and attribute groups."
@@ -3991,7 +3991,6 @@ and complete source path, allowing for the shift of the suffix."
                   ("text\n\n" "  - list")
                   ("text\n\n" "[ref]: /target")
                   ("text\n\n" "~~~")
-                  ("text\n" "inserted")
                   ("text\n\n\n" "*new*")
                   ("- text\n\n" "inserted")
                   ("{.a}\ntext\n\n" "inserted")))
@@ -3999,8 +3998,6 @@ and complete source path, allowing for the shift of the suffix."
       (insert (car case))
       (let ((pos (point)))
         (insert "\n\nnext *word*")
-        ;; With just one LF left, the edit can absorb the next paragraph.
-        (when (equal (car case) "text\n") (delete-region pos (1+ pos)))
         (goto-char pos)
         (djot-incremental-mode 1)
         (djot--edit-take-damage)
@@ -4079,6 +4076,190 @@ and complete source path, allowing for the shift of the suffix."
                (should (equal groups djot--edit-groups))
                (should (= 2 (length djot--edit-dirty)))))))
         (should (eq (eq ctx djot--edit-context) (not (eq case 'rebuild))))))))
+
+(ert-deftest djot-test-prose-span ()
+  "Check deletion, replacement and reinsertion with shifted indexes."
+  (dolist (case '(("a\n\nb\n\nc" "" t)
+                  ("a\n\nb\n\nc\n\n" "" t)
+                  ("a\n\nb\n\nc" "new\n\ntext" t)
+                  ("b\n\nc" "more\n\nmiddle\n\nlast\n\nend" t)
+                  ("b\n\nc" "first\n \nsecond\n\n\nthird" t)
+                  ("b\n\nc" "foo\r\n\r\nbar" t)
+                  ("b\n\nc" "one\n\n# Heading\n\ntwo" nil)
+                  ("b\n\nc" "one\n\n[r]: /link\n\ntwo" nil)
+                  ("b\n\nc" "one\n\n~~~\nbody\n~~~\n\ntwo" nil)
+                  ("b\n\nc" "one\n\nnote[^n]\n\ntwo" nil)))
+    (with-temp-buffer
+      (insert "first *word*\n\na\n\nb\n\nc\n\nd\n\n"
+              ": term\n\n  last *word*\n\n| cell |\n")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (goto-char 3)
+      (djot-test--source-edit (lambda () (insert "中")))
+      (let ((ctx djot--edit-context))
+        (search-forward (car case))
+        (let ((beg (match-beginning 0)) (end (point)))
+          (djot-test--source-edit
+           (lambda ()
+             (delete-region beg end)
+             (insert (cadr case)))))
+        (should (eq (nth 2 case) (eq ctx djot--edit-context)))
+        (search-forward "last")
+        (djot-test--source-edit (lambda () (insert " updated")))
+        (search-forward "cell")
+        (djot-test--source-edit (lambda () (insert " text")))
+        (should (equal (djot-render-html (buffer-string))
+                       (djot-events-to-html (djot-buffer-events))))))))
+
+(ert-deftest djot-test-prose-neighbors ()
+  "Absorb two ordinary neighbors but never cross hidden dependencies."
+  (dolist (next '("next *word*" "# Title" "[r]: /dest" "- list"))
+    (with-temp-buffer
+      (insert "text\n\n" next)
+      (goto-char 6)
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let ((ctx djot--edit-context))
+        (djot-test--source-edit (lambda () (insert "inserted")))
+        (should (eq (equal next "next *word*") (eq ctx djot--edit-context))))))
+  (dolist (middle '("# Title" "[r]: /dest" "~~~\nx\n~~~" "text[^n]"
+                    "- item" "{.a}\nattached"))
+    (with-temp-buffer
+      (insert "start\n\n" middle "\n\nlast\n\nend\n\n[^n]: body")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let ((ctx djot--edit-context))
+        (goto-char 1)
+        (search-forward "la")
+        (let ((end (point)))
+          (djot-test--source-edit (lambda () (delete-region 4 end))))
+        (should-not (eq ctx djot--edit-context))))))
+
+(ert-deftest djot-test-prose-span-retry ()
+  "An interrupted replacement can retry without damaging the old suffix."
+  (with-temp-buffer
+    (insert "lead\n\nfirst\n\nmiddle\n\nlast\n\nnext")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (let ((ctx djot--edit-context))
+      (goto-char 1)
+      (search-forward "last")
+      (let ((end (point)))
+        (djot-test--source-edit
+         (lambda ()
+           (delete-region 8 end)
+           (insert "a\n\nb\n\nc\n\nd")
+           (djot-test--interrupt-refresh 'djot--edit-resize 2))))
+      (should (eq ctx djot--edit-context))
+      (goto-char 1)
+      (search-forward "a\n\nb")
+      (let ((end (point)))
+        (djot-test--source-edit
+         (lambda ()
+           (delete-region 7 end)
+           (goto-char (point-max))
+           (insert "!"))))
+      (should-not (eq ctx djot--edit-context)))))
+
+(ert-deftest djot-test-prose-same-count ()
+  "Keep vector partitions intact across length changes in either direction."
+  (with-temp-buffer
+    (insert "lead\n\n# T\n\nfirst\n\nsecond\n\nthird\n\n"
+            "suffix *text*\n\n: topic\n\n  last *word*\n")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (let ((ctx djot--edit-context) (ranges djot--edit-index)
+          (blocks djot--edit-blocks))
+      (goto-char 3)
+      (djot-test--source-edit (lambda () (insert "文")))
+      (search-forward "second")
+      (djot-test--source-edit (lambda () (insert " new")))
+      (dolist (text '("long *first*\n\nnew second\n\nlast _line_"
+                      "a\n\nb\n\nc" "first\n\nsecond\n\nthird"))
+        (goto-char 1)
+        (search-forward "# T\n\n")
+        (let ((beg (point))
+              (end (save-excursion
+                     (search-forward "\n\nsuffix")
+                     (match-beginning 0))))
+          (djot-test--source-edit
+           (lambda ()
+             (delete-region beg end)
+             (insert text)
+             (djot-test--interrupt-refresh 'djot--edit-localize 2))))
+        (should (eq ranges djot--edit-index))
+        (should (eq blocks djot--edit-blocks))
+        (search-forward "last ")
+        (djot-test--source-edit (lambda () (insert "a ")))
+        (should (eq ctx djot--edit-context))))))
+
+(ert-deftest djot-test-prose-document-edges ()
+  "Remove complete paragraphs at either end, including a terminal LF."
+  (dolist (tail '("" "\n"))
+    (dolist (at-end '(nil t))
+      (with-temp-buffer
+        (insert "first\n\nmiddle\n\nlast" tail)
+        (djot-incremental-mode 1)
+        (djot--edit-take-damage)
+        (let ((ctx djot--edit-context))
+          (djot-test--source-edit
+           (lambda ()
+             (if at-end (delete-region 8 (point-max))
+               (delete-region 1 16))))
+          (should (eq ctx djot--edit-context)))))))
+
+(ert-deftest djot-test-prose-many ()
+  "A long paste and one undo should keep the surrounding context."
+  (with-temp-buffer
+    (insert "start plain *one*\n\nend _two_")
+    (goto-char 7)
+    (buffer-enable-undo)
+    (djot-incremental-mode 1)
+    (let ((old (djot-buffer-events)) (ctx djot--edit-context))
+      (insert (apply #'concat (make-list 512 "body *word*\n\n")))
+      (djot-test--check-buffer-events)
+      (should (= 514 (length djot--edit-blocks)))
+      (should (eq ctx djot--edit-context))
+      (undo-boundary)
+      (undo-only 1)
+      (should (equal (djot-test--check-buffer-events) old))
+      (should (eq ctx djot--edit-context)))))
+
+(defun djot-test-source-spans ()
+  "Check seeded replacements across ordinary and context-sensitive blocks."
+  (let ((seed 2456) (edits 0) (local 0) (gc-cons-threshold (* 64 1024 1024))
+        (pieces ["" "" "X" "a\n\nb" "\n\n" "\n\nA\n\nB\n\nC" "\n" "\r\n"
+                 "  " "\n\n# title" "\n\n- item" "\n\n[ref]: /x" "\n~~~\n"
+                 "\n\nxxx[^r]" "a\n\n\nb" "\n \n" "\n\n中"]))
+    (dolist (doc '("a *word*\n\nb _a_\n\nc [x](y)\n\nd\n\ne"
+                   "a\n\nb\n\nc\n\n" "a\r\n\r\nb\r\n\r\nc\r\n\r\nz\r\n"
+                   "a\n\n- x\n\nb\n\nc\n\nd" "a\n\nb\n\n# title\n\nc\n\nd"
+                   "a\n\nc\n\n[ref]: /x\n\nb\n\nc"
+                   "a\n\nbody[^r]\n\nb\n\nc\n\n[^r]: y"
+                   "a\n\n: term\n\n  body\n\nb\n\nc"
+                   "a\n\nb\n\nx\n\n~~~\nbody\n~~~\n\nc"))
+      (dotimes (_ 1400)
+        (with-temp-buffer
+          (insert doc)
+          (djot-incremental-mode 1)
+          (djot--edit-take-damage)
+          (let* ((ctx djot--edit-context)
+                 (pick (lambda (n)
+                         (setq seed (% (* 48271 seed) 2147483647))
+                         (% seed n)))
+                 (a (1+ (funcall pick (point-max))))
+                 (b (1+ (funcall pick (point-max))))
+                 (text (aref pieces (funcall pick (length pieces)))))
+            (unless (and (= a b) (equal text ""))
+              (goto-char (min a b))
+              (djot-test--source-edit
+               (lambda () (delete-region a b) (insert text)))
+              (unless (equal (djot-render-html (buffer-string))
+                             (djot-events-to-html (djot-buffer-events)))
+                (error "HTML differs for %S at %d..%d with %S" doc a b text))
+              (when (eq ctx djot--edit-context) (setq local (1+ local)))
+              (setq edits (1+ edits)))))))
+    (princ (format "Checked %d replacements, %d local\n" edits local))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
