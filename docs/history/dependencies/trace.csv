@@ -1,0 +1,145 @@
+variant,emacs,case,stage,chars,result,rebuilds,reasons,structure,triggers,before,after,reads,paint,ticks,sha256
+base,30.1,forward,edit,30,full,1,span-rejected,,paint,28:31 28:28,28:28:3 28:31:0,lines:1:31 source:22:31,21:31,b6 a17 b17 a20,83009a5b6b008cdd5e8a002ac8a3712f036f1741973d89a98c1436f073bab07f
+base,30.1,forward,undo,30,full,1,span-rejected,,paint,28:31 28:28,28:28:3 28:31:0,lines:1:31 source:22:31,21:31,b20 a27 b27 a30,600628d1e1a1a6a771d707b5af73583c6c29b4f96d4bd1b8584803ed7dd825d5
+base,30.1,shadowed,edit,34,full,1,span-rejected,,paint,20:23 20:20,20:20:3 20:23:0,lines:1:35 source:14:24,13:25,b7 a16 b16 a19,6a71d4125602335cac36e60e2b5db6a1cbc9e92c5a9da35f582677d24848973f
+base,30.1,shadowed,undo,34,full,1,span-rejected,,paint,20:23 20:20,20:20:3 20:23:0,lines:1:35 source:14:24,13:25,b19 a26 b26 a29,8a214aa42109b54e071e44357c3d3a362d84bccf503866d09ba2f3df8eabbaba
+base,30.1,winner,edit,33,full,1,span-rejected,,paint,31:35 31:31,31:31:4 31:34:0,lines:1:34 source:25:34,24:34,b7 a17 b17 a20,aed3e76022a00656a948eef309d084b0220b7f79739baadb74480fa0cd393823
+base,30.1,winner,undo,34,full,1,span-rejected,,paint,31:34 31:31,31:31:3 31:35:0,lines:1:35 source:25:35,24:35,b20 a27 b27 a31,8a214aa42109b54e071e44357c3d3a362d84bccf503866d09ba2f3df8eabbaba
+base,30.1,rename,edit,22,full,1,span-rejected,,paint,14:18 14:14,14:14:4 14:18:0,lines:1:23 source:14:23,13:23,b6 a15 b15 a19,e62f8783f84505f097aea48cc5781ad62a2e439928976200ab797309f3c97dce
+base,30.1,rename,undo,22,full,1,span-rejected,,paint,14:18 14:14,14:14:4 14:18:0,lines:1:23 source:14:23,13:23,b19 a27 b27 a31,d13e462a0aa097ea8fc246588aacfa2dff54ca19b1f0bcc094da0afd2c7ff808
+base,30.1,heading,edit,24,full,1,span-rejected,,paint,20:25 20:20,20:20:5 20:25:0,lines:1:25 source:18:25,17:25,b6 a16 b16 a20,4bf3e530d87c289d4438d8e197b1e08b6ec9db98be04685457b4767e30524d9e
+base,30.1,heading,undo,24,full,1,span-rejected,,paint,20:25 20:20,20:20:5 20:25:0,lines:1:25 source:18:25,17:25,b20 a29 b29 a33,db123923a12946472dab71bfe63de095461775a036467f333eca7e54655f6885
+base,30.1,alias,edit,43,full,1,span-rejected,,paint,21:26 21:21,21:21:5 21:26:0,lines:1:44 source:18:28,17:29,b7 a23 b23 a27,1b615524c803bfe5bfc226982e8f86e23013983ddf5c4b9de8810e41ce7f303e
+base,30.1,alias,undo,43,full,1,span-rejected,,paint,21:26 21:21,21:21:5 21:26:0,lines:1:44 source:18:28,17:29,b27 a39 b39 a43,b8465b282cd83aaee7b2551b858a0d1afde97aab95be6d21bb6e7e88fd3b00ba
+base,30.1,before-alias,edit,34,full,1,reparse-rejected,,paint,1:4 1:1,1:1:3 1:5:0,paragraph:1:18 paragraph:1:18 lines:1:35 source:1:18,1:19,b7 a19 b19 a23,1b610adb39756849db03d947a252265888d7cd8f1efca51c122e76a672b97fd8
+base,30.1,before-alias,undo,33,full,1,reparse-rejected,,paint,1:5 1:1,1:1:4 1:4:0,paragraph:1:17 paragraph:1:17 lines:1:34 source:1:17,1:18,b23 a33 b33 a36,ecf7407f79df2fe42aaefded7f8a036515453186450c0376498a199890e10383
+base,30.1,after-alias,edit,27,local,0,,,paint,12:15 12:12,12:12:3 12:16:0,paragraph:12:28,12:28,b6 a18 b18 a22,65d66556717f5590b09b5c654a042b3ca0ce31565cff4fd7b1eb0e76d5359806
+base,30.1,after-alias,undo,26,local,0,,,paint,12:16 12:12,12:12:4 12:15:0,paragraph:12:27,11:27,b22 a32 b32 a35,154c04f10b5d2868372425026476e51001fb93afd4bbccc8df16dedda0da0f8c
+base,30.1,duplicate,edit,23,full,1,span-rejected,,paint,3:7 3:3,3:3:4 3:8:0,lines:1:24 source:1:9,1:10,b6 a17 b17 a21,7db9264110cf7417c4ccdfba6f50cd9f1c16279b7e4ecd6a10278c21243dfdd4
+base,30.1,duplicate,undo,22,full,1,span-rejected,,paint,3:8 3:3,3:3:5 3:7:0,lines:1:23 source:1:8,1:9,b21 a30 b30 a34,31492522915eb7085374f99ae70a96cd1373798f935c2604ef34ffdb249957c4
+base,30.1,reserved,edit,37,full,1,span-rejected,,paint,27:31 27:27,27:27:4 27:31:0,lines:1:38 source:25:38,24:38,b7 a20 b20 a24,e6bd2893ae98e223c4c8856b0bd06047c6b62a95728740d8fddac513cdb9b632
+base,30.1,reserved,undo,37,full,1,span-rejected,,paint,27:31 27:27,27:27:4 27:31:0,lines:1:38 source:25:38,24:38,b24 a34 b34 a38,ce76a9d7df7d51c3db8fd44b8577acc44fe54b13083c467b50974d0ab5c2b10e
+base,30.1,repeat,edit,49,full,1,reparse-rejected,,paint,17:18 17:17,17:17:1 17:28:0,paragraph:1:29 lines:1:50 source:1:29,1:30,b7 a18 b18 a23,650781871ab68c5eec5d0a7451231125968a5f9d207bfdfd80d16bf30f3d6272
+base,30.1,repeat,undo,39,full,1,reparse-rejected,,paint,17:28 17:17,17:17:11 17:18:0,paragraph:1:19 lines:1:40 source:1:19,1:20,b23 a40 b40 a42,31927663b269fe3b60b91655dad0abaa59542c15971d4beafc1bed8b0bec823b
+base,30.1,split,edit,40,full,1,reparse-rejected,,paint,6:12 6:6,6:6:6 6:13:0,paragraph:1:20 lines:1:41 source:1:7 source:8:20,1:21,b7 a20 b20 a24,a1a378a2e2744293bea771db2da4afa660a4eb030f2a420b88cb2cc8937076c7
+base,30.1,split,undo,39,full,1,span-rejected,,paint,6:13 6:6,6:6:7 6:12:0,lines:1:40 source:1:19,1:20,b24 a37 b37 a41,31927663b269fe3b60b91655dad0abaa59542c15971d4beafc1bed8b0bec823b
+base,30.1,join,edit,34,full,1,span-rejected,,paint,6:8 6:6,6:6:2 6:7:0,lines:1:35 source:1:14,1:15,b7 a19 b19 a21,595eca267315656b9db1780bba8aec9e4aa1e7c8b8d8668c4b7205ff2f31c5b2
+base,30.1,join,undo,35,full,1,reparse-rejected,,paint,6:7 6:6,6:6:1 6:8:0,paragraph:1:15 lines:1:36 source:1:7 source:8:15,1:16,b21 a32 b32 a35,140ee53a181af8d2bd5dc358574ac9ebf9e5ada45e1d1c49c9462e6a38cdb92f
+base,30.1,order,edit,51,full,1,reparse-rejected,,paint,1:12 1:1,1:1:11 1:12:0,paragraph:1:14 lines:1:52 source:1:14,1:15,b7 a25 b25 a30,2a38d77b7244dcce7347eb0ca600f0cd3c61aeea5cadf7c292e39881a6ce997a
+base,30.1,order,undo,51,full,1,reparse-rejected,,paint,1:12 1:1,1:1:11 1:12:0,paragraph:1:14 lines:1:52 source:1:14,1:15,b30 a43 b43 a48,1b26fe8309ec47b5da89f9fdeaa322524e8bc4609c28359b09593203b06bcd98
+base,30.1,body,edit,34,full,1,span-rejected,,paint,21:24 21:21,21:21:3 21:24:0,lines:1:35 source:15:25,14:26,b7 a19 b19 a22,aca0e118091614db6f78e978e740858c55a7cf4d32ba022cb6cfcf016cc68da7
+base,30.1,body,undo,34,full,1,span-rejected,,paint,21:24 21:21,21:21:3 21:24:0,lines:1:35 source:15:25,14:26,b22 a29 b29 a32,595eca267315656b9db1780bba8aec9e4aa1e7c8b8d8668c4b7205ff2f31c5b2
+base,30.1,unused,edit,28,full,1,span-rejected,,paint,26:29 26:26,26:26:3 26:29:0,lines:1:29 source:20:29,19:29,b6 a15 b15 a18,ab2e621811167aaf122bc8a6bcdf50edc5a39edaf887264fb07809b8ef9c3db0
+base,30.1,unused,undo,28,full,1,span-rejected,,paint,26:29 26:26,26:26:3 26:29:0,lines:1:29 source:20:29,19:29,b18 a25 b25 a28,589ec95301975c81f605739b24112c26cfb17ff01c162d7525a17c1e0ca475df
+base,30.1,nested,edit,28,full,1,span-rejected,,paint,15:22 15:15,15:15:7 15:18:0,lines:1:29 source:9:19,8:20,b7 a20 b20 a23,589ec95301975c81f605739b24112c26cfb17ff01c162d7525a17c1e0ca475df
+base,30.1,nested,undo,32,full,1,span-rejected,,paint,15:18 15:15,15:15:3 15:22:0,lines:1:33 source:9:23,8:24,b23 a30 b30 a34,ecf16f337006e7d778418f79034e881258ce1e0e1e985c3272b624e289596c84
+base,30.1,earlier,edit,38,full,1,reparse-rejected,,paint,19:23 19:19,19:19:4 19:27:0,paragraph:13:29 paragraph:13:29 lines:1:39 source:13:29,12:30,b7 a16 b16 a21,f4232f1baf18e57326dd16eb74e578dfeab7a7a9800c18fcb5667d5af9eb303d
+base,30.1,earlier,undo,34,full,1,reparse-rejected,,paint,19:27 19:19,19:19:8 19:23:0,paragraph:13:25 lines:1:35 source:13:25,12:26,b21 a31 b31 a35,bde5fd43a081ed9802c0ae93c9e4cfbd0e88b8b40f703a77c2ae8cb036840b37
+current,30.1,forward,edit,30,full,1,span-rejected,,paint,28:31 28:28,28:28:3 28:31:0,lines:1:31 source:22:31,21:31,b6 a17 b17 a20,83009a5b6b008cdd5e8a002ac8a3712f036f1741973d89a98c1436f073bab07f
+current,30.1,forward,undo,30,full,1,span-rejected,,paint,28:31 28:28,28:28:3 28:31:0,lines:1:31 source:22:31,21:31,b20 a27 b27 a30,600628d1e1a1a6a771d707b5af73583c6c29b4f96d4bd1b8584803ed7dd825d5
+current,30.1,shadowed,edit,34,full,1,span-rejected,,paint,20:23 20:20,20:20:3 20:23:0,lines:1:35 source:14:24,13:25,b7 a16 b16 a19,6a71d4125602335cac36e60e2b5db6a1cbc9e92c5a9da35f582677d24848973f
+current,30.1,shadowed,undo,34,full,1,span-rejected,,paint,20:23 20:20,20:20:3 20:23:0,lines:1:35 source:14:24,13:25,b19 a26 b26 a29,8a214aa42109b54e071e44357c3d3a362d84bccf503866d09ba2f3df8eabbaba
+current,30.1,winner,edit,33,full,1,span-rejected,,paint,31:35 31:31,31:31:4 31:34:0,lines:1:34 source:25:34,24:34,b7 a17 b17 a20,aed3e76022a00656a948eef309d084b0220b7f79739baadb74480fa0cd393823
+current,30.1,winner,undo,34,full,1,span-rejected,,paint,31:34 31:31,31:31:3 31:35:0,lines:1:35 source:25:35,24:35,b20 a27 b27 a31,8a214aa42109b54e071e44357c3d3a362d84bccf503866d09ba2f3df8eabbaba
+current,30.1,rename,edit,22,full,1,span-rejected,,paint,14:18 14:14,14:14:4 14:18:0,lines:1:23 source:14:23,13:23,b6 a15 b15 a19,e62f8783f84505f097aea48cc5781ad62a2e439928976200ab797309f3c97dce
+current,30.1,rename,undo,22,full,1,span-rejected,,paint,14:18 14:14,14:14:4 14:18:0,lines:1:23 source:14:23,13:23,b19 a27 b27 a31,d13e462a0aa097ea8fc246588aacfa2dff54ca19b1f0bcc094da0afd2c7ff808
+current,30.1,heading,edit,24,full,1,span-rejected,,paint,20:25 20:20,20:20:5 20:25:0,lines:1:25 source:18:25,17:25,b6 a16 b16 a20,4bf3e530d87c289d4438d8e197b1e08b6ec9db98be04685457b4767e30524d9e
+current,30.1,heading,undo,24,full,1,span-rejected,,paint,20:25 20:20,20:20:5 20:25:0,lines:1:25 source:18:25,17:25,b20 a29 b29 a33,db123923a12946472dab71bfe63de095461775a036467f333eca7e54655f6885
+current,30.1,alias,edit,43,full,1,span-rejected,,paint,21:26 21:21,21:21:5 21:26:0,lines:1:44 source:18:28,17:29,b7 a23 b23 a27,1b615524c803bfe5bfc226982e8f86e23013983ddf5c4b9de8810e41ce7f303e
+current,30.1,alias,undo,43,full,1,span-rejected,,paint,21:26 21:21,21:21:5 21:26:0,lines:1:44 source:18:28,17:29,b27 a39 b39 a43,b8465b282cd83aaee7b2551b858a0d1afde97aab95be6d21bb6e7e88fd3b00ba
+current,30.1,before-alias,edit,34,full,1,reparse-rejected,,paint,1:4 1:1,1:1:3 1:5:0,paragraph:1:18 paragraph:1:18 lines:1:35 source:1:18,1:19,b7 a19 b19 a23,1b610adb39756849db03d947a252265888d7cd8f1efca51c122e76a672b97fd8
+current,30.1,before-alias,undo,33,full,1,reparse-rejected,,paint,1:5 1:1,1:1:4 1:4:0,paragraph:1:17 paragraph:1:17 lines:1:34 source:1:17,1:18,b23 a33 b33 a36,ecf7407f79df2fe42aaefded7f8a036515453186450c0376498a199890e10383
+current,30.1,after-alias,edit,27,local,0,,,paint,12:15 12:12,12:12:3 12:16:0,paragraph:12:28,12:28,b6 a18 b18 a22,65d66556717f5590b09b5c654a042b3ca0ce31565cff4fd7b1eb0e76d5359806
+current,30.1,after-alias,undo,26,local,0,,,paint,12:16 12:12,12:12:4 12:15:0,paragraph:12:27,11:27,b22 a32 b32 a35,154c04f10b5d2868372425026476e51001fb93afd4bbccc8df16dedda0da0f8c
+current,30.1,duplicate,edit,23,full,1,span-rejected,,paint,3:7 3:3,3:3:4 3:8:0,lines:1:24 source:1:9,1:10,b6 a17 b17 a21,7db9264110cf7417c4ccdfba6f50cd9f1c16279b7e4ecd6a10278c21243dfdd4
+current,30.1,duplicate,undo,22,full,1,span-rejected,,paint,3:8 3:3,3:3:5 3:7:0,lines:1:23 source:1:8,1:9,b21 a30 b30 a34,31492522915eb7085374f99ae70a96cd1373798f935c2604ef34ffdb249957c4
+current,30.1,reserved,edit,37,full,1,span-rejected,,paint,27:31 27:27,27:27:4 27:31:0,lines:1:38 source:25:38,24:38,b7 a20 b20 a24,e6bd2893ae98e223c4c8856b0bd06047c6b62a95728740d8fddac513cdb9b632
+current,30.1,reserved,undo,37,full,1,span-rejected,,paint,27:31 27:27,27:27:4 27:31:0,lines:1:38 source:25:38,24:38,b24 a34 b34 a38,ce76a9d7df7d51c3db8fd44b8577acc44fe54b13083c467b50974d0ab5c2b10e
+current,30.1,repeat,edit,49,local,0,,,paint,17:18 17:17,17:17:1 17:28:0,paragraph:1:29,1:29,b7 a18 b18 a23,650781871ab68c5eec5d0a7451231125968a5f9d207bfdfd80d16bf30f3d6272
+current,30.1,repeat,undo,39,local,0,,,paint,17:28 17:17,17:17:11 17:18:0,paragraph:1:19,1:19,b23 a40 b40 a42,31927663b269fe3b60b91655dad0abaa59542c15971d4beafc1bed8b0bec823b
+current,30.1,split,edit,40,structure,0,,split,paint,6:12 6:6,6:6:6 6:13:0,paragraph:1:20 paragraph:1:7 paragraph:8:20 source:1:7 source:8:20,1:20,b7 a20 b20 a24,a1a378a2e2744293bea771db2da4afa660a4eb030f2a420b88cb2cc8937076c7
+current,30.1,split,undo,39,structure,0,,join,paint,6:13 6:6,6:6:7 6:12:0,paragraph:1:19 source:1:19,1:19,b24 a37 b37 a41,31927663b269fe3b60b91655dad0abaa59542c15971d4beafc1bed8b0bec823b
+current,30.1,join,edit,34,structure,0,,join,paint,6:8 6:6,6:6:2 6:7:0,paragraph:1:14 source:1:14,1:14,b7 a19 b19 a21,595eca267315656b9db1780bba8aec9e4aa1e7c8b8d8668c4b7205ff2f31c5b2
+current,30.1,join,undo,35,structure,0,,split,paint,6:7 6:6,6:6:1 6:8:0,paragraph:1:15 paragraph:1:7 paragraph:8:15 source:1:7 source:8:15,1:15,b21 a32 b32 a35,140ee53a181af8d2bd5dc358574ac9ebf9e5ada45e1d1c49c9462e6a38cdb92f
+current,30.1,order,edit,51,full,1,reparse-rejected,,paint,1:12 1:1,1:1:11 1:12:0,paragraph:1:14 paragraph:1:14 lines:1:52 source:1:14,1:15,b7 a25 b25 a30,2a38d77b7244dcce7347eb0ca600f0cd3c61aeea5cadf7c292e39881a6ce997a
+current,30.1,order,undo,51,full,1,reparse-rejected,,paint,1:12 1:1,1:1:11 1:12:0,paragraph:1:14 paragraph:1:14 lines:1:52 source:1:14,1:15,b30 a43 b43 a48,1b26fe8309ec47b5da89f9fdeaa322524e8bc4609c28359b09593203b06bcd98
+current,30.1,body,edit,34,full,1,span-rejected,,paint,21:24 21:21,21:21:3 21:24:0,lines:1:35 source:15:25,14:26,b7 a19 b19 a22,aca0e118091614db6f78e978e740858c55a7cf4d32ba022cb6cfcf016cc68da7
+current,30.1,body,undo,34,full,1,span-rejected,,paint,21:24 21:21,21:21:3 21:24:0,lines:1:35 source:15:25,14:26,b22 a29 b29 a32,595eca267315656b9db1780bba8aec9e4aa1e7c8b8d8668c4b7205ff2f31c5b2
+current,30.1,unused,edit,28,full,1,span-rejected,,paint,26:29 26:26,26:26:3 26:29:0,lines:1:29 source:20:29,19:29,b6 a15 b15 a18,ab2e621811167aaf122bc8a6bcdf50edc5a39edaf887264fb07809b8ef9c3db0
+current,30.1,unused,undo,28,full,1,span-rejected,,paint,26:29 26:26,26:26:3 26:29:0,lines:1:29 source:20:29,19:29,b18 a25 b25 a28,589ec95301975c81f605739b24112c26cfb17ff01c162d7525a17c1e0ca475df
+current,30.1,nested,edit,28,full,1,span-rejected,,paint,15:22 15:15,15:15:7 15:18:0,lines:1:29 source:9:19,8:20,b7 a20 b20 a23,589ec95301975c81f605739b24112c26cfb17ff01c162d7525a17c1e0ca475df
+current,30.1,nested,undo,32,full,1,span-rejected,,paint,15:18 15:15,15:15:3 15:22:0,lines:1:33 source:9:23,8:24,b23 a30 b30 a34,ecf16f337006e7d778418f79034e881258ce1e0e1e985c3272b624e289596c84
+current,30.1,earlier,edit,38,full,1,reparse-rejected,,paint,19:23 19:19,19:19:4 19:27:0,paragraph:13:29 paragraph:13:29 lines:1:39 source:13:29,12:30,b7 a16 b16 a21,f4232f1baf18e57326dd16eb74e578dfeab7a7a9800c18fcb5667d5af9eb303d
+current,30.1,earlier,undo,34,full,1,reparse-rejected,,paint,19:27 19:19,19:19:8 19:23:0,paragraph:13:25 paragraph:13:25 lines:1:35 source:13:25,12:26,b21 a31 b31 a35,bde5fd43a081ed9802c0ae93c9e4cfbd0e88b8b40f703a77c2ae8cb036840b37
+base,32.0.50,forward,edit,30,full,1,span-rejected,,paint,28:31 28:28,28:28:3 28:31:0,lines:1:31 source:22:31,21:31,b6 a17 b17 a20,83009a5b6b008cdd5e8a002ac8a3712f036f1741973d89a98c1436f073bab07f
+base,32.0.50,forward,undo,30,full,1,span-rejected,,paint,28:31 28:28,28:28:3 28:31:0,lines:1:31 source:22:31,21:31,b20 a27 b27 a30,600628d1e1a1a6a771d707b5af73583c6c29b4f96d4bd1b8584803ed7dd825d5
+base,32.0.50,shadowed,edit,34,full,1,span-rejected,,paint,20:23 20:20,20:20:3 20:23:0,lines:1:35 source:14:24,13:25,b7 a16 b16 a19,6a71d4125602335cac36e60e2b5db6a1cbc9e92c5a9da35f582677d24848973f
+base,32.0.50,shadowed,undo,34,full,1,span-rejected,,paint,20:23 20:20,20:20:3 20:23:0,lines:1:35 source:14:24,13:25,b19 a26 b26 a29,8a214aa42109b54e071e44357c3d3a362d84bccf503866d09ba2f3df8eabbaba
+base,32.0.50,winner,edit,33,full,1,span-rejected,,paint,31:35 31:31,31:31:4 31:34:0,lines:1:34 source:25:34,24:34,b7 a17 b17 a20,aed3e76022a00656a948eef309d084b0220b7f79739baadb74480fa0cd393823
+base,32.0.50,winner,undo,34,full,1,span-rejected,,paint,31:34 31:31,31:31:3 31:35:0,lines:1:35 source:25:35,24:35,b20 a27 b27 a31,8a214aa42109b54e071e44357c3d3a362d84bccf503866d09ba2f3df8eabbaba
+base,32.0.50,rename,edit,22,full,1,span-rejected,,paint,14:18 14:14,14:14:4 14:18:0,lines:1:23 source:14:23,13:23,b6 a15 b15 a19,e62f8783f84505f097aea48cc5781ad62a2e439928976200ab797309f3c97dce
+base,32.0.50,rename,undo,22,full,1,span-rejected,,paint,14:18 14:14,14:14:4 14:18:0,lines:1:23 source:14:23,13:23,b19 a27 b27 a31,d13e462a0aa097ea8fc246588aacfa2dff54ca19b1f0bcc094da0afd2c7ff808
+base,32.0.50,heading,edit,24,full,1,span-rejected,,paint,20:25 20:20,20:20:5 20:25:0,lines:1:25 source:18:25,17:25,b6 a16 b16 a20,4bf3e530d87c289d4438d8e197b1e08b6ec9db98be04685457b4767e30524d9e
+base,32.0.50,heading,undo,24,full,1,span-rejected,,paint,20:25 20:20,20:20:5 20:25:0,lines:1:25 source:18:25,17:25,b20 a29 b29 a33,db123923a12946472dab71bfe63de095461775a036467f333eca7e54655f6885
+base,32.0.50,alias,edit,43,full,1,span-rejected,,paint,21:26 21:21,21:21:5 21:26:0,lines:1:44 source:18:28,17:29,b7 a23 b23 a27,1b615524c803bfe5bfc226982e8f86e23013983ddf5c4b9de8810e41ce7f303e
+base,32.0.50,alias,undo,43,full,1,span-rejected,,paint,21:26 21:21,21:21:5 21:26:0,lines:1:44 source:18:28,17:29,b27 a39 b39 a43,b8465b282cd83aaee7b2551b858a0d1afde97aab95be6d21bb6e7e88fd3b00ba
+base,32.0.50,before-alias,edit,34,full,1,reparse-rejected,,paint,1:4 1:1,1:1:3 1:5:0,paragraph:1:18 paragraph:1:18 lines:1:35 source:1:18,1:19,b7 a19 b19 a23,1b610adb39756849db03d947a252265888d7cd8f1efca51c122e76a672b97fd8
+base,32.0.50,before-alias,undo,33,full,1,reparse-rejected,,paint,1:5 1:1,1:1:4 1:4:0,paragraph:1:17 paragraph:1:17 lines:1:34 source:1:17,1:18,b23 a33 b33 a36,ecf7407f79df2fe42aaefded7f8a036515453186450c0376498a199890e10383
+base,32.0.50,after-alias,edit,27,local,0,,,paint,12:15 12:12,12:12:3 12:16:0,paragraph:12:28,12:28,b6 a18 b18 a22,65d66556717f5590b09b5c654a042b3ca0ce31565cff4fd7b1eb0e76d5359806
+base,32.0.50,after-alias,undo,26,local,0,,,paint,12:16 12:12,12:12:4 12:15:0,paragraph:12:27,11:27,b22 a32 b32 a35,154c04f10b5d2868372425026476e51001fb93afd4bbccc8df16dedda0da0f8c
+base,32.0.50,duplicate,edit,23,full,1,span-rejected,,paint,3:7 3:3,3:3:4 3:8:0,lines:1:24 source:1:9,1:10,b6 a17 b17 a21,7db9264110cf7417c4ccdfba6f50cd9f1c16279b7e4ecd6a10278c21243dfdd4
+base,32.0.50,duplicate,undo,22,full,1,span-rejected,,paint,3:8 3:3,3:3:5 3:7:0,lines:1:23 source:1:8,1:9,b21 a30 b30 a34,31492522915eb7085374f99ae70a96cd1373798f935c2604ef34ffdb249957c4
+base,32.0.50,reserved,edit,37,full,1,span-rejected,,paint,27:31 27:27,27:27:4 27:31:0,lines:1:38 source:25:38,24:38,b7 a20 b20 a24,e6bd2893ae98e223c4c8856b0bd06047c6b62a95728740d8fddac513cdb9b632
+base,32.0.50,reserved,undo,37,full,1,span-rejected,,paint,27:31 27:27,27:27:4 27:31:0,lines:1:38 source:25:38,24:38,b24 a34 b34 a38,ce76a9d7df7d51c3db8fd44b8577acc44fe54b13083c467b50974d0ab5c2b10e
+base,32.0.50,repeat,edit,49,full,1,reparse-rejected,,paint,17:18 17:17,17:17:1 17:28:0,paragraph:1:29 lines:1:50 source:1:29,1:30,b7 a18 b18 a23,650781871ab68c5eec5d0a7451231125968a5f9d207bfdfd80d16bf30f3d6272
+base,32.0.50,repeat,undo,39,full,1,reparse-rejected,,paint,17:28 17:17,17:17:11 17:18:0,paragraph:1:19 lines:1:40 source:1:19,1:20,b23 a40 b40 a42,31927663b269fe3b60b91655dad0abaa59542c15971d4beafc1bed8b0bec823b
+base,32.0.50,split,edit,40,full,1,reparse-rejected,,paint,6:12 6:6,6:6:6 6:13:0,paragraph:1:20 lines:1:41 source:1:7 source:8:20,1:21,b7 a20 b20 a24,a1a378a2e2744293bea771db2da4afa660a4eb030f2a420b88cb2cc8937076c7
+base,32.0.50,split,undo,39,full,1,span-rejected,,paint,6:13 6:6,6:6:7 6:12:0,lines:1:40 source:1:19,1:20,b24 a37 b37 a41,31927663b269fe3b60b91655dad0abaa59542c15971d4beafc1bed8b0bec823b
+base,32.0.50,join,edit,34,full,1,span-rejected,,paint,6:8 6:6,6:6:2 6:7:0,lines:1:35 source:1:14,1:15,b7 a19 b19 a21,595eca267315656b9db1780bba8aec9e4aa1e7c8b8d8668c4b7205ff2f31c5b2
+base,32.0.50,join,undo,35,full,1,reparse-rejected,,paint,6:7 6:6,6:6:1 6:8:0,paragraph:1:15 lines:1:36 source:1:7 source:8:15,1:16,b21 a32 b32 a35,140ee53a181af8d2bd5dc358574ac9ebf9e5ada45e1d1c49c9462e6a38cdb92f
+base,32.0.50,order,edit,51,full,1,reparse-rejected,,paint,1:12 1:1,1:1:11 1:12:0,paragraph:1:14 lines:1:52 source:1:14,1:15,b7 a25 b25 a30,2a38d77b7244dcce7347eb0ca600f0cd3c61aeea5cadf7c292e39881a6ce997a
+base,32.0.50,order,undo,51,full,1,reparse-rejected,,paint,1:12 1:1,1:1:11 1:12:0,paragraph:1:14 lines:1:52 source:1:14,1:15,b30 a43 b43 a48,1b26fe8309ec47b5da89f9fdeaa322524e8bc4609c28359b09593203b06bcd98
+base,32.0.50,body,edit,34,full,1,span-rejected,,paint,21:24 21:21,21:21:3 21:24:0,lines:1:35 source:15:25,14:26,b7 a19 b19 a22,aca0e118091614db6f78e978e740858c55a7cf4d32ba022cb6cfcf016cc68da7
+base,32.0.50,body,undo,34,full,1,span-rejected,,paint,21:24 21:21,21:21:3 21:24:0,lines:1:35 source:15:25,14:26,b22 a29 b29 a32,595eca267315656b9db1780bba8aec9e4aa1e7c8b8d8668c4b7205ff2f31c5b2
+base,32.0.50,unused,edit,28,full,1,span-rejected,,paint,26:29 26:26,26:26:3 26:29:0,lines:1:29 source:20:29,19:29,b6 a15 b15 a18,ab2e621811167aaf122bc8a6bcdf50edc5a39edaf887264fb07809b8ef9c3db0
+base,32.0.50,unused,undo,28,full,1,span-rejected,,paint,26:29 26:26,26:26:3 26:29:0,lines:1:29 source:20:29,19:29,b18 a25 b25 a28,589ec95301975c81f605739b24112c26cfb17ff01c162d7525a17c1e0ca475df
+base,32.0.50,nested,edit,28,full,1,span-rejected,,paint,15:22 15:15,15:15:7 15:18:0,lines:1:29 source:9:19,8:20,b7 a20 b20 a23,589ec95301975c81f605739b24112c26cfb17ff01c162d7525a17c1e0ca475df
+base,32.0.50,nested,undo,32,full,1,span-rejected,,paint,15:18 15:15,15:15:3 15:22:0,lines:1:33 source:9:23,8:24,b23 a30 b30 a34,ecf16f337006e7d778418f79034e881258ce1e0e1e985c3272b624e289596c84
+base,32.0.50,earlier,edit,38,full,1,reparse-rejected,,paint,19:23 19:19,19:19:4 19:27:0,paragraph:13:29 paragraph:13:29 lines:1:39 source:13:29,12:30,b7 a16 b16 a21,f4232f1baf18e57326dd16eb74e578dfeab7a7a9800c18fcb5667d5af9eb303d
+base,32.0.50,earlier,undo,34,full,1,reparse-rejected,,paint,19:27 19:19,19:19:8 19:23:0,paragraph:13:25 lines:1:35 source:13:25,12:26,b21 a31 b31 a35,bde5fd43a081ed9802c0ae93c9e4cfbd0e88b8b40f703a77c2ae8cb036840b37
+current,32.0.50,forward,edit,30,full,1,span-rejected,,paint,28:31 28:28,28:28:3 28:31:0,lines:1:31 source:22:31,21:31,b6 a17 b17 a20,83009a5b6b008cdd5e8a002ac8a3712f036f1741973d89a98c1436f073bab07f
+current,32.0.50,forward,undo,30,full,1,span-rejected,,paint,28:31 28:28,28:28:3 28:31:0,lines:1:31 source:22:31,21:31,b20 a27 b27 a30,600628d1e1a1a6a771d707b5af73583c6c29b4f96d4bd1b8584803ed7dd825d5
+current,32.0.50,shadowed,edit,34,full,1,span-rejected,,paint,20:23 20:20,20:20:3 20:23:0,lines:1:35 source:14:24,13:25,b7 a16 b16 a19,6a71d4125602335cac36e60e2b5db6a1cbc9e92c5a9da35f582677d24848973f
+current,32.0.50,shadowed,undo,34,full,1,span-rejected,,paint,20:23 20:20,20:20:3 20:23:0,lines:1:35 source:14:24,13:25,b19 a26 b26 a29,8a214aa42109b54e071e44357c3d3a362d84bccf503866d09ba2f3df8eabbaba
+current,32.0.50,winner,edit,33,full,1,span-rejected,,paint,31:35 31:31,31:31:4 31:34:0,lines:1:34 source:25:34,24:34,b7 a17 b17 a20,aed3e76022a00656a948eef309d084b0220b7f79739baadb74480fa0cd393823
+current,32.0.50,winner,undo,34,full,1,span-rejected,,paint,31:34 31:31,31:31:3 31:35:0,lines:1:35 source:25:35,24:35,b20 a27 b27 a31,8a214aa42109b54e071e44357c3d3a362d84bccf503866d09ba2f3df8eabbaba
+current,32.0.50,rename,edit,22,full,1,span-rejected,,paint,14:18 14:14,14:14:4 14:18:0,lines:1:23 source:14:23,13:23,b6 a15 b15 a19,e62f8783f84505f097aea48cc5781ad62a2e439928976200ab797309f3c97dce
+current,32.0.50,rename,undo,22,full,1,span-rejected,,paint,14:18 14:14,14:14:4 14:18:0,lines:1:23 source:14:23,13:23,b19 a27 b27 a31,d13e462a0aa097ea8fc246588aacfa2dff54ca19b1f0bcc094da0afd2c7ff808
+current,32.0.50,heading,edit,24,full,1,span-rejected,,paint,20:25 20:20,20:20:5 20:25:0,lines:1:25 source:18:25,17:25,b6 a16 b16 a20,4bf3e530d87c289d4438d8e197b1e08b6ec9db98be04685457b4767e30524d9e
+current,32.0.50,heading,undo,24,full,1,span-rejected,,paint,20:25 20:20,20:20:5 20:25:0,lines:1:25 source:18:25,17:25,b20 a29 b29 a33,db123923a12946472dab71bfe63de095461775a036467f333eca7e54655f6885
+current,32.0.50,alias,edit,43,full,1,span-rejected,,paint,21:26 21:21,21:21:5 21:26:0,lines:1:44 source:18:28,17:29,b7 a23 b23 a27,1b615524c803bfe5bfc226982e8f86e23013983ddf5c4b9de8810e41ce7f303e
+current,32.0.50,alias,undo,43,full,1,span-rejected,,paint,21:26 21:21,21:21:5 21:26:0,lines:1:44 source:18:28,17:29,b27 a39 b39 a43,b8465b282cd83aaee7b2551b858a0d1afde97aab95be6d21bb6e7e88fd3b00ba
+current,32.0.50,before-alias,edit,34,full,1,reparse-rejected,,paint,1:4 1:1,1:1:3 1:5:0,paragraph:1:18 paragraph:1:18 lines:1:35 source:1:18,1:19,b7 a19 b19 a23,1b610adb39756849db03d947a252265888d7cd8f1efca51c122e76a672b97fd8
+current,32.0.50,before-alias,undo,33,full,1,reparse-rejected,,paint,1:5 1:1,1:1:4 1:4:0,paragraph:1:17 paragraph:1:17 lines:1:34 source:1:17,1:18,b23 a33 b33 a36,ecf7407f79df2fe42aaefded7f8a036515453186450c0376498a199890e10383
+current,32.0.50,after-alias,edit,27,local,0,,,paint,12:15 12:12,12:12:3 12:16:0,paragraph:12:28,12:28,b6 a18 b18 a22,65d66556717f5590b09b5c654a042b3ca0ce31565cff4fd7b1eb0e76d5359806
+current,32.0.50,after-alias,undo,26,local,0,,,paint,12:16 12:12,12:12:4 12:15:0,paragraph:12:27,11:27,b22 a32 b32 a35,154c04f10b5d2868372425026476e51001fb93afd4bbccc8df16dedda0da0f8c
+current,32.0.50,duplicate,edit,23,full,1,span-rejected,,paint,3:7 3:3,3:3:4 3:8:0,lines:1:24 source:1:9,1:10,b6 a17 b17 a21,7db9264110cf7417c4ccdfba6f50cd9f1c16279b7e4ecd6a10278c21243dfdd4
+current,32.0.50,duplicate,undo,22,full,1,span-rejected,,paint,3:8 3:3,3:3:5 3:7:0,lines:1:23 source:1:8,1:9,b21 a30 b30 a34,31492522915eb7085374f99ae70a96cd1373798f935c2604ef34ffdb249957c4
+current,32.0.50,reserved,edit,37,full,1,span-rejected,,paint,27:31 27:27,27:27:4 27:31:0,lines:1:38 source:25:38,24:38,b7 a20 b20 a24,e6bd2893ae98e223c4c8856b0bd06047c6b62a95728740d8fddac513cdb9b632
+current,32.0.50,reserved,undo,37,full,1,span-rejected,,paint,27:31 27:27,27:27:4 27:31:0,lines:1:38 source:25:38,24:38,b24 a34 b34 a38,ce76a9d7df7d51c3db8fd44b8577acc44fe54b13083c467b50974d0ab5c2b10e
+current,32.0.50,repeat,edit,49,local,0,,,paint,17:18 17:17,17:17:1 17:28:0,paragraph:1:29,1:29,b7 a18 b18 a23,650781871ab68c5eec5d0a7451231125968a5f9d207bfdfd80d16bf30f3d6272
+current,32.0.50,repeat,undo,39,local,0,,,paint,17:28 17:17,17:17:11 17:18:0,paragraph:1:19,1:19,b23 a40 b40 a42,31927663b269fe3b60b91655dad0abaa59542c15971d4beafc1bed8b0bec823b
+current,32.0.50,split,edit,40,structure,0,,split,paint,6:12 6:6,6:6:6 6:13:0,paragraph:1:20 paragraph:1:7 paragraph:8:20 source:1:7 source:8:20,1:20,b7 a20 b20 a24,a1a378a2e2744293bea771db2da4afa660a4eb030f2a420b88cb2cc8937076c7
+current,32.0.50,split,undo,39,structure,0,,join,paint,6:13 6:6,6:6:7 6:12:0,paragraph:1:19 source:1:19,1:19,b24 a37 b37 a41,31927663b269fe3b60b91655dad0abaa59542c15971d4beafc1bed8b0bec823b
+current,32.0.50,join,edit,34,structure,0,,join,paint,6:8 6:6,6:6:2 6:7:0,paragraph:1:14 source:1:14,1:14,b7 a19 b19 a21,595eca267315656b9db1780bba8aec9e4aa1e7c8b8d8668c4b7205ff2f31c5b2
+current,32.0.50,join,undo,35,structure,0,,split,paint,6:7 6:6,6:6:1 6:8:0,paragraph:1:15 paragraph:1:7 paragraph:8:15 source:1:7 source:8:15,1:15,b21 a32 b32 a35,140ee53a181af8d2bd5dc358574ac9ebf9e5ada45e1d1c49c9462e6a38cdb92f
+current,32.0.50,order,edit,51,full,1,reparse-rejected,,paint,1:12 1:1,1:1:11 1:12:0,paragraph:1:14 paragraph:1:14 lines:1:52 source:1:14,1:15,b7 a25 b25 a30,2a38d77b7244dcce7347eb0ca600f0cd3c61aeea5cadf7c292e39881a6ce997a
+current,32.0.50,order,undo,51,full,1,reparse-rejected,,paint,1:12 1:1,1:1:11 1:12:0,paragraph:1:14 paragraph:1:14 lines:1:52 source:1:14,1:15,b30 a43 b43 a48,1b26fe8309ec47b5da89f9fdeaa322524e8bc4609c28359b09593203b06bcd98
+current,32.0.50,body,edit,34,full,1,span-rejected,,paint,21:24 21:21,21:21:3 21:24:0,lines:1:35 source:15:25,14:26,b7 a19 b19 a22,aca0e118091614db6f78e978e740858c55a7cf4d32ba022cb6cfcf016cc68da7
+current,32.0.50,body,undo,34,full,1,span-rejected,,paint,21:24 21:21,21:21:3 21:24:0,lines:1:35 source:15:25,14:26,b22 a29 b29 a32,595eca267315656b9db1780bba8aec9e4aa1e7c8b8d8668c4b7205ff2f31c5b2
+current,32.0.50,unused,edit,28,full,1,span-rejected,,paint,26:29 26:26,26:26:3 26:29:0,lines:1:29 source:20:29,19:29,b6 a15 b15 a18,ab2e621811167aaf122bc8a6bcdf50edc5a39edaf887264fb07809b8ef9c3db0
+current,32.0.50,unused,undo,28,full,1,span-rejected,,paint,26:29 26:26,26:26:3 26:29:0,lines:1:29 source:20:29,19:29,b18 a25 b25 a28,589ec95301975c81f605739b24112c26cfb17ff01c162d7525a17c1e0ca475df
+current,32.0.50,nested,edit,28,full,1,span-rejected,,paint,15:22 15:15,15:15:7 15:18:0,lines:1:29 source:9:19,8:20,b7 a20 b20 a23,589ec95301975c81f605739b24112c26cfb17ff01c162d7525a17c1e0ca475df
+current,32.0.50,nested,undo,32,full,1,span-rejected,,paint,15:18 15:15,15:15:3 15:22:0,lines:1:33 source:9:23,8:24,b23 a30 b30 a34,ecf16f337006e7d778418f79034e881258ce1e0e1e985c3272b624e289596c84
+current,32.0.50,earlier,edit,38,full,1,reparse-rejected,,paint,19:23 19:19,19:19:4 19:27:0,paragraph:13:29 paragraph:13:29 lines:1:39 source:13:29,12:30,b7 a16 b16 a21,f4232f1baf18e57326dd16eb74e578dfeab7a7a9800c18fcb5667d5af9eb303d
+current,32.0.50,earlier,undo,34,full,1,reparse-rejected,,paint,19:27 19:19,19:19:8 19:23:0,paragraph:13:25 paragraph:13:25 lines:1:35 source:13:25,12:26,b21 a31 b31 a35,bde5fd43a081ed9802c0ae93c9e4cfbd0e88b8b40f703a77c2ae8cb036840b37

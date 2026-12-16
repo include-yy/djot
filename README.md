@@ -374,7 +374,9 @@ Editing the body retains those attributes and any fence language tag.
 Editing a header or data cell
 can reparse the entire table locally when row count, indentation and cell
 counts stay stable. Changes to alignment rows, captions, fence boundaries,
-definitions, headings or footnote reference order rebuild the index.
+definitions, headings or the order of first footnote references in the
+edited range rebuild the index. Repeating an existing footnote reference
+can reuse the queued notes when that order stays the same.
 In a simple top-level list or explicitly marked blockquote, editing text
 within a line can refresh just the paragraph's events and highlighting.
 This includes bullet, ordered, task and definition lists. Block commands

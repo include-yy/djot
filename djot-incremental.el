@@ -734,11 +734,23 @@ different range makes the saved coordinates ineligible for reuse."
             (djot--edit-note-change beg end delta djot--edit-index slot)
           (djot--edit-note-change beg end delta djot--edit-blocks block)))))))
 
-(defun djot--edit-note-labels (events)
-  "Collect the footnote reference labels in EVENTS for comparison."
+(defun djot--edit-note-order (events)
+  "Return footnote labels in order of first reference in EVENTS.
+The parser queues each label only once.  Repeating a reference cannot
+change the queue, even if an earlier group has already used the label."
   (let (labels)
-    (dolist (event events labels)
-      (when (eq (car event) 'footnote-ref) (push (cadr event) labels)))))
+    (dolist (event events)
+      (when (eq (car event) 'footnote-ref) (push (cadr event) labels)))
+    (if (cdr labels) (delete-dups (nreverse labels)) labels)))
+
+(defun djot--edit-span-notes (groups tail)
+  "Collect first references in reverse-linked GROUPS up to shared TAIL."
+  (let (labels)
+    (while (not (eq groups tail))
+      ;; Only the freshly collected label lists may be modified.
+      (setq labels (nconc (djot--edit-note-order (car groups)) labels)
+            groups (cdr groups)))
+    (if (cdr labels) (delete-dups labels) labels)))
 
 (defun djot--edit-links-safe-p (lines link-count)
   "Can LINES use the final link table given LINK-COUNT at block entry?"
@@ -841,8 +853,8 @@ counts, alignment separators and any caption material intact."
                    beg end (cdr rule)
                    (and (eq (caar old) 'start)
                         (plist-get (nth 2 (car old)) :attrs)))))))
-    (when (and events (equal (djot--edit-note-labels old)
-                             (djot--edit-note-labels events)))
+    (when (and events (equal (djot--edit-note-order old)
+                             (djot--edit-note-order events)))
       events)))
 
 (defun djot--edit-reuse-p (saved request beg end)
@@ -912,8 +924,7 @@ Private event cells run backwards and must form one continuous chain."
         (setq valid
               (and (eq (aref (aref djot--edit-blocks block) 3) 'paragraph)
                    (equal rule (aref range 4))
-                   (or (not previous) (eq (cdr cell) previous))
-                   (not (djot--edit-note-labels (car cell))))
+                   (or (not previous) (eq (cdr cell) previous)))
               previous cell
               slot (1+ slot)
               block (1+ block))))
@@ -940,12 +951,14 @@ be updated only on commit.  Reject the entire span on any unsafe part."
                  (end (if (eq (char-before stop) ?\n) (1- stop) stop))
                  (events (djot--edit-paragraph start end (cdr rule))))
             (goto-char stop)
-            (if (or (not events) (djot--edit-note-labels events))
+            (if (not events)
                 (setq failed t)
               (push events groups)
               (push (vector start end 0 groups rule nil) ranges)
               (push (vector start stop 0 'paragraph) blocks)))))
-      (when (and ranges (not failed))
+      (when (and ranges (not failed)
+                 (equal (djot--edit-span-notes head tail)
+                        (djot--edit-span-notes groups tail)))
         (aset (car ranges) 3 head)
         (vector groups (nreverse ranges) (nreverse blocks))))))
 

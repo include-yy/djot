@@ -61,7 +61,7 @@ def measure(root, emacs, env):
     }
 
 
-def main(run=measure, description=__doc__, *, baseline=None):
+def main(run=measure, description=__doc__, *, baseline=None, with_articles=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--emacs")
     parser.add_argument("--repo", type=Path, default=copies.matklad.CACHE)
@@ -80,6 +80,8 @@ def main(run=measure, description=__doc__, *, baseline=None):
         article.write_bytes(articles[copies.ARTICLE].encode())
         env = dict(os.environ, DJOT_COPY_ARTICLE=str(article))
         options = {} if baseline is None else {"baseline": args.baseline}
+        if with_articles:
+            options["articles"] = articles
         results = run(root, copies.check.find_emacs(args.emacs), env, **options)
     args.output.mkdir(parents=True)
     for name, (header, rows) in results.items():
