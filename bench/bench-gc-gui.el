@@ -143,7 +143,9 @@
                (row (aref djot-gui--rows i)))
           (unless (and (= last-command-event (+ #xe000 (% i 16)))
                        (not djot-gui--pending))
-            (error "Unexpected event at step %d" i))
+            (error "Step %d received %S (keys %S, pending %S)"
+                   i last-command-event (this-command-keys-vector)
+                   djot-gui--pending))
           (setq djot-gui--pending row)
           (aset row 0 now)
           (aset row 3 gcs-done)

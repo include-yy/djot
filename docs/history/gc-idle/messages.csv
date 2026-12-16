@@ -1,0 +1,9 @@
+policy,run,gc,background,work,steps,starts,ends,minor
+default,1,mps,0,edit,320,1,1,1
+default,1,mps,0,heading,160,3,3,3
+step,1,mps,0,edit,320,1,1,1
+step,1,mps,0,heading,160,3,3,3
+timer,1,mps,0,edit,320,1,1,1
+timer,1,mps,0,heading,160,3,3,3
+pause,1,mps,0,edit,320,1,1,1
+pause,1,mps,0,heading,160,3,3,3

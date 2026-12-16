@@ -38,7 +38,7 @@ def read(directory, name, proc):
     return json.loads(path.read_bytes())
 
 
-def send(proc, ready, kind, count):
+def send(proc, ready, kind, count, pace=None):
     """Address only this worker's frame. Never type into the foreground app."""
     user = ct.WinDLL("user32", use_last_error=True)
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ct.POINTER(wintypes.DWORD)]
@@ -51,7 +51,7 @@ def send(proc, ready, kind, count):
         thread = user.GetWindowThreadProcessId(hwnd, ct.byref(owner))
         if (not thread or proc.poll() is not None
                 or owner.value != proc.pid or ready["pid"] != proc.pid):
-            raise RuntimeError("Benchmark frame lost")
+            raise RuntimeError(f"Benchmark frame lost, exit={proc.poll()}")
 
     check_target()
     # HWND_BOTTOM with SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE.
@@ -60,8 +60,11 @@ def send(proc, ready, kind, count):
     timestamps = []
     for i in range(-40, count):
         # Leave room for the unmeasured site change after every 20 commands.
-        idle = kind == "edit" and i > 0 and i % 100 == 0
-        time.sleep(IDLE if idle else (.06 if i % 20 == 0 else GAP))
+        if pace is None:
+            idle = kind == "edit" and i > 0 and i % 100 == 0
+            time.sleep(IDLE if idle else (.06 if i % 20 == 0 else GAP))
+        else:
+            idle = pace(proc, kind, i)
         check_target()
         when = time.time_ns() // 1000
         if not user.PostMessageW(hwnd, 0x0102, 0xE000 + (i + 40) % 16, 1):  # WM_CHAR
@@ -88,16 +91,23 @@ def samples(label, sent, result):
     return rows
 
 
-def worker(root, cmd, env, jobs, background, key, turn, display, hashes, output):
+def gui_args(cmd):
+    """Run the prepared bytecode in a private subdirectory with a frame."""
+    args = [x.replace("./", "../", 1) if x.startswith("./") else x for x in cmd]
+    args[args.index("--batch")] = "--iconic"
+    args[args.index("-L") + 1] = ".."
+    return args
+
+
+def worker(root, cmd, env, jobs, background, key, turn, display, hashes, output,
+           pace=None):
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         directory = Path(tmp)
         if background:
             (directory / "background.json").write_bytes(copies.check.compact(background))
         env = dict(env, DJOT_GUI_DIR=tmp, DJOT_GUI_JOBS=json.dumps(jobs))
-        args = [x.replace("./", "../", 1) if x.startswith("./") else x for x in cmd]
-        args[args.index("--batch")] = "--iconic"
-        args[args.index("-L") + 1] = ".."
-        proc = subprocess.Popen([*args, "-f", "djot-gui-start"], cwd=directory, env=env)
+        proc = subprocess.Popen([*gui_args(cmd), "-f", "djot-gui-start"], cwd=directory,
+                                env=env)
         try:
             for kind, count in jobs:
                 ready = read(directory, f"{kind}-ready.json", proc)
@@ -107,7 +117,12 @@ def worker(root, cmd, env, jobs, background, key, turn, display, hashes, output)
                     if display.setdefault(field, ready[field]) != ready[field]:
                         raise ValueError(f"Changed GUI environment: {ready} vs {display}")
                 print(f"{turn} {key} +{len(background)} {kind} {count}", flush=True)
-                sent = send(proc, ready, kind, count)
+                try:
+                    sent = send(proc, ready, kind, count, pace)
+                except RuntimeError:
+                    if (directory / "failed.json").exists():
+                        raise RuntimeError((directory / "failed.json").read_bytes())
+                    raise
                 result = read(directory, f"{kind}.json", proc)
                 if (result["display"] != display["display"]
                         or hashes.setdefault(kind, result["sha256"]) != result["sha256"]):
