@@ -14,6 +14,8 @@
 (declare-function igc--process-messages "igc.c" ())
 (declare-function igc-info "igc.c" ())
 (defvar igc-step-interval)
+(defvar djot-gc-probe-interval nil
+  "For gc_probe.py, sample IGC every N steps, or zero for the control.")
 (declare-function djot-bench--event-allocations "bench-scaling" (doc op))
 (declare-function djot-bench--gc-sample "bench-scaling" (doc op count high))
 
@@ -112,11 +114,14 @@ Use no windows, redisplay timers or file visits for these buffers."
         (unless (eq (eq kind 'heading) (not (eq ctx djot--edit-context)))
           (error "Unexpected refresh in %s at %d" kind i))))
     (sleep-for 0.001)
-    (when diagnostic (igc--process-messages))
+    (when (or diagnostic djot-gc-probe-interval) (igc--process-messages))
     (let* ((rss (djot-gc--rss))
            (before (memory-use-counts))
            (n gcs-done) (gc-time gc-elapsed)
-           (garbage-collection-messages diagnostic))
+           (garbage-collection-messages diagnostic)
+           (interval djot-gc-probe-interval)
+           (start-window (and interval (current-time)))
+           snapshots probe)
       (setq peak rss)
       (dotimes (i count)
         (when (zerop (% i 20))
@@ -124,6 +129,10 @@ Use no windows, redisplay timers or file visits for these buffers."
           (unless (eq kind 'render) (undo-boundary)))
         (let ((gcs gcs-done) (start (current-time)))
           (setq value (djot-gc--step kind doc i))
+          (when (and interval (> interval 0) (zerop (% (1+ i) interval)))
+            (let ((now (current-time)))
+              (igc-info)
+              (push (* 1000 (float-time (time-since now))) snapshots)))
           (aset times i (* 1000 (float-time (time-since start))))
           (unless (= gcs gcs-done) (setq gc-steps (1+ gc-steps))))
         ;; Keep redisplay timers from accumulating across bursts.  Sleep,
@@ -133,7 +142,13 @@ Use no windows, redisplay timers or file visits for these buffers."
           (setq peak (max peak (djot-gc--rss)))))
       (let ((gcs (- gcs-done n)) (gc-ms (* 1000 (- gc-elapsed gc-time)))
             (after (memory-use-counts)))
-        (when diagnostic (igc--process-messages))
+        (when (or diagnostic interval) (igc--process-messages))
+        (when interval
+          ;; Keep raw counter readings separate from valid GC statistics.
+          (setq probe
+                (list :window_ms (* 1000 (float-time (time-since start-window)))
+                      :raw_gcs gcs :raw_gc_ms gc-ms
+                      :snapshots (vconcat (nreverse snapshots)))))
         (setq garbage-collection-messages nil)
         (unless (equal doc (buffer-substring-no-properties 1 (point-max)))
           (error "Edit sequence changed the document"))
@@ -145,15 +160,17 @@ Use no windows, redisplay timers or file visits for these buffers."
             (error "Changed events or HTML"))
           (princ
            (json-serialize
-            (list :chars (length doc) :sha256 (secure-hash 'sha256 html)
-                  :threshold gc-cons-threshold :percentage gc-cons-percentage
-                  :gcs (if mps :null gcs) :gc_ms (if mps :null gc-ms)
-                  :gc_steps (if mps :null gc-steps)
-                  :rss_start rss :rss_high peak
-                  :conses (- (car after) (car before))
-                  :string_units (- (nth 4 after) (nth 4 before))
-                  :vector_cells (- (nth 2 after) (nth 2 before))
-                  :times times))))))))
+            (nconc
+             (list :chars (length doc) :sha256 (secure-hash 'sha256 html)
+                   :threshold gc-cons-threshold :percentage gc-cons-percentage
+                   :gcs (if mps :null gcs) :gc_ms (if mps :null gc-ms)
+                   :gc_steps (if mps :null gc-steps)
+                   :rss_start rss :rss_high peak
+                   :conses (- (car after) (car before))
+                   :string_units (- (nth 4 after) (nth 4 before))
+                   :vector_cells (- (nth 2 after) (nth 2 before))
+                   :times times)
+             probe))))))))
 
 (defun djot-gc-run ()
   "Run a workload in a disposable process with a policy chosen by the driver."

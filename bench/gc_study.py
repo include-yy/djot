@@ -33,10 +33,10 @@ def invoke(root, cmd, env):
     return json.loads(proc.stdout), proc.stderr.decode(errors="replace")
 
 
-def prepare(root, classic, mps, env):
+def prepare(root, classic, mps, env, sources=SOURCES):
     """Compile once so both collectors execute the same bytecode."""
     files = []
-    for path in SOURCES:
+    for path in sources:
         file = root / Path(path).name
         file.write_bytes((copies.ROOT / path).read_bytes())
         files.append(file.name)

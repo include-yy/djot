@@ -1,0 +1,129 @@
+run,case,phase,reason,condemned,live,not_condemned
+1,mps-4096,full,Client requests: immediate full collection.,,,
+1,mps-4096,full,,44806080,20662168,0
+1,mps-4096,reclaim,Client requests: immediate full collection.,,,
+1,mps-4096,reclaim,,44183360,19218776,0
+1,mps-4096,request,Client requests: start incremental full collection now.,,,
+1,mps-4096,park,,42688320,19229360,0
+1,mps-0,full,Client requests: immediate full collection.,,,
+1,mps-0,full,,43130816,19187608,0
+1,mps-0,reclaim,Client requests: immediate full collection.,,,
+1,mps-0,reclaim,,42663744,19218776,0
+1,mps-0,request,Client requests: start incremental full collection now.,,,
+1,mps-0,park,,42655552,19229360,0
+1,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,log,edit,,16924944,1515832,24199168
+1,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,log,edit,,17092512,679352,25337856
+1,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,log,edit,,17018736,654352,25763840
+1,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,log,edit,,17002352,657024,26189824
+1,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,log,edit,,17002352,662064,26615808
+1,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,both,edit,,16933136,1516864,24199168
+1,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,both,edit,,17100704,671168,25337856
+1,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,both,edit,,17010544,788824,25755648
+1,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,both,edit,,17112992,800464,26320896
+1,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+1,both,edit,,17010544,764472,26738688
+2,mps-0,full,Client requests: immediate full collection.,,,
+2,mps-0,full,,43139008,19187608,0
+2,mps-0,reclaim,Client requests: immediate full collection.,,,
+2,mps-0,reclaim,,42663744,19218776,0
+2,mps-0,request,Client requests: start incremental full collection now.,,,
+2,mps-0,park,,42655552,19229360,0
+2,mps-4096,full,Client requests: immediate full collection.,,,
+2,mps-4096,full,,44806080,20662168,0
+2,mps-4096,reclaim,Client requests: immediate full collection.,,,
+2,mps-4096,reclaim,,44183360,19218776,0
+2,mps-4096,request,Client requests: start incremental full collection now.,,,
+2,mps-4096,park,,42688320,19229360,0
+2,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,log,edit,,16924944,1514136,24199168
+2,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,log,edit,,16986016,667152,25337856
+2,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,log,edit,,16904048,779720,25763840
+2,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,log,edit,,17080224,805640,26320896
+2,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,log,edit,,16985968,767376,26746880
+2,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,both,edit,,16933136,1516864,24199168
+2,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,both,edit,,17149856,679256,25337856
+2,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,both,edit,,17035120,651072,25763840
+2,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,both,edit,,16945008,650168,26189824
+2,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+2,both,edit,,16928624,650200,26615808
+3,mps-0,full,Client requests: immediate full collection.,,,
+3,mps-0,full,,43130816,19187608,0
+3,mps-0,reclaim,Client requests: immediate full collection.,,,
+3,mps-0,reclaim,,42663744,19218776,0
+3,mps-0,request,Client requests: start incremental full collection now.,,,
+3,mps-0,park,,42655552,19229360,0
+3,mps-4096,full,Client requests: immediate full collection.,,,
+3,mps-4096,full,,44806080,20662168,0
+3,mps-4096,reclaim,Client requests: immediate full collection.,,,
+3,mps-4096,reclaim,,44183360,19218776,0
+3,mps-4096,request,Client requests: start incremental full collection now.,,,
+3,mps-4096,park,,42688320,19229360,0
+3,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,both,edit,,16933136,1516864,24199168
+3,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,both,edit,,17092512,813120,25337856
+3,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,both,edit,,17219488,817616,25894912
+3,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,both,edit,,17035120,768048,26320896
+3,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,both,edit,,17018736,914960,26746880
+3,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,log,edit,,16957712,1610104,24199168
+3,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,log,edit,,17100704,818664,25427968
+3,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,log,edit,,17235872,813744,25985024
+3,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,log,edit,,16985968,765600,26411008
+3,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+3,log,edit,,16977776,772736,26836992
+4,mps-4096,full,Client requests: immediate full collection.,,,
+4,mps-4096,full,,44814272,20662168,0
+4,mps-4096,reclaim,Client requests: immediate full collection.,,,
+4,mps-4096,reclaim,,44183360,19218776,0
+4,mps-4096,request,Client requests: start incremental full collection now.,,,
+4,mps-4096,park,,42688320,19229360,0
+4,mps-0,full,Client requests: immediate full collection.,,,
+4,mps-0,full,,43130816,19187608,0
+4,mps-0,reclaim,Client requests: immediate full collection.,,,
+4,mps-0,reclaim,,42663744,19218776,0
+4,mps-0,request,Client requests: start incremental full collection now.,,,
+4,mps-0,park,,42655552,19229360,0
+4,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,both,edit,,16924944,1516552,24199168
+4,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,both,edit,,17084320,671400,25337856
+4,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,both,edit,,16912240,648184,25763840
+4,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,both,edit,,16912240,644264,26189824
+4,both,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,both,edit,,16895856,775192,26615808
+4,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,log,edit,,16924944,1611456,24199168
+4,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,log,edit,,17125280,815640,25427968
+4,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,log,edit,,17244064,814904,25985024
+4,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,log,edit,,16977776,769320,26411008
+4,log,edit,Generation 0 of a chain has reached capacity: start a minor collection.,,,
+4,log,edit,,17010544,773952,26845184
