@@ -34,7 +34,7 @@ def arena_fields(log, count):
         yield reserved, committed, spare
 
 
-def measure(root, cmd, env, collector, policy, cycles, sizes):
+def measure(root, cmd, env, collector, policy, cycles, sizes, *, inspect_arena=None):
     # The worker loads only the probe before its startup sample.
     args = [*cmd[:cmd.index("-l")], "-l", "./bench-gc-space.elc",
             "-f", "djot-space-run", policy, str(cycles)]
@@ -49,6 +49,8 @@ def measure(root, cmd, env, collector, policy, cycles, sizes):
         stages.append((cycles, "next", 0))
     if [(r["cycle"], r["phase"], r["buffers"]) for r in rows] != stages:
         raise ValueError("Incomplete buffer lifecycle")
+    if inspect_arena:
+        inspect_arena(rows, proc.stderr)
     quiet = policy in ("quiet", "messages")
     arena = (arena_fields(proc.stderr, len(rows)) if collector == "mps" and not quiet
              else [(None, None, None)] * len(rows))
