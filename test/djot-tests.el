@@ -1964,6 +1964,102 @@
     (should-not djot--edit-index)
     (djot-test--check-buffer-events)))
 
+(ert-deftest djot-test-contained-change ()
+  "Reparse the whole slot when case conversion omits unchanged edges."
+  (dolist (case '(("abc" "ABC") ("abc." "ABC.") ("Abc" "ABC")
+                  ("Abc." "ABC.") ("Straße." "STRASSE.")))
+    (with-temp-buffer
+      (insert "lead\n\nA *" (car case) "* here.\n\nlast [link](u)")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let ((ctx djot--edit-context))
+        (goto-char 1)
+        (search-forward "*")
+        (let ((pos (point)))
+          (djot-test--source-edit
+           (lambda () (upcase-region pos (+ pos (length (car case))))))
+          (should (equal (buffer-substring pos (+ pos (length (cadr case))))
+                         (cadr case))))
+        (search-forward "link")
+        (djot-test--source-edit (lambda () (insert "s")))
+        (should (eq ctx djot--edit-context))))))
+
+(ert-deftest djot-test-contained-change-batches ()
+  "Compare one spanning change and two contained changes with equal output."
+  (let (results)
+    (dolist (separate '(nil t))
+      (with-temp-buffer
+        (insert "A word.\n\nNext word stays.\n\nlast")
+        (djot-incremental-mode 1)
+        (djot--edit-take-damage)
+        (let ((ctx djot--edit-context))
+          (djot-test--source-edit
+           (lambda ()
+             (if separate
+                 (progn (upcase-region 3 8) (upcase-region 10 19))
+               (upcase-region 3 19))))
+          (push (buffer-string) results)
+          (should (eq separate (eq ctx djot--edit-context))))))
+    (should (equal (car results) (cadr results)))))
+
+(ert-deftest djot-test-contained-change-containers ()
+  "Keep normal validation for a definition, table cell and code body."
+  (dolist (body '(": term\n\n  first Straße." "| first Straße. |"
+                  "~~~\nfirst Straße.\n~~~"))
+    (with-temp-buffer
+      (insert "lead\n\n" body "\n\nlast *word*")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let ((ctx djot--edit-context))
+        (goto-char 1)
+        (search-forward "first ")
+        (djot-test--source-edit
+         (lambda () (upcase-region (point) (+ (point) 7))))
+        (should (eq ctx djot--edit-context))))))
+
+(ert-deftest djot-test-property-only-change ()
+  "Do not dirty text or consume earlier damage for paired property edits."
+  (with-temp-buffer
+    (insert "before\n\nfirst text\n\nsecond text\n")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (let ((snapshot (djot-buffer-events)) (ctx djot--edit-context))
+      (put-text-property 10 12 'djot-test t)
+      (should-not djot--edit-dirty)
+      (should-not (djot--edit-take-damage))
+      (should (eq snapshot (djot-buffer-events)))
+      (goto-char 10)
+      (insert "x")
+      (let ((dirty djot--edit-dirty)
+            (damage (copy-sequence djot--edit-damage)))
+        (put-text-property 22 25 'djot-test t)
+        (should dirty)
+        (should (eq dirty djot--edit-dirty))
+        (should (equal damage djot--edit-damage)))
+      (djot-test--check-buffer-events)
+      (should (eq ctx djot--edit-context)))))
+
+(ert-deftest djot-test-untrusted-change ()
+  "Reject missing or contradictory notifications, even inside a slot."
+  (dolist (kind '(left right length missing-before missing-after stale))
+    (with-temp-buffer
+      (insert "before\n\nA word here.\n\nlast")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (let ((ctx djot--edit-context))
+        (djot-test--source-edit
+         (lambda ()
+           (let ((inhibit-modification-hooks t))
+             (when (eq kind 'stale) (goto-char 3) (insert "z"))
+             (unless (eq kind 'missing-before) (djot--edit-before 11 15))
+             (let ((pos (pcase kind ('left 10) ('right 15) (_ 12))))
+               (goto-char pos)
+               (delete-char 1)
+               (insert "X")
+               (unless (eq kind 'missing-after)
+                 (djot--edit-after pos (1+ pos) (if (eq kind 'length) 0 1)))))))
+        (should-not (eq ctx djot--edit-context))))))
+
 (ert-deftest djot-test-incremental-indirect-buffer ()
   "Independent indices in two buffers must follow shared text changes."
   (with-temp-buffer
@@ -3389,6 +3485,32 @@ and complete source path, allowing for the shift of the suffix."
                  (lambda () (dotimes (_ count) (funcall edit))))))))))
     (message "Checked %d source edits %s" total
              (if individual "individually" "in 2800 batches"))))
+
+(defun djot-test-source-selections ()
+  "Compare every nonempty case conversion with a fresh source index."
+  (let ((edits 0) (local 0) (gc-cons-threshold (* 64 1024 1024))
+        (prefix "lead\n\n"))
+    (dolist (body '("A *Straße.* Z!" ": x\n\n  A Straße. text"
+                    "| A Straße. |" "~~~\nx Straße.\n~~~"
+                    "a.b.\n\nNext ß" "Hi.\n\n# Next *ß*"))
+      (dolist (op '(upcase-region downcase-region capitalize-region))
+        (dotimes (i (length body))
+          (dotimes (j (- (length body) i))
+            (with-temp-buffer
+              (insert prefix body "\n\nlast *word*")
+              (djot-incremental-mode 1)
+              (djot--edit-take-damage)
+              (let ((ctx djot--edit-context)
+                    (beg (+ 1 (length prefix) i)))
+                (djot-test--source-edit
+                 (lambda () (funcall op beg (+ beg j 1))))
+                (unless (equal (djot-render-html (buffer-string))
+                               (djot-events-to-html (djot-buffer-events)))
+                  (error "HTML differs for %s on %S at %d+%d" op body
+                         i (1+ j)))
+                (when (eq ctx djot--edit-context) (setq local (1+ local)))
+                (setq edits (1+ edits))))))))
+    (princ (format "Checked %d selections, %d local\n" edits local))))
 
 (defun djot-test-source-edits ()
   "Replay edits at all boundaries of representative Djot fragments."

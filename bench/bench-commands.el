@@ -133,15 +133,17 @@ paragraph with many words to wrap.~" fill)
   "Trace one refresh interval, then compare with a fresh parse."
   (let* ((snapshot (djot-buffer-events)) (saved (copy-tree snapshot t))
          (old (buffer-chars-modified-tick)) (context djot--edit-context)
-         (phase 'command) (count 0) before after reads paints triggers
+         (phase 'command) (count 0) before after reads paints triggers ticks
          failure reasons structure
          (probes
           (list
            (list 'djot--edit-before :after
                  (lambda (beg end)
+                   (push (format "b%d" (buffer-chars-modified-tick)) ticks)
                    (push (format "%d:%d" beg end) before)))
            (list 'djot--edit-after :before
                  (lambda (beg end len)
+                   (push (format "a%d" (buffer-chars-modified-tick)) ticks)
                    (push (format "%d:%d:%d" beg end len) after)
                    ;; Inspect pending data before the hook consumes it.
                    (let ((p djot--edit-pending))
@@ -205,7 +207,7 @@ paragraph with many words to wrap.~" fill)
       (princ (format "%s,%s,%s,%d,%s,%d" emacs-version name stage
                      (buffer-size) kind count))
       (dolist (items (list reasons structure triggers before after
-                           reads paints))
+                           reads paints ticks))
         (princ ",")
         (princ (mapconcat (lambda (x) (format "%s" x)) (nreverse items) " ")))
       (princ (format ",%s\n" (secure-hash 'sha256 (current-buffer))))
@@ -286,6 +288,16 @@ paragraph with many words to wrap.~" fill)
        (concat "Before.\n\nText here.\n\nxx^" (cadr tail))
        '(backspace backspace backspace backspace) 'each))))
 
+(defconst djot-commands--selections
+  '((upper-bare "A ^word~. More text." upper)
+    (upper-expand "A ^Straße.~ More text." upper)))
+
+(defun djot-commands-selections ()
+  "Compare a tight selection with unchanged edges and Unicode expansion."
+  (let ((inhibit-message t))
+    (dolist (case djot-commands--selections)
+      (djot-commands--replay (car case) (cadr case) (cddr case)))))
+
 (defun djot-commands-counters ()
   "Probe all three counters before interpreting zero as no allocation."
   (let ((counts (djot-bench--event-allocations
@@ -362,8 +374,10 @@ paragraph with many words to wrap.~" fill)
         (inhibit-message t)
         (pad (djot-bench--repeat 500 "Edit sample *paragraph*.\n\n")))
     (dolist (name '(type delete copy-cross cut yank split yank-three
-                    cut-cross upper-single up-two upper-tight))
+                    cut-cross upper-single up-two upper-tight upper-word))
       (djot-commands--dense (assq name djot-commands--cases) pad))
+    (dolist (case djot-commands--selections)
+      (djot-commands--dense case pad))
     (dolist (case '((each "Text here.^" ret paint ret paint type paint type)
                     (burst "Text here.^" ret ret type type)
                     (paste "Text here.^" (yank "\n\nxx"))

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Replay editing commands against the pinned E7 runtime and the checkout."""
+"""Replay editing commands against a Git revision and the checkout."""
 
 from collections import Counter
 
@@ -8,7 +8,7 @@ import repaint
 
 BASE = "84c67d618c9ecd0615c8c4533d71a678ba8eee9f"
 TRACE = ("emacs,case,stage,chars,result,rebuilds,reasons,structure,triggers,"
-         "before,after,reads,paint,sha256")
+         "before,after,reads,paint,ticks,sha256")
 
 
 def check_trace(rows):
@@ -27,7 +27,7 @@ def check_trace(rows):
                 or (kind == "structure" and not structure)
                 or (kind != "none" and not triggers)):
             raise ValueError(f"Inconsistent refresh trace: {row}")
-    if stages != {"edit": 65, "undo": 61, "1": 6, "2": 6, "3": 6, "4": 6,
+    if stages != {"edit": 67, "undo": 63, "1": 6, "2": 6, "3": 6, "4": 6,
                   "each-undo": 6, "burst": 3, "burst-undo": 3, "paste": 3, "paste-undo": 3}:
         raise ValueError(f"Incomplete scenarios: {stages}")
     for row in rows:
@@ -35,6 +35,7 @@ def check_trace(rows):
         if stage == "edit" and ((name, "undo") in outputs) != (kind != "none"):
             raise ValueError(f"Unexpected undo coverage: {row}")
     for group in (("upper-single", "up-two", "upper-tight"),
+                  ("upper-bare", "upper-word"),
                   ("end-newpara", "end-newpara2", "end-newpara3"),
                   ("paste-replace", "replace")):
         if len({outputs[name, "edit"] for name in group}) != 1:
@@ -52,9 +53,9 @@ def check_trace(rows):
     return outputs
 
 
-def measure(root, emacs, env):
+def measure(root, emacs, env, baseline=BASE):
     drivers = ("bench/bench-e3.el", "bench/bench-structure.el", "bench/bench-commands.el")
-    programs = {v: repaint.build(root / v, emacs, v, BASE, drivers)
+    programs = {v: repaint.build(root / v, emacs, v, baseline, drivers)
                 for v in ("base", "current")}
     probe, = copies.run(programs["current"], "djot-commands-counters", env)
     version, build, *counts = probe
@@ -66,6 +67,7 @@ def measure(root, emacs, env):
     for variant, program in programs.items():
         rows = copies.run(program, "djot-commands-run", env)
         rows += copies.run(program, "djot-commands-endings", env)
+        rows += copies.run(program, "djot-commands-selections", env)
         outputs = check_trace(rows)
         if variant == "base":
             original = outputs
@@ -80,7 +82,7 @@ def measure(root, emacs, env):
             print(f"Pass {turn}: {variant}", flush=True)
             for target, function, size in (
                     (article, "djot-commands-article", 2),
-                    (dense, "djot-commands-time", 15),
+                    (dense, "djot-commands-time", 18),
                     (bursts, "djot-copy-burst", 2)):
                 rows = copies.run(programs[variant], function, env)
                 if len(rows) != size:
@@ -105,4 +107,4 @@ def measure(root, emacs, env):
 
 
 if __name__ == "__main__":
-    repaint.main(measure, __doc__)
+    repaint.main(measure, __doc__, baseline=BASE)

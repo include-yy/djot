@@ -61,11 +61,14 @@ def measure(root, emacs, env):
     }
 
 
-def main(run=measure, description=__doc__):
+def main(run=measure, description=__doc__, *, baseline=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--emacs")
     parser.add_argument("--repo", type=Path, default=copies.matklad.CACHE)
     parser.add_argument("--output", type=Path, required=True)
+    if baseline is not None:
+        parser.add_argument("--baseline", default=baseline,
+                            help=f"Git revision for comparison (default: {baseline[:7]})")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("choose a new output directory")
@@ -76,7 +79,8 @@ def main(run=measure, description=__doc__):
         article = root / "sample.dj"
         article.write_bytes(articles[copies.ARTICLE].encode())
         env = dict(os.environ, DJOT_COPY_ARTICLE=str(article))
-        results = run(root, copies.check.find_emacs(args.emacs), env)
+        options = {} if baseline is None else {"baseline": args.baseline}
+        results = run(root, copies.check.find_emacs(args.emacs), env, **options)
     args.output.mkdir(parents=True)
     for name, (header, rows) in results.items():
         with (args.output / f"{name}.csv").open("x", encoding="ascii", newline="") as f:

@@ -563,21 +563,40 @@ different range makes the saved coordinates ineligible for reuse."
   "Update both position indexes for a replacement of OLD-LENGTH at BEG..END."
   (pcase-let* ((`(,slot ,block ,old-beg ,size ,total ,extra) djot--edit-pending)
                (delta (- end beg old-length))
-               (matched (and old-beg (= beg old-beg) (= old-length size)
-                             (= (buffer-size) (+ total delta))))
+               (tick (buffer-chars-modified-tick))
+               (matched
+                (and old-beg (= (buffer-size) (+ total delta))
+                     (or (zerop delta) (not (eq tick djot--edit-tick)))
+                     (or (and (= beg old-beg) (= old-length size))
+                         ;; Case conversion can omit unchanged edges.
+                         ;; Compare both spans in pre-edit coordinates.
+                         ;; Joins and borrowed LFs need exact boundaries.
+                         (and slot (not extra) (not (eq tick djot--edit-tick))
+                              (<= old-beg beg end) (>= old-length 0)
+                              (<= (+ beg old-length) (+ old-beg size))))))
                (range (and slot (aref djot--edit-index slot)))
                (rule (and range (aref range 4)))
                (item (and (eq (car rule) 'definition) (nth 2 rule))))
-    (setq djot--edit-pending nil djot--edit-result nil djot--edit-join nil)
-    ;; A combined or mismatched notification can span several blocks.
-    (if (not (and matched slot
-                  (or (not item) (djot--edit-definition-safe-p beg end))))
-        (progn
-          (when (and matched (not slot) (< delta 0))
-            (setq djot--edit-join
-                  (vector (buffer-chars-modified-tick) beg
-                          (+ beg old-length) delta)))
-          (setq djot--edit-tick nil))
+    (setq djot--edit-pending nil djot--edit-join nil)
+    (cond
+     ;; A paired property change (e.g., before undoing a yank) leaves
+     ;; the previous text snapshot and any queued edits intact.
+     ((and matched (zerop delta) (eq tick djot--edit-tick))
+      (when djot--edit-damage (aset djot--edit-damage 0 tick)))
+     ((not (and matched slot
+                (or (not item)
+                    (djot--edit-definition-safe-p
+                     old-beg (+ old-beg size delta)))))
+      (when (and matched (not slot) (< delta 0))
+        (setq djot--edit-join (vector tick beg (+ beg old-length) delta)))
+      (setq djot--edit-tick nil djot--edit-result nil)
+      (when djot--edit-damage
+        ;; A contradictory pair cannot bound the affected text either.
+        (if (and old-beg (not matched))
+            (setq djot--edit-damage nil)
+          (djot--edit-note-change beg end delta nil nil))))
+     (t
+      (setq djot--edit-result nil)
       (unless (aref range 5)
         (aset range 5 t)
         (push slot djot--edit-dirty))
@@ -596,13 +615,12 @@ different range makes the saved coordinates ineligible for reuse."
       (unless (zerop delta)
         (djot--edit-shift djot--edit-index slot delta)
         (djot--edit-shift djot--edit-blocks block delta))
-      (setq djot--edit-tick (buffer-chars-modified-tick)))
-    (when djot--edit-damage
-      ;; A definition edit passed the line checks on both sides.  Its
-      ;; inline markers can span the paragraph but not the blank separator.
-      (if item
-          (djot--edit-note-change beg end delta djot--edit-index slot)
-        (djot--edit-note-change beg end delta djot--edit-blocks block)))))
+      (setq djot--edit-tick tick)
+      (when djot--edit-damage
+        ;; Definition markers can span a paragraph but not the separator.
+        (if item
+            (djot--edit-note-change beg end delta djot--edit-index slot)
+          (djot--edit-note-change beg end delta djot--edit-blocks block)))))))
 
 (defun djot--edit-note-labels (events)
   "Collect the footnote reference labels in EVENTS for comparison."
