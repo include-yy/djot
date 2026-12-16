@@ -1,0 +1,9 @@
+run,gc,background,work,steps,starts,ends,minor
+1,mps,0,edit,600,1,1,1
+1,mps,0,split,120,2,2,2
+1,mps,0,heading,120,2,2,2
+1,mps,0,preview,120,1,1,1
+1,mps,50,edit,600,0,0,0
+1,mps,50,split,120,1,1,1
+1,mps,50,heading,120,2,2,2
+1,mps,50,preview,120,0,0,0

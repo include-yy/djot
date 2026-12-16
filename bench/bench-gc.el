@@ -85,9 +85,13 @@
   "Keep real text, events and source indexes live in the batch worker.
 Use no windows, redisplay timers or file visits for these buffers."
   (unless noninteractive (error "Run only in a disposable batch process"))
+  (djot-gc--load-background (pop command-line-args-left)))
+
+(defun djot-gc--load-background (file)
+  "Load background documents from FILE in an isolated benchmark process."
   (let ((docs (with-temp-buffer
                 (let ((coding-system-for-read 'utf-8-unix))
-                  (insert-file-contents (pop command-line-args-left)))
+                  (insert-file-contents file))
                 (json-parse-buffer))))
     (mapc (lambda (doc)
             (with-current-buffer (generate-new-buffer " *Djot GC*")
@@ -96,7 +100,8 @@ Use no windows, redisplay timers or file visits for these buffers."
               (djot-incremental-mode 1)
               (djot-buffer-events)
               (djot--map-source-blocks 1 (point-max) #'ignore)))
-          docs)))
+          docs)
+    (length docs)))
 
 (defun djot-gc--sample (kind doc count diagnostic)
   "Return samples for KIND with normal automatic GC in effect."
