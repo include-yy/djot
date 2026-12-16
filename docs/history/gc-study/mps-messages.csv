@@ -1,0 +1,8 @@
+series,work,steps,starts,ends,minor
+main,edit,6000,5,5,5
+main,split,640,6,6,6
+main,heading,480,6,6,6
+main,preview,1200,3,3,3
+main,render,480,5,5,5
+live,edit,6000,6,6,6
+long,edit,18000,16,16,16
