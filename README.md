@@ -353,8 +353,7 @@ The first whole-buffer query builds the editable ranges and top-level block
 index together, even when the query is an HTML preview. Nested source ranges
 are computed only for blocks requested by a path lookup or highlighting.
 Edits are collected until the next query. Eligible edits reparse only the
-affected top-level paragraph, definition list paragraph, pipe table or
-closed fenced code body.
+affected paragraphs, pipe table or closed fenced code body.
 Unchanged blocks share events with the previous snapshot. Returning the
 full list after an edit still takes time proportional to the number of
 events. Repeated queries between edits return the cached list directly.
@@ -370,15 +369,17 @@ a new paragraph can then reuse the surrounding events. A replacement can
 span several consecutive ordinary paragraphs. When the paragraph count
 stays the same, only the affected index entries and deferred offsets need
 updating. A change in count still resizes both position indexes.
-Closed top-level fences can have
-attached attributes. Editing the body retains those attributes and the
-language tag. Editing a header or data cell
+Top-level paragraphs and closed fences can have attached attributes.
+Editing the body retains those attributes and any fence language tag.
+Editing a header or data cell
 can reparse the entire table locally when row count, indentation and cell
 counts stay stable. Changes to alignment rows, captions, fence boundaries,
 definitions, headings or footnote reference order rebuild the index.
-In an unindented top-level definition list, editing ordinary prose can
-refresh just the paragraph's events and highlighting. Block
-commands and the outermost source range still refer to the whole list.
+In a simple top-level list or explicitly marked blockquote, editing text
+within a line can refresh just the paragraph's events and highlighting.
+This includes bullet, ordered, task and definition lists. Block commands
+and the outermost source range still refer to the entire container.
+Changing indentation, markers or blank lines can require a full rebuild.
 Edits to terms, indentation, line breaks or nested blocks, and edits in
 other list types, use the full parser. Ambiguous cases also fall back
 to a full parse.

@@ -3295,7 +3295,8 @@ The independent full parse checks the exact coordinates there."
     (error "Changed path outside invalidation: %S -> %S" before after))
   (while before
     (let* ((old (pop before)) (new (pop after))
-           (span (and (memq (plist-get new :type) '(list list-item definition))
+           (span (and (memq (plist-get new :type)
+                            '(list list-item definition blockquote))
                       (< (plist-get new :beg) (cdr damage))
                       (> (plist-get new :end) (car damage))
                       damage)))
@@ -4260,6 +4261,131 @@ and complete source path, allowing for the shift of the suffix."
               (when (eq ctx djot--edit-context) (setq local (1+ local)))
               (setq edits (1+ edits)))))))
     (princ (format "Checked %d replacements, %d local\n" edits local))))
+
+(ert-deftest djot-test-container-edit ()
+  "Reuse direct paragraphs while preserving markers and sibling paths."
+  (dolist (doc '("- First item\n- Other *word* text.\n- Last item"
+                 "- First item\n\n- Other *word* text.\n\n- Last item"
+                 "- [x] First item\n- [ ] Other *word* text."
+                 "1. First item\n2. Other *word* text."
+                 "- First item\n\n  Other *word* text.\n\n  Last item"
+                 "- Begin *one\n  Other word* text.\n- Last item"
+                 "> Begin *one\n> Other word* text.\n>\n> Last item"
+                 "> First item\n>\n> Other *word* text."
+                 "{.foo}\nOther *word* text." "{}\nOther *word* text."))
+    (with-temp-buffer
+      (insert "before\n\n" doc "\n\nafter _unchanged_")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (goto-char 1)
+      (search-forward "Other ")
+      (let* ((block (djot-block-at-point))
+             (ctx djot--edit-context)
+             (ranges djot--edit-index)
+             (text "新 [x](u) ")
+             (start (match-beginning 0)))
+        (dolist (action (list (lambda () (insert text))
+                              (lambda () (delete-char (- (length text))))))
+          (let ((damage (djot-test--source-edit action)))
+            (when (eq (plist-get block :type) 'list)
+              (djot-test--check-item-paths (djot-block-at-point)))
+            (should (<= (car damage) start (cdr damage))))
+          (should (eq ranges djot--edit-index))
+          (should (eq ctx djot--edit-context))
+          (should (equal (djot-render-html (buffer-string))
+                         (djot-events-to-html (djot-buffer-events)))))
+        (should (equal block (djot-block-at-point)))))))
+
+(ert-deftest djot-test-container-boundaries ()
+  "Full reads still decide indentation, list tightness and lazy endings."
+  (dolist (case '(("- First item\n- Last item" "item\n" "\n")
+                  ("- First item\n  continuation" "item\n" "x")
+                  ("- First item\n- Last item" "First " "\n  - ")
+                  ("- First item\n- Last item" "First " "[^note]")
+                  ("- First item\nlazy text" "lazy " "x")
+                  ("- First item\n\n  - Nested text" "Nested " "x")
+                  ("- First\n\n  ~~~\n  code here\n  ~~~" "code " "x")
+                  ("> Other text\n> next" "text\n" "x")
+                  ("> Other text\nlazy line" "Other " "x")
+                  ("> > Other text" "Other " "x")
+                  ("> ~~~\n> code here\n> ~~~" "code " "x")
+                  ("{.attr}\nOther text" ".at" "x")
+                  ("{.attr}\nOther text" "Other " "\n\n")))
+    (with-temp-buffer
+      (insert (car case) "\n\nafter")
+      (djot-incremental-mode 1)
+      (djot--edit-take-damage)
+      (goto-char 1)
+      (search-forward (cadr case))
+      (let ((ctx djot--edit-context))
+        (djot-test--source-edit (lambda () (insert (nth 2 case))))
+        (should-not (eq ctx djot--edit-context))))))
+
+(ert-deftest djot-test-container-batch ()
+  "Repeated edits across two items must shift the cached suffix once."
+  (with-temp-buffer
+    (insert "lead\n\n- First word\n- Second word\n- Third item\n\nlast")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (let* ((ctx djot--edit-context)
+           (items (aref (aref djot--edit-blocks 1) 4))
+           (third (aref items 2)))
+      (goto-char 1)
+      (search-forward "Third ")
+      (djot-source-path-at-point)
+      (let ((saved (gethash third djot--edit-paths)))
+        (should saved)
+        (djot-test--source-edit
+         (lambda ()
+           (goto-char 1)
+           (search-forward "First ")
+           (insert "a")
+           (insert "b")
+           (search-forward "Second ")
+           (insert "中")))
+        (should (eq saved (gethash third djot--edit-paths)))
+        (should (eq ctx djot--edit-context))))))
+
+(defun djot-test-source-containers ()
+  "Replay insertions and deletions at container and paragraph boundaries."
+  (let ((gc-cons-threshold (* 64 1024 1024)) (local 0) (edits 0))
+    (dolist (doc '("- First *word*\n- Last _words_" "- A plain word\\  "
+                   "- First *one\n  two*\n\n  More _words_\n- Last"
+                   "- First\n\n- A word\n\n- Last\n" "- A\nlazy\n- B"
+                   "- [x] Done task\n- [ ] Open issue\n"
+                   "1. First one\n2. Last word\\  "
+                   "- First\n\n  - Inner\n\n- Last\n"
+                   "- First\n\n  ~~~\n  code\n  ~~~\n\n- Last\n"
+                   "> A *word*\n> and _more_\n>\n> Last words"
+                   "> A *word\n> continued* text\n> \n> Last\n"
+                   "> A word\nlazy text\n> next" "> > Nested quote\n> end"
+                   "> A word\n> ~~~\n> text\n> ~~~\n"
+                   "> Quote\r\n> a *b*\r\n" "- Foo\r\n- Bar\r\n"
+                   "{}\nA *word*" "{.a}\nAn *attr* word"
+                   "{#x}\n{.b}\nFirst\nnext\n"
+                   ": term\n\n  First *word*\n\n  Last words\n"))
+      (dotimes (i (1+ (length doc)))
+        (dolist (text '("x" "*" " " "\t" "\n" "\r\n" "\n\n" "[x] " "[^n]"
+                        "~~~" "> " "- " "中" "\\" ""))
+          (when (or (< i (length doc)) (not (equal text "")))
+            (with-temp-buffer
+              (insert doc)
+              (djot-incremental-mode 1)
+              (djot--edit-take-damage)
+              (goto-char (1+ i))
+              (let ((ctx djot--edit-context))
+                (djot-test--source-edit
+                 (lambda ()
+                   (if (equal text "") (delete-char 1) (insert text))))
+                (when (eq ctx djot--edit-context) (setq local (1+ local)))
+                (setq edits (1+ edits))
+                (unless (equal (djot-render-html (buffer-string))
+                               (djot-events-to-html (djot-buffer-events)))
+                  (error "HTML differs for %S + %S at %d" doc text i))
+                (let ((block (djot-block-at-point)))
+                  (when (eq (plist-get block :type) 'list)
+                    (djot-test--check-item-paths block)))))))))
+    (princ (format "Checked %d container edits, %d local\n" edits local))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
