@@ -1,0 +1,11 @@
+gc,code,file,sha256,functions
+classic,native,classic/djot.eln,84958b8f94ad577d1cd631c356451b16a5bd380db89165c64dbf2fe7212beefc,djot-parse djot-parser-next djot--read-blocks djot--push-inlines djot--insert-html djot-events-to-html djot-render-html
+classic,native,classic/djot-incremental.eln,40eb1912463ad173777136fcc7ca7be57e9fdea253944684da3ac179718d4f45,djot-buffer-events djot--edit-after djot--edit-refresh djot--source-index
+classic,native,classic/djot-mode.eln,af2ff5ec64f346b20959e27190a59090b0152f7845855495acc9605ec4b8758f,djot-mode djot--font-lock-match
+classic,native,bench-scaling.elc,ab131378b5e3136760ebd534c222fc50ae6720de8f6bc555006a75eb69fac1b3,djot-bench--gc-sample
+classic,native,bench-gc.elc,9e382dc6a04d722fd2d491f09afc3da7726cffa3e971882f3cc86a31209b4285,djot-gc-run djot-gc--step djot-gc--sample
+mps,native,mps/djot.eln,15cebcc20556008ec52ae3935989e0c04e0d95ace1c8fb50453470024d6e8d53,djot-parse djot-parser-next djot--read-blocks djot--push-inlines djot--insert-html djot-events-to-html djot-render-html
+mps,native,mps/djot-incremental.eln,689fc6047a04bc61338a2a449c681496dcbea9f72c55e0aa01bb5d254f964fa6,djot-buffer-events djot--edit-after djot--edit-refresh djot--source-index
+mps,native,mps/djot-mode.eln,9f54b646e6f1eaeef9a175792b0d805b5796c2f1b9061048b9d1bd5d89100646,djot-mode djot--font-lock-match
+mps,native,bench-scaling.elc,ab131378b5e3136760ebd534c222fc50ae6720de8f6bc555006a75eb69fac1b3,djot-bench--gc-sample
+mps,native,bench-gc.elc,9e382dc6a04d722fd2d491f09afc3da7726cffa3e971882f3cc86a31209b4285,djot-gc-run djot-gc--step djot-gc--sample

@@ -49,12 +49,12 @@ CHECK = """(progn
   (time-since (current-time)))"""
 
 
-def runtimes(root, base, config, env):
+def runtimes(root, base, config, env, codes=("byte", "native")):
     """Verify both function types and artifact paths in every worker."""
     programs, artifacts = {}, []
     for collector, byte_cmd in base.items():
         start = [*byte_cmd[:byte_cmd.index("-l")], "--eval", INIT]
-        for code in ("byte", "native"):
+        for code in codes:
             cmd, checks = start.copy(), []
             for name, symbols in {**MODULES, **DRIVERS}.items():
                 file = (f"{collector}/{name}.eln" if code == "native" and name in MODULES

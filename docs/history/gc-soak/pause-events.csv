@@ -1,0 +1,99 @@
+slots,step,us,reason
+1,148,6427,Generation 0 of a chain has reached capacity: start a minor collection.
+1,148,6427,end
+1,314,7796,Generation 0 of a chain has reached capacity: start a minor collection.
+1,314,7796,end
+1,481,5021,Generation 0 of a chain has reached capacity: start a minor collection.
+1,481,5021,end
+1,648,5247,Generation 0 of a chain has reached capacity: start a minor collection.
+1,648,5247,end
+1,814,7019,Generation 0 of a chain has reached capacity: start a minor collection.
+1,814,7019,end
+1,981,7695,Generation 0 of a chain has reached capacity: start a minor collection.
+1,981,7695,end
+1,1148,8053,Generation 0 of a chain has reached capacity: start a minor collection.
+1,1148,8053,end
+1,1314,5387,Generation 0 of a chain has reached capacity: start a minor collection.
+1,1314,5387,end
+1,1481,6571,Generation 0 of a chain has reached capacity: start a minor collection.
+1,1481,6571,end
+1,1648,5282,Generation 0 of a chain has reached capacity: start a minor collection.
+1,1648,5282,end
+1,1814,6777,Generation 0 of a chain has reached capacity: start a minor collection.
+1,1814,6777,end
+1,1981,5684,Generation 0 of a chain has reached capacity: start a minor collection.
+1,1981,5684,end
+1,2148,7335,Generation 0 of a chain has reached capacity: start a minor collection.
+1,2148,7335,end
+1,2314,5269,Generation 0 of a chain has reached capacity: start a minor collection.
+1,2314,5269,end
+1,2481,5261,Generation 0 of a chain has reached capacity: start a minor collection.
+1,2481,5261,end
+1,2648,5627,Generation 0 of a chain has reached capacity: start a minor collection.
+1,2648,5627,end
+1,2815,8242,Generation 0 of a chain has reached capacity: start a minor collection.
+1,2815,8242,end
+1,2981,10286,Generation 0 of a chain has reached capacity: start a minor collection.
+1,2981,10286,end
+1,3148,5086,Generation 0 of a chain has reached capacity: start a minor collection.
+1,3148,5086,end
+1,3314,5611,Generation 0 of a chain has reached capacity: start a minor collection.
+1,3314,5611,end
+1,3481,5773,Generation 0 of a chain has reached capacity: start a minor collection.
+1,3481,5773,end
+1,3648,8282,Generation 0 of a chain has reached capacity: start a minor collection.
+1,3648,8282,end
+1,3815,4964,Generation 0 of a chain has reached capacity: start a minor collection.
+1,3815,4964,end
+1,3981,5209,Generation 0 of a chain has reached capacity: start a minor collection.
+1,3981,5209,end
+256,148,48355,Generation 0 of a chain has reached capacity: start a minor collection.
+256,148,48355,end
+256,314,68132,Generation 0 of a chain has reached capacity: start a minor collection.
+256,314,68132,end
+256,480,25162,Generation 0 of a chain has reached capacity: start a minor collection.
+256,481,56623,end
+256,647,79383,Generation 0 of a chain has reached capacity: start a minor collection.
+256,649,1809,end
+256,813,35819,Generation 0 of a chain has reached capacity: start a minor collection.
+256,815,3020,end
+256,980,83690,Generation 0 of a chain has reached capacity: start a minor collection.
+256,981,13944,end
+256,1146,79364,Generation 0 of a chain has reached capacity: start a minor collection.
+256,1147,6978,end
+256,1233,82448,"Need to start full collection now, or there won't be enough memory (ArenaAvail) to complete it."
+256,1234,55725,end
+256,1399,36789,Generation 0 of a chain has reached capacity: start a minor collection.
+256,1400,37885,end
+256,1566,70289,Generation 0 of a chain has reached capacity: start a minor collection.
+256,1567,13967,end
+256,1732,71428,Generation 0 of a chain has reached capacity: start a minor collection.
+256,1733,25334,end
+256,1898,17142,Generation 0 of a chain has reached capacity: start a minor collection.
+256,1900,5938,end
+256,2025,59800,"Need to start full collection now, or there won't be enough memory (ArenaAvail) to complete it."
+256,2026,44427,end
+256,2192,70507,Generation 0 of a chain has reached capacity: start a minor collection.
+256,2193,3322,end
+256,2358,49123,Generation 0 of a chain has reached capacity: start a minor collection.
+256,2360,8505,end
+256,2525,70719,Generation 0 of a chain has reached capacity: start a minor collection.
+256,2527,6722,end
+256,2691,68113,Generation 0 of a chain has reached capacity: start a minor collection.
+256,2692,3611,end
+256,2817,81368,"Need to start full collection now, or there won't be enough memory (ArenaAvail) to complete it."
+256,2818,30247,end
+256,2984,69693,Generation 0 of a chain has reached capacity: start a minor collection.
+256,2985,8085,end
+256,3150,58860,Generation 0 of a chain has reached capacity: start a minor collection.
+256,3152,10951,end
+256,3316,17386,Generation 0 of a chain has reached capacity: start a minor collection.
+256,3319,14531,end
+256,3483,67119,Generation 0 of a chain has reached capacity: start a minor collection.
+256,3484,6022,end
+256,3609,100072,"Need to start full collection now, or there won't be enough memory (ArenaAvail) to complete it."
+256,3610,14192,end
+256,3775,67249,Generation 0 of a chain has reached capacity: start a minor collection.
+256,3776,8029,end
+256,3941,30405,Generation 0 of a chain has reached capacity: start a minor collection.
+256,3943,1627,end
