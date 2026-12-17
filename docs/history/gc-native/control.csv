@@ -1,0 +1,11 @@
+code,work,steps,ms,gcs
+byte,edit,40,2.3995,0
+byte,split,40,24.5738,0
+byte,heading,40,30.424,0
+byte,preview,40,6.955,0
+byte,render,40,25.1629,0
+native,edit,40,1.5119,0
+native,split,40,15.1028,0
+native,heading,40,16.0591,0
+native,preview,40,4.6496,0
+native,render,40,12.0409,0

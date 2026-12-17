@@ -1,0 +1,11 @@
+work,code,steps,starts,ends,minor
+edit,byte,6000,5,5,5
+edit,native,6000,5,5,5
+split,byte,640,6,6,6
+split,native,640,6,6,6
+heading,byte,480,6,6,6
+heading,native,480,6,6,6
+preview,byte,1200,3,3,3
+preview,native,1200,3,3,3
+render,byte,480,5,5,5
+render,native,480,5,5,5
