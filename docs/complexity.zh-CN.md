@@ -185,11 +185,12 @@ quickstart 和 cheatsheet 每轮各 40 次，syntax 每轮 10 次。局部 GC �
 
 ## 如何复核与选择优化
 
-在根目录编译一次，再将第二条命令用独立进程运行三次。验证源码时，把两个 `.elc` 都换成 `.el`。
+在根目录编译一次，再将第二条命令用独立进程运行三次。验证源码时，把 `.elc` 都换成 `.el`。
 
 ```sh
-emacs -Q --batch -L . -f batch-byte-compile djot.el bench/bench-scaling.el
-emacs -Q --batch -L . -l ./djot.elc -l bench/bench-scaling.elc -f djot-bench-output-sizes
+emacs -Q --batch -L . -f batch-byte-compile djot.el djot-html.el bench/bench-scaling.el
+emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l bench/bench-scaling.elc \
+  -f djot-bench-output-sizes
 ```
 
 其他命令见[验证修改](architecture.zh-CN.md#验证修改)。比较时固定输入、加载方式和 GC 设置。

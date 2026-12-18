@@ -701,10 +701,12 @@ python3 test/corpus/review.py --djot-js ../djot-js-reference/lib \
 历史缩减、归因、三方回放及逐字编辑沿用前面的独立命令。
 
 复测整篇文档性能时，分别用 Git 的 `1fab2fd:djot.el` 和已验证的工作区源码生成字节码，
-在不同批处理进程显式加载每份 `.elc`，保持工作目录为仓库根目录。两个版本使用同一份基准文件。
+在不同批处理进程显式加载每份 `.elc`，保持工作目录为仓库根目录。两个版本使用同一份基准文件
+（`1fab2fd` 尚未拆分 `djot-html.el`，只需加载 `djot.elc`；当前工作区需一并编译并加载 `djot-html.elc`）。
 
 ```sh
-emacs -Q --batch -L . -l ./djot.elc -l ./bench/bench-scaling.elc -f djot-bench-documents
+emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./bench/bench-scaling.elc \
+  -f djot-bench-documents
 ```
 
 ## 语料与编号

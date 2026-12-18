@@ -247,6 +247,12 @@ Nested images contribute their description to the outer alt text."
           (setq p (cdr p)))))
     (eq found 'yes)))
 
+(cl-defstruct (djot--resume
+               (:type vector) (:copier nil)
+               (:constructor djot--make-resume (cursor closers tight)))
+  "Recovered HTML render state [CURSOR CLOSERS TIGHT]."
+  cursor closers tight)
+
 (defun djot--html-resume (batch cursor)
   "Recover HTML state for the unread tail CURSOR of Pull BATCH.
 Return [cursor close-stack tight-item-depth].  Whole blocks fit in
@@ -275,7 +281,7 @@ one batch, so the openers needed here all belong to this batch."
       (pcase (pop cursor)
         (`(start image ,_) (setq images (1+ images)))
         ('(end image) (setq images (1- images)))))
-    (vector cursor closers tight)))
+    (djot--make-resume cursor closers tight)))
 
 (defun djot--push-section-open (meta out)
   "Push a `<section>' opener for attribute alist META onto OUT."

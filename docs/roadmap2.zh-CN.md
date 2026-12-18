@@ -345,7 +345,7 @@
 为渲染器补出清晰扩展边界，并承接第一轮的 **4.7 实时预览**。
 
 - [ ] **D1 渲染器扩展接口与公共事件消费抽象**
-  - **问题**：[djot--render-html-string](../djot-html.el#L442-L543) 将所有 HTML 标签、`:symbol:`
+  - **问题**：[djot--render-html-string](../djot-html.el#L448-L549) 将所有 HTML 标签、`:symbol:`
     （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
     链接改写或接入其他输出后端。
   - **任务**：提供向后兼容的可选渲染扩展机制（如可选 options plist：`symbol-handler`、

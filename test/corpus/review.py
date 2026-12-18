@@ -164,11 +164,11 @@ def write_suite(root, name, rows, summary, meta):
     report.write_page(directory, rows, view)
 
 
-def compare_suite(inputs, js, emacs, before, current):
+def compare_suite(inputs, js, emacs, before, current, current_html=None):
     data = check.compact(inputs)
     reference = node(js, inputs)
     old = check.render(data, emacs, before)
-    new = check.render(data, emacs, current)
+    new = check.render(data, emacs, current, current_html)
     return report.compare(inputs, reference, old, new)
 
 
@@ -186,12 +186,14 @@ def main():
     emacs = check.find_emacs(args.emacs)
     revision, before = check.git_source(check.BASELINE)
     current = (check.ROOT / "djot.el").read_bytes()
+    html_path = check.ROOT / "djot-html.el"
+    current_html = html_path.read_bytes() if html_path.is_file() else None
     docs = documents(args.js_repo, args.jotdown)
     meta = {"baseline": revision, "before": report.digest(before),
-            "actual": report.digest(current), "groups": {}}
+            "actual": report.digest(current + (current_html or b"")), "groups": {}}
     suites = {}
     for key, inputs in groups():
-        rows = compare_suite(inputs, args.djot_js, emacs, before, current)
+        rows = compare_suite(inputs, args.djot_js, emacs, before, current, current_html)
         if key == "fixed":
             check.verify(check.compact([r["reference"] for r in rows]), check.JS_HTML,
                          "Fixed reference")
@@ -209,7 +211,7 @@ def main():
         row.update(evidence[row["source"]])
 
     inputs = list(docs.values())
-    files = compare_suite(inputs, args.djot_js, emacs, before, current)
+    files = compare_suite(inputs, args.djot_js, emacs, before, current, current_html)
     for row, path, html in zip(files, docs, compat.render(args.jotdown, inputs)):
         row.update(path=path, jotdown=html)
     suites["documents"] = files

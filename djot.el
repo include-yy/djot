@@ -3632,10 +3632,6 @@ for parentheses and brackets.")
   "Parsed link/image/span label suffix [KIND TARGET ATTRS RESUME]."
   kind target attrs resume)
 
-(cl-defstruct (djot--resume (:type vector) (:constructor nil) (:copier nil))
-  "Recovered HTML render state [CURSOR CLOSERS TIGHT]."
-  cursor closers tight)
-
 (defsubst djot--pop-through (heads stack match)
   "Remove MATCH and all newer openers from STACK and update HEADS.
 Frames hold [kind position previous-of-kind parent].  An optional
