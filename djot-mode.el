@@ -12,6 +12,7 @@
 (require 'djot-incremental)
 (require 'font-lock)
 (require 'imenu)
+(require 'outline)
 
 (defun djot--current-block ()
   "Return the top-level block at point or signal a user error.
@@ -108,19 +109,137 @@ Work backwards so children are complete when their parent is visited."
   "Editing Djot documents."
   :group 'text)
 
+(defcustom djot-fontify-code-blocks t
+  "When non-nil, fontify fenced code blocks using their language's major mode.
+Set to nil to render all fenced code blocks uniformly with `djot-code'."
+  :type 'boolean
+  :group 'djot)
+
+(defcustom djot-fontify-code-block-max-size 8192
+  "Maximum body size in characters for language-specific code fontification.
+Fenced code blocks larger than this fall back to `djot-code'.
+Set to nil for no limit."
+  :type '(choice (integer :tag "Max characters")
+                 (const :tag "Unlimited" nil))
+  :group 'djot)
+
+(defcustom djot-code-block-mode-alist
+  '(("elisp"      . emacs-lisp-mode)
+    ("emacs-lisp" . emacs-lisp-mode)
+    ("lisp"       . lisp-mode)
+    ("sh"         . sh-mode)
+    ("bash"       . sh-mode)
+    ("zsh"        . sh-mode)
+    ("shell"      . sh-mode)
+    ("py"         . python-mode)
+    ("python"     . python-mode)
+    ("js"         . js-mode)
+    ("javascript" . js-mode)
+    ("json"       . js-json-mode)
+    ("c"          . c-mode)
+    ("c++"        . c++-mode)
+    ("cpp"        . c++-mode)
+    ("java"       . java-mode)
+    ("html"       . html-mode)
+    ("xml"        . xml-mode)
+    ("css"        . css-mode)
+    ("sql"        . sql-mode)
+    ("make"       . makefile-mode)
+    ("makefile"   . makefile-mode)
+    ("diff"       . diff-mode)
+    ("patch"      . diff-mode)
+    ("tex"        . latex-mode)
+    ("latex"      . latex-mode)
+    ("org"        . org-mode))
+  "Alist mapping Djot code block language tags to major mode functions.
+Keys are matched case-insensitively.  For unlisted languages,
+`djot-mode' also tries `<lang>-mode' when defined."
+  :type '(alist :key-type string :value-type symbol)
+  :group 'djot)
+
 (defface djot-heading
   '((t :inherit (bold font-lock-function-name-face)))
-  "Heading text."
+  "Base face for heading text."
   :group 'djot)
+
+(defface djot-heading-1
+  '((t :inherit (outline-1 djot-heading)))
+  "Level 1 heading text."
+  :group 'djot)
+
+(defface djot-heading-2
+  '((t :inherit (outline-2 djot-heading)))
+  "Level 2 heading text."
+  :group 'djot)
+
+(defface djot-heading-3
+  '((t :inherit (outline-3 djot-heading)))
+  "Level 3 heading text."
+  :group 'djot)
+
+(defface djot-heading-4
+  '((t :inherit (outline-4 djot-heading)))
+  "Level 4 heading text."
+  :group 'djot)
+
+(defface djot-heading-5
+  '((t :inherit (outline-5 djot-heading)))
+  "Level 5 heading text."
+  :group 'djot)
+
+(defface djot-heading-6
+  '((t :inherit (outline-6 djot-heading)))
+  "Level 6 (and deeper) heading text."
+  :group 'djot)
+
+(defconst djot--heading-faces
+  [djot-heading-1 djot-heading-2 djot-heading-3
+   djot-heading-4 djot-heading-5 djot-heading-6]
+  "Faces for heading levels 1 through 6.")
 
 (defface djot-markup
   '((t :inherit font-lock-comment-delimiter-face))
   "Visible formatting delimiters and block markers."
   :group 'djot)
 
+(defface djot-blockquote
+  '((t :inherit font-lock-doc-face))
+  "Blockquote body text."
+  :group 'djot)
+
+(defface djot-list-marker
+  '((t :inherit font-lock-builtin-face))
+  "List, task and definition list markers."
+  :group 'djot)
+
+(defface djot-term
+  '((t :inherit bold))
+  "Definition list term text."
+  :group 'djot)
+
+(defface djot-table-delimiter
+  '((t :inherit djot-markup))
+  "Table column pipes and separator rows."
+  :group 'djot)
+
+(defface djot-table-header
+  '((t :inherit bold))
+  "Table header row cells."
+  :group 'djot)
+
+(defface djot-caption
+  '((t :inherit font-lock-doc-face))
+  "Table caption text."
+  :group 'djot)
+
 (defface djot-code
   '((t :inherit (font-lock-string-face fixed-pitch)))
-  "Inline code and fenced code bodies."
+  "Inline code, raw spans and fallback fenced code bodies."
+  :group 'djot)
+
+(defface djot-code-block
+  '((t :inherit fixed-pitch))
+  "Base face for language-fontified fenced code bodies."
   :group 'djot)
 
 (defface djot-link
@@ -142,6 +261,9 @@ Work backwards so children are complete when their parent is visited."
   "Return the face for the contents of a source element of TYPE."
   (pcase type
     ('heading 'djot-heading)
+    ('blockquote 'djot-blockquote)
+    ('term 'djot-term)
+    ('caption 'djot-caption)
     ('strong 'bold)
     ('emphasis 'italic)
     ('mark 'highlight)
@@ -160,6 +282,402 @@ Work backwards so children are complete when their parent is visited."
   (when (and face (< (max beg start) (min end limit)))
     (add-face-text-property (max beg start) (min end limit) face)))
 
+(defun djot--quote-depth-before (pos)
+  "Count `>' quote markers on POS's line strictly before POS."
+  (save-excursion
+    (goto-char pos)
+    (let ((p (line-beginning-position)) (depth 0))
+      (while (< p pos)
+        (while (and (< p pos) (djot--hspace-p (char-after p)))
+          (setq p (1+ p)))
+        (if (and (< p pos) (eq (char-after p) ?>))
+            (setq depth (1+ depth) p (1+ p))
+          (setq p pos)))
+      depth)))
+
+(defun djot--skip-quote-prefix (pos lim depth)
+  "Advance from POS up to LIM across DEPTH leading `>' quote markers.
+Return the position after the markers (and one optional space each),
+or nil if fewer than DEPTH markers are present."
+  (let ((p pos) (n 0))
+    (while (and (< n depth) (< p lim))
+      (while (and (< p lim) (djot--hspace-p (char-after p)))
+        (setq p (1+ p)))
+      (if (and (< p lim) (eq (char-after p) ?>))
+          (progn
+            (setq p (1+ p) n (1+ n))
+            (when (and (< p lim) (djot--hspace-p (char-after p)))
+              (setq p (1+ p))))
+        (setq p nil n depth)))
+    (and (= n depth) p)))
+
+(defun djot--font-lock-heading (beg end from start limit)
+  "Paint a heading spanning BEG..END with marker BEG..FROM within START..LIMIT."
+  (let* ((p beg) (level 0)
+         (stop (or from end)))
+    (while (and (< p stop) (eq (char-after p) ?#))
+      (setq p (1+ p) level (1+ level)))
+    (let ((face (if (> level 0)
+                    (aref djot--heading-faces (min 5 (1- level)))
+                  'djot-heading)))
+      (when from
+        (djot--font-lock-paint beg from 'djot-markup start limit))
+      (djot--font-lock-paint (or from beg) end face start limit)
+      ;; Paint matching continuation `#...' markers on multiline headings.
+      (when (and (> level 0) (< (max beg start) (min end limit)))
+        (save-excursion
+          (goto-char beg)
+          (let ((first-end (line-end-position))
+                (qdepth (djot--quote-depth-before beg)))
+            (when (< first-end (min end limit))
+              (goto-char (max (1+ first-end) start))
+              (forward-line 0)
+              (when (<= (point) first-end) (forward-line 1))
+              (while (< (point) (min end limit))
+                (let* ((lend (min (line-end-position) end))
+                       (q (djot--skip-quote-prefix (point) lend qdepth)))
+                  (when q
+                    (while (and (< q lend) (djot--hspace-p (char-after q)))
+                      (setq q (1+ q)))
+                    (let ((h q))
+                      (while (and (< h lend) (eq (char-after h) ?#))
+                        (setq h (1+ h)))
+                      (when (and (= (- h q) level)
+                                 (or (= h lend)
+                                     (djot--hspace-p (char-after h))
+                                     (eq (char-after h) ?\r)))
+                        (djot--font-lock-paint q h 'djot-markup start limit)))))
+                (forward-line 1)))))))))
+
+(defun djot--font-lock-blockquote (beg end from start limit)
+  "Paint blockquote BEG..END (first `>' BEG..FROM) within START..LIMIT."
+  (when from
+    (djot--font-lock-paint beg from 'djot-markup start limit))
+  (djot--font-lock-paint (or from beg) end 'djot-blockquote start limit)
+  (save-excursion
+    (goto-char beg)
+    (let ((first-end (line-end-position))
+          (qdepth (djot--quote-depth-before beg)))
+      (when (< first-end (min end limit))
+        (goto-char (max (1+ first-end) start))
+        (forward-line 0)
+        (when (<= (point) first-end) (forward-line 1))
+        (while (< (point) (min end limit))
+          (let* ((lend (min (line-end-position) end))
+                 (q (djot--skip-quote-prefix (point) lend qdepth)))
+            (when q
+              (while (and (< q lend) (djot--hspace-p (char-after q)))
+                (setq q (1+ q)))
+              (when (and (< q lend) (eq (char-after q) ?>))
+                (djot--font-lock-paint q (1+ q) 'djot-markup start limit))))
+          (forward-line 1))))))
+
+(defun djot--table-sep-span (lbeg lend qdepth)
+  "Return (PIPE-BEG . PIPE-END) if LBEG..LEND is a table separator row.
+QDEPTH leading `>' quote markers are stripped first."
+  (when (and (> lend lbeg) (eq (char-before lend) ?\r))
+    (setq lend (1- lend)))
+  (when-let* ((q (djot--skip-quote-prefix lbeg lend qdepth)))
+    (while (and (< q lend) (djot--hspace-p (char-after q)))
+      (setq q (1+ q)))
+    (when (and (< q lend) (eq (char-after q) ?|))
+      (let* ((line (buffer-substring-no-properties q lend))
+             (parsed (djot--table-row line 0 (length line))))
+        (when (eq (car parsed) 'sep)
+          (let ((e lend))
+            (while (and (> e q) (djot--hspace-p (char-before e)))
+              (setq e (1- e)))
+            (cons q e)))))))
+
+(defun djot--font-lock-table (beg end start limit)
+  "Paint separator rows inside table BEG..END within START..LIMIT."
+  (let ((qdepth (djot--quote-depth-before beg)))
+    (save-excursion
+      (goto-char (max beg start))
+      (forward-line 0)
+      (while (< (point) (min end limit))
+        (let* ((lbeg (point))
+               (lend (min (line-end-position) end))
+               (span (djot--table-sep-span lbeg lend qdepth)))
+          (when span
+            (djot--font-lock-paint
+             (car span) (cdr span) 'djot-table-delimiter start limit)))
+        (forward-line 1)))))
+
+(defun djot--font-lock-table-row (beg end start limit)
+  "Paint column pipes and header cells in table row BEG..END."
+  (let* ((qdepth (djot--quote-depth-before beg))
+         (head (save-excursion
+                 (goto-char end)
+                 (let ((next-beg (1+ (line-end-position))))
+                   (and (< next-beg (point-max))
+                        (progn (goto-char next-beg) t)
+                        (djot--table-sep-span
+                         next-beg (line-end-position) qdepth)))))
+         (line (buffer-substring-no-properties beg end))
+         (len (length line))
+         (escaped (djot--find-char line ?\\ 1 len))
+         (i 1)
+         (seg 1))
+    (when (and (> len 0) (eq (aref line 0) ?|))
+      (djot--font-lock-paint beg (1+ beg) 'djot-table-delimiter start limit))
+    (while (and i (< i len))
+      (let ((hit (string-match-p "[\\`|]" line i)))
+        (if (not hit)
+            (setq i len)
+          (let ((ch (aref line hit)))
+            (cond
+             ((eq ch ?|)
+              (when (and head (> hit seg))
+                (djot--font-lock-paint
+                 (+ beg seg) (+ beg hit) 'djot-table-header start limit))
+              (djot--font-lock-paint
+               (+ beg hit) (+ beg hit 1) 'djot-table-delimiter start limit)
+              (setq i (1+ hit) seg i))
+             ((eq ch ?`)
+              (setq i (djot--table-code-end line hit (1- len) escaped)))
+             (t
+              (setq i (+ hit 2))))))))))
+
+(defvar djot--fontify-buffers (make-hash-table :test #'eq)
+  "Reusable hidden buffers keyed by major mode for code block fontification.
+A value of `failed' caches a mode that errored during initialization.")
+
+(defvar djot--fontifying-code-block nil
+  "Non-nil while fontifying an embedded code block to prevent recursion.")
+
+(defvar-local djot--code-fontify-cache nil
+  "Per-tick cache `(TICK . TABLE)' of fontified runs for fenced code blocks.")
+
+(defun djot--code-block-mode (lang)
+  "Return the major mode function for code block language LANG, or nil."
+  (when (and (stringp lang) (not (string-empty-p lang)))
+    (let* ((key (downcase lang))
+           (mode (or (cdr (assoc key djot-code-block-mode-alist))
+                     (intern-soft (concat key "-mode")))))
+      (and mode
+           (not (eq mode 'djot-mode))
+           (fboundp mode)
+           (not (eq (gethash mode djot--fontify-buffers) 'failed))
+           mode))))
+
+(defun djot--fontify-buffer-for-mode (mode)
+  "Return a reusable hidden fontification buffer initialized in MODE, or nil."
+  (let ((entry (gethash mode djot--fontify-buffers)))
+    (cond
+     ((eq entry 'failed) nil)
+     ((and (bufferp entry) (buffer-live-p entry)) entry)
+     (t
+      (let ((buf (generate-new-buffer (format " *djot-fontify:%s*" mode))))
+        (condition-case nil
+            (with-current-buffer buf
+              (buffer-disable-undo)
+              (let ((inhibit-message t)
+                    (message-log-max nil)
+                    (enable-local-variables nil)
+                    (buffer-file-name nil)
+                    (vc-handled-backends nil)
+                    (font-lock-verbose nil))
+                (delay-mode-hooks (funcall mode))
+                (font-lock-set-defaults))
+              (puthash mode buf djot--fontify-buffers)
+              buf)
+          (error
+           (when (buffer-live-p buf) (kill-buffer buf))
+           (puthash mode 'failed djot--fontify-buffers)
+           nil)))))))
+
+(defun djot--code-block-extract (beg from end close)
+  "Extract code body for fence BEG..END (opener BEG..FROM, closer at CLOSE).
+Return nil if empty, `too-large' if over `djot-fontify-code-block-max-size',
+or (TEXT LINE-MAP BODY-BEG BODY-END)."
+  (save-excursion
+    (goto-char from)
+    (let* ((body-beg (1+ (line-end-position)))
+           (body-end (if close
+                         (progn (goto-char close) (line-beginning-position))
+                       end)))
+      (cond
+       ((>= body-beg body-end) nil)
+       ((and djot-fontify-code-block-max-size
+             (> (- body-end body-beg) djot-fontify-code-block-max-size))
+        'too-large)
+       (t
+        (goto-char beg)
+        (let* ((lbeg (line-beginning-position))
+               (qdepth 0)
+               (p lbeg)
+               (after-q lbeg))
+          (while (< p beg)
+            (while (and (< p beg) (djot--hspace-p (char-after p)))
+              (setq p (1+ p)))
+            (if (and (< p beg) (eq (char-after p) ?>))
+                (progn
+                  (setq qdepth (1+ qdepth) p (1+ p))
+                  (when (and (< p beg) (djot--hspace-p (char-after p)))
+                    (setq p (1+ p)))
+                  (setq after-q p))
+              (setq p beg)))
+          (let ((indent (- beg after-q)))
+            (if (and (= qdepth 0) (= indent 0))
+                (list (buffer-substring-no-properties body-beg body-end)
+                      nil body-beg body-end)
+              ;; Strip container quote prefixes and fence indentation per line.
+              (let (lines map (clean-pos 1))
+                (goto-char body-beg)
+                (while (< (point) body-end)
+                  (let* ((lstart (point))
+                         (lend (min (line-end-position) body-end))
+                         (cr (and (> lend lstart) (eq (char-before lend) ?\r)))
+                         (content-end (if cr (1- lend) lend))
+                         (cstart (or (djot--skip-quote-prefix
+                                      lstart content-end qdepth)
+                                     lstart))
+                         (rem indent))
+                    (while (and (> rem 0) (< cstart content-end)
+                                (djot--hspace-p (char-after cstart)))
+                      (setq cstart (1+ cstart) rem (1- rem)))
+                    (let* ((len (- content-end cstart))
+                           (cend (+ clean-pos len)))
+                      (push (buffer-substring-no-properties cstart content-end)
+                            lines)
+                      (push (list clean-pos cend cstart) map)
+                      (setq clean-pos (1+ cend)))
+                    (forward-line 1)))
+                (list (mapconcat #'identity (nreverse lines) "\n")
+                      (vconcat (nreverse map))
+                      body-beg body-end))))))))))
+
+(defun djot--code-block-fontify-runs (mode text line-map body-beg)
+  "Fontify TEXT in MODE and return buffer-relative runs or `fallback'.
+Each run is `(BEG END . FACE)' in the source buffer's coordinates."
+  (let ((buf (djot--fontify-buffer-for-mode mode))
+        (djot--fontifying-code-block t))
+    (if (not buf)
+        'fallback
+      (condition-case nil
+          (with-current-buffer buf
+            (save-match-data
+              (let ((inhibit-message t)
+                    (message-log-max nil)
+                    (font-lock-verbose nil))
+                (widen)
+                (erase-buffer)
+                (setq font-lock-syntactically-fontified 0)
+                (insert text)
+                (when (fboundp 'syntax-ppss-flush-cache)
+                  (syntax-ppss-flush-cache (point-min)))
+                (font-lock-fontify-region (point-min) (point-max))))
+            (let ((pos (point-min))
+                  (end (point-max))
+                  (idx 0)
+                  (mlen (and line-map (length line-map)))
+                  runs)
+              (while (< pos end)
+                (let* ((face (or (get-text-property pos 'face)
+                                 (get-text-property pos 'font-lock-face)))
+                       (next (min (next-single-property-change
+                                   pos 'face nil end)
+                                  (next-single-property-change
+                                   pos 'font-lock-face nil end))))
+                  (when face
+                    (if (not line-map)
+                        (push (cons (+ body-beg (1- pos))
+                                    (cons (+ body-beg (1- next)) face))
+                              runs)
+                      (while (and (< idx mlen)
+                                  (<= (cadr (aref line-map idx)) pos))
+                        (setq idx (1+ idx)))
+                      (let ((j idx))
+                        (while (and (< j mlen)
+                                    (< (car (aref line-map j)) next))
+                          (let* ((seg (aref line-map j))
+                                 (s (max pos (car seg)))
+                                 (e (min next (cadr seg)))
+                                 (b (nth 2 seg)))
+                            (when (< s e)
+                              (push (cons (+ b (- s (car seg)))
+                                          (cons (+ b (- e (car seg))) face))
+                                    runs)))
+                          (setq j (1+ j))))))
+                  (setq pos next)))
+              (nreverse runs)))
+        (error 'fallback)))))
+
+(defun djot--code-block-cached-runs (mode beg from end close)
+  "Return `(RUNS LINE-MAP BODY-BEG BODY-END)' or `fallback' for current tick."
+  (let* ((tick (buffer-chars-modified-tick))
+         (table (if (eq tick (car djot--code-fontify-cache))
+                    (cdr djot--code-fontify-cache)
+                  (let ((fresh (make-hash-table :test #'equal)))
+                    (setq djot--code-fontify-cache (cons tick fresh))
+                    fresh)))
+         (key (list mode beg end))
+         (cached (gethash key table 'miss)))
+    (if (not (eq cached 'miss))
+        cached
+      (let* ((ext (djot--code-block-extract beg from end close))
+             (result
+              (if (or (null ext) (eq ext 'too-large))
+                  'fallback
+                (pcase-let ((`(,text ,line-map ,body-beg ,body-end) ext))
+                  (let ((runs (djot--code-block-fontify-runs
+                               mode text line-map body-beg)))
+                    (if (eq runs 'fallback)
+                        'fallback
+                      (list runs line-map body-beg body-end)))))))
+        (puthash key result table)
+        result))))
+
+(defun djot--font-lock-code-block (beg end from to close start limit)
+  "Paint fenced code block BEG..END (opener BEG..FROM, closer TO..END)."
+  (when from
+    (djot--font-lock-paint beg from 'djot-markup start limit))
+  (let ((handled nil))
+    (when (and djot-fontify-code-blocks
+               (not djot--fontifying-code-block)
+               from)
+      (let* ((body-start (save-excursion (goto-char from)
+                                         (1+ (line-end-position))))
+             (body-stop (if close
+                            (save-excursion (goto-char to)
+                                            (line-beginning-position))
+                          end)))
+        (when (and (< body-start body-stop)
+                   (or (null djot-fontify-code-block-max-size)
+                       (<= (- body-stop body-start)
+                           djot-fontify-code-block-max-size)))
+          (let* ((fence (djot--code-fence-match
+                         (buffer-substring-no-properties beg from)))
+                 (mode (and fence (djot--code-block-mode (nth 2 fence)))))
+            (when mode
+              (if (not (and (< body-start limit) (> body-stop start)))
+                  ;; Request touches only fence lines; confirm the mode buffer
+                  ;; is usable without running font-lock on the body.
+                  (when (djot--fontify-buffer-for-mode mode)
+                    (setq handled t))
+                (let ((entry (djot--code-block-cached-runs
+                              mode beg from end close)))
+                  (when (consp entry)
+                    (pcase-let ((`(,runs ,line-map ,body-beg ,body-end) entry))
+                      (if (not line-map)
+                          (djot--font-lock-paint
+                           body-beg body-end 'djot-code-block start limit)
+                        (dotimes (i (length line-map))
+                          (let* ((seg (aref line-map i))
+                                 (b (nth 2 seg))
+                                 (e (+ b (- (cadr seg) (car seg)))))
+                            (djot--font-lock-paint
+                             b e 'djot-code-block start limit))))
+                      (dolist (run runs)
+                        (djot--font-lock-paint
+                         (car run) (cadr run) (cddr run) start limit))
+                      (setq handled t))))))))))
+    (unless handled
+      (djot--font-lock-paint (or from beg) to 'djot-code start limit)))
+  (when close
+    (djot--font-lock-paint to end 'djot-markup start limit)))
+
 (defun djot--font-lock-row (row base start limit)
   "Apply the relative ROW at BASE within START..LIMIT.
 The closing suffix includes the destination of a link or image."
@@ -171,13 +689,29 @@ The closing suffix includes the destination of a link or image."
          (from (if open (+ base open) beg))
          (to (if close (+ base close) end)))
     (when (and (< beg limit) (> end start))
-      (when open
-        (djot--font-lock-paint beg from 'djot-markup start limit))
-      (djot--font-lock-paint from to (djot--font-lock-face type) start limit)
-      (when close
-        (djot--font-lock-paint
-         to end (if (memq type '(link image)) 'djot-link-target 'djot-markup)
-         start limit)))))
+      (pcase type
+        ('heading
+         (djot--font-lock-heading beg end (and open from) start limit))
+        ('blockquote
+         (djot--font-lock-blockquote beg end (and open from) start limit))
+        ('list-item
+         (when open
+           (djot--font-lock-paint beg from 'djot-list-marker start limit)))
+        ('table
+         (djot--font-lock-table beg end start limit))
+        ('table-row
+         (djot--font-lock-table-row beg end start limit))
+        ('code-block
+         (djot--font-lock-code-block
+          beg end (and open from) to (and close to) start limit))
+        (_
+         (when open
+           (djot--font-lock-paint beg from 'djot-markup start limit))
+         (djot--font-lock-paint from to (djot--font-lock-face type) start limit)
+         (when close
+           (djot--font-lock-paint
+            to end (if (memq type '(link image)) 'djot-link-target 'djot-markup)
+            start limit)))))))
 
 (defun djot--font-lock-block (base data start limit)
   "Paint DATA at BASE in source order so inner styles take precedence."
@@ -256,8 +790,6 @@ The next fontification checks the actual extent after refreshing."
 
 ;;;; Outline minor mode
 
-(defvar outline-search-function)
-(defvar outline-level)
 (defvar-local djot--outline-index nil
   "Character modification tick and sorted heading prefix ranges.")
 
@@ -317,7 +849,6 @@ Include indentation in the match so motion always lands at line start."
 ;;;; Following links
 
 (declare-function xref-push-marker-stack "xref" (&optional marker))
-(declare-function outline-show-entry "outline" ())
 
 (defun djot--visit-link (buffer pos)
   "Visit POS in BUFFER, saving the origin in the standard xref history."
@@ -428,8 +959,6 @@ one hash.  Inspect the full document but respect the editing restriction."
       (unless (<= lower (car edit) upper)
         (user-error "Separating the headings would edit outside narrowing")))
     edits))
-
-(declare-function outline-flag-region "outline" (from to flag))
 
 (defun djot--change-heading-level (delta subtree)
   "Shift the current heading by DELTA, including descendants with SUBTREE."
@@ -939,6 +1468,7 @@ single-letter ordered markers increment automatically."
   ;; The local kill hook survives a change of major mode.
   (remove-hook 'kill-buffer-hook #'djot--mode-cleanup t)
   (remove-hook 'change-major-mode-hook #'djot--mode-cleanup t)
+  (setq djot--code-fontify-cache nil)
   (when djot-incremental-mode
     (djot-incremental-mode -1)))
 

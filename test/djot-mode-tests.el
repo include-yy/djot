@@ -191,8 +191,8 @@
       (should (= tick (buffer-chars-modified-tick)))
       (should-not (buffer-modified-p))
       (should (equal (djot-events-to-html (djot-buffer-events)) html)))
-    (dolist (case '(("Title" djot-heading) ("#" djot-markup)
-                    ("bold" bold djot-heading) ("italic" italic)
+    (dolist (case '(("Title" djot-heading-1) ("#" djot-markup)
+                    ("bold" bold djot-heading-1) ("italic" italic)
                     ("label" bold djot-link) ("url" djot-link-target)
                     ("alt" djot-link) ("[^n]" djot-markup) ("n]" djot-link)
                     ("mark" highlight) ("added" success) ("gone" djot-deletion)
@@ -200,8 +200,9 @@
                     ("sub" font-lock-constant-face)
                     ("math" font-lock-constant-face) ("escaped")
                     ("literal" djot-code) ("comment" font-lock-comment-face)
-                    ("~~~" djot-markup) ("fake" djot-code) ("hidden" djot-code)
-                    ("中文" bold) ("note" italic)))
+                    ("~~~" djot-markup) ("fake" djot-code-block)
+                    ("hidden" djot-code-block)
+                    ("中文" bold djot-blockquote) ("note" italic)))
       (ert-info ((car case))
         (should (equal (djot-mode-test--face (car case)) (cdr case)))))))
 
@@ -236,7 +237,8 @@
       (goto-char 1)
       (search-forward "文")
       (font-lock-ensure (1- (point)) (point))
-      (should (equal (djot-mode-test--face "文") '(bold djot-link)))
+      (should (equal (djot-mode-test--face "文")
+                     '(bold djot-link djot-blockquote)))
       (should-not (djot-mode-test--face "Title"))
       (should-not (djot-mode-test--face "fake"))
       (should (= 1 (hash-table-count (djot-mt--paths))))
@@ -281,7 +283,7 @@
                          (djot-mode-test--fresh-faces)))
           (insert "~")
           (font-lock-ensure (1- (point)) (point))
-          (should (equal (djot-mode-test--face "Later") '(djot-heading)))
+          (should (equal (djot-mode-test--face "Later") '(djot-heading-1)))
           (should (equal (djot-mode-test--face "last") '(bold)))
           (should (equal (djot-mode-test--faces)
                          (djot-mode-test--fresh-faces))))
@@ -1600,5 +1602,165 @@
     (goto-char 1)
     (search-forward "- code")
     (should-error (djot-insert-item) :type 'user-error)))
+
+(ert-deftest djot-mode-test-font-lock-headings ()
+  "Apply per-level heading faces, clamping deep levels with inheritance."
+  (dotimes (i 6)
+    (let* ((lvl (1+ i))
+           (face (intern (format "djot-heading-%d" lvl)))
+           (outline (intern (format "outline-%d" lvl)))
+           (inh (face-attribute face :inherit nil)))
+      (should (facep face))
+      (should (memq 'djot-heading inh))
+      (should (memq outline inh))))
+  (with-temp-buffer
+    (insert "# H1\n\n## H2\n\n### H3\n### cont\n\n"
+            "#### H4\n\n##### H5\n\n###### H6\n\n####### H7\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (dolist (case '(("H1" djot-heading-1)
+                    ("H2" djot-heading-2)
+                    ("H3" djot-heading-3)
+                    ("cont" djot-heading-3)
+                    ("H4" djot-heading-4)
+                    ("H5" djot-heading-5)
+                    ("H6" djot-heading-6)
+                    ("H7" djot-heading-6)))
+      (ert-info ((car case))
+        (should (equal (djot-mode-test--face (car case)) (cdr case)))))
+    (goto-char 1)
+    (search-forward "### cont")
+    (should (memq 'djot-markup
+                  (let ((v (get-text-property (match-beginning 0) 'face)))
+                    (if (listp v) v (list v)))))))
+
+(ert-deftest djot-mode-test-font-lock-structure ()
+  "Distinguish blockquotes, list markers, definition terms and tables."
+  (with-temp-buffer
+    (insert "> outer\n>\n> > inner\n> > cont\n\n"
+            "> ~~~\n> > inside-code\n> ~~~\n\n"
+            "- bullet\n\n- [x] task\n\n1. ordered\n\n"
+            ": Term\n\n  desc\n\n"
+            "> | Head | H2 |\n"
+            "> |---|---:|\n"
+            "> | `a|b` | c\\|d |\n\n"
+            "> ^ Table cap\n")
+    (djot-mode)
+    (font-lock-ensure)
+    ;; Blockquote body and continuation markers; code body stays code.
+    (should (equal (djot-mode-test--face "outer") '(djot-blockquote)))
+    (should (memq 'djot-blockquote (djot-mode-test--face "inner")))
+    (should (memq 'djot-markup (djot-mode-test--face "> cont")))
+    (goto-char 1)
+    (search-forward "> inside-code")
+    (should (memq 'djot-code
+                  (let ((v (get-text-property (match-beginning 0) 'face)))
+                    (if (listp v) v (list v)))))
+    (should-not (memq 'djot-markup
+                      (let ((v (get-text-property (match-beginning 0) 'face)))
+                        (if (listp v) v (list v)))))
+    ;; List markers and definition terms.
+    (dolist (marker '("- bullet" "- [x] task" "1. ordered" ": Term"))
+      (ert-info (marker)
+        (should (equal (djot-mode-test--face marker) '(djot-list-marker)))))
+    (should (equal (djot-mode-test--face "Term") '(djot-term)))
+    ;; Quoted table header, delimiters, escaped/code pipes and caption.
+    (should (memq 'djot-table-header (djot-mode-test--face "Head")))
+    (should (memq 'djot-table-delimiter (djot-mode-test--face "| Head")))
+    (should (memq 'djot-table-delimiter (djot-mode-test--face "|---|")))
+    (should-not (memq 'djot-table-header (djot-mode-test--face "c\\|d")))
+    (should (memq 'djot-code (djot-mode-test--face "|b`")))
+    (should-not (memq 'djot-table-delimiter (djot-mode-test--face "|b`")))
+    (should-not (memq 'djot-table-delimiter (djot-mode-test--face "|d")))
+    (should (memq 'djot-caption (djot-mode-test--face "Table cap")))
+    ;; Chunked reverse fontification matches fresh full fontification.
+    (let ((expected (djot-mode-test--fresh-faces))
+          (end (point-max)))
+      (font-lock-unfontify-region 1 (point-max))
+      (while (> end 1)
+        (font-lock-ensure (max 1 (- end 3)) end)
+        (setq end (- end 3)))
+      (should (equal expected (djot-mode-test--faces))))))
+
+(ert-deftest djot-mode-test-font-lock-code-blocks ()
+  "Fontify fenced code blocks by language with size and fallback guards."
+  ;; 1. Language-specific fontification + container prefix stripping.
+  (with-temp-buffer
+    (insert "~~~elisp\n(defun foo (x)\n  \"doc\"\n  (+ x 1))\n~~~\n\n"
+            "> ~~~elisp\n> (defun qfn () \"q\")\n> ~~~\n\n"
+            "- ~~~python\n  def pyfn(n):\n      # note\n"
+            "      return 'ok'\n  ~~~\n\n"
+            "~~~unknownlang\nplain\n~~~\n\n"
+            "~~~=html\n<b>raw</b>\n~~~\n\n"
+            "~~~djot\n# nested\n~~~\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (should (equal (djot-mode-test--face "defun foo")
+                   '(font-lock-keyword-face djot-code-block)))
+    (should (equal (djot-mode-test--face "foo")
+                   '(font-lock-function-name-face djot-code-block)))
+    (should (equal (djot-mode-test--face "\"doc\"")
+                   '(font-lock-doc-face djot-code-block)))
+    ;; Quoted code block keeps quote marker separate from code faces.
+    (should (memq 'font-lock-keyword-face (djot-mode-test--face "defun qfn")))
+    (should (memq 'djot-code-block (djot-mode-test--face "defun qfn")))
+    (should (memq 'djot-markup (djot-mode-test--face "> (defun qfn")))
+    ;; Indented code block in list item.
+    (should (equal (djot-mode-test--face "def pyfn")
+                   '(font-lock-keyword-face djot-code-block)))
+    (should (equal (djot-mode-test--face "'ok'")
+                   '(font-lock-string-face djot-code-block)))
+    ;; Unknown language, raw block and self-referential djot fall back cleanly.
+    (should (equal (djot-mode-test--face "plain") '(djot-code)))
+    (should (equal (djot-mode-test--face "<b>raw") '(djot-code)))
+    (should (equal (djot-mode-test--face "# nested") '(djot-code)))
+    ;; Chunked reverse repaint matches fresh full fontification.
+    (let ((expected (djot-mode-test--fresh-faces))
+          (end (point-max)))
+      (font-lock-unfontify-region 1 (point-max))
+      (while (> end 1)
+        (font-lock-ensure (max 1 (- end 3)) end)
+        (setq end (- end 3)))
+      (should (equal expected (djot-mode-test--faces))))
+    ;; Editing fence language invalidates cache and matches fresh faces.
+    (goto-char 1)
+    (search-forward "elisp")
+    (replace-match "unknown")
+    (font-lock-ensure)
+    (should (equal (djot-mode-test--face "defun foo") '(djot-code)))
+    (should (equal (djot-mode-test--faces) (djot-mode-test--fresh-faces)))
+    ;; Leaving djot-mode clears local code-fontify cache.
+    (text-mode)
+    (should-not djot--code-fontify-cache))
+  ;; 2. Disabling `djot-fontify-code-blocks' restores pure `djot-code'.
+  (let ((djot-fontify-code-blocks nil))
+    (with-temp-buffer
+      (insert "~~~elisp\n(defun foo () \"doc\")\n~~~\n")
+      (djot-mode)
+      (font-lock-ensure)
+      (should (equal (djot-mode-test--face "defun") '(djot-code)))
+      (should (equal (djot-mode-test--face "\"doc\"") '(djot-code)))))
+  ;; 3. Size guard falls back to `djot-code' for oversized blocks.
+  (let ((djot-fontify-code-block-max-size 20))
+    (with-temp-buffer
+      (insert "~~~elisp\n(defun a () 1)\n~~~\n\n"
+              "~~~elisp\n(defun too-long-body (x y z) (+ x y z))\n~~~\n")
+      (djot-mode)
+      (font-lock-ensure)
+      (should (equal (djot-mode-test--face "defun a")
+                     '(font-lock-keyword-face djot-code-block)))
+      (should (equal (djot-mode-test--face "defun too-long")
+                     '(djot-code)))))
+  ;; 4. Buffer reuse does not leak syntax state from a longer earlier block.
+  (with-temp-buffer
+    (insert "~~~python\n\"\"\"long multiline\nstring\nbody\"\"\"\n"
+            "return 1\n~~~\n\n"
+            "~~~python\n# short\ndef ok(): return 'x'\n~~~\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (should (equal (djot-mode-test--face "def ok")
+                   '(font-lock-keyword-face djot-code-block)))
+    (should (equal (djot-mode-test--face "'x'")
+                   '(font-lock-string-face djot-code-block)))))
 
 ;;; djot-mode-tests.el ends here

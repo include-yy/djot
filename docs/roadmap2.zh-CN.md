@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [C3 视觉层级与语法高亮增强](#c-djot-mode-日常写作体验补齐)。**
+**当前下一项是 [C4 接入标准 `xref` 后端](#c-djot-mode-日常写作体验补齐)。**
 
 ## 本轮原则
 
@@ -343,13 +343,13 @@
     - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1462-L1600) 新增 3 组 ERT（普通/多行/多级/引用/空任务切换、代码围栏/字面文本/只读/缩窄守卫、各类列表项续写），同步刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 行号链接；
     - 本地 Emacs 32.0.50 验证：40 文件严格编译 0 警告、源码与字节码 ERT **349/349** 全绿、5,520 次 Font Lock 回放通过、`spec/snapshot.py` 与 `spec/links.py` 通过。
 
-- [ ] **C3 视觉层级与语法高亮增强**
-  - **问题**：[djot-mode.el](../djot-mode.el#L111-L156) 中六级标题共用单一 `djot-heading`
-    face，缺乏大纲层次；引用、列表标记与表格视觉区分弱；围栏代码块无论语言标签统一涂 `djot-code`。
-  - **任务**：增加 `djot-heading-1`～`djot-heading-6`（默认继承主题或 `djot-heading` 保持兼容）
-    及适度的引用/列表/表格标记 face；设计可选的围栏代码块按语言着色（借用对应 major mode 的
-    font-lock，默认可配置并设单块大小保护，避免卡顿与状态污染）。
-  - **验收**：验证高亮结果、大文件编辑流畅度与关闭多语言高亮时的向后兼容。
+- [x] **C3 视觉层级与语法高亮增强**（2026-12-19 完成）
+  - **实现与验证**：
+    - 在 [djot-mode.el](../djot-mode.el#L106-L705) 新增 `djot-heading-1`～`djot-heading-6`（继承内置 `outline-1`～`outline-6` 与 `djot-heading`，兼顾主题大纲层次与 `djot-heading` 向后兼容，超过 6 级钳位到 `djot-heading-6`，多行标题续行 `#` 同样涂 `djot-markup`）；
+    - 新增克制的块级视觉层级 face：`djot-blockquote`（含多行/嵌套引用续行 `>` 标记对齐）、`djot-list-marker`（无序/有序/任务/定义列表标记）、`djot-term`（定义术语）、`djot-table-delimiter`（精确跳过行内代码 `` `a|b` `` 与转义 `\|` 的列分隔符及分隔行）、`djot-table-header`（表头行，含引用块内表格）、`djot-caption`（表注正文）与 `djot-code-block`（启用多语言高亮时的等宽底面，避免普通代码与 `font-lock-string-face` 撞色）；
+    - 新增可选围栏代码块多语言高亮：`djot-fontify-code-blocks`（默认 `t`，设为 `nil` 完全回退 `djot-code` 保持向后兼容）、`djot-fontify-code-block-max-size`（默认 8,192 字符单块保护）与 `djot-code-block-mode-alist`；借助 `delay-mode-hooks` 复用按 mode 缓存的隐藏工作缓冲（每次重置 `font-lock-syntactically-fontified` 与 `syntax-ppss` 防跨块污染、跳过 `djot-mode` 防自嵌套、按当前 `buffer-chars-modified-tick` 缓存局部切片重绘结果，并在 `djot--mode-cleanup` 清理），自动剥离外层引用 `>` 与列表缩进前缀；
+    - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1606-L1767) 新增 3 组 ERT（`djot-mode-test-font-lock-headings`、`djot-mode-test-font-lock-structure`、`djot-mode-test-font-lock-code-blocks`）并同步更新既有 3 处 face 断言，刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 中 `djot-mode.el` 行号链接；
+    - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码 ERT **352/352**（1 skipped `djot-spec-differential`）全绿、5,520 次既有 + 2,620 次多语言/表格/多行标题 Font Lock 随机编辑回放全部 0 差异、235 KB 含 1,200 代码块大文档字节码基准（0 GC）：普通段落单字符编辑 **0.059 ms**（关闭语言高亮 `0.060 ms`）、`elisp` 代码块内编辑 **0.775 ms**、8.7 KB 超大块安全触发上限回退 `djot-code`（**0.452 ms**）；`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
 
 - [ ] **C4 接入标准 `xref` 后端**
   - **任务**：在 `djot-mode` 中注册局部 `xref-backend-functions`，复用 B5 优化后的定位逻辑，
