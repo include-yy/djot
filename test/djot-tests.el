@@ -3257,7 +3257,7 @@
                (size (- (aref key 1) (aref key 0))))
           (goto-char (aref key 0))
           (djot-source-path-at-point)
-          (let ((data (if (> (length key) 4)
+          (let ((data (if (djot--block-has-items-p key)
                           (djot-test--check-item-paths (djot-block-at-point))
                         (gethash key (djot-t--paths)))))
             (unless (car data) (error "No source root for %S" key))
@@ -4696,6 +4696,113 @@ and complete source path, allowing for the shift of the suffix."
     ;; Callable oclosure interface dispatches cleanly.
     (funcall obs 'block 'custom 0 1 nil nil)
     (should (eq (car blocks) 'custom))))
+
+(ert-deftest djot-test-narrowed-edits-and-widen ()
+  "Keep full-buffer cache consistent across narrowed edits and widening."
+  (with-temp-buffer
+    (insert "Lead para.\n\nMiddle *text*.\n\n- item one\n- item two\n\nTail.\n")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (djot-test--check-buffer-events)
+    (let ((ctx (djot-t--ctx)))
+      ;; 1. Narrow to middle paragraph including its trailing LF (fake EOF).
+      (goto-char 1)
+      (search-forward "Middle *text*.")
+      (let ((p-beg (line-beginning-position))
+            (p-end (1+ (line-end-position))))
+        (save-restriction
+          (narrow-to-region p-beg p-end)
+          (goto-char (point-min))
+          (search-forward "text")
+          (insert "!")
+          (djot-test--check-buffer-events)))
+      (djot-test--check-buffer-events)
+      (should (eq ctx (djot-t--ctx)))
+      (let ((dmg (djot--edit-take-damage)))
+        (should (consp dmg))
+        (should (> (car dmg) 1))
+        (should (< (cdr dmg) (point-max))))
+      ;; 2. Narrow to list item body and edit in place.
+      (goto-char 1)
+      (search-forward "item one")
+      (save-restriction
+        (narrow-to-region (line-beginning-position) (line-end-position))
+        (goto-char (point-max))
+        (insert " edited")
+        (djot-test--check-buffer-events))
+      (djot-test--check-buffer-events)
+      (should (eq ctx (djot-t--ctx)))
+      (djot--edit-take-damage)
+      ;; 3. Narrow to middle paragraph and split into two paragraphs.
+      (goto-char 1)
+      (search-forward "Middle")
+      (save-restriction
+        (narrow-to-region (line-beginning-position) (1+ (line-end-position)))
+        (goto-char (point-min))
+        (search-forward "Middle")
+        (insert "\n\nSplit")
+        (djot-test--check-buffer-events))
+      (djot-test--check-buffer-events)
+      (goto-char 1)
+      (search-forward "Split")
+      (let ((path (djot-source-path-at-point)))
+        (should (eq (plist-get (car path) :type) 'paragraph))))))
+
+(ert-deftest djot-test-quote-body-safe-edges ()
+  "Handle short quote and list lines without moving past end of buffer."
+  (let ((qrule (djot--make-rule 'quote 0))
+        (irule (djot--make-rule 'item 0 0 4)))
+    (dolist (sample '(">" ">x" ">\n>" "x"))
+      (with-temp-buffer
+        (insert sample)
+        (should-not (djot--edit-body-safe-p (point-min) (point-max) qrule))
+        (should-not (djot--edit-body-safe-p (point-max) (point-max) qrule))
+        (should-not (djot--edit-body-safe-p (point-min) (point-max) irule))
+        (should (vectorp (djot--edit-read-lines
+                          (point-min) (point-max) 'quote)))))))
+
+(ert-deftest djot-test-incremental-local-path-sentinels ()
+  "Ensure supported local edits stay on the incremental path (no rebuild)."
+  (let ((cases
+         '(("plain paragraph"
+            "Intro.\n\nHello *world* here.\n\nOutro.\n"
+            "world" "!")
+           ("attributed paragraph"
+            "Intro.\n\n{.note}\nHello world here.\n\nOutro.\n"
+            "world" "!")
+           ("multiline list item"
+            "Intro.\n\n- first line\n  second line\n\nOutro.\n"
+            "second line" "!")
+           ("single-line list item at EOF"
+            "Intro.\n\n- first\n- solo item"
+            "item" "!")
+           ("definition list body"
+            "Intro.\n\n: term\n\n  body text\n\nOutro.\n"
+            "text" "!")
+           ("blockquote body"
+            "Intro.\n\n> quoted text\n\nOutro.\n"
+            "text" "!")
+           ("table cell"
+            "Intro.\n\n| A | B |\n|---|---|\n| one | two |\n\nOutro.\n"
+            "one" "!")
+           ("fenced code body"
+            "Intro.\n\n```elisp\n(foo bar)\n```\n\nOutro.\n"
+            "bar" "!"))))
+    (dolist (spec cases)
+      (pcase-let ((`(,name ,doc ,needle ,ins) spec))
+        (ert-info (name)
+          (with-temp-buffer
+            (insert doc)
+            (djot-incremental-mode 1)
+            (djot-test--check-buffer-events)
+            (let ((ctx (djot-t--ctx)))
+              (goto-char 1)
+              (search-forward needle)
+              (insert ins)
+              (djot-test--check-buffer-events)
+              (should (eq ctx (djot-t--ctx)))
+              (when (eobp) (backward-char))
+              (should (djot-source-path-at-point)))))))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

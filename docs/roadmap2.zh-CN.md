@@ -309,7 +309,19 @@
 
 ## C. `djot-mode` 日常写作体验补齐
 
-地基理顺后，让 [djot-mode.el](../djot-mode.el) 具备真正顺手的日常写作体验。
+地基理顺后，先收紧增量缓存的最后几处隐式假设，再让 [djot-mode.el](../djot-mode.el) 具备真正顺手的日常写作体验。
+
+- [x] **C0 增量缓存边界加固与隐式耦合清理**（2026-12-19 完成）
+  - **问题**：[djot-incremental.el](../djot-incremental.el) 在 B5 后整体 fail-closed 很稳，但仍存在几处隐式假设，可能干扰 C1/C2 的高频编辑（如缩窄后重排与任务项切换）：
+    1. 缩窄（narrowing）期间 `before-change-functions` / `after-change-functions` 仍在执行，部分路径（`djot--edit-after`、`djot--edit-trim-tail`）混用缩窄边界与全缓冲坐标；
+    2. `djot--edit-body-safe-p` 对 `quote` 的 `(forward-char 2)` 依赖上游语法巧合防越界，且需核查 `djot--edit-read-lines` 的使用情况；
+    3. `djot--block` 靠 `(> (length block) 4)` 区分是否有子项索引，多处用裸 `(vector ...)` 构造已声明结构体；`djot--edit-paragraph` 的 `'single` 分支硬编码 `(= (length blocks) 5)` 与 `(aref blocks 2)`。
+  - **实现与验证**：
+    1. 在 `djot--edit-before`、`djot--edit-after` 与 `djot--edit-trim-tail` 中统一使用 `(save-restriction (widen) ...)`，消除缩窄边界与全缓冲坐标混用；
+    2. 为 `djot--edit-body-safe-p` 的 `quote`/`item` 前缀与 `djot--edit-read-lines` 的 `quote` 分支补齐显式边界守卫（核查确认 `djot--edit-read-lines` 仍由 `djot-mode.el` 标题升降级复用，故保留并加固）；
+    3. 为 `djot--block`、`djot--damage`、`djot--span`、`djot--srow`、`djot--prose-parts` 补齐位置构造器并替换所有裸 `vector` 构造；`djot--block` 统一固定 5 槽取消长度重载（同步更新测试与基准脚本中残留的 `(> (length key) 4)`）；`djot--edit-paragraph` 的 `'single` 分支改用 `djot--ir-end-idx` 结构化定位单行列表项段落；
+    4. 在 [djot-tests.el](../test/djot-tests.el) 新增 `djot-test-narrowed-edits-and-widen`、`djot-test-quote-body-safe-edges`、`djot-test-incremental-local-path-sentinels`（8 类局部编辑哨兵），并更新 [architecture.zh-CN.md](architecture.zh-CN.md) 中 `djot-incremental.el` 行号链接；
+    5. 本地 Emacs 32.0.50 验证：40 文件严格编译 0 警告、源码与字节码 ERT **340/340** 全绿、20,702 次源码编辑回放 + 5,520 次 Font Lock 回放 + `bench-edit`（336 随机 + 4,000 批处理 + 3,255 表格编辑）全绿、`spec/snapshot.py` 与 `spec/links.py` 通过。
 
 - [ ] **C1 段落重排与注释基础集成**
   - **问题**：当前 `djot-mode` 未设置 `comment-start`/`comment-end`、`paragraph-start`/

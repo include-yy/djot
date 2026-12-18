@@ -40,24 +40,32 @@ CHUNK is the 0-based index of this range's event list in `chunks'."
   chunk rule dirty)
 
 (cl-defstruct (djot--block (:type vector) (:include djot--node) (:copier nil)
-                           (:constructor nil))
-  "Top-level block index entry [BEG END SHIFT TYPE &optional ITEMS]."
+                           (:constructor djot--make-block
+                            (beg end shift type &optional items)))
+  "Top-level block index entry [BEG END SHIFT TYPE ITEMS]."
   type items)
 
-(cl-defstruct (djot--damage (:type vector) (:constructor nil) (:copier nil))
+(cl-defstruct (djot--damage (:type vector) (:copier nil)
+                            (:constructor djot--make-damage
+                             (tick beg end shift)))
   "Pending font-lock damage interval [TICK BEG END SHIFT]."
   tick beg end shift)
 
-(cl-defstruct (djot--span (:type vector) (:constructor nil) (:copier nil))
+(cl-defstruct (djot--span (:type vector) (:copier nil)
+                          (:constructor djot--make-span
+                           (tick beg end delta)))
   "Coalesced outer edit span [TICK BEG END DELTA]."
   tick beg end delta)
 
-(cl-defstruct (djot--srow (:type vector) (:constructor nil) (:copier nil))
+(cl-defstruct (djot--srow (:type vector) (:copier nil)
+                          (:constructor djot--make-srow
+                           (beg end type open-end close-beg parent)))
   "Source-index tree row [BEG END TYPE OPEN-END CLOSE-BEG PARENT]."
   beg end type open-end close-beg parent)
 
-(cl-defstruct (djot--prose-parts (:type vector) (:constructor nil)
-                                 (:copier nil))
+(cl-defstruct (djot--prose-parts (:type vector) (:copier nil)
+                                 (:constructor djot--make-prose-parts
+                                  (events ranges blocks)))
   "Reparsed prose replacement parts [EVENTS RANGES BLOCKS]."
   events ranges blocks)
 
@@ -75,7 +83,7 @@ changes not yet applied to the old block index."
 
 (defsubst djot--block-has-items-p (block)
   "Return non-nil when top-level BLOCK carries a per-item index."
-  (> (length block) 4))
+  (djot--block-items block))
 
 (defvar-local djot--edit-cache nil
   "Active `djot--cache' for this buffer, or nil until first build.")
@@ -180,12 +188,13 @@ Check both ends against the old index before discarding it."
                      (aref old (1- i)) (aref new (1- j))
                      (+ shift (aref offsets (1- i)))))
           (setq i (1- i) j (1- j)))
-        (vector (djot--damage-tick state)
-                (if (zerop first) (point-min)
-                  (djot--block-end (aref new (1- first))))
-                (if (= j (length new)) (point-max)
-                  (djot--block-beg (aref new j)))
-                0)))))
+        (djot--make-damage
+         (djot--damage-tick state)
+         (if (zerop first) (point-min)
+           (djot--block-end (aref new (1- first))))
+         (if (= j (length new)) (point-max)
+           (djot--block-beg (aref new j)))
+         0)))))
 
 ;;;; Building the editing indexes
 
@@ -264,7 +273,11 @@ verified quote prefixes after the first line."
       (let (lines)
         (while (< (point) end)
           (when (and lines (memq kind '(paragraph quote)))
-            (when (eq kind 'quote) (forward-char 2))
+            (when (and (eq kind 'quote)
+                       (eq (char-after) ?>)
+                       (< (1+ (point)) end)
+                       (eq (char-after (1+ (point))) ?\s))
+              (forward-char 2))
             (skip-chars-forward " \t" end))
           (let ((start (point)))
             (skip-chars-forward "^\n" end)
@@ -507,7 +520,8 @@ Keep item coordinates relative to the public outer BLOCK."
                 (setq cur (cdr cur))
                 (unless (equal (car cur) '(start definition nil))
                   (throw 'unsupported nil))
-                (push (vector (- ibeg base) (- iend base) 0 'list) items)
+                (push (djot--make-block (- ibeg base) (- iend base) 0 'list)
+                      items)
                 (dolist (r (djot--edit-def-item-ranges
                             ir-blocks (1+ idx) eidx slot cur links))
                   (push r parts))
@@ -603,7 +617,7 @@ Keep item coordinates relative to the public outer BLOCK."
                 (setq anchor last first-para nil j (1+ j)))))
           (unless (equal (cadr anchor) '(end list-item))
             (throw 'unsupported nil))
-          (push (vector (- ibeg base) (- iend base) 0 'list) items)
+          (push (djot--make-block (- ibeg base) (- iend base) 0 'list) items)
           (setq anchor (cdr anchor) idx (1+ eidx) slot (1+ slot)))))
     (cons anchor (cons parts items))))
 
@@ -662,7 +676,7 @@ keeping nested source positions lazy."
                (blk-end (djot--buf-ir-line-after abeg iend))
                (type (djot--edit-ir-block-type ir))
                (link-count (hash-table-count (djot--ctx-links ctx)))
-               (blk (vector blk-beg blk-end 0 type)))
+               (blk (djot--make-block blk-beg blk-end 0 type)))
           (push blk blocks)
           (let ((ev (nreverse (djot--emit-ir-range
                                ir-blocks cursor next ctx nil pstate))))
@@ -693,7 +707,7 @@ keeping nested source positions lazy."
                             chunk-count (nth 1 parts)
                             ranges (nth 2 parts))
                       (when (nth 3 parts)
-                        (setcar blocks (vconcat blk (list (nth 3 parts))))))
+                        (setf (djot--block-items blk) (nth 3 parts))))
                   (let ((cid chunk-count))
                     (push ev chunks-rev)
                     (setq chunk-count (1+ chunk-count))
@@ -795,15 +809,23 @@ inside that token is safe only while it remains alphanumeric."
       (skip-chars-forward "^\r\n" end)
       (when (= (point) end)
         (beginning-of-line)
-        (let ((kind (djot--rule-kind rule)))
-          (cond ((eq kind 'quote) (forward-char 2))
+        (let ((kind (djot--rule-kind rule))
+              (prefix-ok t))
+          (cond ((eq kind 'quote)
+                 (if (and (eq (char-after) ?>)
+                          (eq (char-after (1+ (point))) ?\s))
+                     (forward-char 2)
+                   (setq prefix-ok nil)))
                 ((and (eq kind 'item) (djot--rule-extra rule)
                       (not (djot--hspace-p (char-after))))
-                 (forward-char (djot--rule-extra rule)))))
-        (skip-chars-forward " \t" beg)
-        (and (< (point) beg)
-             (not (aref djot--subblock-starter-table (char-after)))
-             (djot--edit-stable-word-p beg))))))
+                 (if (<= (+ (point) (djot--rule-extra rule)) beg)
+                     (forward-char (djot--rule-extra rule))
+                   (setq prefix-ok nil))))
+          (when prefix-ok
+            (skip-chars-forward " \t" beg)
+            (and (< (point) beg)
+                 (not (aref djot--subblock-starter-table (char-after)))
+                 (djot--edit-stable-word-p beg))))))))
 
 (defun djot--edit-paragraph-tail (cache beg end)
   "Find a plain paragraph in CACHE whose following LFs can absorb BEG..END.
@@ -834,112 +856,119 @@ with a blank line after the edited text, or end after at most one LF."
 (defun djot--edit-before (beg end)
   "Remember the pre-edit slots containing BEG..END."
   (when-let* ((cache (djot--edit-live-cache)))
-    (setf (djot--cache-pending cache) nil)
-    ;; Deletion followed by insertion (including undo) can be reported
-    ;; separately.  Coalesce only changes inside the new replacement.
-    (when-let* ((span (djot--cache-span cache)))
-      (pcase-let ((`[,tick ,start ,limit ,delta] span))
-        (if (and (eq tick (buffer-chars-modified-tick))
-                 (<= start beg end (+ limit delta)))
+    (save-restriction
+      (widen)
+      (setf (djot--cache-pending cache) nil)
+      ;; Deletion followed by insertion (including undo) can be reported
+      ;; separately.  Coalesce only changes inside the new replacement.
+      (when-let* ((span (djot--cache-span cache)))
+        (pcase-let ((`[,tick ,start ,limit ,delta] span))
+          (if (and (eq tick (buffer-chars-modified-tick))
+                   (<= start beg end (+ limit delta)))
+              (setf (djot--cache-pending cache)
+                    (list nil nil beg (- end beg) (buffer-size)))
+            (setf (djot--cache-span cache) nil))))
+      (when-let* ((damage (djot--cache-damage cache)))
+        (if (eq (djot--damage-tick damage) (buffer-chars-modified-tick))
+            (setf (djot--damage-tick damage) nil)
+          (setf (djot--cache-damage cache) nil)))
+      (when (eq (djot--cache-tick cache) (buffer-chars-modified-tick))
+        (let ((index (djot--cache-index cache))
+              (blocks (djot--cache-blocks cache)))
+          (when-let* ((slot (djot--edit-containing index beg end))
+                      (block (djot--edit-containing blocks beg end))
+                      (rule (djot--range-rule (aref index slot))))
+            (when (or (not (memq (djot--rule-kind rule)
+                                 '(definition item quote)))
+                      (djot--edit-body-safe-p beg end rule))
+              (setf (djot--cache-pending cache)
+                    (list slot block beg (- end beg) (buffer-size)))))
+          (unless (or (djot--cache-pending cache) (djot--cache-dirty cache))
             (setf (djot--cache-pending cache)
-                  (list nil nil beg (- end beg) (buffer-size)))
-          (setf (djot--cache-span cache) nil))))
-    (when-let* ((damage (djot--cache-damage cache)))
-      (if (eq (djot--damage-tick damage) (buffer-chars-modified-tick))
-          (setf (djot--damage-tick damage) nil)
-        (setf (djot--cache-damage cache) nil)))
-    (when (eq (djot--cache-tick cache) (buffer-chars-modified-tick))
-      (let ((index (djot--cache-index cache))
-            (blocks (djot--cache-blocks cache)))
-        (when-let* ((slot (djot--edit-containing index beg end))
-                    (block (djot--edit-containing blocks beg end))
-                    (rule (djot--range-rule (aref index slot))))
-          (when (or (not (memq (djot--rule-kind rule) '(definition item quote)))
-                    (djot--edit-body-safe-p beg end rule))
-            (setf (djot--cache-pending cache)
-                  (list slot block beg (- end beg) (buffer-size)))))
-        (unless (or (djot--cache-pending cache) (djot--cache-dirty cache))
-          (setf (djot--cache-pending cache)
-                (or (djot--edit-paragraph-tail cache beg end)
-                    (list nil nil beg (- end beg) (buffer-size)))))))))
+                  (or (djot--edit-paragraph-tail cache beg end)
+                      (list nil nil beg (- end beg) (buffer-size))))))))))
 
 (defun djot--edit-after (beg end old-length)
   "Update both position indexes for a replacement of OLD-LENGTH at BEG..END."
   (when-let* ((cache (djot--edit-live-cache)))
-    (pcase-let* ((`(,slot ,block ,old-beg ,size ,total ,extra)
-                  (djot--cache-pending cache))
-                 (delta (- end beg old-length))
-                 (tick (buffer-chars-modified-tick))
-                 (ctick (djot--cache-tick cache))
-                 (index (djot--cache-index cache))
-                 (blocks (djot--cache-blocks cache))
-                 (matched
-                  (and old-beg (= (buffer-size) (+ total delta))
-                       (or (zerop delta) (not (eq tick ctick)))
-                       (or (and (= beg old-beg) (= old-length size))
-                           ;; Case conversion can omit unchanged edges.
-                           ;; Compare both spans in pre-edit coordinates.
-                           ;; Spans and borrowed LFs need exact boundaries.
-                           (and slot (not extra) (not (eq tick ctick))
-                                (<= old-beg beg end) (>= old-length 0)
-                                (<= (+ beg old-length) (+ old-beg size))))))
-                 (range (and slot (aref index slot)))
-                 (rule (and range (djot--range-rule range)))
-                 (body (and rule (memq (djot--rule-kind rule)
-                                       '(definition item quote))))
-                 (item (and body (djot--rule-slot rule))))
-      (setf (djot--cache-pending cache) nil)
-      (cond
-       ;; A paired property change (e.g., before undoing a yank) leaves
-       ;; the previous text snapshot and any queued edits intact.
-       ((and matched (zerop delta) (eq tick ctick))
-        (when-let* ((damage (djot--cache-damage cache)))
-          (setf (djot--damage-tick damage) tick)))
-       ((not (and matched slot
-                  (or (not body)
-                      (djot--edit-body-safe-p
-                       old-beg (+ old-beg size delta) rule))))
-        (let ((span (djot--cache-span cache)))
-          (setf (djot--cache-span cache)
-                (when (and matched (not slot))
-                  (if span
-                      (vector tick (djot--span-beg span) (djot--span-end span)
-                              (+ delta (djot--span-delta span)))
-                    (vector tick beg (+ beg old-length) delta)))
-                (djot--cache-tick cache) nil
-                (djot--cache-result cache) nil))
-        (when (djot--cache-damage cache)
-          ;; A contradictory pair cannot bound the affected text either.
-          (if (and old-beg (not matched))
-              (setf (djot--cache-damage cache) nil)
-            (djot--edit-note-change cache beg end delta nil nil))))
-       (t
-        (setf (djot--cache-result cache) nil)
-        (unless (djot--range-dirty range)
-          (setf (djot--range-dirty range) t)
-          (push slot (djot--cache-dirty cache)))
-        (let* ((key (aref blocks block))
-               (items (and item (djot--block-items key))))
-          ;; Include the borrowed LFs in this read, not in the suffix shift.
-          ;; The block already owned one LF, unlike the editable range.
-          (when extra
-            (setf (djot--range-end range) (+ (djot--range-end range) extra)
-                  (djot--block-end key)
-                  (+ (djot--block-end key) extra
-                     (if (= end (point-max)) -1 0))))
-          (when-let* ((paths (djot--cache-paths cache)))
-            (remhash (if items (aref items item) key) paths))
-          (when (and items (not (zerop delta)))
-            (djot--edit-shift items item delta)))
-        (unless (zerop delta)
-          (djot--edit-shift index slot delta)
-          (djot--edit-shift blocks block delta))
-        (setf (djot--cache-tick cache) tick)
-        (when (djot--cache-damage cache)
-          ;; Inline markers can span a paragraph but not its separator.
-          (if body
-              (djot--edit-note-change cache beg end delta index slot)
-            (djot--edit-note-change cache beg end delta blocks block))))))))
+    (save-restriction
+      (widen)
+      (pcase-let* ((`(,slot ,block ,old-beg ,size ,total ,extra)
+                    (djot--cache-pending cache))
+                   (delta (- end beg old-length))
+                   (tick (buffer-chars-modified-tick))
+                   (ctick (djot--cache-tick cache))
+                   (index (djot--cache-index cache))
+                   (blocks (djot--cache-blocks cache))
+                   (matched
+                    (and old-beg (= (buffer-size) (+ total delta))
+                         (or (zerop delta) (not (eq tick ctick)))
+                         (or (and (= beg old-beg) (= old-length size))
+                             ;; Case conversion can omit unchanged edges.
+                             ;; Compare both spans in pre-edit coordinates.
+                             ;; Spans and borrowed LFs need exact boundaries.
+                             (and slot (not extra) (not (eq tick ctick))
+                                  (<= old-beg beg end) (>= old-length 0)
+                                  (<= (+ beg old-length)
+                                      (+ old-beg size))))))
+                   (range (and slot (aref index slot)))
+                   (rule (and range (djot--range-rule range)))
+                   (body (and rule (memq (djot--rule-kind rule)
+                                         '(definition item quote))))
+                   (item (and body (djot--rule-slot rule))))
+        (setf (djot--cache-pending cache) nil)
+        (cond
+         ;; A paired property change (e.g., before undoing a yank) leaves
+         ;; the previous text snapshot and any queued edits intact.
+         ((and matched (zerop delta) (eq tick ctick))
+          (when-let* ((damage (djot--cache-damage cache)))
+            (setf (djot--damage-tick damage) tick)))
+         ((not (and matched slot
+                    (or (not body)
+                        (djot--edit-body-safe-p
+                         old-beg (+ old-beg size delta) rule))))
+          (let ((span (djot--cache-span cache)))
+            (setf (djot--cache-span cache)
+                  (when (and matched (not slot))
+                    (if span
+                        (djot--make-span
+                         tick (djot--span-beg span) (djot--span-end span)
+                         (+ delta (djot--span-delta span)))
+                      (djot--make-span tick beg (+ beg old-length) delta)))
+                  (djot--cache-tick cache) nil
+                  (djot--cache-result cache) nil))
+          (when (djot--cache-damage cache)
+            ;; A contradictory pair cannot bound the affected text either.
+            (if (and old-beg (not matched))
+                (setf (djot--cache-damage cache) nil)
+              (djot--edit-note-change cache beg end delta nil nil))))
+         (t
+          (setf (djot--cache-result cache) nil)
+          (unless (djot--range-dirty range)
+            (setf (djot--range-dirty range) t)
+            (push slot (djot--cache-dirty cache)))
+          (let* ((key (aref blocks block))
+                 (items (and item (djot--block-items key))))
+            ;; Include the borrowed LFs in this read, not in the suffix shift.
+            ;; The block already owned one LF, unlike the editable range.
+            (when extra
+              (setf (djot--range-end range) (+ (djot--range-end range) extra)
+                    (djot--block-end key)
+                    (+ (djot--block-end key) extra
+                       (if (= end (point-max)) -1 0))))
+            (when-let* ((paths (djot--cache-paths cache)))
+              (remhash (if items (aref items item) key) paths))
+            (when (and items (not (zerop delta)))
+              (djot--edit-shift items item delta)))
+          (unless (zerop delta)
+            (djot--edit-shift index slot delta)
+            (djot--edit-shift blocks block delta))
+          (setf (djot--cache-tick cache) tick)
+          (when (djot--cache-damage cache)
+            ;; Inline markers can span a paragraph but not its separator.
+            (if body
+                (djot--edit-note-change cache beg end delta index slot)
+              (djot--edit-note-change cache beg end delta blocks block)))))))))
 
 ;;;; Local reparsing of dirty ranges
 
@@ -1024,20 +1053,32 @@ for list/definition paragraphs, or `single' for a single-line list item."
           (let* ((wrapped (concat "- " text))
                  (parsed (djot--block-parse wrapped))
                  (blocks (car parsed))
-                 (pctx (cdr parsed)))
-            (when (and (= (length blocks) 5)
+                 (pctx (cdr parsed))
+                 (n (length blocks)))
+            ;; Require one bullet list containing one item with one plain
+            ;; paragraph, located via IR end-indices rather than fixed length.
+            (when (and (>= n 3)
                        (eq (djot--ir-kind (aref blocks 0)) 'open-list)
                        (eq (djot--list-meta-kind
                             (djot--ir-meta (aref blocks 0)))
                            'bullet)
-                       (eq (djot--ir-kind (aref blocks 2)) 'paragraph)
-                       (null (djot--ir-attrs (aref blocks 2)))
-                       (zerop (hash-table-count (djot--ctx-links pctx)))
-                       (zerop (hash-table-count (djot--ctx-footnotes pctx)))
-                       (zerop (hash-table-count (djot--ctx-used-ids pctx))))
-              (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
-                    (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
-              (nreverse (djot--emit-ir-range blocks 2 3 pctx nil nil))))
+                       (= (djot--ir-end-idx (aref blocks 0)) (1- n))
+                       (eq (djot--ir-kind (aref blocks 1)) 'open-list-item))
+              (let* ((item-end (djot--ir-end-idx (aref blocks 1)))
+                     (para-idx 2))
+                (when (and (= (1+ item-end) (djot--ir-end-idx (aref blocks 0)))
+                           (= (1+ para-idx) item-end)
+                           (eq (djot--ir-kind (aref blocks para-idx))
+                               'paragraph)
+                           (null (djot--ir-attrs (aref blocks para-idx)))
+                           (null (djot--ir-attr-spans (aref blocks para-idx)))
+                           (zerop (hash-table-count (djot--ctx-links pctx)))
+                           (zerop (hash-table-count (djot--ctx-footnotes pctx)))
+                           (zerop (hash-table-count (djot--ctx-used-ids pctx))))
+                  (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
+                        (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
+                  (nreverse (djot--emit-ir-range
+                             blocks para-idx (1+ para-idx) pctx nil nil))))))
         (let* ((tlen (length text))
                (parsed (djot--block-parse text))
                (blocks (car parsed))
@@ -1279,14 +1320,15 @@ indices starting at C0.  Reject the entire span on any non-paragraph."
                       (push ev evs)
                       (push (djot--make-range start end 0 (+ c0 k) rule nil)
                             ranges)
-                      (push (vector start stop 0 'paragraph) blocks)
+                      (push (djot--make-block start stop 0 'paragraph) blocks)
                       (setq k (1+ k)))
                   (setq ok nil))))
             (when ok
               (let ((new-evs (nreverse evs)))
                 (when (equal (djot--edit-chunks-notes chunks c0 c1)
                              (djot--edit-list-notes new-evs))
-                  (vector new-evs (nreverse ranges) (nreverse blocks)))))))))))
+                  (djot--make-prose-parts
+                   new-evs (nreverse ranges) (nreverse blocks)))))))))))
 
 (defun djot--edit-localize (index slot entries)
   "Convert fresh ENTRIES to the existing offsets of INDEX from SLOT.
@@ -1433,18 +1475,20 @@ An edit starting on a separator needs the paragraph to its left too."
 The block owns the first LF.  Both indexes already account for the
 total edit length, so their deferred suffix shifts stay unchanged."
   (save-excursion
-    (goto-char end)
-    (skip-chars-backward "\n" beg)
-    (let* ((cut (point))
-           (blocks (djot--cache-blocks cache))
-           (slot (djot--edit-containing blocks beg end))
-           (block (aref blocks slot))
-           (limit (if (eq (char-after end) ?\n) (1+ end) end))
-           (inhibit-quit t))
-      (setf (djot--range-end range) (+ (djot--range-end range) (- cut end))
-            (djot--block-end block)
-            (+ (djot--block-end block) (- (1+ cut) limit)))
-      cut)))
+    (save-restriction
+      (widen)
+      (goto-char end)
+      (skip-chars-backward "\n" beg)
+      (let* ((cut (point))
+             (blocks (djot--cache-blocks cache))
+             (slot (djot--edit-containing blocks beg end))
+             (block (aref blocks slot))
+             (limit (if (eq (char-after end) ?\n) (1+ end) end))
+             (inhibit-quit t))
+        (setf (djot--range-end range) (+ (djot--range-end range) (- cut end))
+              (djot--block-end block)
+              (+ (djot--block-end block) (- (1+ cut) limit)))
+        cut))))
 
 (defun djot--edit-refresh-ranges (cache)
   "Refresh dirty ranges in CACHE if every replacement succeeds.
@@ -1523,7 +1567,7 @@ accessible buffer.  A narrowed read never consumes whole-buffer changes."
              (state (djot--cache-damage cache)))
         (unless state
           (setf (djot--cache-damage cache)
-                (vector (buffer-chars-modified-tick) nil nil 0)))
+                (djot--make-damage (buffer-chars-modified-tick) nil nil 0)))
         (cond ((not state) (cons (point-min) (point-max)))
               ((djot--damage-beg state)
                (prog1 (cons (djot--damage-beg state) (djot--damage-end state))
@@ -1638,18 +1682,21 @@ Uses native block offsets and lightweight slice maps through an explicit
             (let* ((start (djot--scan-hspace src b e))
                    (finish (djot--source-trim-end src start e)))
               (when (> finish start)
-                (push (vector start finish kind
-                              (and body (djot--source-trim-end src start body))
-                              close nil)
+                (push (djot--make-srow
+                       start finish kind
+                       (and body (djot--source-trim-end src start body))
+                       close nil)
                       rows)))))
          (on-inline
           (lambda (kind text smap b e from to)
             (when-let* ((start (and (< b e) (djot--slice-map-pos smap b)))
                         (finish (djot--slice-map-end smap text e))
                         (_ (< start finish)))
-              (push (vector start finish kind
-                            (and from (djot--slice-map-end smap text from))
-                            (and to (djot--slice-map-pos smap to)) nil)
+              (push (djot--make-srow
+                     start finish kind
+                     (and from (djot--slice-map-end smap text from))
+                     (and to (djot--slice-map-pos smap to))
+                     nil)
                     rows))))
          (obs (djot--make-observer on-block on-inline nil nil))
          (parser (djot--make-parser src nil obs))

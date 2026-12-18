@@ -110,7 +110,7 @@ all remaining segments.  Only the latest gap needs a retry position."
               (when (and rules (or (not contained) (<= beg a b end)))
                 (djot-q3--emit rules fn type a b))
               (when open
-                (if (> (length key) 4)
+                (if (and (> (length key) 4) (aref key 4))
                     (djot--map-source-blocks
                      (max a beg) (min b end)
                      (lambda (base data)

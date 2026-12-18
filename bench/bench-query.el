@@ -40,11 +40,11 @@
                      (a (+ shift (aref key 0))) (b (+ shift (aref key 1))))
                 (when (eq type 'heading) (funcall fn '@title type a b))
                 (when nested
-                  (if (> (length key) 4)
+                  (if-let* ((items (djot--block-items key)))
                       (djot--map-source-blocks
                        a b (lambda (base data)
                              (djot-bq--rows kind fn base (cdr data)))
-                       (aref key 4) a)
+                       items a)
                     (let ((data (djot--source-data a b type key)))
                       (djot-bq--rows kind fn a (cdr data)))))))))))))
 

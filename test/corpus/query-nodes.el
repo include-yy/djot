@@ -62,7 +62,7 @@
 
 (defun djot-q1--items (block)
   (let ((key (aref djot--edit-blocks block)))
-    (when (> (length key) 4) (aref key 4))))
+    (and (> (length key) 4) (aref key 4))))
 
 (defun djot-q1--unit (block item)
   "Borrow (ABSOLUTE-BASE ROOT . ROWS) inside the backing buffer only."
