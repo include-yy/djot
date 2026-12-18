@@ -415,7 +415,7 @@ Keep item coordinates relative to the public outer BLOCK."
                     idx (1+ idx)))
              ((eq ckind 'open-definition)
               (let* ((eidx (djot--ir-end-idx child))
-                     (ibeg-raw (car (djot--ir-meta child)))
+                     (ibeg-raw (djot--def-item-item-beg (djot--ir-meta child)))
                      (ibeg (1+ ibeg-raw))
                      (iend (djot--edit-ir-line-after
                             ibeg-raw (djot--ir-end child))))

@@ -35,10 +35,11 @@
 ;; renderer inspired by `hellux/jotdown' and the official Djot
 ;; specification (https://djot.net/).
 ;;
-;; The prescan reserves IDs and resolves forward references.  Block and
-;; inline readers push events in reverse order.  Pull iteration reverses
-;; one complete block at a time, and full parsing reverses the entire body.
-;; Footnote bodies follow the main document in first-reference order.
+;; Pass 1 parses blocks in a single open-container pass into a flat IR
+;; vector while collecting definitions and reserving IDs.  Pass 2 lazily
+;; expands IR blocks and inlines in reverse order.  Pull iteration
+;; reverses one complete block at a time, and full parsing reverses the
+;; entire body.  Footnote bodies follow in first-reference order.
 ;;
 ;; Quick start
 ;;
@@ -81,23 +82,31 @@ or `ref', with direct typed slot accessors for fast nil checks."
 
 (defmacro djot--obs-def (obs table key source pos)
   "Report definition write of KEY in TABLE at POS to OBS when present."
-  `(when-let* ((fn (and ,obs (djot--observer--on-def ,obs))))
-     (funcall fn ,table ,key ,source ,pos)))
+  (let ((o (gensym "obs-"))
+        (fn (gensym "fn-")))
+    `(when-let* ((,o ,obs)
+                 (,fn (djot--observer--on-def ,o)))
+       (funcall ,fn ,table ,key ,source ,pos))))
 
 (defmacro djot--obs-block (obs type beg end &optional body close)
   "Report block TYPE spanning BEG..END with BODY and CLOSE to OBS."
-  `(when-let* ((fn (and ,obs (djot--observer--on-block ,obs))))
-     (funcall fn ,type ,beg ,end ,body ,close)))
+  (let ((o (gensym "obs-"))
+        (fn (gensym "fn-")))
+    `(when-let* ((,o ,obs)
+                 (,fn (djot--observer--on-block ,o)))
+       (funcall ,fn ,type ,beg ,end ,body ,close))))
 
 (defmacro djot--obs-inline (in-fn smap type text beg end &optional from to)
   "Report inline TYPE in TEXT[BEG..END) with SMAP to IN-FN when active."
-  `(when ,in-fn
-     (funcall ,in-fn ,type ,text ,smap ,beg ,end ,from ,to)))
+  (let ((fn (gensym "fn-")))
+    `(when-let* ((,fn ,in-fn))
+       (funcall ,fn ,type ,text ,smap ,beg ,end ,from ,to))))
 
 (defmacro djot--obs-ref (ref-fn smap text beg end cell)
   "Report reference in TEXT[BEG..END) with SMAP and event CELL to REF-FN."
-  `(when ,ref-fn
-     (funcall ,ref-fn ,text ,smap ,beg ,end ,cell)))
+  (let ((fn (gensym "fn-")))
+    `(when-let* ((,fn ,ref-fn))
+       (funcall ,fn ,text ,smap ,beg ,end ,cell))))
 
 (defsubst djot--obs-inline-active-p (obs)
   "Return non-nil when OBS observes inline spans or references."
@@ -228,9 +237,12 @@ or `ref', with direct typed slot accessors for fast nil checks."
   "Indexed attribute accumulator [PAIRS INDEX]."
   pairs index)
 
-(cl-defstruct (djot--attr-src (:type vector) (:constructor nil))
-  "Multi-line block attribute cursor [LINES NEXT-LINE CURRENT-LINE LIMIT]."
-  lines next-line current-line limit)
+(cl-defstruct (djot--attr-src
+               (:type vector)
+               (:constructor djot--make-attr-src
+                             (src next-pos current-line stack-pair)))
+  "Multi-line block attribute cursor [SRC NEXT-POS CURRENT-LINE STACK-PAIR]."
+  src next-pos current-line stack-pair)
 
 (defun djot--index-attrs (pairs)
   "Index the cells of the private alist PAIRS as it grows."
@@ -519,18 +531,6 @@ If PAIRS exists, it already contains all valid groups in this slice."
   "Return the first non-space/tab character in LINE, or nil if blank."
   (let ((pos (djot--first-nonblank-pos line)))
     (and pos (aref line pos))))
-
-(defsubst djot--blank-line-p (line)
-  "Return non-nil if LINE contains only whitespace."
-  (null (djot--first-nonblank-char line)))
-
-(defsubst djot--leading-spaces (line)
-  "Count leading spaces in LINE."
-  (let ((len (length line))
-        (i 0))
-    (while (and (< i len) (= (aref line i) ?\s))
-      (setq i (1+ i)))
-    i))
 
 (defsubst djot--trim-left-hws (str)
   "Strip leading spaces and tabs from STR without allocating when unindented."
@@ -1113,6 +1113,50 @@ Return (LABEL . BODY-START) without copying the body, or nil."
   "Metadata for a `code' (or `raw-block') IR node."
   info indent slices closed-p text)
 
+(cl-defstruct (djot--para-meta
+               (:type vector)
+               (:constructor djot--make-para-meta
+                             (slices single-item-p text)))
+  "Metadata for a `paragraph' IR node."
+  slices single-item-p text)
+
+(cl-defstruct (djot--text-meta
+               (:type vector)
+               (:constructor djot--make-text-meta (slices text)))
+  "Metadata for a `term' or `caption' IR node."
+  slices text)
+
+(cl-defstruct (djot--table-meta
+               (:type vector)
+               (:constructor djot--make-table-meta (rows &optional caption)))
+  "Metadata for a `table' IR node."
+  rows caption)
+
+(cl-defstruct (djot--def-item
+               (:type vector)
+               (:constructor djot--make-def-item (state item-beg body-beg)))
+  "Definition list item state shared between `list-item' frame and IR."
+  state item-beg body-beg)
+
+(cl-defstruct (djot--code-leaf
+               (:type vector)
+               (:constructor djot--make-code-leaf (char count info indent)))
+  "Active fenced code block state stored in `djot--leaf-extra'."
+  char count info indent)
+
+(cl-defstruct (djot--heading-leaf
+               (:type vector)
+               (:constructor djot--make-heading-leaf
+                             (level nested-p &optional multiline)))
+  "Active heading leaf state stored in `djot--leaf-extra'."
+  level nested-p multiline)
+
+(cl-defstruct (djot--link-def-leaf
+               (:type vector)
+               (:constructor djot--make-link-def-leaf (label url0 indent)))
+  "Active link-definition leaf state stored in `djot--leaf-extra'."
+  label url0 indent)
+
 (cl-defstruct (djot--fn-scope (:type vector)
                               (:constructor djot--make-fn-scope))
   "Footnote and link-definition scope owned by `doc' and `footnote-def' frames."
@@ -1121,7 +1165,7 @@ Return (LABEL . BODY-START) without copying the body, or nil."
 (cl-defstruct (djot--cframe (:type vector) (:constructor djot--make-cframe))
   "Open container frame on the Pass 1 stack.
 EXTRA holds kind-specific data: div colon width, `djot--list-meta',
-`(STATE ITEM-BEG . ITEM-BODY-BEG)' for definition items, or `djot--fn-scope'."
+`djot--def-item' for definition items, or `djot--fn-scope'."
   kind ir open-idx indent min-indent same-line-col same-line-body
   pending-attrs pending-attrs-beg pending-attr-spans
   blank-seen ended-with-sublist prev-table out last-end extra)
@@ -1169,11 +1213,17 @@ EXTRA holds kind-specific data: div colon width, `djot--list-meta',
   "Return the innermost open container frame in BS."
   (aref (djot--bstate-cstack bs) (1- (djot--bstate-cdepth bs))))
 
-(defsubst djot--cstack-parent (bs)
-  "Return the parent of the innermost open container frame in BS, or nil."
-  (let ((d (djot--bstate-cdepth bs)))
-    (when (> d 1)
-      (aref (djot--bstate-cstack bs) (- d 2)))))
+(defsubst djot--cstack-active-div (cstack depth)
+  "Return the innermost `div' index in CSTACK[1..DEPTH) without crossing quotes.
+Return -1 when no such `div' is active."
+  (let ((k (1- depth))
+        (found -1))
+    (while (and (> k 0) (< found 0))
+      (let ((fk (djot--cframe-kind (aref cstack k))))
+        (cond ((eq fk 'div) (setq found k))
+              ((eq fk 'blockquote) (setq k 0))))
+      (setq k (1- k)))
+    found))
 
 (defsubst djot--cframe-touch-end (cf end)
   "Record END as the latest nonblank content end in CF."
@@ -1233,14 +1283,13 @@ Return resulting column offset, or nil if any physical container mismatches."
       (setq ci (1+ ci)))
     (and ok col)))
 
-;; Block attribute source: [src-str next-pos current-line (cstack . cdepth)].
 (defun djot--next-attr-line (source)
   "Advance SOURCE to a nonblank continuation starting with a space."
   (when source
-    (let* ((src (djot--attr-src-lines source))
-           (pos (djot--attr-src-next-line source))
+    (let* ((src (djot--attr-src-src source))
+           (pos (djot--attr-src-next-pos source))
            (slen (length src))
-           (lim (djot--attr-src-limit source)))
+           (sp (djot--attr-src-stack-pair source)))
       (when (< pos slen)
         (let* ((nl (string-search "\n" src pos))
                (raw-end (or nl slen))
@@ -1248,20 +1297,13 @@ Return resulting column offset, or nil if any physical container mismatches."
                               (= (aref src (1- raw-end)) ?\r))
                          (1- raw-end) raw-end))
                (after (if nl (1+ nl) slen))
-               (cstack (car lim))
-               (cdepth (cdr lim))
+               (cstack (car sp))
+               (cdepth (cdr sp))
                (col (djot--match-prefix-on-line
                      src pos lend cstack cdepth))
-               (div-width nil))
-          ;; A closing fence for an enclosing div terminates attributes.
-          (let ((k (1- cdepth)))
-            (while (and (> k 0) (null div-width))
-              (let ((fk (djot--cframe-kind (aref cstack k))))
-                (cond ((eq fk 'div)
-                       (setq div-width
-                             (djot--cframe-extra (aref cstack k))))
-                      ((eq fk 'blockquote) (setq k 0))))
-              (setq k (1- k))))
+               (div-idx (djot--cstack-active-div cstack cdepth))
+               (div-width (and (>= div-idx 0)
+                               (djot--cframe-extra (aref cstack div-idx)))))
           (when (and col (< col lend) (= (aref src col) ?\s))
             (let ((fpos (djot--scan-hspace src col lend)))
               (when (and (< fpos lend)
@@ -1269,7 +1311,7 @@ Return resulting column offset, or nil if any physical container mismatches."
                                    (djot--div-closer-p
                                     src fpos lend div-width))))
                 (let ((line (substring src col lend)))
-                  (setf (djot--attr-src-next-line source) after
+                  (setf (djot--attr-src-next-pos source) after
                         (djot--attr-src-current-line source)
                         line))))))))))
 
@@ -1281,13 +1323,14 @@ Return (ATTRS FINAL-NEXT-POS . FINAL-END) or nil."
          (slen (length src))
          (line (substring src fpos trimmed-end))
          (source (and (< next-pos slen)
-                      (vector src next-pos line (cons cstack cdepth))))
+                      (djot--make-attr-src src next-pos line
+                                           (cons cstack cdepth))))
          (res (djot--parse-attrs-at line 0 nil source)))
     (when res
       (let ((final-next next-pos)
             (final-end line-end))
-        (when (and source (/= (djot--attr-src-next-line source) next-pos))
-          (setq final-next (djot--attr-src-next-line source)
+        (when (and source (/= (djot--attr-src-next-pos source) next-pos))
+          (setq final-next (djot--attr-src-next-pos source)
                 line (djot--attr-src-current-line source)
                 final-end (if (and (> final-next 0)
                                    (= (aref src (1- final-next)) ?\n))
@@ -1364,7 +1407,10 @@ Return `paragraph', `caption', `container', a code fence match, or nil."
 (defun djot--ir-slices (ir)
   "Return the raw-source slice list ((BEG . END) ...) of block IR, or nil."
   (pcase (djot--ir-kind ir)
-    ((or 'paragraph 'term 'caption) (car (djot--ir-meta ir)))
+    ('paragraph (djot--para-meta-slices (djot--ir-meta ir)))
+    ((or 'term 'caption)
+     (when-let* ((tm (djot--ir-meta ir)))
+       (djot--text-meta-slices tm)))
     ('orphan-caption (djot--ir-meta ir))
     ('heading (djot--heading-meta-slices (djot--ir-meta ir)))
     ('code (djot--code-meta-slices (djot--ir-meta ir)))))
@@ -1491,19 +1537,18 @@ Return nil when no attributes are pending, or (ATTRS ATTRS-BEG . ATTR-SPANS)."
 (defun djot--pass1-start-def-body (cf beg)
   "Emit `open-definition' for definition item CF starting at BEG."
   (let* ((dinfo (djot--cframe-extra cf))
-         (meta (cdr dinfo))
          (ir (djot--make-ir :kind 'open-definition
-                            :beg nil :end beg :body-beg nil :meta meta))
+                            :beg nil :end beg :body-beg nil :meta dinfo))
          (idx (djot--ir-push (djot--cframe-out cf) ir)))
-    (setcar dinfo 'body)
-    (setf (djot--cframe-ir cf) ir
+    (setf (djot--def-item-state dinfo) 'body
+          (djot--cframe-ir cf) ir
           (djot--cframe-open-idx cf) idx)))
 
 (defsubst djot--pass1-note-def-beg (cf beg)
   "Record BEG as the start of CF's definition body if still unset."
   (let ((dinfo (and (eq (djot--cframe-kind cf) 'list-item)
                     (djot--cframe-extra cf))))
-    (when (and dinfo (eq (car dinfo) 'body))
+    (when (and dinfo (eq (djot--def-item-state dinfo) 'body))
       (let ((dir (djot--cframe-ir cf)))
         (when (and dir (null (djot--ir-beg dir)))
           (setf (djot--ir-beg dir) beg
@@ -1596,20 +1641,20 @@ previous slice's LF, extend the previous slice in place."
             out (djot--make-ir
                  :kind 'paragraph :beg beg :end end :attrs attrs :attr-beg abeg
                  :attr-spans aspans
-                 :meta (cons slices (cons single-p pre))))
+                 :meta (djot--make-para-meta slices single-p pre)))
            (djot--cframe-touch-end cf end)))
         ('term
          (let ((pre (when mb (djot--slices-text src slices "\n"))))
            (djot--ir-push
             out (djot--make-ir :kind 'term :beg beg :end end :attr-beg beg
-                               :meta (cons slices pre)))
+                               :meta (djot--make-text-meta slices pre)))
            (djot--cframe-touch-end cf end)
            (djot--pass1-start-def-body cf end)))
         ('heading
-         (let* ((extra (djot--leaf-extra leaf))
-                (level (car extra))
-                (nested-p (cadr extra))
-                (multiline (cddr extra))
+         (let* ((hl (djot--leaf-extra leaf))
+                (level (djot--heading-leaf-level hl))
+                (nested-p (djot--heading-leaf-nested-p hl))
+                (multiline (djot--heading-leaf-multiline hl))
                 ;; Slice heading text monotonically without touching it here;
                 ;; footnote stripping runs in `djot--resolve-pass1-headings'.
                 (htext (djot--slices-text src slices "\n"))
@@ -1638,9 +1683,9 @@ previous slice's LF, extend the previous slice in place."
                  (push ir (djot--bstate-headings bs)))))
            (djot--cframe-touch-end cf end)))
         ('code
-         (let* ((ex (djot--leaf-extra leaf))
-                (info (nth 2 ex))
-                (indent (nth 3 ex))
+         (let* ((cl (djot--leaf-extra leaf))
+                (info (djot--code-leaf-info cl))
+                (indent (djot--code-leaf-indent cl))
                 (partial (and (not closed-code-p) slices
                               (djot--bstate-no-lf bs)
                               (= end (djot--bstate-len bs))))
@@ -1660,7 +1705,7 @@ previous slice's LF, extend the previous slice in place."
                 (ir (djot--make-ir :kind 'table :beg beg :end end
                                    :attrs attrs :attr-beg abeg
                                    :attr-spans aspans
-                                   :meta (cons rows nil))))
+                                   :meta (djot--make-table-meta rows))))
            (djot--ir-push out ir)
            (setf (djot--cframe-prev-table cf) ir)
            (djot--cframe-touch-end cf end)))
@@ -1674,9 +1719,9 @@ previous slice's LF, extend the previous slice in place."
                                     :body-beg (djot--leaf-body-beg leaf)
                                     :attrs attrs :attr-beg abeg
                                     :attr-spans aspans
-                                    :meta (cons slices pre))))
-           (setcdr (djot--ir-meta tbl) cap)
-           (setf (djot--ir-end tbl) end)
+                                    :meta (djot--make-text-meta slices pre))))
+           (setf (djot--table-meta-caption (djot--ir-meta tbl)) cap
+                 (djot--ir-end tbl) end)
            (djot--cframe-touch-end cf end)))
         ('orphan-caption
          (djot--ir-push
@@ -1691,9 +1736,9 @@ previous slice's LF, extend the previous slice in place."
                 (links (or (djot--fn-scope-links scope)
                            (setf (djot--fn-scope-links scope)
                                  (make-hash-table :test #'equal :size 4))))
-                (ex (djot--leaf-extra leaf))
-                (label (car ex))
-                (url0 (cadr ex))
+                (ld (djot--leaf-extra leaf))
+                (label (djot--link-def-leaf-label ld))
+                (url0 (djot--link-def-leaf-url0 ld))
                 (url (if slices
                          (concat url0 (djot--slices-text src slices ""))
                        url0)))
@@ -1715,6 +1760,14 @@ When OVERWRITE is nil, only fill missing keys."
                  (djot--obs-def obs dst-table key src-table nil)
                  (puthash key val dst-table)))
              src-table)))
+
+(defun djot--pass1-bubble-notes (oscope table obs)
+  "Bubble nested footnote TABLE into OSCOPE's nested bucket in O(1) if empty."
+  (when table
+    (let ((nested (djot--fn-scope-nested oscope)))
+      (if (or (null nested) (zerop (hash-table-count nested)))
+          (setf (djot--fn-scope-nested oscope) table)
+        (djot--pass1-merge-notes table nested nil obs)))))
 
 (defun djot--pass1-close-frame (bs &optional div-close-beg div-close-end)
   "Pop and finalize the innermost open container frame in BS."
@@ -1755,7 +1808,7 @@ When OVERWRITE is nil, only fill missing keys."
        (let ((dinfo (djot--cframe-extra cf)))
          (if dinfo
              (progn
-               (when (eq (car dinfo) 'term)
+               (when (eq (djot--def-item-state dinfo) 'term)
                  (djot--ir-push
                   out (djot--make-ir :kind 'term :beg end :end end :meta nil))
                  (djot--pass1-start-def-body cf end))
@@ -1789,23 +1842,14 @@ When OVERWRITE is nil, only fill missing keys."
               (direct (or (djot--fn-scope-direct oscope)
                           (setf (djot--fn-scope-direct oscope)
                                 (make-hash-table :test #'equal :size 4))))
-              (child-direct (djot--fn-scope-direct cscope))
-              (child-nested (djot--fn-scope-nested cscope)))
-         (let ((obs (djot--bstate-observer bs)))
-           (djot--obs-def obs direct label (djot--bstate-src bs)
-                          (djot--fn-scope-pos cscope))
-           (puthash label body direct)
-           ;; Bubble nested notes up in O(1) when parent bucket is empty.
-           (when child-direct
-             (let ((nested (djot--fn-scope-nested oscope)))
-               (if (or (null nested) (zerop (hash-table-count nested)))
-                   (setf (djot--fn-scope-nested oscope) child-direct)
-                 (djot--pass1-merge-notes child-direct nested nil obs))))
-           (when child-nested
-             (let ((nested (djot--fn-scope-nested oscope)))
-               (if (or (null nested) (zerop (hash-table-count nested)))
-                   (setf (djot--fn-scope-nested oscope) child-nested)
-                 (djot--pass1-merge-notes child-nested nested nil obs)))))
+              (obs (djot--bstate-observer bs)))
+         (djot--obs-def obs direct label (djot--bstate-src bs)
+                        (djot--fn-scope-pos cscope))
+         (puthash label body direct)
+         (djot--pass1-bubble-notes
+          oscope (djot--fn-scope-direct cscope) obs)
+         (djot--pass1-bubble-notes
+          oscope (djot--fn-scope-nested cscope) obs)
          ;; Emit a source-only footnote-def marker in parent's output stream.
          (let ((pout (djot--cframe-out parent))
                (nbeg (djot--fn-scope-pos cscope))
@@ -1844,7 +1888,7 @@ When OVERWRITE is nil, only fill missing keys."
                                    :beg fpos :end line-end
                                    :body-beg body :meta task)))
          (idx (when item-ir (djot--ir-push out item-ir)))
-         (dinfo (when is-def (cons 'term (cons fpos body))))
+         (dinfo (when is-def (djot--make-def-item 'term fpos body)))
          (cf (djot--make-cframe
               :kind 'list-item
               :ir item-ir
@@ -1942,10 +1986,82 @@ Return the new column offset after the item marker."
     (djot--cstack-push bs lcf)
     (djot--pass1-open-list-item bs lcf match fpos line-end eff-col)))
 
+(defun djot--pass1-open-code (bs cf match fpos col line-end
+                                 &optional def-term-p)
+  "Open a fenced code leaf in BS for MATCH at FPOS..LINE-END.
+When DEF-TERM-P is non-nil, open directly as a definition body without
+consuming pending attributes and add one column of base indent."
+  (let* ((ap (unless def-term-p (djot--pass1-consume-attrs cf)))
+         (sbase (if (and (memq (djot--cframe-kind cf)
+                               '(list-item footnote-def))
+                         (djot--cframe-same-line-col cf))
+                    (+ (djot--cframe-same-line-col cf)
+                       (djot--cframe-min-indent cf))
+                  col))
+         (findent (+ (- fpos sbase) (if def-term-p 1 0))))
+    (unless def-term-p
+      (setf (djot--cframe-prev-table cf) nil))
+    (setf (djot--bstate-leaf bs)
+          (djot--make-leaf
+           :kind 'code :beg fpos :attr-beg (cadr ap) :attr-spans (cddr ap)
+           :end line-end :body-beg line-end :attrs (car ap)
+           :extra (djot--make-code-leaf
+                   (nth 0 match) (nth 1 match) (nth 2 match) findent)))))
+
+(defun djot--pass1-open-footnote (bs cf match fpos col line-end)
+  "Open a `footnote-def' container in BS for MATCH and return its body column."
+  (djot--pass1-consume-attrs cf)
+  (setf (djot--cframe-prev-table cf) nil)
+  (let* ((indent (- fpos col))
+         (body (cdr match))
+         (scope (djot--make-fn-scope :label (car match) :pos fpos))
+         (nf (djot--make-cframe
+              :kind 'footnote-def :indent indent :min-indent (1+ indent)
+              :same-line-col col :same-line-body body
+              :out (cons 0 nil) :last-end line-end :extra scope)))
+    (djot--cstack-push bs nf)
+    (setf (djot--bstate-note-depth bs) (1+ (djot--bstate-note-depth bs)))
+    (push nf (djot--bstate-same-line-frames bs))
+    body))
+
+(defun djot--pass1-open-div (bs cf match fpos line-end)
+  "Open a `div' container in BS for fence MATCH at FPOS..LINE-END."
+  (let* ((ap (djot--pass1-consume-attrs cf))
+         (cls (cadr match))
+         (attrs (if (string-empty-p cls)
+                    (car ap)
+                  (djot--attrs-merge (car ap) (list (cons "class" cls)))))
+         (abeg (or (cadr ap) fpos))
+         (out (djot--cframe-out cf))
+         (ir (djot--make-ir :kind 'open-div :beg fpos :attr-beg abeg
+                            :attr-spans (cddr ap) :end line-end
+                            :body-beg line-end :attrs attrs :meta cls))
+         (idx (djot--ir-push out ir)))
+    (djot--pass1-note-def-beg cf abeg)
+    (setf (djot--cframe-prev-table cf) nil)
+    (djot--cstack-push
+     bs (djot--make-cframe :kind 'div :ir ir :open-idx idx :out out
+                           :last-end line-end :extra (car match)))))
+
+(defun djot--pass1-open-blockquote (bs cf body fpos line-end)
+  "Open a `blockquote' container in BS at FPOS..LINE-END with BODY start."
+  (let* ((ap (djot--pass1-consume-attrs cf))
+         (abeg (or (cadr ap) fpos))
+         (out (djot--cframe-out cf))
+         (ir (djot--make-ir :kind 'open-blockquote :beg fpos :attr-beg abeg
+                            :attr-spans (cddr ap) :end line-end
+                            :body-beg body :attrs (car ap)))
+         (idx (djot--ir-push out ir)))
+    (djot--pass1-note-def-beg cf abeg)
+    (setf (djot--cframe-prev-table cf) nil)
+    (djot--cstack-push
+     bs (djot--make-cframe :kind 'blockquote :ir ir :open-idx idx
+                           :out out :last-end line-end))))
+
 (defun djot--pass1-open-blocks (bs col line-end)
   "Open new containers and/or leaf blocks in BS starting at COL up to LINE-END."
-  (let* ((src (djot--bstate-src bs))
-         (done nil))
+  (let ((src (djot--bstate-src bs))
+        (done nil))
     (while (and (not done) (null (djot--bstate-leaf bs)))
       (let ((fpos (djot--scan-hspace src col line-end)))
         (if (>= fpos line-end)
@@ -1959,24 +2075,15 @@ Return the new column offset after the item marker."
             ;; Inside a definition list item still expecting its term:
             ;; an immediate code fence produces an empty term and fence body;
             ;; any other text begins the term leaf.
-            (if (and dinfo (eq (car dinfo) 'term))
+            (if (and dinfo (eq (djot--def-item-state dinfo) 'term))
                 (if (and (or (= fc ?`) (= fc ?~))
                          (setq match (djot--code-fence-match src col line-end)))
-                    (let* ((sbase (or (and (djot--cframe-same-line-col cf)
-                                           (+ (djot--cframe-same-line-col cf)
-                                              (djot--cframe-min-indent cf)))
-                                      col))
-                           (findent (- fpos sbase)))
+                    (progn
                       (djot--ir-push
                        out (djot--make-ir :kind 'term :beg fpos :end fpos
                                           :meta nil))
                       (djot--pass1-start-def-body cf fpos)
-                      (setf (djot--bstate-leaf bs)
-                            (djot--make-leaf
-                             :kind 'code :beg fpos :end line-end
-                             :body-beg line-end
-                             :extra (list (nth 0 match) (nth 1 match)
-                                          (nth 2 match) (1+ findent))))
+                      (djot--pass1-open-code bs cf match fpos col line-end t)
                       (setq done t))
                   (let ((te (djot--trim-end-hspace src fpos line-end)))
                     (setf (djot--bstate-leaf bs)
@@ -1989,23 +2096,8 @@ Return the new column offset after the item marker."
                 (pcase tag
                   ('code
                    (when (setq match (djot--code-fence-match src col line-end))
-                     (let* ((ap (djot--pass1-consume-attrs cf))
-                            (sbase (if (and (memq (djot--cframe-kind cf)
-                                                  '(list-item footnote-def))
-                                            (djot--cframe-same-line-col cf))
-                                       (+ (djot--cframe-same-line-col cf)
-                                          (djot--cframe-min-indent cf))
-                                     col))
-                            (findent (- fpos sbase)))
-                       (setf (djot--cframe-prev-table cf) nil
-                             (djot--bstate-leaf bs)
-                             (djot--make-leaf
-                              :kind 'code :beg fpos :attr-beg (cadr ap)
-                              :attr-spans (cddr ap)
-                              :end line-end :body-beg line-end :attrs (car ap)
-                              :extra (list (nth 0 match) (nth 1 match)
-                                           (nth 2 match) findent)))
-                       (setq opened t done t))))
+                     (djot--pass1-open-code bs cf match fpos col line-end)
+                     (setq opened t done t)))
 
                   ('attr
                    (when (setq match (djot--try-block-attrs-src
@@ -2039,7 +2131,7 @@ Return the new column offset after the item marker."
                               :attr-spans (cddr ap)
                               :end line-end :body-beg tb :attrs (car ap)
                               :slices (when (< tb te) (list (cons tb te)))
-                              :extra (cons level (cons nested-p nil))))
+                              :extra (djot--make-heading-leaf level nested-p)))
                        (setq opened t done t))))
 
                   ('bracket
@@ -2052,55 +2144,19 @@ Return the new column offset after the item marker."
                               :kind 'link-def :beg fpos :attr-beg (cadr ap)
                               :attr-spans (cddr ap)
                               :end line-end :body-beg fpos :attrs (car ap)
-                              :extra (list (car match) (cdr match)
-                                           (- fpos col))))
+                              :extra (djot--make-link-def-leaf
+                                      (car match) (cdr match) (- fpos col))))
                        (setq opened t done t)))
                     ((setq match (djot--footnote-def-match src col line-end))
-                     (djot--pass1-consume-attrs cf)
-                     (setf (djot--cframe-prev-table cf) nil)
-                     (let* ((indent (- fpos col))
-                            (body (cdr match))
-                            (scope (djot--make-fn-scope
-                                    :label (car match) :pos fpos))
-                            (nf (djot--make-cframe
-                                 :kind 'footnote-def
-                                 :indent indent
-                                 :min-indent (1+ indent)
-                                 :same-line-col col
-                                 :same-line-body body
-                                 :out (cons 0 nil)
-                                 :last-end line-end
-                                 :extra scope)))
-                       (djot--cstack-push bs nf)
-                       (setf (djot--bstate-note-depth bs)
-                             (1+ (djot--bstate-note-depth bs)))
-                       (push nf (djot--bstate-same-line-frames bs))
-                       (setq col body opened t)))))
+                     (setq col (djot--pass1-open-footnote
+                                bs cf match fpos col line-end)
+                           opened t))))
 
                   ('colon
                    (cond
                     ((setq match (djot--div-fence-match src col line-end))
-                     (let* ((ap (djot--pass1-consume-attrs cf))
-                            (cls (cadr match))
-                            (attrs (if (string-empty-p cls)
-                                       (car ap)
-                                     (djot--attrs-merge
-                                      (car ap) (list (cons "class" cls)))))
-                            (abeg (or (cadr ap) fpos))
-                            (ir (djot--make-ir :kind 'open-div
-                                               :beg fpos :attr-beg abeg
-                                               :attr-spans (cddr ap)
-                                               :end line-end
-                                               :body-beg line-end
-                                               :attrs attrs :meta cls))
-                            (idx (djot--ir-push out ir)))
-                       (djot--pass1-note-def-beg cf abeg)
-                       (setf (djot--cframe-prev-table cf) nil)
-                       (djot--cstack-push
-                        bs (djot--make-cframe
-                            :kind 'div :ir ir :open-idx idx
-                            :out out :last-end line-end :extra (car match)))
-                       (setq opened t done t)))
+                     (djot--pass1-open-div bs cf match fpos line-end)
+                     (setq opened t done t))
                     ((and (djot--list-plausible-p src fpos nil line-end)
                           (setq match (djot--list-marker-match
                                        src nil col line-end)))
@@ -2126,22 +2182,8 @@ Return the new column offset after the item marker."
                   ('quote
                    (when (setq match (djot--quote-content-start
                                       src col line-end))
-                     (let* ((ap (djot--pass1-consume-attrs cf))
-                            (abeg (or (cadr ap) fpos))
-                            (ir (djot--make-ir :kind 'open-blockquote
-                                               :beg fpos :attr-beg abeg
-                                               :attr-spans (cddr ap)
-                                               :end line-end
-                                               :body-beg match
-                                               :attrs (car ap)))
-                            (idx (djot--ir-push out ir)))
-                       (djot--pass1-note-def-beg cf abeg)
-                       (setf (djot--cframe-prev-table cf) nil)
-                       (djot--cstack-push
-                        bs (djot--make-cframe
-                            :kind 'blockquote :ir ir :open-idx idx
-                            :out out :last-end line-end))
-                       (setq col match opened t))))
+                     (djot--pass1-open-blockquote bs cf match fpos line-end)
+                     (setq col match opened t)))
 
                   ('rule-or-list
                    (cond
@@ -2216,7 +2258,7 @@ Return the new column offset after the item marker."
     ;; A blank line inside a definition item ends an empty term as well.
     (when (eq (djot--cframe-kind top) 'list-item)
       (let ((dinfo (djot--cframe-extra top)))
-        (when (and dinfo (eq (car dinfo) 'term))
+        (when (and dinfo (eq (djot--def-item-state dinfo) 'term))
           (let ((pos (or (djot--cframe-last-end top) 0)))
             (djot--ir-push (djot--cframe-out top)
                            (djot--make-ir :kind 'term :beg pos :end pos
@@ -2274,8 +2316,8 @@ Return non-nil if the line was consumed by the active leaf."
            (djot--cframe-touch-end cf line-end)
            t))
         ('heading
-         (let* ((ex (djot--leaf-extra leaf))
-                (level (car ex))
+         (let* ((hl (djot--leaf-extra leaf))
+                (level (djot--heading-leaf-level hl))
                 (hm (and (= (aref src fpos) ?#)
                          (djot--heading-bounds src fpos line-end))))
            (cond
@@ -2283,8 +2325,8 @@ Return non-nil if the line was consumed by the active leaf."
              (let ((tb (cadr hm)) (te (cddr hm)))
                (when (< tb te)
                  (push (cons tb te) (djot--leaf-slices leaf))))
-             (setcdr (cdr ex) t)
-             (setf (djot--leaf-end leaf) line-end)
+             (setf (djot--heading-leaf-multiline hl) t
+                   (djot--leaf-end leaf) line-end)
              (djot--cframe-touch-end cf line-end)
              t)
             ((and (not hm)
@@ -2292,8 +2334,8 @@ Return non-nil if the line was consumed by the active leaf."
              (let ((te (djot--trim-end-hspace src fpos line-end)))
                (when (< fpos te)
                  (push (cons fpos te) (djot--leaf-slices leaf))))
-             (setcdr (cdr ex) t)
-             (setf (djot--leaf-end leaf) line-end)
+             (setf (djot--heading-leaf-multiline hl) t
+                   (djot--leaf-end leaf) line-end)
              (djot--cframe-touch-end cf line-end)
              t)
             (t (djot--pass1-close-leaf bs) nil))))
@@ -2311,7 +2353,7 @@ Return non-nil if the line was consumed by the active leaf."
            (djot--pass1-close-leaf bs)
            nil))
         ('link-def
-         (let* ((indent (nth 2 (djot--leaf-extra leaf)))
+         (let* ((indent (djot--link-def-leaf-indent (djot--leaf-extra leaf)))
                 (kend (djot--link-continuation-end src col fpos line-end
                                                    indent)))
            (if kend
@@ -2322,6 +2364,27 @@ Return non-nil if the line was consumed by the active leaf."
                  t)
              (djot--pass1-close-leaf bs)
              nil)))))))
+
+(defun djot--pass1-try-list-sibling (bs src col fpos line-end)
+  "If stack top in BS is an open `list', try opening a sibling item.
+Return the new body column if a sibling opened, `closed' if the list
+closed, or nil if the stack top is not a `list'."
+  (when (and (> (djot--bstate-cdepth bs) 1)
+             (eq (djot--cframe-kind (djot--cstack-top bs)) 'list))
+    (let* ((lcf (djot--cstack-top bs))
+           (lm (and (djot--list-plausible-p src fpos nil line-end)
+                    (djot--list-marker-match src nil col line-end))))
+      (if (and lm (djot--pass1-list-compatible-p
+                   lcf lm (djot--bstate-line-no bs)))
+          (progn
+            (when (and (djot--cframe-blank-seen lcf)
+                       (not (djot--cframe-ended-with-sublist lcf)))
+              (setf (djot--list-meta-tight (djot--cframe-extra lcf)) nil))
+            (setf (djot--cframe-blank-seen lcf) nil
+                  (djot--cframe-indent lcf) (djot--lm-indent lm))
+            (djot--pass1-open-list-item bs lcf lm fpos line-end col))
+        (djot--pass1-close-frame bs)
+        'closed))))
 
 (defun djot--pass1-process-line (bs line-beg line-end)
   "Advance Pass 1 state BS across one physical line SRC[LINE-BEG..LINE-END)."
@@ -2368,14 +2431,16 @@ Return non-nil if the line was consumed by the active leaf."
       (cond
         ;; Case A: Inside an active code fence with all containers matched.
         ((and all-matched leaf (eq (djot--leaf-kind leaf) 'code))
-         (let ((ex (djot--leaf-extra leaf)))
+         (let ((cl (djot--leaf-extra leaf)))
            (if (and (not blank-p)
-                    (= (aref src fpos) (car ex))
+                    (= (aref src fpos) (djot--code-leaf-char cl))
                     (djot--code-fence-close-p
-                     src (car ex) (cadr ex) fpos line-end))
+                     src (djot--code-leaf-char cl) (djot--code-leaf-count cl)
+                     fpos line-end))
                (djot--pass1-close-leaf bs t fpos line-end)
              (let ((sb (if hit-indented-blank line-end col)))
-               (djot--leaf-append-slice leaf sb line-end (zerop (nth 3 ex)))
+               (djot--leaf-append-slice
+                leaf sb line-end (zerop (djot--code-leaf-indent cl)))
                (setf (djot--leaf-end leaf) line-end)
                (djot--cframe-touch-end (djot--cstack-top bs) line-end)))))
 
@@ -2408,7 +2473,7 @@ Return non-nil if the line was consumed by the active leaf."
                               line-end))
                  (djot--leaf-slices leaf))
            (when (eq k 'heading)
-             (setcdr (cdr (djot--leaf-extra leaf)) t))
+             (setf (djot--heading-leaf-multiline (djot--leaf-extra leaf)) t))
            (setf (djot--leaf-end leaf) line-end
                  (djot--leaf-single-item-p leaf) nil)
            (djot--cframe-touch-end (djot--cstack-top bs) line-end)))
@@ -2421,40 +2486,14 @@ Return non-nil if the line was consumed by the active leaf."
          (when item-cols
            (djot--pass1-note-item-blanks bs item-cols line-end))
          ;; If unwinding exposed an open `list', try matching a sibling item.
-         (let ((sibling-opened nil)
-               (list-closed nil))
-           (when (and (> (djot--bstate-cdepth bs) 1)
-                      (eq (djot--cframe-kind (djot--cstack-top bs)) 'list))
-             (let* ((lcf (djot--cstack-top bs))
-                    (lm (and (djot--list-plausible-p src fpos nil line-end)
-                             (djot--list-marker-match src nil col line-end))))
-               (if (and lm (djot--pass1-list-compatible-p
-                            lcf lm (djot--bstate-line-no bs)))
-                   (progn
-                     (when (and (djot--cframe-blank-seen lcf)
-                                (not (djot--cframe-ended-with-sublist lcf)))
-                       (setf (djot--list-meta-tight (djot--cframe-extra lcf))
-                             nil))
-                     (setf (djot--cframe-blank-seen lcf) nil
-                           (djot--cframe-indent lcf) (djot--lm-indent lm)
-                           col (djot--pass1-open-list-item
-                                bs lcf lm fpos line-end col)
-                           sibling-opened t))
-                 ;; Not a compatible sibling: close the list frame too.
-                 (djot--pass1-close-frame bs)
-                 (setq list-closed t))))
-           (if sibling-opened
-               (djot--pass1-open-blocks bs col line-end)
+         (let ((res (djot--pass1-try-list-sibling bs src col fpos line-end)))
+           (if (integerp res)
+               (djot--pass1-open-blocks bs res line-end)
              ;; Reuse active-div from Step 1 unless a list frame just closed.
-             (let ((top-div active-div))
-               (when (and list-closed (> (djot--bstate-cdepth bs) 1))
-                 (setq top-div -1)
-                 (let ((k (1- (djot--bstate-cdepth bs))))
-                   (while (and (> k 0) (< top-div 0))
-                     (let ((fk (djot--cframe-kind (aref cstack k))))
-                       (cond ((eq fk 'div) (setq top-div k))
-                             ((eq fk 'blockquote) (setq k 0))))
-                     (setq k (1- k)))))
+             (let ((top-div (if (eq res 'closed)
+                                (djot--cstack-active-div
+                                 cstack (djot--bstate-cdepth bs))
+                              active-div)))
                (if (and (>= top-div 0)
                         (= (aref src fpos) ?:)
                         (djot--div-closer-p
@@ -2522,11 +2561,12 @@ Return (BLOCKS-VECTOR . CTX)."
         (if (= (djot--bstate-cdepth bs) 1)
             (let ((leaf (djot--bstate-leaf bs)))
               (cond
-               ;; Empty line at top level.
+               ;; Empty line at top level (mirrors Case A/B).
                ((= pos line-end)
                 (if (and leaf (eq (djot--leaf-kind leaf) 'code))
-                    (let ((ex (djot--leaf-extra leaf)))
-                      (djot--leaf-append-slice leaf pos pos (zerop (nth 3 ex)))
+                    (let ((cl (djot--leaf-extra leaf)))
+                      (djot--leaf-append-slice
+                       leaf pos pos (zerop (djot--code-leaf-indent cl)))
                       (setf (djot--leaf-end leaf) pos
                             (djot--cframe-last-end doc) pos))
                   (when leaf (djot--pass1-close-leaf bs))
@@ -2552,9 +2592,11 @@ Return (BLOCKS-VECTOR . CTX)."
                ((and leaf (eq (djot--leaf-kind leaf) 'code)
                      (let ((c (aref src pos)))
                        (and (/= c ?\s) (/= c ?\t)
-                            (/= c (car (djot--leaf-extra leaf))))))
-                (let ((ex (djot--leaf-extra leaf)))
-                  (djot--leaf-append-slice leaf pos line-end (zerop (nth 3 ex)))
+                            (/= c (djot--code-leaf-char
+                                   (djot--leaf-extra leaf))))))
+                (let ((cl (djot--leaf-extra leaf)))
+                  (djot--leaf-append-slice
+                   leaf pos line-end (zerop (djot--code-leaf-indent cl)))
                   (setf (djot--leaf-end leaf) line-end
                         (djot--cframe-last-end doc) line-end)))
                (t
@@ -2635,10 +2677,10 @@ Return (BLOCKS-VECTOR . CTX)."
 
 (defun djot--push-paragraph-slices (src ir ctx events)
   "Emit paragraph IR node in SRC onto reversed EVENTS."
-  (let* ((meta (djot--ir-meta ir))
-         (slices (car meta))
-         (single-p (cadr meta))
-         (pre (cddr meta))
+  (let* ((pm (djot--ir-meta ir))
+         (slices (djot--para-meta-slices pm))
+         (single-p (djot--para-meta-single-item-p pm))
+         (pre (djot--para-meta-text pm))
          (attrs (djot--ir-attrs ir))
          (partial (djot--partial-slice-end-p ctx (djot--ir-end ir)))
          (text (or pre (djot--paragraph-slices-text
@@ -2726,9 +2768,9 @@ Return (BLOCKS-VECTOR . CTX)."
 
 (defun djot--emit-table-ir (src ir ctx events)
   "Emit table IR node (with optional caption) onto reversed EVENTS."
-  (let* ((pair (djot--ir-meta ir))
-         (raw-rows (car pair))
-         (cap (cdr pair))
+  (let* ((tm (djot--ir-meta ir))
+         (raw-rows (djot--table-meta-rows tm))
+         (cap (djot--table-meta-caption tm))
          (attrs (djot--ir-attrs ir))
          (obs (djot--ctx-observer ctx))
          (need-map (djot--obs-inline-active-p obs))
@@ -2757,10 +2799,10 @@ Return (BLOCKS-VECTOR . CTX)."
       (djot--obs-block obs 'caption (djot--ir-beg cap) (djot--ir-end cap)
                        (djot--ir-body-beg cap))
       (let* ((cmeta (djot--ir-meta cap))
-             (cslices (car cmeta)))
+             (cslices (djot--text-meta-slices cmeta)))
         (when cslices
           (let* ((partial (djot--partial-slice-end-p ctx (djot--ir-end cap)))
-                 (ctext (or (cdr cmeta)
+                 (ctext (or (djot--text-meta-text cmeta)
                             (djot--paragraph-slices-text
                              src cslices partial nil)))
                  (cmap (and need-map (djot--slice-map-create cslices))))
@@ -2875,8 +2917,8 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
            (push '(end list-item) events))
           ('term
            (let* ((tmeta (djot--ir-meta ir))
-                  (tslices (car tmeta))
-                  (text (or (cdr tmeta)
+                  (tslices (and tmeta (djot--text-meta-slices tmeta)))
+                  (text (or (and tmeta (djot--text-meta-text tmeta))
                             (djot--slices-text src tslices "\n")))
                   (smap (and need-map (djot--slice-map-create tslices))))
              (push '(start term nil) events)
@@ -2886,10 +2928,11 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
                                               nil nil nil nil smap))
              (push '(end term) events)))
           ('open-definition
-           (let ((item-info (djot--ir-meta ir)))
+           (let ((dinfo (djot--ir-meta ir)))
              (when block-fn
-               (funcall block-fn 'list-item (car item-info) (djot--ir-end ir)
-                        (cdr item-info) nil))
+               (funcall block-fn 'list-item
+                        (djot--def-item-item-beg dinfo) (djot--ir-end ir)
+                        (djot--def-item-body-beg dinfo) nil))
              (push '(start definition nil) events)
              (when (and block-fn (> (djot--ir-end ir) (djot--ir-beg ir)))
                (funcall block-fn 'definition
@@ -3820,6 +3863,24 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
   pairs unbraced i run-start chunks events child run-gaps deferred
   in-fn ref-fn smap)
 
+(defmacro djot--inline-save-state (st i run-start chunks events)
+  "Store inline cursor state I, RUN-START, CHUNKS, EVENTS into ST."
+  (let ((s (gensym "st-")))
+    `(let ((,s ,st))
+       (setf (djot--istate-i ,s) ,i
+             (djot--istate-run-start ,s) ,run-start
+             (djot--istate-chunks ,s) ,chunks
+             (djot--istate-events ,s) ,events))))
+
+(defmacro djot--inline-sync-state (st i run-start chunks events)
+  "Load inline cursor state from ST back into I, RUN-START, CHUNKS, EVENTS."
+  (let ((s (gensym "st-")))
+    `(let ((,s ,st))
+       (setq ,i (djot--istate-i ,s)
+             ,run-start (djot--istate-run-start ,s)
+             ,chunks (djot--istate-chunks ,s)
+             ,events (djot--istate-events ,s)))))
+
 (defsubst djot--inline-unbraced-p (st str)
   "Cache a successful brace check for STR in ST.
 On failure the caller builds the index, so neither path scans twice."
@@ -3877,10 +3938,7 @@ until a complex case."
          (t
           (setf (djot--istate-child st)
                 (vector (1+ i) close closer resume))))))
-    (setf (djot--istate-i st) i
-          (djot--istate-run-start st) run-start
-          (djot--istate-chunks st) chunks
-          (djot--istate-events st) events)))
+    (djot--inline-save-state st i run-start chunks events)))
 
 (defun djot--inline-read-label (st str full-len ctx beg len i c label-kind
                                    run-start chunks events)
@@ -3948,10 +4006,7 @@ until a complex case."
      (t
       (unless run-start (setq run-start i))
       (setq i (1+ i))))
-    (setf (djot--istate-i st) i
-          (djot--istate-run-start st) run-start
-          (djot--istate-chunks st) chunks
-          (djot--istate-events st) events)))
+    (djot--inline-save-state st i run-start chunks events)))
 
 (defun djot--inline-read-brace (st str full-len beg len i in-gap label-kind
                                    run-start chunks events)
@@ -4013,10 +4068,7 @@ until a complex case."
       (unless run-start (setq run-start i))
       ;; An unmatched explicit opener is a literal unit.
       (setq i (+ i (if pair 2 1)))))
-    (setf (djot--istate-i st) i
-          (djot--istate-run-start st) run-start
-          (djot--istate-chunks st) chunks
-          (djot--istate-events st) events)))
+    (djot--inline-save-state st i run-start chunks events)))
 
 (defun djot--inline-read-quote (st str full-len beg len i c label-kind
                                    run-start chunks events)
@@ -4035,10 +4087,8 @@ until a complex case."
     (push (djot--quote-event (= c ?\") left (and label-kind match)) events)
     (djot--obs-inline (djot--istate-in-fn st) (djot--istate-smap st)
                       (caar events) str i (+ i (if braced 2 1)))
-    (setf (djot--istate-i st) (+ i (if braced 2 1))
-          (djot--istate-run-start st) run-start
-          (djot--istate-chunks st) chunks
-          (djot--istate-events st) events)))
+    (djot--inline-save-state st (+ i (if braced 2 1))
+                             run-start chunks events)))
 
 (defun djot--inline-read-autolink (st str full-len len i run-start chunks
                                       events)
@@ -4057,10 +4107,7 @@ until a complex case."
         (setq i next-i))
     (unless run-start (setq run-start i))
     (setq i (1+ i)))
-  (setf (djot--istate-i st) i
-        (djot--istate-run-start st) run-start
-        (djot--istate-chunks st) chunks
-        (djot--istate-events st) events))
+  (djot--inline-save-state st i run-start chunks events))
 
 (defun djot--push-inlines (str ctx events &optional terminated start end
                                label-kind smap)
@@ -4142,36 +4189,24 @@ Nested slices share one delimiter index and an explicit stack of frames."
               ((or ?_ ?* ?^ ?~)
                (djot--inline-read-delimiter
                 st str full-len beg len i c run-start chunks events)
-               (setq i (djot--istate-i st)
-                     run-start (djot--istate-run-start st)
-                     chunks (djot--istate-chunks st)
-                     events (djot--istate-events st)))
+               (djot--inline-sync-state st i run-start chunks events))
 
               ((or ?\[ ?!)
                (djot--inline-read-label
                 st str full-len ctx beg len i c label-kind
                 run-start chunks events)
-               (setq i (djot--istate-i st)
-                     run-start (djot--istate-run-start st)
-                     chunks (djot--istate-chunks st)
-                     events (djot--istate-events st)))
+               (djot--inline-sync-state st i run-start chunks events))
 
               (?\{
                (djot--inline-read-brace
                 st str full-len beg len i in-gap label-kind
                 run-start chunks events)
-               (setq i (djot--istate-i st)
-                     run-start (djot--istate-run-start st)
-                     chunks (djot--istate-chunks st)
-                     events (djot--istate-events st)))
+               (djot--inline-sync-state st i run-start chunks events))
 
               ((or ?' ?\")
                (djot--inline-read-quote
                 st str full-len beg len i c label-kind run-start chunks events)
-               (setq i (djot--istate-i st)
-                     run-start (djot--istate-run-start st)
-                     chunks (djot--istate-chunks st)
-                     events (djot--istate-events st)))
+               (djot--inline-sync-state st i run-start chunks events))
 
               (?-
                (let ((end (djot--dash-end str i len)))
@@ -4221,10 +4256,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
               (?<
                (djot--inline-read-autolink
                 st str full-len len i run-start chunks events)
-               (setq i (djot--istate-i st)
-                     run-start (djot--istate-run-start st)
-                     chunks (djot--istate-chunks st)
-                     events (djot--istate-events st)))
+               (djot--inline-sync-state st i run-start chunks events))
 
               (_
                (unless run-start (setq run-start i))
