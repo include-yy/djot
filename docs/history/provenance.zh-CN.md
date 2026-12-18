@@ -2,7 +2,8 @@
 
 想知道一段代码为什么在这里，先找改变行为的提交，再回到它的父版本看当时的问题。
 这份索引固定在 [`7cae97c`](https://github.com/include-yy/djot/commit/7cae97c9c8000312103bb15e44abfed320cd2630)，
-覆盖从首版开始的 97 个主线提交。后来新增的提交可用 `git log --reverse --first-parent 7cae97c..HEAD` 补查。
+覆盖从首版开始的 97 个主线提交。第 98–153 项（至 `ee35472`）的完整续表与演进总览见
+[演进编年与历史还原指南](chronicle.zh-CN.md)，也可随时用 `git log --reverse --first-parent 7cae97c..HEAD` 补查。
 
 - 查一段具体的代码，用 `git log -L :djot-parser-create:djot.el` 追踪函数。
   若只想看引入某个名字的改动，用 `git log --reverse -S 'djot--parser-refill' -- djot.el`。
@@ -13,11 +14,11 @@
   例如能查到首版调用了递归解析，也能复现后来改用显式栈的效果。首版为何没有选状态机、
   是否受 Elisp 与 Rust 的差别影响，现有材料不足以判定。提交署名也不能证明某一行由哪个模型写成。
 
-要从第 1 项开始走查，见[首版的 14 个功能单元和历史回放](initial.zh-CN.md)。
-关于 Pull、递归和测试来源，另见[设计决策与后续取舍](decisions.zh-CN.md)。
+要从第 1 项开始走查，见[首版的 14 个功能单元和历史回放](origins/initial.zh-CN.md)。
+关于 Pull、递归和测试来源，另见[设计决策与后续取舍](origins/decisions.zh-CN.md)。
 
 从干净检出复查第 4、48、84 项，运行 `python3 -B test/replay/handoff.py`。
-[交接走查](handoff.zh-CN.md)记录了测试入口和缺失对象的核对方法。
+[交接走查](origins/handoff.zh-CN.md)记录了测试入口和缺失对象的核对方法。
 
 ## 怎样查一行记录
 
@@ -141,37 +142,37 @@ git grep -n djot-test-lazy-pull 009f1c0 -- djot-tests.el
 | 69 | [`e169d99`](https://github.com/include-yy/djot/commit/e169d99c6da6ceb42b8f85be93883d6ea22410a8) | — | 缩减差异并验证短例 | [缩减](../../test/corpus/reduce.py) · [测试](../../test/corpus/test_reduce.py) |
 | 70 | [`626969c`](https://github.com/include-yy/djot/commit/626969cb4c0f8085d60c49f09416026b7b35c456) | — | 对原例与短例做受控改写，归类未决问题 | [归因](../triage.zh-CN.md) · [测试](../../test/corpus/test_triage.py) |
 | 71 | [`92a9b80`](https://github.com/include-yy/djot/commit/92a9b8026c4f17959607a280ab2bbeff77bd36b1) | — | 对照三种实现，记录兼容选择 | [决策](../compatibility.zh-CN.md) · [对照](../../test/corpus/compat.py) |
-| 72 | [`0aa2630`](https://github.com/include-yy/djot/commit/0aa2630f620e011526116d898ffa29bb6c454827) | 核心 | 引号、标签与定界符共用开头栈 | [`inline-pair-invalidation`](https://github.com/include-yy/djot/blob/0aa2630f620e011526116d898ffa29bb6c454827/test/djot-tests.el#L697) · [行内配对](inline-pairs.zh-CN.md) |
+| 72 | [`0aa2630`](https://github.com/include-yy/djot/commit/0aa2630f620e011526116d898ffa29bb6c454827) | 核心 | 引号、标签与定界符共用开头栈 | [`inline-pair-invalidation`](https://github.com/include-yy/djot/blob/0aa2630f620e011526116d898ffa29bb6c454827/test/djot-tests.el#L697) · [行内配对](parser/inline-pairs.zh-CN.md) |
 | 73 | [`158c831`](https://github.com/include-yy/djot/commit/158c83167beeb4e7d10248744c920e94e6fcb2a0) | 核心 | 脚注引用逐次保留属性，恢复残缺属性组 | [`inline-attribute-ownership`](https://github.com/include-yy/djot/blob/158c83167beeb4e7d10248744c920e94e6fcb2a0/test/djot-tests.el#L256) · [属性](../compatibility.zh-CN.md#属性--18) |
 | 74 | [`8365859`](https://github.com/include-yy/djot/commit/8365859307b4e504f8407fe348c94183f135e4fa) | 核心 | 链接和图片目标与标签、定界符竞争 | [`destination-labels`](https://github.com/include-yy/djot/blob/8365859307b4e504f8407fe348c94183f135e4fa/test/djot-tests.el#L204) · [目标](../compatibility.zh-CN.md#链接与图片--19) |
 | 75 | [`bebc000`](https://github.com/include-yy/djot/commit/bebc00043132e7c1886cf7b7c706e8c8496fbe32) | 核心 | 脚注惰性续行和嵌套定义边界 | [`footnote-lazy-continuations`](https://github.com/include-yy/djot/blob/bebc00043132e7c1886cf7b7c706e8c8496fbe32/test/djot-tests.el#L1023) · [脚注](../compatibility.zh-CN.md#脚注与残缺输入--110-和-112) |
 | 76 | [`9114caf`](https://github.com/include-yy/djot/commit/9114caf8529fe59456b9a7afa202379e301fae07) | 核心、编辑 | 段落、题注、列表、围栏和编辑范围 | [`caption-ownership`](https://github.com/include-yy/djot/blob/9114caf8529fe59456b9a7afa202379e301fae07/test/djot-tests.el#L608) · [块边界](../compatibility.zh-CN.md#块结构复核) |
-| 77 | [`86b0e07`](https://github.com/include-yy/djot/commit/86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1) | 核心、编辑 | 残缺输入、编辑回放与第一阶段验收快照 | [`retained-boundaries`](https://github.com/include-yy/djot/blob/86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1/test/djot-tests.el#L489) · [复核](stage-one.zh-CN.md) · [摘要](../../test/corpus/stage-one.json) |
+| 77 | [`86b0e07`](https://github.com/include-yy/djot/commit/86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1) | 核心、编辑 | 残缺输入、编辑回放与第一阶段验收快照 | [`retained-boundaries`](https://github.com/include-yy/djot/blob/86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1/test/djot-tests.el#L489) · [复核](origins/stage-one.zh-CN.md) · [摘要](../../test/corpus/stage-one.json) |
 
 ### 78–86 深度、内存与编辑
 
 | 编号 | 提交 | 运行时 | 可追查的改动 | 测试、源码或相关资料 |
 |---:|---|---|---|---|
-| 78 | [`a9f4d77`](https://github.com/include-yy/djot/commit/a9f4d7732cde354603f6e8859f0b69d030db05fc) | — | 先测预扫描和块读取的递归失败点 | [深度基准](../../bench/bench-depth.el) · [失败点](block-depth.zh-CN.md) |
-| 79 | [`0d66a2b`](https://github.com/include-yy/djot/commit/0d66a2b26ec7074a6751c26412a2bdec833ae00e) | 核心 | 预扫描和块事件各自改用显式栈 | [`block-resume-order`](https://github.com/include-yy/djot/blob/0d66a2b26ec7074a6751c26412a2bdec833ae00e/test/djot-tests.el#L2070) · [深度复测](block-depth.zh-CN.md) |
-| 80 | [`79169fb`](https://github.com/include-yy/djot/commit/79169fb53ae0cf360c5ecef65c750571d000ce7b) | — | 重复块扫描与上游病态输入的缩放 | [扫描](block-scans.zh-CN.md) · [数据](pathological.csv) |
-| 81 | [`a4da5aa`](https://github.com/include-yy/djot/commit/a4da5aa9411714342063b29dd20d7f6ae0a93d96) | — | 行内缓存峰值和编辑索引生命周期 | [缓存](cache-space.zh-CN.md) · [探针](../../bench/bench-memory.el) |
-| 82 | [`10705d2`](https://github.com/include-yy/djot/commit/10705d2f5d47a0c42e65b53e54dd39466991e402) | — | 事件批次、分配与垃圾回收 | [批次](event-gc.zh-CN.md) · [数据](event-gc.csv) |
-| 83 | [`d218af4`](https://github.com/include-yy/djot/commit/d218af42a2b665ed06bb63ed0ac16744b550696d) | — | 分离大文档编辑、重建和 marker 清理成本 | [编辑](buffer-edit.zh-CN.md) · [重建](buffer-rebuild.csv) |
-| 84 | [`f7a7f92`](https://github.com/include-yy/djot/commit/f7a7f92d68aace6b8232bcede48d735270dffa8e) | 编辑 | 两套索引改用整数边界和延迟偏移 | [`index-shifts`](https://github.com/include-yy/djot/blob/f7a7f92d68aace6b8232bcede48d735270dffa8e/test/djot-tests.el#L2121) · [整数索引](integer-offsets.zh-CN.md) · [数据](integer-edit.csv) |
-| 85 | [`734e92b`](https://github.com/include-yy/djot/commit/734e92b56f1b53bf943838eb5eae1e0f760435cd) | 编辑 | 顶层表格单元格局部更新与回退条件 | [`incremental-table-cells`](https://github.com/include-yy/djot/blob/734e92b56f1b53bf943838eb5eae1e0f760435cd/test/djot-tests.el#L2189) · [表格](table-edit.zh-CN.md) · [数据](table-edit.csv) |
-| 86 | [`3dc0b1f`](https://github.com/include-yy/djot/commit/3dc0b1f87541e60d20fd57dd9e7c7c43d218496a) | — | 汇总各入口复杂度，测量事件载荷与输出增长 | [复杂度](../complexity.zh-CN.md) · [数据](output-sizes.csv) |
+| 78 | [`a9f4d77`](https://github.com/include-yy/djot/commit/a9f4d7732cde354603f6e8859f0b69d030db05fc) | — | 先测预扫描和块读取的递归失败点 | [深度基准](../../bench/bench-depth.el) · [失败点](parser/block-depth.zh-CN.md) |
+| 79 | [`0d66a2b`](https://github.com/include-yy/djot/commit/0d66a2b26ec7074a6751c26412a2bdec833ae00e) | 核心 | 预扫描和块事件各自改用显式栈 | [`block-resume-order`](https://github.com/include-yy/djot/blob/0d66a2b26ec7074a6751c26412a2bdec833ae00e/test/djot-tests.el#L2070) · [深度复测](parser/block-depth.zh-CN.md) |
+| 80 | [`79169fb`](https://github.com/include-yy/djot/commit/79169fb53ae0cf360c5ecef65c750571d000ce7b) | — | 重复块扫描与上游病态输入的缩放 | [扫描](parser/block-scans.zh-CN.md) · [数据](parser/pathological.csv) |
+| 81 | [`a4da5aa`](https://github.com/include-yy/djot/commit/a4da5aa9411714342063b29dd20d7f6ae0a93d96) | — | 行内缓存峰值和编辑索引生命周期 | [缓存](parser/cache-space.zh-CN.md) · [探针](../../bench/bench-memory.el) |
+| 82 | [`10705d2`](https://github.com/include-yy/djot/commit/10705d2f5d47a0c42e65b53e54dd39466991e402) | — | 事件批次、分配与垃圾回收 | [批次](parser/event-gc.zh-CN.md) · [数据](parser/event-gc.csv) |
+| 83 | [`d218af4`](https://github.com/include-yy/djot/commit/d218af42a2b665ed06bb63ed0ac16744b550696d) | — | 分离大文档编辑、重建和 marker 清理成本 | [编辑](editing/buffer-edit.zh-CN.md) · [重建](editing/buffer-rebuild.csv) |
+| 84 | [`f7a7f92`](https://github.com/include-yy/djot/commit/f7a7f92d68aace6b8232bcede48d735270dffa8e) | 编辑 | 两套索引改用整数边界和延迟偏移 | [`index-shifts`](https://github.com/include-yy/djot/blob/f7a7f92d68aace6b8232bcede48d735270dffa8e/test/djot-tests.el#L2121) · [整数索引](editing/integer-offsets.zh-CN.md) · [数据](editing/integer-edit.csv) |
+| 85 | [`734e92b`](https://github.com/include-yy/djot/commit/734e92b56f1b53bf943838eb5eae1e0f760435cd) | 编辑 | 顶层表格单元格局部更新与回退条件 | [`incremental-table-cells`](https://github.com/include-yy/djot/blob/734e92b56f1b53bf943838eb5eae1e0f760435cd/test/djot-tests.el#L2189) · [表格](editing/table-edit.zh-CN.md) · [数据](editing/table-edit.csv) |
+| 86 | [`3dc0b1f`](https://github.com/include-yy/djot/commit/3dc0b1f87541e60d20fd57dd9e7c7c43d218496a) | — | 汇总各入口复杂度，测量事件载荷与输出增长 | [复杂度](../complexity.zh-CN.md) · [数据](parser/output-sizes.csv) |
 
 ### 87–97 性能复测、接口和发布准备
 
 | 编号 | 提交 | 运行时 | 可追查的改动 | 测试、源码或相关资料 |
 |---:|---|---|---|---|
-| 87 | [`0275f77`](https://github.com/include-yy/djot/commit/0275f7758bca0d03fc5c7e3abc6a1d47117ba7c8) | 核心 | 分阶段定位普通文档退化并逐项优化 | [`table-classification`](https://github.com/include-yy/djot/blob/0275f7758bca0d03fc5c7e3abc6a1d47117ba7c8/test/djot-tests.el#L2303) · [分阶段](guide-phases.zh-CN.md) · [隔离](guide-isolation.zh-CN.md) · [优化](guide-recovery.zh-CN.md) |
-| 88 | [`4501a7d`](https://github.com/include-yy/djot/commit/4501a7dc1a4a3a16348b0e80023b8b310dbea6a6) | — | 交替复测，区分输出一致与速度目标 | [验收](guide-acceptance.zh-CN.md) · [数据](guide-acceptance/interleaved.csv) |
+| 87 | [`0275f77`](https://github.com/include-yy/djot/commit/0275f7758bca0d03fc5c7e3abc6a1d47117ba7c8) | 核心 | 分阶段定位普通文档退化并逐项优化 | [`table-classification`](https://github.com/include-yy/djot/blob/0275f7758bca0d03fc5c7e3abc6a1d47117ba7c8/test/djot-tests.el#L2303) · [分阶段](parser/guide-phases.zh-CN.md) · [隔离](parser/guide-isolation.zh-CN.md) · [优化](parser/guide-recovery.zh-CN.md) |
+| 88 | [`4501a7d`](https://github.com/include-yy/djot/commit/4501a7dc1a4a3a16348b0e80023b8b310dbea6a6) | — | 交替复测，区分输出一致与速度目标 | [验收](parser/guide-acceptance.zh-CN.md) · [数据](parser/guide-acceptance/interleaved.csv) |
 | 89 | [`fdf6ce2`](https://github.com/include-yy/djot/commit/fdf6ce216a008500448475dc4d920225a3f67113) | — | 调整版本验证与性能专项的执行顺序 | [顺序](../roadmap.zh-CN.md#版本与编译方式) |
-| 90 | [`ed53e29`](https://github.com/include-yy/djot/commit/ed53e29469c94ee3491052349f16c54fa0e45c28) | 核心 | 最低版本升至 30.1，原生编译研究与三项优化 | [`consume-nested-labels`](https://github.com/include-yy/djot/blob/ed53e29469c94ee3491052349f16c54fa0e45c28/test/djot-tests.el#L2385) · [原生](native-comp.zh-CN.md) · [实验](native-study.zh-CN.md) · [优化](parser-costs.zh-CN.md) |
-| 91 | [`fdf4461`](https://github.com/include-yy/djot/commit/fdf4461b5b3577cecd0ba4991891c4b6a64f4662) | 核心 | 精简子正文帧，根读取器按需建栈 | [`flat-batches-skip-work-stack`](https://github.com/include-yy/djot/blob/fdf4461b5b3577cecd0ba4991891c4b6a64f4662/test/djot-tests.el#L2513) · [块帧](block-frames.zh-CN.md) · [数据](block-frames/samples.csv) |
-| 92 | [`c3548b5`](https://github.com/include-yy/djot/commit/c3548b54ffbde58392da5ea438135713b4e60a2e) | 核心、编辑 | 从部分消费的 Pull 队列恢复 HTML 状态 | [`handoff-at-every-event`](https://github.com/include-yy/djot/blob/c3548b54ffbde58392da5ea438135713b4e60a2e/test/djot-tests.el#L2569) · [交接](../architecture.zh-CN.md#从-pull-交给-html) · [数据](pull-handoff.csv) |
+| 90 | [`ed53e29`](https://github.com/include-yy/djot/commit/ed53e29469c94ee3491052349f16c54fa0e45c28) | 核心 | 最低版本升至 30.1，原生编译研究与三项优化 | [`consume-nested-labels`](https://github.com/include-yy/djot/blob/ed53e29469c94ee3491052349f16c54fa0e45c28/test/djot-tests.el#L2385) · [原生](parser/native-comp.zh-CN.md) · [实验](parser/native-study.zh-CN.md) · [优化](parser/parser-costs.zh-CN.md) |
+| 91 | [`fdf4461`](https://github.com/include-yy/djot/commit/fdf4461b5b3577cecd0ba4991891c4b6a64f4662) | 核心 | 精简子正文帧，根读取器按需建栈 | [`flat-batches-skip-work-stack`](https://github.com/include-yy/djot/blob/fdf4461b5b3577cecd0ba4991891c4b6a64f4662/test/djot-tests.el#L2513) · [块帧](parser/block-frames.zh-CN.md) · [数据](parser/block-frames/samples.csv) |
+| 92 | [`c3548b5`](https://github.com/include-yy/djot/commit/c3548b54ffbde58392da5ea438135713b4e60a2e) | 核心、编辑 | 从部分消费的 Pull 队列恢复 HTML 状态 | [`handoff-at-every-event`](https://github.com/include-yy/djot/blob/c3548b54ffbde58392da5ea438135713b4e60a2e/test/djot-tests.el#L2569) · [交接](../architecture.zh-CN.md#从-pull-交给-html) · [数据](parser/pull-handoff.csv) |
 | 93 | [`1a1d053`](https://github.com/include-yy/djot/commit/1a1d05371527665adf255e8500f1886d9b6350db) | 核心 | 整理行内帧、标题复用和 HTML 标签选择 | [`djot--block-heading`](https://github.com/include-yy/djot/blob/1a1d05371527665adf255e8500f1886d9b6350db/djot.el#L1831) · [验证方法](../architecture.zh-CN.md#验证修改) |
 | 94 | [`3c405f9`](https://github.com/include-yy/djot/commit/3c405f942c95ba8fba37228e20ea2903e5739cec) | 核心 | 防止覆盖输入，处理写入失败与显示中断 | [`render-file-interrupted-write`](https://github.com/include-yy/djot/blob/3c405f942c95ba8fba37228e20ea2903e5739cec/test/djot-tests.el#L2802) · [失败处理](../architecture.zh-CN.md#预览和文件输出的失败处理) |
 | 95 | [`090a73d`](https://github.com/include-yy/djot/commit/090a73d98c16773545121c6f372670b0bab79089) | — | 本地和 CI 共用测试入口，逐例检测回退 | [CI](../../test/ci.py) · [复现](../../test/corpus/README.md#持续集成) |
@@ -185,8 +186,8 @@ git grep -n djot-test-lazy-pull 009f1c0 -- djot-tests.el
 - **第 16 项之后的实验**。`codex/event-vector` 中的 `c030d8d` 以 `36db552` 为父提交，
   在本地另存，未进入这 97 项。可用 `git cat-file -t c030d8d` 检查本机是否有该对象。
   缺少对象时仍能查看[测量记录](commit-history.zh-CN.md)和 [CSV](throughput.csv) 的实验行，
-  无法据此复原精确补丁。还可[按完整 ID 分开查提交和源码对象](handoff.zh-CN.md#缺少对象向量实验)。
-- **第 48、51 项**。图片描述去掉成对引号的[输出变化发生在第 48 项](handoff.zh-CN.md#中期图片引号与正文的不同规则)。
+  无法据此复原精确补丁。还可[按完整 ID 分开查提交和源码对象](origins/handoff.zh-CN.md#缺少对象向量实验)。
+- **第 48、51 项**。图片描述去掉成对引号的[输出变化发生在第 48 项](origins/handoff.zh-CN.md#中期图片引号与正文的不同规则)。
   第 51 项的 `djot-test-label-quote-events` 直接检查事件标记，不能用它加入的时间代替行为变化的时间。
 - **第 63、72、79 项**。行内嵌套用显式帧、竞争开头共用配对索引、块读取消除递归
   分属不同提交。第 79 项有第 78 项的旧版失败点可用。研究首版时要回到第 1 项的
@@ -211,7 +212,7 @@ git grep -n djot-test-lazy-pull 009f1c0 -- djot-tests.el
 两版创建时均调用 `djot--prescan`。这个实验只说明这份输入的正文工作推迟了，
 不能据此推断首条事件的耗时与文档长度无关，也没有复原作者的选型过程。
 
-**另一种实现。** [惰性 Pull 复现](pull-replay.zh-CN.md)另从父版写了一个实验补丁，
+**另一种实现。** [惰性 Pull 复现](origins/pull-replay.zh-CN.md)另从父版写了一个实验补丁，
 对照了嵌套脚注的暂停时机、完整事件与 HTML，并分别测量首事件和读完整篇的成本。
 
 **复现。** 在含完整历史的仓库根目录下，将以下代码保存到本地 `scratch/pull.py`

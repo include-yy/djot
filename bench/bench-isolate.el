@@ -8,7 +8,7 @@
 ;; The earlier isolation experiments target 3dc0b1f.  Some substitutes
 ;; deliberately omit work or replay saved answers for a fixed input.
 ;; Never install them in a user session.  No parser source is written.
-;; See docs/history/guide-isolation.zh-CN.md for the controls.
+;; See docs/history/parser/guide-isolation.zh-CN.md for the controls.
 
 ;;; Code:
 

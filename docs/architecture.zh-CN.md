@@ -97,7 +97,7 @@ flowchart TD
 
 定义预扫描确认子正文包含潜在定义后，只对共享正缩进的列表使用这条路径。
 没有输出栈时只取内层正文。事件读取时还要保留每层开始和结束事件，并向新的行向量传递末行状态。
-[对照数据](history/parser-costs.zh-CN.md#共享列表前缀)区分了同行标记和每层各占一段的情况。
+[对照数据](history/parser/parser-costs.zh-CN.md#共享列表前缀)区分了同行标记和每层各占一段的情况。
 
 ### 两个阶段的容器栈
 
@@ -201,7 +201,7 @@ flowchart TD
 在尚未建表且整份行内输入没有 `{` 时，词内撇号和完整的简单链接、图片也能跳过建表。
 `djot--unbraced-p` 缓存检查结果。`djot--plain-label-suffix` 只接收完整的简单目标或引用键。
 只找到 `]` 仍需建表，后面的 `]` 可能另接后缀。左花括号限制同样适用于撇号，
-因为建表与否会影响后续属性和显式定界符的竞争，见[反例](history/guide-recovery.zh-CN.md#行内捷径的边界)。
+因为建表与否会影响后续属性和显式定界符的竞争，见[反例](history/parser/guide-recovery.zh-CN.md#行内捷径的边界)。
 
 输入 `*[a *b*](u)*` 时，先确定内层 `*b*`，再确定链接和外层强调。
 发出事件时仍按源码顺序，先输出外层开头。
@@ -332,7 +332,7 @@ flowchart TD
 `djot--edit-index-batch` 结合预扫描结果登记这一批的顶层块，包括没有公开事件的定义和独立题注。
 可分项读取的列表在切分私有事件组时一并保存项边界。空文档也有两个空向量。首次预览会多保存这些边界，
 随后首次定位不再重建全文，块内区间和高亮失效跟踪仍各自按需建立。
-参阅[首次查询成本对照](history/first-query.zh-CN.md)。
+参阅[首次查询成本对照](history/editing/first-query.zh-CN.md)。
 
 ### 结构查询的边界
 
@@ -351,12 +351,12 @@ flowchart TD
 | 按窗口着色 | 缓存内部的 `djot--map-source-blocks`，主模式的 `djot--font-lock-block` | 回调期间只读借用定位单元，不能保存私有向量 |
 
 [公开约定](../README.md#public-api)涵盖事件、块和路径。配置可以试用 `djot--` 函数，但需要自行适配版本变化。
-节点身份、父序号、向量布局和内部回调签名均不承诺兼容。仓库中的[节点](history/query-nodes.zh-CN.md)、
-[路径语法](history/query-semantics.zh-CN.md)和[捕获执行器](history/query-execution.zh-CN.md)
+节点身份、父序号、向量布局和内部回调签名均不承诺兼容。仓库中的[节点](history/query/query-nodes.zh-CN.md)、
+[路径语法](history/query/query-semantics.zh-CN.md)和[捕获执行器](history/query/query-execution.zh-CN.md)
 仅供离线对照。安装包不提供 `djot-query` 模块或 Tree-sitter 查询兼容承诺。
 
 [Imenu 对照](../test/corpus/README.md#q4-imenu-对照)表明，列出章节只需筛选顶层标题。
-沿用着色遍历会连普通段落、列表和代码块也重读一遍。[高亮实验](history/query-font-lock.zh-CN.md)
+沿用着色遍历会连普通段落、列表和代码块也重读一遍。[高亮实验](history/query/query-font-lock.zh-CN.md)
 表明，着色需要标记边界和跨窗口祖先，单靠捕获的起止位置不足。现有样式按类型即可决定。
 如果以后需要按祖先改变样式，可以在现有窗口遍历中试验父链匹配，复跑逐字符对照和局部重画基准。
 撤回实验时直接使用主模式的匹配函数。个人配置里的私有调用失效时，单点操作可退回公开路径，
@@ -380,12 +380,12 @@ flowchart TD
 定义列表中的普通文字可以延后裁剪前缀。潜在子块需要相对缩进时，
 `djot--parse-list` 恢复逐行去掉父级缩进。独立的单行段落可以直接向行内读取器传入起点。
 边界只在读取期间有效。公开事件没有新增指向整篇旧文档的切片对象。
-参阅[复制量和存活性实验](history/string-copies.zh-CN.md)。
+参阅[复制量和存活性实验](history/editing/string-copies.zh-CN.md)。
 
 ### 块内源码路径
 
 `djot-source-path-at-point` 先按 `djot-block-at-point` 的规则定位顶层块，再查该块内的
-[扁平区间向量](history/ranges.zh-CN.md)。每个条目为
+[扁平区间向量](history/editing/ranges.zh-CN.md)。每个条目为
 `[beg end type open-end close-beg parent-slot]`。父序号只在本向量内有效。
 行内元素的开头为 `[beg, open-end)`，结尾为 `[close-beg, end)`，无对应标记时省略。
 链接的结尾含目标和附属属性。顶层块的完整范围由原有索引提供，保留附属属性行和末尾换行，
@@ -395,7 +395,7 @@ flowchart TD
    表格可能拆分单元格或还原转义竖线，因此竖线与反斜杠各自成段。普通词间空格不切段。
    去掉列表缩进、引用前缀后，字符到片段右边界的距离保持不变。`djot--source-pos` 用
    原始右边界减去这个距离恢复坐标。`djot--source-end` 另跳过标记后的空白。
-   新增从右侧截去非空白字符的路径时，要核对是否需要分段。见[分配量对照](history/source-allocation.zh-CN.md)。
+   新增从右侧截去非空白字符的路径时，要核对是否需要分段。见[分配量对照](history/editing/source-allocation.zh-CN.md)。
 2. `djot--source-index` 用这个副本创建独立解析器。预扫描完成后才绑定两个记录函数，
    避免为标题 ID 重复记录行内元素。普通解析不绑定它们。记录点沿用现有读取器确认的范围，
    不从渲染后的字符串反查原文。脚注按定义正文读取，即使当前块没有引用它。
@@ -430,7 +430,7 @@ flowchart TD
   `djot--map-source-blocks` 的回调只可在当次调用内借用区间。公开路径保留的是查询当时的位置，
   编辑后要重新定位，见[路径缓存测试](../test/djot-tests.el#L3153)。
 
-超长单项仍可能需要平移许多后续区间。[段落重画](history/paragraph-repaint.zh-CN.md)将这部分开销和着色分开测量。
+超长单项仍可能需要平移许多后续区间。[段落重画](history/editing/paragraph-repaint.zh-CN.md)将这部分开销和着色分开测量。
 
 ### 整数位置和延迟偏移
 
@@ -471,7 +471,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 - 两次通知精确配对、长度不变且 `buffer-chars-modified-tick` 不变时，只恢复原有重画记录的计数。
   保留已有快照和脏队列。这样撤销粘贴时，先恢复文本属性不会阻止随后删除新段。
 - 缺少通知、缓存过期或范围无法核实，仍由下一次查询完整重建。前后报告互相矛盾时也放弃局部重画。
-  逐段操作可以分别进入脏队列，见[回放与测量](history/change-notifications.zh-CN.md)。
+  逐段操作可以分别进入脏队列，见[回放与测量](history/editing/change-notifications.zh-CN.md)。
   单次跨段替换需要单独验证整段范围，见[拆段与合段](#拆段与合段)。
 
 ### 段尾空行
@@ -490,7 +490,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
    这一步只修正两个终点。脏标志仍在，中断后可以直接重试。重新解析时仍读入末行 LF，
    因为行尾反斜杠等语法取决于这行是否结束。光标所在空行的块和路径查询依旧返回空值。
 4. 输入首字后，分隔符位于读取范围内部，走下方的拆段检查。
-   仅末尾 LF 数量变化时，索引条目数保持不变。见[段尾逐键回放](history/paragraph-tails.zh-CN.md)。
+   仅末尾 LF 数量变化时，索引条目数保持不变。见[段尾逐键回放](history/editing/paragraph-tails.zh-CN.md)。
 
 ### 拆段与合段
 
@@ -520,7 +520,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 4. 段数变化时，`djot--edit-resize` 展开旧偏移，在两套新向量中插入新条目并移动后缀，
    用位置缓存的副本转移键。即使重读文本很少，重排时间和临时空间也随索引长度线性增长。
 5. `djot--edit-commit-prose` 禁止中断，发布准备好的事件和位置，合并重画范围。
-   准备阶段被打断仍可重试。旧快照保持原值。详见[多段替换和分阶段计时](history/prose-spans.zh-CN.md)。
+   准备阶段被打断仍可重试。旧快照保持原值。详见[多段替换和分阶段计时](history/editing/prose-spans.zh-CN.md)。
 
 ### 带属性的代码围栏
 
@@ -568,7 +568,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 - 带属性的独立顶层段落用 `attributed` 规则。按预扫描记录跳过属性行，用新段落正文配回原开始事件。
   空属性组也占源码位置，不能单凭开始事件上的属性值判断。定位时重新读取含属性的完整块。
 
-按项建立定位索引会增加首次全文着色的开销。见[按段、按项与整块读取的对照](history/container-edits.zh-CN.md)。
+按项建立定位索引会增加首次全文着色的开销。见[按段、按项与整块读取的对照](history/editing/container-edits.zh-CN.md)。
 
 ### 定义列表的局部更新
 
@@ -595,7 +595,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
    前面的列表标记也没有改变。若将来按容器范围着色，需重新检查这一条件。
    其他情况保留保守通知，避免先查看远处文字时漏掉围栏改变。
 
-参见[实测与回退边界](history/definition-edits.zh-CN.md)。
+参见[实测与回退边界](history/editing/definition-edits.zh-CN.md)。
 
 ### 表格的局部更新
 
@@ -611,7 +611,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 `djot--edit-table` 沿用开头事件中的属性，用当前文本的末行状态调用 `djot--parse-table`，
 并核对消费的行数。段落和表格共用 `djot--edit-links-safe-p`。如果后文标题新增了链接别名，
 且重读的文本含有 `][`，需按文档顺序重建。脚注首次引用顺序也须与原事件组一致。
-一处检查失败就丢弃整批待替换结果。参见[表格编辑测量](history/table-edit.zh-CN.md)。
+一处检查失败就丢弃整批待替换结果。参见[表格编辑测量](history/editing/table-edit.zh-CN.md)。
 
 ### 全局引用依赖
 
@@ -626,7 +626,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
   此时保留完整重建。修改脚注定义也重建，即使当前没有引用。
 - 链接和标题仍按全局上下文处理。显式定义可以改变前文，同名标签会覆盖，后面的显式 ID 会影响
   前面自动生成的 ID。格式化标题的纯文本别名在输出该标题时才登记。仅凭最终链接表无法恢复早先的查找结果。
-  运行时不维护反向索引，见[依赖实验](history/dependencies.zh-CN.md)。
+  运行时不维护反向索引，见[依赖实验](history/editing/dependencies.zh-CN.md)。
 
 ## 主模式
 
@@ -784,58 +784,58 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 倍增比和分配量，再判断是哪条路径重复扫描。`mixed-spans` 检查交替标记，
 `delayed-label` 检查连续右方括号，`quoted-pairs` 和 `crossing-pairs` 检查作用域交叉。
 `nested-simple` 检查分散开头，`unclosed-code` 检查多层未完成图片与反引号交叉。
-[配对索引测量](history/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
+[配对索引测量](history/parser/inline-pairs.zh-CN.md)同时列出 cons、向量槽位和字符串字符分配量。
 这组测试不能证明所有输入都具有线性复杂度。
 
-比较普通文档的历史版本时，按[性能基线的复现步骤](history/guide-history.zh-CN.md#复现)
+比较普通文档的历史版本时，按[性能基线的复现步骤](history/parser/guide-history.zh-CN.md#复现)
 运行 [guide_history.py](../bench/guide_history.py)。各版本在新进程中使用同一份指南和计时函数，
 计时后核对两条 HTML 路径。对照相邻提交时按轮次配对，同时检查输出摘要和分配量。
 短计时波动明显时，加 `--interleave` 按单项交替运行各版的独立进程。
 配合 `--include-create` 可同时分开计量解析器创建（含切行与预扫描）。
-奇数个版本需要偶数个循环，让每个顺序都有反向对照，见[三版验收](history/guide-acceptance.zh-CN.md#复现)。
+奇数个版本需要偶数个循环，让每个顺序都有反向对照，见[三版验收](history/parser/guide-acceptance.zh-CN.md#复现)。
 
-原生编译时先核对加载的函数类型，见[字节码与原生对照](history/native-comp.zh-CN.md)。
-[优化等级与类型声明实验](history/native-study.zh-CN.md)在隔离副本中比较 `speed` 和 `safety`。
+原生编译时先核对加载的函数类型，见[字节码与原生对照](history/parser/native-comp.zh-CN.md)。
+[优化等级与类型声明实验](history/parser/native-study.zh-CN.md)在隔离副本中比较 `speed` 和 `safety`。
 全模块 `speed 3` 可能绕过 advice，调用计数为零时应先检查编译器是否生成了直接调用。
 
-定位耗时时，加 `--phases` 运行[分阶段测量](history/guide-phases.zh-CN.md)。
+定位耗时时，加 `--phases` 运行[分阶段测量](history/parser/guide-phases.zh-CN.md)。
 [阶段计时脚本](../bench/bench-phases.el)从直接渲染中分离预扫描、块读取、行内处理和写出，
 再与无插桩的入口对照。标题行内解析包含在行内时间里，配对耗时也只算一次。
 
-评估单项收益时参考[隔离实验](history/guide-isolation.zh-CN.md)。
+评估单项收益时参考[隔离实验](history/parser/guide-isolation.zh-CN.md)。
 其中的跳过检查和结果回放只用于估算上限，不能移植到运行时。正式修改仍需重新核对
-完整输出、旧快照、默认 GC 和深层输入。正式版本的[逐项复测](history/guide-recovery.zh-CN.md)
+完整输出、旧快照、默认 GC 和深层输入。正式版本的[逐项复测](history/parser/guide-recovery.zh-CN.md)
 使用 `djot-bench-recovery`，无需替换函数。
 
 改动引用名缓存或图片事件时，运行 `djot-bench-output-sizes`。
 [等事件数的三组输入](complexity.zh-CN.md#隐式引用事件载荷与-html-展开)分别检查临时字符串、
 事件中保留的引用名和 HTML 中重复写出的网址。
 
-定位多行容器的重复扫描时，按[块级测量](history/block-scans.zh-CN.md)运行
+定位多行容器的重复扫描时，按[块级测量](history/parser/block-scans.zh-CN.md)运行
 `djot-bench-block-scans` 和 `djot-bench-block-visits`。前者分开测量解析器创建和
 后续 Pull，后者用源码统计实际跳过的空白和去前缀后的字符数。对照同字节数的
 `scan-lists` 与 `plain-tail`、`list-code` 与 `plain-code`，可以区分定义预扫描和块读取。
 `djot-bench-pathological` 另按上游 20 组构造做缩放测量。
 
-[缓存测量](history/cache-space.zh-CN.md)分开检查累计向量分配、行内临时结构的峰值和
+[缓存测量](history/parser/cache-space.zh-CN.md)分开检查累计向量分配、行内临时结构的峰值和
 编辑后旧对象的存活情况。[测量脚本](../bench/bench-memory.el)在内存中的函数副本插入采样点。
 更改行内循环或编辑索引结构时须核对插入位置。弱引用检查会主动触发 GC，应单独运行。
 
-比较全量、Pull 和直接渲染时，按[事件分配与垃圾回收](history/event-gc.zh-CN.md)运行
+比较全量、Pull 和直接渲染时，按[事件分配与垃圾回收](history/parser/event-gc.zh-CN.md)运行
 `djot-bench-events`。每条路径都从原文开始。默认设置下保留自动 GC，并分别记录首次调用
 和整轮的回收次数。64 MiB 对照要求计时期间没有 GC。修改分批策略时，核对事件顺序、
 非空批次数和最大批，尤其要比较多个独立段落与同一份内容放入一个 div 的结果。
-另用 `djot-bench-frames` [比较首条事件与读完整篇](history/block-frames.zh-CN.md)，
+另用 `djot-bench-frames` [比较首条事件与读完整篇](history/parser/block-frames.zh-CN.md)，
 分开统计根帧、子正文帧与解析器数量。
 
-修改编辑缓存时，按[大文档编辑与索引重建](history/buffer-edit.zh-CN.md#复现)运行
+修改编辑缓存时，按[大文档编辑与索引重建](history/editing/buffer-edit.zh-CN.md#复现)运行
 [编辑基准](../bench/bench-edit.el)。`djot-bench-edit` 分离首次建索引、重复查询、编辑和完整预览。
 `djot-bench-edit-rebuild` 分别在先查块和先取事件时统计清理旧索引的耗时。
 `djot-bench-edit-check` 用固定种子回放修改，检查事件、块位置、HTML 和旧快照。
-[整数索引复测](history/integer-offsets.zh-CN.md)另检查多次编辑后才查询的情况，以及重建后的回收成本。
+[整数索引复测](history/editing/integer-offsets.zh-CN.md)另检查多次编辑后才查询的情况，以及重建后的回收成本。
 
 [深度基准](../bench/bench-depth.el)分开检查预扫描与完整解析。下面两条命令在上限 400 下，
-分别复测[历史失败点](history/block-depth.zh-CN.md)、每组的 N = 256 和对照组的 N = 1,024。
+分别复测[历史失败点](history/parser/block-depth.zh-CN.md)、每组的 N = 256 和对照组的 N = 1,024。
 始终加载基准源码，只切换解析器。要从 1 逐一查找失败点，可改用较慢的 `djot-bench-depth`。
 
 ```sh
@@ -845,7 +845,7 @@ emacs -Q --batch -L . -l ./djot.elc -l bench/bench-depth.el -f djot-bench-depth-
 
 ## 整篇文档与保留的实现差异
 
-[阶段复核](history/stage-one.zh-CN.md)给出了每个回退的编号和对照输入位置。
+[阶段复核](history/origins/stage-one.zh-CN.md)给出了每个回退的编号和对照输入位置。
 执行[复核命令](../test/corpus/README.md#第一阶段复核)时先看 `regressions.jsonl`，再按集合查找
 `cases.jsonl`。新版本输出如有变化，需要重新验证对照，不要直接沿用历史归因。
 

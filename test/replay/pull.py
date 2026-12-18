@@ -22,7 +22,7 @@ from reduce import worker
 
 PARENT = "b56a149bc79bbbe8104681a040f50c2d374d39ad"
 TARGET = "009f1c059816f86a1ad9ec077a68e540ccf994dd"
-# Archived in docs/history/pull-replay.zh-CN.md.  The order includes duplicates.
+# Archived in docs/history/origins/pull-replay.zh-CN.md.  The order includes duplicates.
 INPUT_SHA256 = "e551ebbf50a435a911550f04029ad452aefabe9acc7a4bac7d60519608d1ec5a"
 OUTPUT_SHA256 = "0e9acb6775e470e85ca9fea45346655e617dc5cf802377a2b10d7c51317aebaf"
 FLAGS = ["-Q", "--batch", "--eval", "(setq native-comp-jit-compilation nil)"]

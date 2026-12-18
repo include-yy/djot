@@ -360,7 +360,7 @@ events. Repeated queries between edits return the cached list directly.
 
 Both indexes store integer character positions. Local edits defer shifts
 of later entries until lookup, without attaching markers to the buffer.
-See the [index rebuild measurements (中文)](docs/history/integer-offsets.zh-CN.md).
+See the [index rebuild measurements (中文)](docs/history/editing/integer-offsets.zh-CN.md).
 
 Paragraphs qualify when blank lines or document edges isolate them and their
 lines can be recognized as ordinary prose. Adding blank lines at the end of
@@ -563,7 +563,7 @@ DJOT_JS=../djot.js/dist/djot.js \
   emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el -f ert-run-tests-batch-and-exit
 ```
 
-The [stage-one review](docs/history/stage-one.zh-CN.md) covers seven
+The [stage-one review](docs/history/origins/stage-one.zh-CN.md) covers seven
 independently numbered stress sets and 11 complete inputs. The offline
 `djot-spec-documents` test compares seven repository documents with pinned
 djot.js output digests and checks the pull and full event streams.
@@ -628,17 +628,17 @@ destinations. The `mixed-spans` case alternates strong and emphasis inside
 spans. Each step doubles the number of pairs. Compare elapsed time and
 allocations across steps to detect repeated scans.
 
-The [block scan benchmarks (中文)](docs/history/block-scans.zh-CN.md)
+The [block scan benchmarks (中文)](docs/history/parser/block-scans.zh-CN.md)
 measure parser creation and Pull separately, including equal-size inputs
 with and without definitions or code fences. The same guide covers scaled
 versions of all 20 upstream pathological inputs.
 
 Run `djot-bench-events` from the same benchmark file to compare full
 parsing, Pull and direct HTML with the caller's GC settings and a local
-64 MiB threshold. See [event allocation and GC measurements (中文)](docs/history/event-gc.zh-CN.md).
+64 MiB threshold. See [event allocation and GC measurements (中文)](docs/history/parser/event-gc.zh-CN.md).
 
-For native builds, see the [bytecode comparison (中文)](docs/history/native-comp.zh-CN.md)
-and [compiler settings study (中文)](docs/history/native-study.zh-CN.md).
+For native builds, see the [bytecode comparison (中文)](docs/history/parser/native-comp.zh-CN.md)
+and [compiler settings study (中文)](docs/history/parser/native-study.zh-CN.md).
 The parser leaves native compilation settings at the caller's defaults.
 
 ## Remaining work

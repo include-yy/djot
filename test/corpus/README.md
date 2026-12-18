@@ -162,7 +162,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
 运行时的选择和回退方式见[结构查询的边界](../../docs/architecture.zh-CN.md#结构查询的边界)。
 
 [离线探针](query-audit.el)对照顶层块、内部区间、事件和选定位置的公开路径，详见
-[结果与反例](../../docs/history/query-index.zh-CN.md)。在根目录运行，选择尚未使用的输出目录。
+[结果与反例](../../docs/history/query/query-index.zh-CN.md)。在根目录运行，选择尚未使用的输出目录。
 
 ```sh
 python -B -c "from pathlib import Path; Path('scratch/q0').mkdir(parents=True)"
@@ -170,7 +170,7 @@ python -B test/corpus/generate.py scratch/q0/input.json
 emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
   -l ./test/corpus/query-audit.el -f djot-query-audit \
   scratch/q0/input.json scratch/q0/result.txt
-git diff --no-index -- docs/history/query-audit.txt scratch/q0/result.txt
+git diff --no-index -- docs/history/query/query-audit.txt scratch/q0/result.txt
 ```
 
 第一个参数是按顺序排列的 JSON 字符串数组，第二个是新输出文件。探针只对内置的手写样例打印全文，
@@ -199,11 +199,11 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 
 复测字节码时先严格编译上面四份文件，把加载参数的 `.el` 换成 `.elc`。
 整批入口比较父子、双向兄弟遍历与独立缓冲区的直接枚举，输出文档数和逻辑节点数。
-计数去掉虚拟文档根，每个顶层块只计一次。有效期、坐标及限制见[设计记录](../../docs/history/query-nodes.zh-CN.md)。
+计数去掉虚拟文档根，每个顶层块只计一次。有效期、坐标及限制见[设计记录](../../docs/history/query/query-nodes.zh-CN.md)。
 
 ### Q2 查询语义
 
-[实验约定](../../docs/history/query-semantics.zh-CN.md)中的查询只用于离线对照。
+[实验约定](../../docs/history/query/query-semantics.zh-CN.md)中的查询只用于离线对照。
 [测试文件](query-semantics.el)复用 Q0 的原始样例和 Q1 的遍历，另有独立的逐字符路径参照。
 在根目录依次加载三个探针。第一条命令执行 Q1 和 Q2 的 ERT，第二条单独枚举所有区间。
 
@@ -258,7 +258,7 @@ DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-
 ```
 
 两种输出都按捕获名、类型和绝对半开坐标核对。基准中 `new_keys` 是本次查询增加的定位单元数，
-三种方法和各缓存状态的定义见[结果与限制](../../docs/history/query-execution.zh-CN.md)。
+三种方法和各缓存状态的定义见[结果与限制](../../docs/history/query/query-execution.zh-CN.md)。
 
 ### Q4 Imenu 对照
 
@@ -327,7 +327,7 @@ done
 ```
 
 `direct` 是主线，`capture` 共享回调，`closure` 为每个候选行创建闭包，`table` 预先查好样式。
-博客命令输出 HTML 到本地文件，计时报告写到终端。方法和取舍见[实验记录](../../docs/history/query-font-lock.zh-CN.md)。
+博客命令输出 HTML 到本地文件，计时报告写到终端。方法和取舍见[实验记录](../../docs/history/query/query-font-lock.zh-CN.md)。
 
 ### Font Lock 着色回放
 
@@ -367,7 +367,7 @@ python3 -B test/corpus/matklad.py --bench
   和 Node.js 重新验证全部参考值。博客的[自定义渲染器](https://github.com/matklad/matklad.github.io/blob/7ebf762dee4baa9cffd506495021c998fc29a02b/src/djot.ts)
   会加日期、标题链接和代码着色，因此不直接对照网页。
 - `--bench` 额外测量《Why Not Rust?》第 3 行普通段落和第 82 行定义列表中的一次输入。
-  分步计数与整次输入独立测量，详见[位置标记与分配量](../../docs/history/source-allocation.zh-CN.md)。
+  分步计数与整次输入独立测量，详见[位置标记与分配量](../../docs/history/editing/source-allocation.zh-CN.md)。
   默认 CI 严格编译测试入口，并离线检查清单与差异判定。只有显式运行本脚本才检查外部文章。
 
 ### 已知的列表差异
@@ -649,7 +649,7 @@ python3 -B test/corpus/origins.py --history --jotdown ../jotdown
 
 输出中的 `js/` 使用输入起始行号，`guide#` 使用指南编号，`jotdown/` 使用文件内样例编号。
 列出相同的输入只能帮助查找线索，不能确认来源。旧版本与样例的差异不计为 CI 回退。
-结果和证据边界见[设计决策记录](../../docs/history/decisions.zh-CN.md#跨版本复测)。
+结果和证据边界见[设计决策记录](../../docs/history/origins/decisions.zh-CN.md#跨版本复测)。
 
 ## 残缺输入与编辑回放
 
@@ -693,7 +693,7 @@ python3 test/corpus/review.py --djot-js ../djot-js-reference/lib \
 `signal` 为当前差异的对照信号。以括号为例，`controls.bracket.actual` 和 `controls.bracket.reference` 分别保留对应改写，
 表示两端对改写后输入的完整输出都等于原来这一方的 HTML。符号对照在渲染后把占位词还原成
 `:x_y:`。多个机制命中计为 `multiple`。`unresolved` 表示这批改写尚未给出证据。
-非 BMP 文本跳过基于 JS 事件偏移的对照。块结构和整篇文档采用[逐例核对](../../docs/history/stage-one.zh-CN.md)。
+非 BMP 文本跳过基于 JS 事件偏移的对照。块结构和整篇文档采用[逐例核对](../../docs/history/origins/stage-one.zh-CN.md)。
 
 `--verify` 同时比较解析器源码、各组紧凑 UTF-8 JSON 的输入与三份输出摘要、分类计数、
 回退编号及回退证据摘要。阶段清单固定不变。新提交去掉 `--verify` 即可生成候选报告，

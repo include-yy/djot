@@ -1,24 +1,35 @@
 # Development history
 
+The [full evolution chronicle and replay guide (中文)](chronicle.zh-CN.md) covers all 153 mainline commits from `f73ec0e` through `ee35472` (including commits 98–153 across `djot-mode`, incremental editing E1–E12, structural queries Q1–Q6, Emacs 32 MPS / Windows allocator studies, and Roadmap 2 Phase A & B architecture refactoring), with structural evolution metrics and topic maps for writing technical posts.
+
+## Directory layout
+
+- Top-level files: overview indices (`README.md`, `chronicle.zh-CN.md`, `provenance.zh-CN.md`, `commit-history.zh-CN.md`) and the early 60-commit throughput chart (`throughput.png`, `throughput.csv`).
+- `origins/`: original parser breakdown, design decisions, Pull replay, evidence review, context-free handoff and stage-one review.
+- `parser/`: block depth, block frames, scan/pathological benchmarks, guide recovery phases, inline pairs, native-comp and parser cost studies.
+- `editing/`: source ranges, integer offsets, incremental editing studies (E0–E12), definition-list/table/container local updates and cache reviews.
+- `query/`: structural path query prototypes and benchmarks (Q0–Q6).
+- `emacs-gc/`: Emacs 32 MPS vs classic GC studies (M1–M7), Windows hybrid buffer allocator (`w32heap-hybrid`), C allocation profile (`w0a-profile`) and long soak tests (`w6-soak`).
+
 The [commit index (中文)](provenance.zh-CN.md) covers the first 97 mainline commits through `7cae97c`. It links to historical tests, implementation details and measurements, with a worked example of lazy Pull parsing.
 
-The [first implementation](initial.zh-CN.md) and [design decisions](decisions.zh-CN.md) trace the original parser, the test cases shared with jotdown and djot.js, and the trade-offs behind later changes.
+The [first implementation](origins/initial.zh-CN.md) and [design decisions](origins/decisions.zh-CN.md) trace the original parser, the test cases shared with jotdown and djot.js, and the trade-offs behind later changes.
 
-The [lazy Pull replay](pull-replay.zh-CN.md) compares a separate implementation of the parser change in `009f1c0` with its parent and the historical patch. It includes a [replay script](../../test/replay/pull.py) and [raw measurements](pull-replay.csv).
+The [lazy Pull replay](origins/pull-replay.zh-CN.md) compares a separate implementation of the parser change in `009f1c0` with its parent and the historical patch. It includes a [replay script](../../test/replay/pull.py) and [raw measurements](origins/pull-replay.csv).
 
-The [evidence review](evidence.zh-CN.md) records the maintainer's decision to keep the mainline implementation, identifies gaps in the historical record and compares the first measurements with a [second run](pull-audit.csv).
+The [evidence review](origins/evidence.zh-CN.md) records the maintainer's decision to keep the mainline implementation, identifies gaps in the historical record and compares the first measurements with a [second run](origins/pull-audit.csv).
 
-The [handoff review](handoff.zh-CN.md) records what a new agent could reproduce offline from a mainline clone. Run `python3 -B test/replay/handoff.py` from the repository root to repeat the three checks.
+The [handoff review](origins/handoff.zh-CN.md) records what a new agent could reproduce offline from a mainline clone. Run `python3 -B test/replay/handoff.py` from the repository root to repeat the three checks.
 
-The [source range study (中文)](ranges.zh-CN.md) compares an event side table, a block-local tree and a flat vector with parent indices. It measures construction, position queries, local edits and the cost of disabled recording on Emacs 30.1 and 32.0.50.
+The [source range study (中文)](editing/ranges.zh-CN.md) compares an event side table, a block-local tree and a flat vector with parent indices. It measures construction, position queries, local edits and the cost of disabled recording on Emacs 30.1 and 32.0.50.
 
-The [editing allocation study (中文)](source-allocation.zh-CN.md) measures a large definition list in a real blog post. Tracking the right edge of each source slice cut cons allocation by 82% for that edit.
+The [editing allocation study (中文)](editing/source-allocation.zh-CN.md) measures a large definition list in a real blog post. Tracking the right edge of each source slice cut cons allocation by 82% for that edit.
 
-The [incremental editing study (中文)](incremental-architecture.zh-CN.md) isolates event updates, source ranges and JIT Lock invalidation in definition lists from 10 KiB to 10 MiB. The prototype runs only in benchmark buffers.
+The [incremental editing study (中文)](editing/incremental-architecture.zh-CN.md) isolates event updates, source ranges and JIT Lock invalidation in definition lists from 10 KiB to 10 MiB. The prototype runs only in benchmark buffers.
 
-The [definition list measurements (中文)](definition-edits.zh-CN.md) cover the editor implementation, with first, middle and last item edits and full-parse fallback tests.
+The [definition list measurements (中文)](editing/definition-edits.zh-CN.md) cover the editor implementation, with first, middle and last item edits and full-parse fallback tests.
 
-The [string copying study (中文)](string-copies.zh-CN.md) separates buffer extraction, line splitting, prefix trimming, table cells and multiline joins. It also checks whether retaining a small result keeps the original document alive.
+The [string copying study (中文)](editing/string-copies.zh-CN.md) separates buffer extraction, line splitting, prefix trimming, table cells and multiline joins. It also checks whether retaining a small result keeps the original document alive.
 
 [逐提交改进记录（中文）](commit-history.zh-CN.md) covers every mainline commit through `f93bc6c`, its parent-relative throughput and the workloads affected by its changes.
 

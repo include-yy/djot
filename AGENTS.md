@@ -8,7 +8,7 @@
 
 追查代码由来时，先看[提交索引](docs/history/provenance.zh-CN.md)和[复核原则](docs/roadmap.zh-CN.md#复核原则)。区分当时的说明、今天复现的行为和对原始动机的推断。
 
-需要复核早、中、晚期代表性改动时，从仓库根目录运行 `python -B test/replay/handoff.py`。参阅[交接走查](docs/history/handoff.zh-CN.md)区分本地实测与历史记录。
+需要复核早、中、晚期代表性改动时，从仓库根目录运行 `python -B test/replay/handoff.py`。参阅[交接走查](docs/history/origins/handoff.zh-CN.md)区分本地实测与历史记录。
 
 ## 目录约定
 
