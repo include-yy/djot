@@ -390,7 +390,7 @@ DELTA is the change to LEFT's level relative to RIGHT's level."
               (let ((start (+ (point) (djot--first-nonblank-pos line))))
                 (push (cons (+ start depth -1) (and (> delta 0) "#")) edits)))
             (forward-line 1))
-          (djot--edit-lines beg end)))
+          (djot--edit-read-lines beg end)))
   edits)
 
 (defun djot--heading-edits (delta subtree)
@@ -503,17 +503,18 @@ Insert a blank line if two adjacent headings would otherwise merge."
 (defun djot--lint-collect ()
   "Read the widened buffer once and return (BEG END MESSAGE) in source order."
   (let* ((case-fold-search nil)
-         (parser (djot--edit-parser (point-min) (point-max) t))
+         refs
+         (obs (djot--make-observer
+               nil nil nil
+               (lambda (text smap beg end cell)
+                 (when-let* ((a (and (< beg end)
+                                     (djot--slice-map-pos smap beg)))
+                             (b (djot--slice-map-end smap text end)))
+                   (push (list (1+ a) (1+ b) cell) refs)))))
+         (parser (djot--edit-parser (point-min) (point-max) obs))
          (notes (djot--ctx-footnotes (djot--parser-ctx parser)))
          (ids (make-hash-table :test #'equal))
-         (images 0) refs problems event
-         ;; Bind only after prescan.  The cell for an implicit reference
-         ;; may still be pending when we first see its source range.
-         (djot--reference-function
-          (lambda (text beg end cell)
-            (when-let* ((a (djot--source-pos text beg))
-                        (b (djot--source-end text end)))
-              (push (list (1+ a) (1+ b) cell) refs)))))
+         (images 0) problems event)
     (while (setq event (djot-parser-next parser))
       ;; Markup within an image description contributes only alt text.
       (when (zerop images) (djot--lint-add-ids event ids))

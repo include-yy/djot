@@ -51,33 +51,58 @@
 (require 'cl-lib)
 (require 'subr-x)
 
-;; The optional editor binds these only while reading a private source
-;; copy.  Do not allocate source records or change public event payloads
-;; during ordinary parsing.  Evaluate coordinates only when requested.
-(defvar djot--source-inline-function nil)
-(defvar djot--source-block-function nil)
-(defvar djot--definition-item-function nil
-  "Optional observer of top-level definition items during editor indexing.")
-(defvar djot--definition-function nil
-  "Optional observer of definition writes during a navigation scan.
-Called with TABLE, KEY, LINE and marker offset.  TABLE is the symbol
-`heading' for an emitted ID.  When merging notes, LINE is the source
-table and the offset is nil.")
+;; Optional explicit parse observer passed via `djot--ctx' instead of
+;; dynamic globals.  Normal parsing leaves the observer nil with zero
+;; extra allocation.
+(oclosure-define (djot--observer
+                  (:predicate djot--observer-p))
+  "Explicit parse observer for editor source indexing, lint and navigation.
+Callable as (funcall OBS KIND &rest ARGS) for `block', `inline', `def'
+or `ref', with direct typed slot accessors for fast nil checks."
+  (on-block :mutable nil)
+  (on-inline :mutable nil)
+  (on-def :mutable nil)
+  (on-ref :mutable nil))
 
-(defmacro djot--record-definition (table key line pos)
-  "Report the position of KEY to the optional definition observer."
-  `(when djot--definition-function
-     (funcall djot--definition-function ,table ,key ,line ,pos)))
+(defun djot--make-observer (&optional on-block on-inline on-def on-ref)
+  "Create a `djot--observer' oclosure with optional callbacks."
+  (oclosure-lambda (djot--observer
+                    (on-block on-block)
+                    (on-inline on-inline)
+                    (on-def on-def)
+                    (on-ref on-ref))
+      (kind &rest args)
+    (let ((fn (pcase kind
+                ('block on-block)
+                ('inline on-inline)
+                ('def on-def)
+                ('ref on-ref))))
+      (when fn (apply fn args)))))
 
-(defmacro djot--source-inline (type text beg end &optional from to)
-  "Report TEXT[BEG..END) of TYPE with optional body bounds FROM and TO."
-  `(when djot--source-inline-function
-     (funcall djot--source-inline-function ,type ,text ,beg ,end ,from ,to)))
+(defmacro djot--obs-def (obs table key source pos)
+  "Report definition write of KEY in TABLE at POS to OBS when present."
+  `(when-let* ((fn (and ,obs (djot--observer--on-def ,obs))))
+     (funcall fn ,table ,key ,source ,pos)))
 
-(defmacro djot--source-block (type beg end &optional body close)
-  "Report a TYPE block spanning BEG..END with optional BODY and CLOSE offsets."
-  `(when djot--source-block-function
-     (funcall djot--source-block-function ,type ,beg ,end ,body ,close)))
+(defmacro djot--obs-block (obs type beg end &optional body close)
+  "Report block TYPE spanning BEG..END with BODY and CLOSE to OBS."
+  `(when-let* ((fn (and ,obs (djot--observer--on-block ,obs))))
+     (funcall fn ,type ,beg ,end ,body ,close)))
+
+(defmacro djot--obs-inline (in-fn smap type text beg end &optional from to)
+  "Report inline TYPE in TEXT[BEG..END) with SMAP to IN-FN when active."
+  `(when ,in-fn
+     (funcall ,in-fn ,type ,text ,smap ,beg ,end ,from ,to)))
+
+(defmacro djot--obs-ref (ref-fn smap text beg end cell)
+  "Report reference in TEXT[BEG..END) with SMAP and event CELL to REF-FN."
+  `(when ,ref-fn
+     (funcall ,ref-fn ,text ,smap ,beg ,end ,cell)))
+
+(defsubst djot--obs-inline-active-p (obs)
+  "Return non-nil when OBS observes inline spans or references."
+  (and obs (or (djot--observer--on-inline obs)
+               (djot--observer--on-ref obs))))
 
 ;;;; Character classes, whitespace and identifiers
 
@@ -530,15 +555,6 @@ If PARTIAL, an odd run of backslashes escapes the first space at EOF."
           (setq stop (if item (1+ stop) end)))))
     stop))
 
-(defsubst djot--paragraph-last-line (line partial &optional item)
-  "Trim ASCII spaces at the end of LINE, leaving tabs to the inline reader.
-If PARTIAL, an odd run of backslashes escapes the first space at
-EOF.  A single-line list ITEM retains just that space.  With a real
-line ending, leave the backslash for the hard break reader."
-  (let* ((len (length line))
-         (end (djot--paragraph-last-end line 0 len partial item)))
-    (if (= end len) line (substring line 0 end))))
-
 (defun djot--thematic-break-p (line &optional start end)
   "Return non-nil if LINE[START..END) is a Djot thematic break (3+ `-' or `*')."
   (let ((len (or end (length line)))
@@ -906,10 +922,69 @@ checked for a visible closing pipe."
           (setq i (djot--table-code-end line hit end escaped)))
          ((and (< (1+ hit) end) (= (aref line (1+ hit)) ?|))
           (when (> hit seg) (push (substring line seg hit) parts))
-          (push (if djot--source-inline-function
-                    (substring line (1+ hit) (+ hit 2))
-                  "|")
-                parts)
+          (push "|" parts)
+          (setq i (+ hit 2) seg i))
+         (t (setq i (1+ hit))))))
+    (and i (nreverse cells))))
+
+(defun djot--table-cell-with-map (line segs base)
+  "Build (TEXT . SMAP) from reversed raw (BEG . END) SEGS in LINE at BASE."
+  (let ((ordered (nreverse segs))
+        (parts nil))
+    (dolist (s ordered)
+      (push (substring line (car s) (cdr s)) parts))
+    (let* ((joined (apply #'concat (nreverse parts)))
+           (jlen (length joined))
+           (ts (djot--scan-hspace joined 0 jlen))
+           (te (djot--trim-end-hspace joined ts jlen)))
+      (if (>= ts te)
+          (cons "" nil)
+        (let ((text (if (and (= ts 0) (= te jlen))
+                        joined
+                      (substring joined ts te)))
+              (lpos 0)
+              (mapped nil))
+          (dolist (s ordered)
+            (let* ((rbeg (car s))
+                   (slen (- (cdr s) rbeg))
+                   (lend (+ lpos slen))
+                   (cs (max lpos ts))
+                   (ce (min lend te)))
+              (when (< cs ce)
+                (push (vector (- cs ts) (- ce ts)
+                              (+ base rbeg (- cs lpos)))
+                      mapped))
+              (setq lpos lend)))
+          (let ((vec (vconcat (nreverse mapped))))
+            (cons text (if (= (length vec) 1)
+                           (aref (aref vec 0) 2)
+                         vec))))))))
+
+(defun djot--split-table-cells-with-maps (line start end escaped base)
+  "Split LINE[START..END) into ((CELL . SMAP) ...) with source BASE offset."
+  (let ((i start) (seg start) cells segs)
+    (while (and i (<= i end))
+      (let* ((hit (string-match-p "[\\`|]" line i))
+             (ch (aref line hit)))
+        (cond
+         ((= ch ?|)
+          (if segs
+              (progn
+                (when (> hit seg) (push (cons seg hit) segs))
+                (push (djot--table-cell-with-map line segs base) cells)
+                (setq segs nil))
+            (let* ((s (djot--scan-hspace line seg hit))
+                   (e (djot--trim-end-hspace line s hit)))
+              (push (if (< s e)
+                        (cons (substring line s e) (+ base s))
+                      (cons "" nil))
+                    cells)))
+          (setq i (1+ hit) seg i))
+         ((= ch ?`)
+          (setq i (djot--table-code-end line hit end escaped)))
+         ((and (< (1+ hit) end) (= (aref line (1+ hit)) ?|))
+          (when (> hit seg) (push (cons seg hit) segs))
+          (push (cons (1+ hit) (+ hit 2)) segs)
           (setq i (+ hit 2) seg i))
          (t (setq i (1+ hit))))))
     (and i (nreverse cells))))
@@ -927,9 +1002,10 @@ checked for a visible closing pipe."
          (end (djot--table-final-pipe line start limit)))
     (and end (djot--table-end-visible-p line start end))))
 
-(defun djot--table-row (line &optional first limit)
+(defun djot--table-row (line &optional first limit with-maps base)
   "Read LINE[FIRST..LIMIT) as (row . CELLS), (sep . ALIGNMENTS), or nil.
-FIRST is the first nonblank position when already known."
+FIRST is the first nonblank position when already known.
+When WITH-MAPS is non-nil, each cell is (TEXT . SMAP) offset by BASE."
   (let* ((lim (or limit (length line)))
          (first (or first
                     (let ((p (djot--scan-hspace line 0 lim)))
@@ -938,15 +1014,19 @@ FIRST is the first nonblank position when already known."
       (let* ((start (1+ first))
              (end (djot--table-final-pipe line start lim)))
         (when end
-            (let* ((sep (and (memq (aref line start) '(?- ?:))
-                             (djot--table-separator-alignments line start end)))
-                   (escaped (djot--find-char line ?\\ start (1+ end))))
-              (cond
+          (let* ((sep (and (memq (aref line start) '(?- ?:))
+                           (djot--table-separator-alignments line start end)))
+                 (escaped (djot--find-char line ?\\ start (1+ end))))
+            (cond
              (sep (cons 'sep sep))
              ;; Validation skips every escaped character.  Cell splitting
              ;; unescapes only pipes, so backslashes need a separate check.
              ((or (not escaped) (djot--table-end-visible-p line start end))
-              (let ((cells (djot--split-table-cells line start end escaped)))
+              (let ((cells (if with-maps
+                               (djot--split-table-cells-with-maps
+                                line start end escaped (or base 0))
+                             (djot--split-table-cells
+                              line start end escaped))))
                 (and cells (cons 'row cells)))))))))))
 
 (defun djot--link-def-match (line &optional start end)
@@ -997,11 +1077,6 @@ Return (LABEL . BODY-START) without copying the body, or nil."
       (setq beg (1+ beg)))
     beg))
 
-(defsubst djot--strip-indent (line n)
-  "Strip up to N leading spaces or tabs from LINE."
-  (let ((i (djot--strip-indent-offset line 0 (length line) n)))
-    (if (= i 0) line (substring line i))))
-
 (defsubst djot--code-fence-close-p (line ch cnt &optional start end)
   "Return non-nil if LINE[START..END) closes a fence of >= CNT copies of CH."
   (let* ((len (or end (length line)))
@@ -1017,7 +1092,7 @@ Return (LABEL . BODY-START) without copying the body, or nil."
 
 (cl-defstruct (djot--ctx (:type vector) (:constructor djot--make-ctx))
   "Document-wide parse context shared between Pass 1 and Pass 2."
-  links footnotes used-ids src no-final-lf)
+  links footnotes used-ids src no-final-lf observer)
 
 (cl-defstruct (djot--ir (:type vector) (:constructor djot--make-ir))
   "Flat block IR node with exact 0-based offsets in the source string."
@@ -1066,7 +1141,7 @@ EXTRA holds kind-specific data: div colon width, `djot--list-meta',
 (cl-defstruct (djot--bstate (:type vector) (:constructor djot--make-bstate))
   "Mutable Pass 1 block-scanner state."
   src len cstack cdepth leaf line-no next-pos headings used-ids
-  same-line-frames note-depth multibyte-p no-lf)
+  same-line-frames note-depth multibyte-p no-lf observer)
 
 ;;;; Pass 1 Helpers: Bounded Lookups, Attributes & IR Builders
 
@@ -1158,76 +1233,45 @@ Return resulting column offset, or nil if any physical container mismatches."
       (setq ci (1+ ci)))
     (and ok col)))
 
-;; Block attribute source is either:
-;;  - [lines-vec next-line current-line limit] (legacy line-vector mode)
-;;  - [src-str next-pos current-line (cstack . cdepth)] (raw-string mode)
+;; Block attribute source: [src-str next-pos current-line (cstack . cdepth)].
 (defun djot--next-attr-line (source)
   "Advance SOURCE to a nonblank continuation starting with a space."
   (when source
-    (let ((backing (djot--attr-src-lines source)))
-      (if (vectorp backing)
-          (let ((i (djot--attr-src-next-line source)))
-            (when (< i (djot--attr-src-limit source))
-              (let ((line (aref backing i)))
-                (when (and (> (length line) 0) (= (aref line 0) ?\s)
-                           (not (djot--blank-line-p line)))
-                  (setf (djot--attr-src-next-line source) (1+ i)
-                        (djot--attr-src-current-line source) line)))))
-        (let* ((src backing)
-               (pos (djot--attr-src-next-line source))
-               (slen (length src))
-               (lim (djot--attr-src-limit source)))
-          (when (< pos slen)
-            (let* ((nl (string-search "\n" src pos))
-                   (raw-end (or nl slen))
-                   (lend (if (and nl (> raw-end pos)
-                                  (= (aref src (1- raw-end)) ?\r))
-                             (1- raw-end) raw-end))
-                   (after (if nl (1+ nl) slen))
-                   (cstack (car lim))
-                   (cdepth (cdr lim))
-                   (col (djot--match-prefix-on-line
-                         src pos lend cstack cdepth))
-                   (div-width nil))
-              ;; A closing fence for an enclosing div terminates attributes.
-              (let ((k (1- cdepth)))
-                (while (and (> k 0) (null div-width))
-                  (let ((fk (djot--cframe-kind (aref cstack k))))
-                    (cond ((eq fk 'div)
-                           (setq div-width
-                                 (djot--cframe-extra (aref cstack k))))
-                          ((eq fk 'blockquote) (setq k 0))))
-                  (setq k (1- k))))
-              (when (and col (< col lend) (= (aref src col) ?\s))
-                (let ((fpos (djot--scan-hspace src col lend)))
-                  (when (and (< fpos lend)
-                             (not (and div-width
-                                       (djot--div-closer-p
-                                        src fpos lend div-width))))
-                    (let ((line (substring src col lend)))
-                      (setf (djot--attr-src-next-line source) after
-                            (djot--attr-src-current-line source)
-                            line))))))))))))
-
-(defun djot--try-block-attrs (lines idx &optional limit)
-  "Read standalone attribute groups in LINES starting at IDX before LIMIT.
-Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
-  (let* ((limit (or limit (length lines)))
-         (line (djot--trim-ws (aref lines idx)))
-         (next (1+ idx))
-         (source (and (< next limit)
-                      (string-prefix-p " " (aref lines next))
-                      (vector lines next line limit)))
-         (res (djot--parse-attrs-at line 0 nil source)))
-    (when res
-      (when source
-        (setq next (djot--attr-src-next-line source)
-              line (djot--attr-src-current-line source)))
-      (when (< (cdr res) (length line))
-        (setq res (djot--more-attrs line res (length line) t)))
-      (when (= (cdr res) (length line))
-        (setcdr res next)
-        res))))
+    (let* ((src (djot--attr-src-lines source))
+           (pos (djot--attr-src-next-line source))
+           (slen (length src))
+           (lim (djot--attr-src-limit source)))
+      (when (< pos slen)
+        (let* ((nl (string-search "\n" src pos))
+               (raw-end (or nl slen))
+               (lend (if (and nl (> raw-end pos)
+                              (= (aref src (1- raw-end)) ?\r))
+                         (1- raw-end) raw-end))
+               (after (if nl (1+ nl) slen))
+               (cstack (car lim))
+               (cdepth (cdr lim))
+               (col (djot--match-prefix-on-line
+                     src pos lend cstack cdepth))
+               (div-width nil))
+          ;; A closing fence for an enclosing div terminates attributes.
+          (let ((k (1- cdepth)))
+            (while (and (> k 0) (null div-width))
+              (let ((fk (djot--cframe-kind (aref cstack k))))
+                (cond ((eq fk 'div)
+                       (setq div-width
+                             (djot--cframe-extra (aref cstack k))))
+                      ((eq fk 'blockquote) (setq k 0))))
+              (setq k (1- k))))
+          (when (and col (< col lend) (= (aref src col) ?\s))
+            (let ((fpos (djot--scan-hspace src col lend)))
+              (when (and (< fpos lend)
+                         (not (and div-width
+                                   (djot--div-closer-p
+                                    src fpos lend div-width))))
+                (let ((line (substring src col lend)))
+                  (setf (djot--attr-src-next-line source) after
+                        (djot--attr-src-current-line source)
+                        line))))))))))
 
 (defun djot--try-block-attrs-src (src fpos line-end next-pos cstack cdepth)
   "Read standalone block attribute groups at SRC[FPOS..LINE-END).
@@ -1381,6 +1425,12 @@ SMAP is a value returned by `djot--slice-map-create'."
       (cons (+ smap beg) (+ smap end))
     (cons (djot--slice-map-pos smap beg)
           (djot--slice-map-pos smap end))))
+
+(defun djot--slice-map-end (smap text end)
+  "Map exclusive logical END in TEXT through SMAP after trailing whitespace."
+  (while (and (> end 0) (djot--ws-char-p (aref text (1- end))))
+    (setq end (1- end)))
+  (and (> end 0) (1+ (djot--slice-map-pos smap (1- end)))))
 
 (defconst djot--block-starter-table
   (let ((v (make-vector 128 nil)))
@@ -1647,7 +1697,7 @@ previous slice's LF, extend the previous slice in place."
                 (url (if slices
                          (concat url0 (djot--slices-text src slices ""))
                        url0)))
-           (djot--record-definition links label src beg)
+           (djot--obs-def (djot--bstate-observer bs) links label src beg)
            (puthash label (cons url attrs) links)
            (djot--ir-push
             out (djot--make-ir :kind 'link-def :beg beg :end end
@@ -1656,13 +1706,13 @@ previous slice's LF, extend the previous slice in place."
                                :meta label))
            (djot--cframe-touch-end cf end)))))))
 
-(defun djot--pass1-merge-notes (src-table dst-table &optional overwrite)
+(defun djot--pass1-merge-notes (src-table dst-table &optional overwrite obs)
   "Merge footnote entries from SRC-TABLE into DST-TABLE.
 When OVERWRITE is nil, only fill missing keys."
   (when src-table
     (maphash (lambda (key val)
                (when (or overwrite (not (gethash key dst-table)))
-                 (djot--record-definition dst-table key src-table nil)
+                 (djot--obs-def obs dst-table key src-table nil)
                  (puthash key val dst-table)))
              src-table)))
 
@@ -1741,20 +1791,21 @@ When OVERWRITE is nil, only fill missing keys."
                                 (make-hash-table :test #'equal :size 4))))
               (child-direct (djot--fn-scope-direct cscope))
               (child-nested (djot--fn-scope-nested cscope)))
-         (djot--record-definition direct label (djot--bstate-src bs)
-                                  (djot--fn-scope-pos cscope))
-         (puthash label body direct)
-         ;; Bubble nested notes up with O(1) transfer when parent bucket empty.
-         (when child-direct
-           (let ((nested (djot--fn-scope-nested oscope)))
-             (if (or (null nested) (zerop (hash-table-count nested)))
-                 (setf (djot--fn-scope-nested oscope) child-direct)
-               (djot--pass1-merge-notes child-direct nested nil))))
-         (when child-nested
-           (let ((nested (djot--fn-scope-nested oscope)))
-             (if (or (null nested) (zerop (hash-table-count nested)))
-                 (setf (djot--fn-scope-nested oscope) child-nested)
-               (djot--pass1-merge-notes child-nested nested nil))))
+         (let ((obs (djot--bstate-observer bs)))
+           (djot--obs-def obs direct label (djot--bstate-src bs)
+                          (djot--fn-scope-pos cscope))
+           (puthash label body direct)
+           ;; Bubble nested notes up in O(1) when parent bucket is empty.
+           (when child-direct
+             (let ((nested (djot--fn-scope-nested oscope)))
+               (if (or (null nested) (zerop (hash-table-count nested)))
+                   (setf (djot--fn-scope-nested oscope) child-direct)
+                 (djot--pass1-merge-notes child-direct nested nil obs))))
+           (when child-nested
+             (let ((nested (djot--fn-scope-nested oscope)))
+               (if (or (null nested) (zerop (hash-table-count nested)))
+                   (setf (djot--fn-scope-nested oscope) child-nested)
+                 (djot--pass1-merge-notes child-nested nested nil obs)))))
          ;; Emit a source-only footnote-def marker in parent's output stream.
          (let ((pout (djot--cframe-out parent))
                (nbeg (djot--fn-scope-pos cscope))
@@ -2439,8 +2490,9 @@ Return non-nil if the line was consumed by the active leaf."
         (unless (or (string-empty-p norm) (gethash norm links))
           (puthash norm (cons (concat "#" sec-id) nil) links))))))
 
-(defun djot--block-parse (src)
+(defun djot--block-parse (src &optional observer)
   "Run Pass 1 single-pass open-container block parse on plain string SRC.
+Optional OBSERVER is a `djot--observer' oclosure stored in the context.
 Return (BLOCKS-VECTOR . CTX)."
   (let* ((len (length src))
          (mb (> (string-bytes src) len))
@@ -2455,7 +2507,7 @@ Return (BLOCKS-VECTOR . CTX)."
          (bs (djot--make-bstate
               :src src :len len :cstack cstack :cdepth 1
               :line-no 0 :next-pos 0 :used-ids used-ids :note-depth 0
-              :multibyte-p mb :no-lf no-lf))
+              :multibyte-p mb :no-lf no-lf :observer observer))
          (pos 0))
     (aset cstack 0 doc)
     (while (< pos len)
@@ -2515,10 +2567,10 @@ Return (BLOCKS-VECTOR . CTX)."
     ;; Merge nested footnote definitions without overriding direct ones.
     (when-let* ((nested (djot--fn-scope-nested doc-scope)))
       (when (> (hash-table-count nested) 0)
-        (djot--pass1-merge-notes nested notes nil)))
+        (djot--pass1-merge-notes nested notes nil observer)))
     (let* ((ctx (djot--make-ctx :links links :footnotes notes
                                 :used-ids used-ids :src src
-                                :no-final-lf no-lf))
+                                :no-final-lf no-lf :observer observer))
            (blocks (vconcat (nreverse (cdr out)))))
       (when (djot--bstate-headings bs)
         (djot--resolve-pass1-headings (djot--bstate-headings bs) ctx))
@@ -2590,22 +2642,14 @@ Return (BLOCKS-VECTOR . CTX)."
          (attrs (djot--ir-attrs ir))
          (partial (djot--partial-slice-end-p ctx (djot--ir-end ir)))
          (text (or pre (djot--paragraph-slices-text
-                        src slices partial single-p))))
+                        src slices partial single-p)))
+         (smap (and (djot--obs-inline-active-p (djot--ctx-observer ctx))
+                    (djot--slice-map-create slices))))
     (push (if attrs (list 'start 'paragraph attrs) '(start paragraph nil))
           events)
-    (setq events (djot--push-inlines text ctx events (not partial)))
+    (setq events (djot--push-inlines text ctx events (not partial)
+                                     nil nil nil smap))
     (cons '(end paragraph) events)))
-
-(defsubst djot--push-paragraph (lines attrs ctx events partial)
-  "Emit paragraph from reversed LINES list onto reversed EVENTS using CTX.
-Kept for incremental single-paragraph reparse compatibility."
-  (setcar lines (djot--paragraph-last-line (car lines) partial))
-  (push (if attrs (list 'start 'paragraph attrs) '(start paragraph nil)) events)
-  (let ((text (if (cdr lines)
-                  (mapconcat #'identity (nreverse lines) "\n")
-                (car lines))))
-    (setq events (djot--push-inlines text ctx events (not partial))))
-  (cons '(end paragraph) events))
 
 (defun djot--emit-code-ir (src ir ctx events)
   "Emit code-block or raw-block IR node in SRC onto reversed EVENTS."
@@ -2620,9 +2664,10 @@ Kept for incremental single-paragraph reparse compatibility."
                                          ctx (djot--ir-end ir)))))
                      (djot--code-slices-text
                       src slices (djot--code-meta-indent cm) partial)))))
-    (djot--source-block (if (string-prefix-p "=" info) 'raw-block 'code-block)
-                        (djot--ir-beg ir) (djot--ir-end ir)
-                        (djot--ir-body-beg ir) (djot--ir-close-beg ir))
+    (djot--obs-block (djot--ctx-observer ctx)
+                     (if (string-prefix-p "=" info) 'raw-block 'code-block)
+                     (djot--ir-beg ir) (djot--ir-end ir)
+                     (djot--ir-body-beg ir) (djot--ir-close-beg ir))
     (if (string-prefix-p "=" info)
         (cons (list 'raw-block (substring info 1) body) events)
       (push (if (and (null attrs) (string-empty-p info))
@@ -2633,34 +2678,19 @@ Kept for incremental single-paragraph reparse compatibility."
         (push (list 'str body) events))
       (cons '(end code-block) events))))
 
-(defun djot--push-code-block (lines start end indent info attrs events
-                                     &optional partial)
-  "Emit code or raw text from LINES[START..END) onto EVENTS.
-Kept for incremental single-block reparse compatibility."
-  (let* ((count (- end start))
-         (parts (make-vector (if partial count (1+ count)) "")))
-    (dotimes (j count)
-      (aset parts j (djot--strip-indent (aref lines (+ start j)) indent)))
-    (let ((body (mapconcat #'identity parts "\n")))
-      (if (string-prefix-p "=" info)
-          (cons (list 'raw-block (substring info 1) body) events)
-        (push (if (and (null attrs) (string-empty-p info))
-                  '(start code-block (:lang "" :attrs nil))
-                (list 'start 'code-block (list :lang info :attrs attrs)))
-              events)
-        (unless (string-empty-p body)
-          (push (list 'str body) events))
-        (cons '(end code-block) events)))))
-
 (defun djot--emit-heading-ir (src ir ctx events pstate)
   "Emit heading IR node in SRC onto reversed EVENTS, updating PSTATE sections."
   (let* ((hm (djot--ir-meta ir))
+         (obs (djot--ctx-observer ctx))
          (nested (or (djot--heading-meta-nested-p hm) (null pstate)))
          (level (djot--heading-meta-level hm))
          (attrs (djot--ir-attrs ir))
+         (slices (djot--heading-meta-slices hm))
          (text (or (djot--heading-meta-text hm)
-                   (djot--slices-text src (djot--heading-meta-slices hm) "\n")))
-         (inlines (djot--parse-inlines text ctx))
+                   (djot--slices-text src slices "\n")))
+         (smap (and (djot--obs-inline-active-p obs)
+                    (djot--slice-map-create slices)))
+         (inlines (djot--parse-inlines text ctx nil nil smap))
          (explicit-id (cdr (assoc "id" attrs)))
          (known-id (and (not explicit-id) (djot--heading-meta-id hm)))
          (registered (and known-id (not (djot--heading-meta-multiline hm))
@@ -2672,9 +2702,9 @@ Kept for incremental single-block reparse compatibility."
           (cond
            ((and nested (not explicit-id)) (cons (cons "id" id) attrs))
            ((or nested (not explicit-id)) attrs))))
-    (djot--source-block 'heading (djot--ir-beg ir) (djot--ir-end ir)
-                        (djot--ir-body-beg ir))
-    (djot--record-definition 'heading id src (djot--ir-beg ir))
+    (djot--obs-block obs 'heading (djot--ir-beg ir) (djot--ir-end ir)
+                     (djot--ir-body-beg ir))
+    (djot--obs-def obs 'heading id src (djot--ir-beg ir))
     (unless registered
       (let ((links (djot--ctx-links ctx)) (label (djot--normalize-ref plain)))
         (unless (or (string-empty-p label) (gethash label links))
@@ -2700,37 +2730,43 @@ Kept for incremental single-block reparse compatibility."
          (raw-rows (car pair))
          (cap (cdr pair))
          (attrs (djot--ir-attrs ir))
+         (obs (djot--ctx-observer ctx))
+         (need-map (djot--obs-inline-active-p obs))
+         (in-fn (and obs (djot--observer--on-inline obs)))
          (rows nil)
          (aligns nil))
     (dolist (raw raw-rows)
       (let* ((bounds (car raw))
              (rstr (cdr raw))
              (parsed (if rstr
-                         (djot--table-row rstr 0)
-                       (djot--table-row src (car bounds) (cdr bounds)))))
+                         (djot--table-row rstr 0 nil need-map (car bounds))
+                       (djot--table-row src (car bounds) (cdr bounds)
+                                        need-map 0))))
         (when parsed
           (push (if (eq (car parsed) 'row)
                     (cons 'row (cons bounds (cdr parsed)))
                   parsed)
                 rows))))
     (setq rows (nreverse rows))
-    (djot--source-block 'table (djot--ir-beg ir) (djot--ir-end ir))
+    (djot--obs-block obs 'table (djot--ir-beg ir) (djot--ir-end ir))
     (push (if attrs (list 'start 'table attrs) '(start table nil)) events)
     (when cap
-      (when djot--source-block-function
+      (when (and obs (djot--observer--on-block obs))
         (dolist (span (djot--ir-attr-spans cap))
-          (djot--source-block 'attributes (car span) (cdr span))))
-      (djot--source-block 'caption (djot--ir-beg cap) (djot--ir-end cap)
-                          (djot--ir-body-beg cap))
+          (djot--obs-block obs 'attributes (car span) (cdr span))))
+      (djot--obs-block obs 'caption (djot--ir-beg cap) (djot--ir-end cap)
+                       (djot--ir-body-beg cap))
       (let* ((cmeta (djot--ir-meta cap))
              (cslices (car cmeta)))
         (when cslices
           (let* ((partial (djot--partial-slice-end-p ctx (djot--ir-end cap)))
                  (ctext (or (cdr cmeta)
                             (djot--paragraph-slices-text
-                             src cslices partial nil))))
+                             src cslices partial nil)))
+                 (cmap (and need-map (djot--slice-map-create cslices))))
             (push (list 'start 'caption (djot--ir-attrs cap)) events)
-            (setq events (djot--push-inlines ctext ctx events (not partial)))
+            (setq events (djot--push-inlines ctext ctx events (not partial)
+                                             nil nil nil cmap))
             (push '(end caption) events)))))
     (while rows
       (let ((row (pop rows)))
@@ -2740,45 +2776,57 @@ Kept for incremental single-block reparse compatibility."
                  (cells (cddr row))
                  (head (eq (caar rows) 'sep)))
             (when head (setq aligns (cdr (pop rows))))
-            (djot--source-block 'table-row (car bounds) (cdr bounds))
+            (djot--obs-block obs 'table-row (car bounds) (cdr bounds))
             (push (if head
                       '(start table-row (:head t))
                     '(start table-row (:head nil)))
                   events)
             (let ((al aligns))
               (dolist (cell cells)
-                (push (djot--table-cell-start-event
-                       head (or (pop al) 'default))
-                      events)
-                (djot--source-inline 'table-cell cell 0 (length cell))
-                (setq events (djot--push-inlines cell ctx events))
-                (push '(end table-cell) events)))
+                (let ((text (if need-map (car cell) cell))
+                      (smap (and need-map (cdr cell))))
+                  (push (djot--table-cell-start-event
+                         head (or (pop al) 'default))
+                        events)
+                  (when (and in-fn smap (> (length text) 0))
+                    (funcall in-fn 'table-cell text smap 0 (length text)
+                             nil nil))
+                  (setq events (djot--push-inlines text ctx events
+                                                   nil nil nil nil smap))
+                  (push '(end table-cell) events))))
             (push '(end table-row) events)))))
     (cons '(end table) events)))
 
 (defun djot--emit-ir-range (blocks start limit ctx events &optional pstate)
   "Emit IR nodes BLOCKS[START..LIMIT) onto reversed EVENTS using CTX.
 PSTATE is non-nil only for the root document stream (which owns sections)."
-  (let ((src (djot--ctx-src ctx))
-        (i start)
-        (tight-stack nil))
+  (let* ((src (djot--ctx-src ctx))
+         (obs (djot--ctx-observer ctx))
+         (block-fn (and obs (djot--observer--on-block obs)))
+         (in-fn (and obs (djot--observer--on-inline obs)))
+         (need-map (djot--obs-inline-active-p obs))
+         (i start)
+         (tight-stack nil))
     (while (< i limit)
       (let* ((ir (aref blocks i))
              (kind (djot--ir-kind ir)))
-        (when (and djot--source-block-function (djot--ir-attr-spans ir))
+        (when (and block-fn (djot--ir-attr-spans ir))
           (dolist (span (djot--ir-attr-spans ir))
-            (djot--source-block 'attributes (car span) (cdr span))))
+            (funcall block-fn 'attributes (car span) (cdr span) nil nil)))
         (pcase kind
           ('paragraph
-           (djot--source-block 'paragraph (djot--ir-beg ir) (djot--ir-end ir))
+           (when block-fn
+             (funcall block-fn 'paragraph (djot--ir-beg ir) (djot--ir-end ir)
+                      nil nil))
            (setq events (djot--push-paragraph-slices src ir ctx events)))
           ('heading
            (setq events (djot--emit-heading-ir src ir ctx events pstate)))
           ('code
            (setq events (djot--emit-code-ir src ir ctx events)))
           ('thematic-break
-           (djot--source-block 'thematic-break
-                               (djot--ir-beg ir) (djot--ir-end ir))
+           (when block-fn
+             (funcall block-fn 'thematic-break
+                      (djot--ir-beg ir) (djot--ir-end ir) nil nil))
            (let ((attrs (djot--ir-attrs ir)))
              (push (if attrs
                        (list 'thematic-break attrs)
@@ -2787,16 +2835,18 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
           ('table
            (setq events (djot--emit-table-ir src ir ctx events)))
           ('open-div
-           (djot--source-block 'div (djot--ir-beg ir) (djot--ir-end ir)
-                               (djot--ir-body-beg ir) (djot--ir-close-beg ir))
+           (when block-fn
+             (funcall block-fn 'div (djot--ir-beg ir) (djot--ir-end ir)
+                      (djot--ir-body-beg ir) (djot--ir-close-beg ir)))
            (let ((attrs (djot--ir-attrs ir)))
              (push (if attrs (list 'start 'div attrs) '(start div nil))
                    events)))
           ('close-div
            (push '(end div) events))
           ('open-blockquote
-           (djot--source-block 'blockquote (djot--ir-beg ir) (djot--ir-end ir)
-                               (djot--ir-body-beg ir))
+           (when block-fn
+             (funcall block-fn 'blockquote (djot--ir-beg ir) (djot--ir-end ir)
+                      (djot--ir-body-beg ir) nil))
            (let ((attrs (djot--ir-attrs ir)))
              (push (if attrs
                        (list 'start 'blockquote attrs)
@@ -2806,15 +2856,18 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
            (push '(end blockquote) events))
           ('open-list
            (let ((lmeta (djot--ir-meta ir)))
-             (djot--source-block 'list (djot--ir-beg ir) (djot--ir-end ir))
+             (when block-fn
+               (funcall block-fn 'list (djot--ir-beg ir) (djot--ir-end ir)
+                        nil nil))
              (push (djot--list-meta-tight lmeta) tight-stack)
              (push (djot--list-start-event lmeta (djot--ir-attrs ir)) events)))
           ('close-list
            (pop tight-stack)
            (push '(end list) events))
           ('open-list-item
-           (djot--source-block 'list-item (djot--ir-beg ir) (djot--ir-end ir)
-                               (djot--ir-body-beg ir))
+           (when block-fn
+             (funcall block-fn 'list-item (djot--ir-beg ir) (djot--ir-end ir)
+                      (djot--ir-body-beg ir) nil))
            (push (djot--list-item-start-event (djot--ir-meta ir)
                                               (car tight-stack))
                  events))
@@ -2822,35 +2875,39 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
            (push '(end list-item) events))
           ('term
            (let* ((tmeta (djot--ir-meta ir))
+                  (tslices (car tmeta))
                   (text (or (cdr tmeta)
-                            (djot--slices-text src (car tmeta) "\n"))))
+                            (djot--slices-text src tslices "\n")))
+                  (smap (and need-map (djot--slice-map-create tslices))))
              (push '(start term nil) events)
-             (djot--source-inline 'term text 0 (length text))
-             (setq events (djot--push-inlines text ctx events))
+             (when (and in-fn smap (> (length text) 0))
+               (funcall in-fn 'term text smap 0 (length text) nil nil))
+             (setq events (djot--push-inlines text ctx events
+                                              nil nil nil nil smap))
              (push '(end term) events)))
           ('open-definition
            (let ((item-info (djot--ir-meta ir)))
-             (djot--source-block 'list-item (car item-info) (djot--ir-end ir)
-                                 (cdr item-info))
+             (when block-fn
+               (funcall block-fn 'list-item (car item-info) (djot--ir-end ir)
+                        (cdr item-info) nil))
              (push '(start definition nil) events)
-             (when (and djot--definition-item-function pstate)
-               (funcall djot--definition-item-function
-                        (car item-info) (djot--ir-beg ir)
-                        (djot--ir-end ir) events))
-             (when (> (djot--ir-end ir) (djot--ir-beg ir))
-               (djot--source-block 'definition
-                                   (djot--ir-beg ir) (djot--ir-end ir)))))
+             (when (and block-fn (> (djot--ir-end ir) (djot--ir-beg ir)))
+               (funcall block-fn 'definition
+                        (djot--ir-beg ir) (djot--ir-end ir) nil nil))))
           ('close-definition
            (push '(end definition) events))
           ('link-def
-           (djot--source-block 'link-definition
-                               (djot--ir-beg ir) (djot--ir-end ir)))
+           (when block-fn
+             (funcall block-fn 'link-definition
+                      (djot--ir-beg ir) (djot--ir-end ir) nil nil)))
           ('footnote-def
-           (djot--source-block 'footnote-definition
-                               (djot--ir-beg ir) (djot--ir-end ir)))
+           (when block-fn
+             (funcall block-fn 'footnote-definition
+                      (djot--ir-beg ir) (djot--ir-end ir) nil nil)))
           ('orphan-caption
-           (djot--source-block 'caption (djot--ir-beg ir) (djot--ir-end ir)
-                               (djot--ir-body-beg ir)))))
+           (when block-fn
+             (funcall block-fn 'caption (djot--ir-beg ir) (djot--ir-end ir)
+                      (djot--ir-body-beg ir) nil)))))
       (setq i (1+ i)))
     events))
 
@@ -3131,27 +3188,6 @@ TAIL-LENGTH bounds the final source fragment of a combined text event."
       ('str (djot--wrap-last-word events attrs tail-length))
       (_ events))))
 
-(defun djot--push-multiline-paragraph (lines ctx events terminated)
-  "Push paragraph LINES in document order onto reversed EVENTS using CTX.
-TERMINATED indicates a physical newline after the final line.
-Reuse whole lines up to the first inline trigger.  Markup can span any
-number of subsequent lines, so parse the rest of the paragraph together."
-  (let ((rest lines))
-    (while (and rest (not (string-match-p djot--inline-special-re (car rest))))
-      (unless (eq rest lines) (push '(softbreak) events))
-      (push (list 'str (pop rest)) events))
-    (cond
-     ((null rest) events)
-     ;; With only the last line left, emit the break without copying the line.
-     ((null (cdr rest))
-      (djot--push-inlines (car rest) ctx (cons '(softbreak) events) terminated))
-     (t
-      ;; Keep the boundary newline for a multiline comment that begins
-      ;; here, so it is still treated as being inside the paragraph.
-      (unless (eq rest lines) (push "" rest))
-      (djot--push-inlines (mapconcat #'identity rest "\n") ctx events
-                          terminated)))))
-
 (defmacro djot--flush-text (run-start end-pos str full-len chunks events)
   "Flush pending literal slice RUN-START..END-POS and CHUNKS into EVENTS."
   `(if (null ,chunks)
@@ -3172,9 +3208,9 @@ number of subsequent lines, so parse the rest of the paragraph together."
            ,events)
      (setq ,chunks nil)))
 
-(defun djot--parse-inlines (str ctx &optional start end)
-  "Return inline events for STR[START..END) using CTX."
-  (nreverse (djot--push-inlines str ctx nil nil start end)))
+(defun djot--parse-inlines (str ctx &optional start end smap)
+  "Return inline events for STR[START..END) using CTX and optional SMAP."
+  (nreverse (djot--push-inlines str ctx nil nil start end nil smap)))
 
 (defun djot--scan-destination (str start end pairs)
   "Decode the confirmed target in STR from START to END.
@@ -3277,7 +3313,7 @@ an intervening comment or empty attribute group stays in CHUNKS."
         (setq i (1+ i)))
       (and (> i (+ pos 2)) (< i limit) (= (aref str i) ?\}) (1+ i)))))
 
-(defsubst djot--read-verbatim (str open limit events pairs)
+(defsubst djot--read-verbatim (str open limit events pairs &optional in-fn smap)
   "Read backticks at OPEN in STR using PAIRS and return (EVENTS . NEXT).
 Only a closed run can carry a raw format or attributes.  An unmatched
 opener consumes the remainder of the slice up to LIMIT."
@@ -3306,8 +3342,8 @@ opener consumes the remainder of the slice up to LIMIT."
           (push (list 'str raw) events)
           (push '(end code) events)
           (setq next (or (cdr group) next))))
-      (djot--source-inline (if format-end 'raw-inline 'code)
-                           str open next body close)
+      (djot--obs-inline in-fn smap (if format-end 'raw-inline 'code)
+                        str open next body close)
       (cons events next))))
 
 (defun djot--push-dashes (count events)
@@ -3387,7 +3423,7 @@ text and return the updated LABELS."
       (puthash events (cons text (cdr cell)) labels)
       labels)))
 
-(defun djot--open-run (str start close pairs opener events)
+(defun djot--open-run (str start close pairs opener events &optional in-fn smap)
   "Read inner pairs after START up to CLOSE in STR using PAIRS.
 Reuse OPENER unless a pair has its own attributes.  Return the updated
 EVENTS, child bounds and any gaps to parse between successive closers."
@@ -3399,7 +3435,8 @@ EVENTS, child bounds and any gaps to parse between successive closers."
              (gap (or (cdr group) after)))
         (push (if (car group) (list 'start (cadr opener) (car group)) opener)
               events)
-        (djot--source-inline (cadr opener) str start gap (1+ start) inner)
+        (djot--obs-inline in-fn smap (cadr opener)
+                          str start gap (1+ start) inner)
         (push (and (< gap close) (cons gap close)) gaps)
         (setq start (1+ start) close inner)))
     (vector events start close gaps)))
@@ -3416,7 +3453,7 @@ Keep the EOF break for a bare backslash or one followed by a tab."
       (and (or terminated (= i (1+ pos)) (= (aref str (1+ pos)) ?\t)) end))
      ((= (aref str i) ?\n) (1+ i)))))
 
-(defun djot--read-math (str pos end pairs)
+(defun djot--read-math (str pos end pairs &optional in-fn smap)
   "Read math at POS in STR before END, consulting PAIRS for attributes.
 Return [text display attrs next].
 An unmatched run leaves the dollar sign literal and the backticks free
@@ -3433,8 +3470,8 @@ to start a separate verbatim span."
       (when close
         (let* ((after (+ close width))
                (group (djot--inline-attrs str after end pairs)))
-          (djot--source-inline (if display 'display-math 'inline-math)
-                               str pos (or (cdr group) after) body close)
+          (djot--obs-inline in-fn smap (if display 'display-math 'inline-math)
+                            str pos (or (cdr group) after) body close)
           (vector (djot--slice-verbatim str body close) display
                   (car group) (or (cdr group) after)))))))
 
@@ -3780,7 +3817,8 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
 
 (cl-defstruct (djot--istate (:type vector) (:constructor djot--make-istate))
   "Reusable scratch state shared between `djot--push-inlines' and readers."
-  pairs unbraced i run-start chunks events child run-gaps deferred)
+  pairs unbraced i run-start chunks events child run-gaps deferred
+  in-fn ref-fn smap)
 
 (defsubst djot--inline-unbraced-p (st str)
   "Cache a successful brace check for STR in ST.
@@ -3795,11 +3833,6 @@ until a complex case."
   (gethash pos (or (djot--istate-pairs st)
                    (setf (djot--istate-pairs st)
                          (djot--inline-pairs str beg end)))))
-
-(defvar djot--reference-function nil
-  "Optional observer of links, images and notes in a private source scan.
-Called with the text, start, end and the event cell.  A formatted
-implicit label fills the cell's car only when its closing event is read.")
 
 (defun djot--inline-read-delimiter (st str full-len beg len i c
                                        run-start chunks events)
@@ -3822,10 +3855,12 @@ implicit label fills the cell's car only when its closing event is read.")
              (resume (or (cdr group) end-pos))
              (pair (cdr (assq c djot--delimiter-events)))
              (opener (car pair))
-             (closer (cadr pair)))
+             (closer (cadr pair))
+             (in-fn (djot--istate-in-fn st))
+             (smap (djot--istate-smap st)))
         (push (if (car group) (list 'start (cadr opener) (car group)) opener)
               events)
-        (djot--source-inline (cadr opener) str i resume next close)
+        (djot--obs-inline in-fn smap (cadr opener) str i resume next close)
         (cond
          (plain
           (push (list 'str (substring str next close)) events)
@@ -3833,7 +3868,8 @@ implicit label fills the cell's car only when its closing event is read.")
           (setq i resume))
          ((eq after c)
           (pcase-let ((`[,opened ,start ,limit ,gaps]
-                       (djot--open-run str next close pairs opener events)))
+                       (djot--open-run str next close pairs opener events
+                                       in-fn smap)))
             (setq events opened)
             (setf (djot--istate-run-gaps st) gaps
                   (djot--istate-child st)
@@ -3869,22 +3905,23 @@ implicit label fills the cell's car only when its closing event is read.")
          (pairs (djot--istate-pairs st))
          (suffix (or leaf
                      (and after (not note)
-                          (djot--label-suffix str after len pairs image)))))
+                          (djot--label-suffix str after len pairs image))))
+         (in-fn (djot--istate-in-fn st))
+         (ref-fn (djot--istate-ref-fn st))
+         (smap (djot--istate-smap st)))
     (cond
      ((and note (not image))
       (djot--flush-text run-start i str full-len chunks events)
       (let ((group (djot--inline-attrs str after len pairs)))
-        (djot--source-inline 'footnote-ref str i (or (cdr group) after)
-                             (1+ start) close)
+        (djot--obs-inline in-fn smap 'footnote-ref str i (or (cdr group) after)
+                          (1+ start) close)
         (unless (eq label-kind 'image)
           (let ((key (djot--normalize-ref (substring str (1+ start) close))))
             (push (if (car group)
                       (list 'footnote-ref key (car group))
                     (list 'footnote-ref key))
                   events)
-            (when djot--reference-function
-              (funcall djot--reference-function str i (or (cdr group) after)
-                       events))))
+            (djot--obs-ref ref-fn smap str i (or (cdr group) after) events)))
         (setq i (or (cdr group) after))))
      (suffix
       (djot--flush-text run-start i str full-len chunks events)
@@ -3896,10 +3933,10 @@ implicit label fills the cell's car only when its closing event is read.")
                                  (t '(end link)))))
         ;; Reserve a cell for [formatted text][] so closing the label never
         ;; needs to splice its event list.
-        (djot--source-inline (cadr closer) str i resume start close)
+        (djot--obs-inline in-fn smap (cadr closer) str i resume start close)
         (push opener events)
-        (when (and djot--reference-function (not (eq kind 'span)))
-          (funcall djot--reference-function str i resume events))
+        (unless (eq kind 'span)
+          (djot--obs-ref ref-fn smap str i resume events))
         (unless opener
           (setf (djot--istate-deferred st) (cons events attrs)))
         (if plain
@@ -3925,7 +3962,9 @@ implicit label fills the cell's car only when its closing event is read.")
                          (djot--parse-consecutive-attrs str i len))
                     (djot--inline-pair-at st str i beg len)))
          (braced-close (and pair (integerp entry) entry))
-         (trailing-attrs (and (consp entry) entry)))
+         (trailing-attrs (and (consp entry) entry))
+         (in-fn (djot--istate-in-fn st))
+         (smap (djot--istate-smap st)))
     (cond
      ;; A whole multiline comment without block indentation remains literal.
      ((and trailing-attrs (eq marker ?%) (not in-gap)
@@ -3934,7 +3973,7 @@ implicit label fills the cell's car only when its closing event is read.")
              (and nl (< nl len))))
       (setq run-start i i (1+ i)))
      ((and trailing-attrs (not (car entry)))
-      (djot--source-inline 'comment str i (cdr entry))
+      (djot--obs-inline in-fn smap 'comment str i (cdr entry))
       ;; Join text across an empty group or comment.
       (when (and run-start (< run-start i))
         (push (substring str run-start i) chunks))
@@ -3947,8 +3986,8 @@ implicit label fills the cell's car only when its closing event is read.")
              (attrs (car attr-res))
              (opener (car pair)))
         (push (if attrs (list 'start (cadr opener) attrs) opener) events)
-        (djot--source-inline (cadr opener) str i (or (cdr attr-res) next)
-                             (+ i 2) braced-close)
+        (djot--obs-inline in-fn smap (cadr opener) str i
+                          (or (cdr attr-res) next) (+ i 2) braced-close)
         (setf (djot--istate-child st)
               (vector (+ i 2) braced-close (cadr pair)
                       (or (cdr attr-res) next)))))
@@ -3956,10 +3995,10 @@ implicit label fills the cell's car only when its closing event is read.")
      ((memq marker '(?' ?\"))
       (djot--flush-text run-start i str full-len chunks events)
       (push (djot--quote-event (= marker ?\") t (and label-kind entry)) events)
-      (djot--source-inline (caar events) str i (+ i 2))
+      (djot--obs-inline in-fn smap (caar events) str i (+ i 2))
       (setq i (+ i 2)))
      (trailing-attrs
-      (djot--source-inline 'attributes str i (cdr entry))
+      (djot--obs-inline in-fn smap 'attributes str i (cdr entry))
       ;; Escapes and comments can join several fragments in one str event.
       ;; Only the last can own attributes.
       (let ((tail (when chunks
@@ -3994,7 +4033,8 @@ implicit label fills the cell's car only when its closing event is read.")
          (braced (and (< (1+ i) len) (= (aref str (1+ i)) ?\})))
          (left (and (not braced) (not (eq match t)) (or match (= c ?\")))))
     (push (djot--quote-event (= c ?\") left (and label-kind match)) events)
-    (djot--source-inline (caar events) str i (+ i (if braced 2 1)))
+    (djot--obs-inline (djot--istate-in-fn st) (djot--istate-smap st)
+                      (caar events) str i (+ i (if braced 2 1)))
     (setf (djot--istate-i st) (+ i (if braced 2 1))
           (djot--istate-run-start st) run-start
           (djot--istate-chunks st) chunks
@@ -4009,7 +4049,8 @@ implicit label fills the cell's car only when its closing event is read.")
              (is-email (not (string-search ":" target)))
              (href (if is-email (concat "mailto:" target) target)))
         (djot--flush-text run-start i str full-len chunks events)
-        (djot--source-inline 'link str i next-i (1+ i) (1- next-i))
+        (djot--obs-inline (djot--istate-in-fn st) (djot--istate-smap st)
+                          'link str i next-i (1+ i) (1- next-i))
         (push (list 'start 'link (list :href href :attrs nil)) events)
         (push (list 'str target) events)
         (push '(end link) events)
@@ -4022,11 +4063,12 @@ implicit label fills the cell's car only when its closing event is read.")
         (djot--istate-events st) events))
 
 (defun djot--push-inlines (str ctx events &optional terminated start end
-                               label-kind)
+                               label-kind smap)
   "Push inline events for STR[START..END) onto reversed EVENTS using CTX.
 TERMINATED marks a physical line ending beyond the outermost slice.
 LABEL-KIND is nil for ordinary text.  Both `image' and `reference' mark
 paired quotes so label text can omit them.  Images also suppress notes.
+Optional SMAP enables observer reporting mapped to raw source offsets.
 Nested slices share one delimiter index and an explicit stack of frames."
   (let* ((full-len (length str))
          (beg (or start 0))
@@ -4042,15 +4084,18 @@ Nested slices share one delimiter index and an explicit stack of frames."
                          (substring str beg len)))
             events))
      (t
-      (let ((i first-hit)
-            (run-start (and (> first-hit beg) beg))
-            (chunks nil)
-            (st (djot--make-istate))
-            ;; Only the current slice owns these gaps between closers.
-            in-gap active-gaps
-            ;; Shared across slices.  REF-DEPTH counts only unresolved
-            ;; implicit labels, not all links or images.
-            frames (ref-depth 0) labels)
+      (let* ((i first-hit)
+             (run-start (and (> first-hit beg) beg))
+             (chunks nil)
+             (obs (and smap (djot--ctx-observer ctx)))
+             (in-fn (and obs (djot--observer--on-inline obs)))
+             (ref-fn (and obs (djot--observer--on-ref obs)))
+             (st (djot--make-istate :in-fn in-fn :ref-fn ref-fn :smap smap))
+             ;; Only the current slice owns these gaps between closers.
+             in-gap active-gaps
+             ;; Shared across slices.  REF-DEPTH counts only unresolved
+             ;; implicit labels, not all links or images.
+             frames (ref-depth 0) labels)
         (while (< i len)
           ;; At dispatch, i points to an inline trigger.  When set,
           ;; run-start begins the pending literal slice ending before i.
@@ -4079,7 +4124,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (push '(non-breaking-space) events)
                    (setq i (+ i 2)))
                   ((and next (djot--ascii-punct-p next))
-                   (djot--source-inline 'escape str i (+ i 2) (1+ i))
+                   (djot--obs-inline in-fn smap 'escape str i (+ i 2) (1+ i))
                    (when (and run-start (< run-start i))
                      (push (substring str run-start i) chunks))
                    (setq run-start (1+ i) i (+ i 2)))
@@ -4090,7 +4135,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
               (?`
                (djot--flush-text run-start i str full-len chunks events)
                (let ((result (djot--read-verbatim
-                              str i len events (djot--istate-pairs st))))
+                              str i len events (djot--istate-pairs st)
+                              in-fn smap)))
                  (setq events (car result) i (cdr result))))
 
               ((or ?_ ?* ?^ ?~)
@@ -4134,7 +4180,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                        (unless run-start (setq run-start i))
                        (setq i (1+ i)))
                    (djot--flush-text run-start i str full-len chunks events)
-                   (djot--source-inline 'dashes str i end)
+                   (djot--obs-inline in-fn smap 'dashes str i end)
                    (setq events (djot--push-dashes (- end i) events) i end))))
 
               (?.
@@ -4144,7 +4190,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (progn
                      (djot--flush-text run-start i str full-len chunks events)
                      (push '(ellipses) events)
-                     (djot--source-inline 'ellipses str i (+ i 3))
+                     (djot--obs-inline in-fn smap 'ellipses str i (+ i 3))
                      (setq i (+ i 3)))
                  (unless run-start (setq run-start i))
                  (setq i (1+ i))))
@@ -4154,8 +4200,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
                  (if close
                      (progn
                        (djot--flush-text run-start i str full-len chunks events)
-                       (djot--source-inline 'symbol str i (1+ close)
-                                            (1+ i) close)
+                       (djot--obs-inline in-fn smap 'symbol str i (1+ close)
+                                         (1+ i) close)
                        (push (list 'symbol (substring str (1+ i) close)) events)
                        (setq i (1+ close)))
                    (unless run-start (setq run-start i))
@@ -4163,7 +4209,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
 
               (?$
                (let ((math (djot--read-math
-                            str i len (djot--istate-pairs st))))
+                            str i len (djot--istate-pairs st) in-fn smap)))
                  (if math
                      (pcase-let ((`[,text ,display ,attrs ,resume] math))
                        (djot--flush-text run-start i str full-len chunks events)
@@ -4343,10 +4389,11 @@ With BATCH-LINES, read complete blocks covering roughly that many lines."
           (djot--record-footnote-ref pstate (cadr ev)))
         ev))))
 
-(defun djot--make-parser (src &optional parsed)
+(defun djot--make-parser (src &optional parsed observer)
   "Build a callable `djot-parser' oclosure for SRC.
-Optional PARSED is an existing (BLOCKS . CTX) pair from `djot--block-parse'."
-  (let* ((res (or parsed (djot--block-parse src)))
+Optional PARSED is an existing (BLOCKS . CTX) pair from `djot--block-parse'.
+Optional OBSERVER is a `djot--observer' oclosure passed when parsing."
+  (let* ((res (or parsed (djot--block-parse src observer)))
          (blocks (car res))
          (ctx (cdr res))
          (state (djot--make-pstate

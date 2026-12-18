@@ -7,6 +7,19 @@
 (require 'ert)
 (require 'djot-mode)
 
+(defsubst djot-mt--owner ()
+  (and djot--edit-cache (djot--cache-owner djot--edit-cache)))
+(defsubst djot-mt--ctx ()
+  (and djot--edit-cache (djot--cache-context djot--edit-cache)))
+(defsubst djot-mt--blocks ()
+  (and djot--edit-cache (djot--cache-blocks djot--edit-cache)))
+(defsubst djot-mt--index ()
+  (and djot--edit-cache (djot--cache-index djot--edit-cache)))
+(defsubst djot-mt--paths ()
+  (and djot--edit-cache (djot--cache-paths djot--edit-cache)))
+(defsubst djot-mt--dirty ()
+  (and djot--edit-cache (djot--cache-dirty djot--edit-cache)))
+
 (ert-deftest djot-mode-test-files ()
   "Select Djot for both extensions without matching longer suffixes."
   (dolist (name '("doc.dj" "doc.djot" "doc.djots" "doc.dj.txt"))
@@ -18,7 +31,7 @@
             (should (eq major-mode 'djot-mode))
             (should (derived-mode-p 'text-mode))
             (should djot-incremental-mode)
-            (should-not djot--edit-owner))
+            (should-not (djot-mt--owner)))
         (should-not (derived-mode-p 'djot-mode))))))
 
 (ert-deftest djot-mode-test-commands ()
@@ -87,12 +100,7 @@
   (should-not djot-incremental-mode)
   (should-not (memq #'djot--edit-before before-change-functions))
   (should-not (memq #'djot--edit-after after-change-functions))
-  (should-not (or djot--edit-owner djot--edit-damage
-                  djot--edit-blocks djot--edit-paths
-                  djot--edit-groups
-                  djot--edit-index djot--edit-context djot--edit-tick
-                  djot--edit-result djot--edit-dirty djot--edit-pending
-                  djot--edit-span)))
+  (should-not djot--edit-cache))
 
 (ert-deftest djot-mode-test-switch ()
   "Build lazily, then leave the mode without affecting existing snapshots."
@@ -100,13 +108,13 @@
     (insert "one")
     (djot-mode)
     (insert " two")
-    (should-not djot--edit-index)
+    (should-not (djot-mt--index))
     (djot-mark-block)
-    (should (eq djot--edit-owner (current-buffer)))
+    (should (eq (djot-mt--owner) (current-buffer)))
     (djot--edit-take-damage)
-    (should-not djot--edit-paths)
+    (should-not (djot-mt--paths))
     (djot-source-path-at-point)
-    (should djot--edit-paths)
+    (should (djot-mt--paths))
     (let ((snapshot (djot-buffer-events)))
       (insert "new ")
       (text-mode)
@@ -115,7 +123,7 @@
       (should-not (memq #'djot--mode-cleanup kill-buffer-hook))
       (should (equal snapshot (djot-parse "one two")))
       (djot-mode)
-      (should-not djot--edit-index)
+      (should-not (djot-mt--index))
       (should (equal (djot-buffer-events) (djot-parse "new one two"))))))
 
 (ert-deftest djot-mode-test-kill ()
@@ -127,10 +135,10 @@
           (insert "body")
           (djot-mode)
           (djot-mark-block)
-          (should djot--edit-blocks)
+          (should (djot-mt--blocks))
           (djot--edit-take-damage)
           (djot-source-path-at-point)
-          (should djot--edit-paths)
+          (should (djot-mt--paths))
           (add-hook 'kill-buffer-hook
                     (lambda ()
                       (djot-mode-test--check-cleanup)
@@ -204,18 +212,18 @@
       (insert "text *bold*\n\nother _word_\n\n# Last\n")
       (djot-mode)
       (if preview-first
-          (progn (djot-buffer-events) (should-not djot--edit-paths))
+          (progn (djot-buffer-events) (should-not (djot-mt--paths)))
         (font-lock-ensure 1 2))
-      (let ((ctx djot--edit-context) (blocks djot--edit-blocks))
+      (let ((ctx (djot-mt--ctx)) (blocks (djot-mt--blocks)))
         (when preview-first (font-lock-ensure 1 2))
         (should (equal (djot-events-to-html (djot-buffer-events))
                        (djot-render-html
                         (buffer-substring-no-properties 1 (point-max)))))
-        (should (eq ctx djot--edit-context))
-        (should (eq blocks djot--edit-blocks))
+        (should (eq ctx (djot-mt--ctx)))
+        (should (eq blocks (djot-mt--blocks)))
         (should (equal (djot-mode-test--face "bold") '(bold)))
-        (should (= 1 (hash-table-count djot--edit-paths)))
-        (should (gethash (aref blocks 0) djot--edit-paths))
+        (should (= 1 (hash-table-count (djot-mt--paths))))
+        (should (gethash (aref blocks 0) (djot-mt--paths)))
         (should-not (djot-mode-test--face "word"))))))
 
 (ert-deftest djot-mode-test-font-lock-chunks ()
@@ -231,7 +239,7 @@
       (should (equal (djot-mode-test--face "文") '(bold djot-link)))
       (should-not (djot-mode-test--face "Title"))
       (should-not (djot-mode-test--face "fake"))
-      (should (= 1 (hash-table-count djot--edit-paths)))
+      (should (= 1 (hash-table-count (djot-mt--paths))))
       (let ((end (point-max)))
         (while (> end 1)
           (font-lock-ensure (max 1 (- end 4)) end)
@@ -299,7 +307,7 @@
             (if (looking-at "~")
                 (progn (forward-line 1) (insert "~"))
               (insert "~~~\n"))
-            (should djot--edit-dirty)
+            (should (djot-mt--dirty))
             (font-lock-ensure (- (point-max) 3) (point-max))
             (should (equal (djot-mode-test--face "After") '(djot-code)))
             (should (equal (djot-mode-test--faces)
@@ -318,8 +326,8 @@
       (should (buffer-narrowed-p))
       (should (equal (djot-mode-test--face "fake") '(djot-code))))
     (font-lock-ensure)
-    (should-not djot--edit-owner)
-    (should-not djot--edit-paths)
+    (should-not (djot-mt--owner))
+    (should-not (djot-mt--paths))
     (should (equal (djot-mode-test--face "real") '(bold)))
     (font-lock-unfontify-region 1 (point-max))
     (should-not (text-property-not-all 1 (point-max) 'face nil))))
@@ -359,7 +367,7 @@
     (unwind-protect
         (progn
           (font-lock-ensure)
-          (let ((ctx djot--edit-context))
+          (let ((ctx (djot-mt--ctx)))
             (goto-char 1)
             (search-forward "second*")
             (delete-char -1)
@@ -371,13 +379,13 @@
               (should (get-text-property (point) 'fontified)))
             (font-lock-ensure (1- (point)) (point))
             (should-not (djot-mode-test--face "second"))
-            (should (eq ctx djot--edit-context))
+            (should (eq ctx (djot-mt--ctx)))
             (should (equal (djot-mode-test--faces)
                            (djot-mode-test--fresh-faces)))
             (beginning-of-line)
             (insert "~~~\n")
             (font-lock-ensure (- (point-max) 3) (point-max))
-            (should-not (eq ctx djot--edit-context))
+            (should-not (eq ctx (djot-mt--ctx)))
             (should (equal (djot-mode-test--face "After") '(djot-code)))
             (should (equal (djot-mode-test--faces)
                            (djot-mode-test--fresh-faces)))))
@@ -505,7 +513,7 @@
                    '(("Root" (".." . 1) ("Child" . 11)
                       ("Peer" . 24) ("Peer (2)" . 35))
                      ("End" . 46) ("(untitled)" . 53))))
-    (should-not djot--edit-paths)))
+    (should-not (djot-mt--paths))))
 
 (ert-deftest djot-mode-test-imenu-sections ()
   "Skip nested headings and fake headings without locating inline syntax."
@@ -523,7 +531,7 @@
                        (list (cons "*中文* next last" pos))))
         (should (equal (match-string 0 "abc") "a"))
         (should (= end (point)))
-        (should-not djot--edit-paths)))))
+        (should-not (djot-mt--paths))))))
 
 (ert-deftest djot-mode-test-imenu-names ()
   "Keep duplicate titles distinct within each submenu, even if truncated."
@@ -550,14 +558,14 @@
       (imenu "Start (2)")
       (should (looking-at "# Start\\'"))
       (should imenu--index-alist)
-      (let ((blocks djot--edit-blocks))
+      (let ((blocks (djot-mt--blocks)))
         (goto-char 4)
         (insert "中文")
         (should-not imenu--index-alist)
         (imenu "Start")
-        (should (eq blocks djot--edit-blocks))
+        (should (eq blocks (djot-mt--blocks)))
         (should (looking-at "# Start\n"))
-        (should-not djot--edit-paths))
+        (should-not (djot-mt--paths)))
       (forward-char 2)
       (insert "New ")
       (imenu "Start")
@@ -580,7 +588,7 @@
       (should (eq snapshot (djot-buffer-events))))
     (djot-incremental-mode -1)
     (should (equal (djot--imenu-index) '(("Visible" . 19))))
-    (should-not djot--edit-owner)))
+    (should-not (djot-mt--owner))))
 
 ;;;; Outline navigation and folding
 
@@ -592,7 +600,7 @@
     (insert "intro\n\n  ## A\n\n# B")
     (djot-mode)
     (should-not djot--outline-index)
-    (should-not djot--edit-owner)
+    (should-not (djot-mt--owner))
     (goto-char 1)
     (should-not (funcall outline-search-function 11))
     (should (= (point) 1))
@@ -613,7 +621,7 @@
     (should (= (point) 15))
     (should-not (funcall outline-search-function 13 t t))
     (should (= (point) 13))
-    (should-not djot--edit-paths)))
+    (should-not (djot-mt--paths))))
 
 (ert-deftest djot-mode-test-outline-sections ()
   "Use section levels, not every hash line or every source heading."
@@ -640,7 +648,7 @@
     (should (looking-at "# End"))
     (outline-previous-heading)
     (should (looking-at "### Child"))
-    (should-not djot--edit-paths)))
+    (should-not (djot-mt--paths))))
 
 (ert-deftest djot-mode-test-outline-fold ()
   "A subtree ends at its peer.  Body folding leaves real headings visible."
@@ -708,8 +716,8 @@
       (search-forward "~~~\n")
       (delete-char -4)
       (should (outline-on-heading-p))
-      (should-not djot--edit-paths)
-      (unless cached (should-not djot--edit-owner)))))
+      (should-not (djot-mt--paths))
+      (unless cached (should-not (djot-mt--owner))))))
 
 ;;;; Link navigation
 
@@ -896,8 +904,8 @@
         (should (equal (mapcar #'car (djot--headings)) '(1 3)))
         (call-interactively #'djot-demote-heading)
         (should (equal (buffer-string) text))
-        (should-not djot--edit-paths)
-        (unless cached (should-not djot--edit-owner))))))
+        (should-not (djot-mt--paths))
+        (unless cached (should-not (djot-mt--owner)))))))
 
 (ert-deftest djot-mode-test-heading-subtree ()
   "Shift only deeper sections, keeping skipped levels and nested syntax."
@@ -1110,7 +1118,7 @@
                 (save-restriction
                   (widen)
                   (should (eq old (djot-buffer-events)))
-                  (should-not djot--edit-paths)))
+                  (should-not (djot-mt--paths))))
               (call-interactively (key-binding (kbd "RET")))
               (should (eq source (current-buffer)))
               (should (looking-at (regexp-quote "[x][bad]")))
@@ -1143,7 +1151,7 @@
             (should (= 200 (length (djot--lint-collect))))
             (should (= 1 count)))
         (advice-remove 'djot--edit-parser observe)))
-    (should-not djot--edit-owner)))
+    (should-not (djot-mt--owner))))
 
 (ert-deftest djot-mode-test-lint-ownership ()
   "Keep reports separate and refuse to visit a dead source."

@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [B4 基于原生偏移瘦身 `djot-incremental.el` 并移除全局观察者钩子](#b-架构升级代码可读性与结构整理本轮主线)。**
+**当前下一项是 [B5 清晰架构下的真实性能复核与编辑器热点优化](#b-架构升级代码可读性与结构整理本轮主线)。**
 
 ## 本轮原则
 
@@ -185,7 +185,7 @@
       html 0.607 → 0.644 ms（+6.1%）；`syntax` parse 2.719 → 2.799 ms（+2.9%）/
       html 3.072 → 3.157 ms（+2.8%）；`syntax × 10` html 41.374 → 40.586 ms（-1.9%）。
 
-- [ ] **B4 基于原生偏移瘦身 `djot-incremental.el` 并移除全局观察者钩子**
+- [x] **B4 基于原生偏移瘦身 `djot-incremental.el` 并移除全局观察者钩子**
   - **问题**：`djot.el` 仍残留 5 个侵入核心的全局动态观察变量（`djot--source-inline-function`、
     `djot--source-block-function`、`djot--definition-item-function`、`djot--definition-function`、
     `djot--reference-function`）；[djot-incremental.el](../djot-incremental.el)（1,779 行）
@@ -198,11 +198,47 @@
   - **验收**：核心解析器零全局观察者侵入，`djot-incremental.el` 体量与状态变量显著下降；
     全部编辑、源码路径、高亮回放与 ERT 测试通过；真实文章与大文档编辑基准对照记录清楚，
     无明显交互退化。
+  - **2026-12-19 完成**：
+    - 在 [djot.el](../djot.el) 彻底移除全部 5 个全局动态观察变量及 3 个旧宏，新增显式可调用
+      `oclosure` 观察者 `djot--observer` / `djot--make-observer`（通过 `djot--ctx` / `djot--bstate`
+      显式传递，普通解析 `observer` 为 `nil` 零分配）；补齐 `djot--slice-map-end` 与表格单元格
+      `djot--table-cell-with-map` / `djot--split-table-cells-with-maps`（按需构造 `smap`，无转义
+      单元格直接返回整数偏移零分配）；一并清理 B2b 过渡死代码垫片（`djot--push-paragraph`、
+      `djot--push-code-block`、`djot--push-multiline-paragraph`、`djot--try-block-attrs`、
+      `djot--strip-indent`、`djot--paragraph-last-line` 与 `djot--next-attr-line` 旧向量分支）。
+    - 在 [djot-incremental.el](../djot-incremental.el) 彻底删除 `'djot--origin` 逐字文本属性打标
+      （`djot--source-tag` / `pos` / `end` / `source-src` / `source-rows`）、`djot--edit-with-path` /
+      `djot--source-line-map` / `djot--source-splice` / `djot--source-move-tail` 双轨坐标拼接与
+      `djot--edit-lines-cache`（取消重建期全文档二次 `djot--split-lines` 与 `starts` 扫描）；
+      将 13 个 `defvar-local` + 2 个 `defvar` 全部收拢为单一 `defvar-local djot--edit-cache`
+      （`cl-defstruct djot--cache`），消除 `djot--range-dirty` 同槽多态；`djot--edit-definitions` /
+      `djot--edit-container` 改为直接消费 B2 原生偏移 IR，并拆分 `djot--edit-quote-parts` /
+      `djot--edit-list-parts`；`djot--source-index`、`djot--link-at-point` 及
+      [djot-mode.el](../djot-mode.el) 中 `djot--lint-collect` 全面接入显式 `djot--observer` +
+      `djot--slice-map-*`。
+    - 同步更新 [test/djot-tests.el](../test/djot-tests.el) 与 [test/djot-mode-tests.el](../test/djot-mode-tests.el)
+      缓存读槽断言，新增 `djot-test-explicit-observer-oclosure` 锁定零动态观察者与 `oclosure` 协议，
+      并刷新 [spec/conformance.zh-CN.md](../spec/conformance.zh-CN.md)。
+  - **验证**（本地 Emacs 32.0.50，未跑远程 CI / 原生编译 / 57,325 扩展语料）：
+    - 严格字节编译 8 核心/测试文件：**0 警告**；全部修改文件 <= 80 列；
+    - 源码 ERT **257/257**、字节码 ERT+Spec+Guide **334/334**（1 skipped `djot-spec-differential`）、
+      深度检查（limit=400）**12/12**；三份官方指南 365 块源码索引校验全部通过；
+    - 编辑回放压测：**44,520 次**编辑与重绘区间（容器边界 8,095 + 跨段 12,523 + 脚注 3,200 +
+      路径与批处理 20,702）全部 0 差异；
+    - `python test/corpus/check.py`：14,500 例保持 **14,021 一致 / 479 差异（0 回退）**；
+    - `spec/snapshot.py`、`spec/links.py`、`git diff --check` 全部通过；
+    - 3 轮交替字节码计时中位数对照（`76ec3ab` → B4，64 MiB GC 阈值、0 GC）：
+      `html-sy` 3.190 → 3.009 ms（**-5.7%**），`rebuild-sy` 4.725 → 4.635 ms（-1.9%），
+      `src-idx-sy`（全文源码树）8.197 → 7.106 ms（**-13.3%**），
+      `lint-sy` 9.518 → 8.369 ms（**-12.1%**），
+      `link-sy`（`djot--link-at-point`）6.791 → 2.646 ms（**-61.0%**），
+      `rebuild-sy10`（255 KB）43.213 → 43.415 ms（+0.5%），
+      `edit-para-sy10`（255 KB 两次编辑 + 损伤 + 源码路径）0.068 → 0.091 ms（单次编辑 0.045 ms）。
 
 - [ ] **B5 清晰架构下的真实性能复核与编辑器热点优化**
   - **任务**：在 B2–B4 新架构基础上，用字节码与原生编译系统复测解析、渲染和编辑器热点，
     优先解决**结构性浪费**而非脆弱微优化：
-    1. 为 [djot--link-at-point](../djot-incremental.el#L1735-L1779) 增加当前块内联外链/自动链接/
+    1. 为 [djot--link-at-point](../djot-incremental.el#L1695-L1738) 增加当前块内联外链/自动链接/
        本地文件快路径，避免点普通链接也触发全文重解析；
     2. 改善 [djot--font-lock-after-change](../djot-mode.el#L242-L249) 在不确定编辑时直接标脏
        整篇 buffer 的粗放行为；
