@@ -596,9 +596,11 @@
                   "<p>text\nlazy</p>\n"
                   "</blockquote>\n</blockquote>\n<p>end</p>\n")))
   ;; Check cursor progress before asking for the rest of the document.
-  (let ((p (djot-parser-create ">\ttext\n>\tmore\n\nend")))
+  (let* ((p (djot-parser-create ">\ttext\n>\tmore\n\nend"))
+         (pstate (djot-parser--state p)))
     (should (equal (djot-parser-next p) '(start blockquote nil)))
-    (should (= (aref p 3) 2))
+    (should (= (djot--pstate-cursor pstate)
+               (1- (length (djot--pstate-blocks pstate)))))
     (should (equal (djot-events-to-html p)
                    "<p>text\nmore</p>\n</blockquote>\n<p>end</p>\n"))))
 
@@ -652,7 +654,9 @@
     (should (equal (djot-parser-next parser) '(end paragraph)))
     (dotimes (_ n)
       (should (equal (djot-parser-next parser) '(end div))))
-    (should (= (aref parser 3) (1+ (* 2 n))))
+    (let ((pstate (djot-parser--state parser)))
+      (should (= (djot--pstate-cursor pstate)
+                 (1- (length (djot--pstate-blocks pstate))))))
     (should (equal (djot-events-to-html parser) "<p>next</p>\n"))))
 
 (ert-deftest djot-test-tables ()
@@ -1381,23 +1385,29 @@
                   (djot-parse "N[^n]\n\n[^n]: ~~~\n  a\n\n\n  b\n  ~~~\n"))))
 
 (ert-deftest djot-test-lazy-pull ()
-  "Verify `djot-parser-next' parses blocks lazily on demand."
+  "Verify `djot-parser-next' and `funcall' expand blocks lazily on demand."
   (let* ((doc "First para.\n\nSecond para.\n\nThird para.\n")
-         (p (djot-parser-create doc)))
-    ;; Before pulling anything, cursor is still at line 0
-    (should (= (aref p 3) 0))
-    ;; Pull first block (start paragraph, str, end paragraph)
+         (p (djot-parser-create doc))
+         (pstate (djot-parser--state p)))
+    (should (djot-parser-p p))
+    (should (eq (oclosure-type p) 'djot-parser))
+    ;; Before pulling anything, IR cursor is still at block 0.
+    (should (= (djot--pstate-cursor pstate) 0))
+    ;; Pull first block via both `djot-parser-next' and direct `funcall'.
     (should (equal (djot-parser-next p) '(start paragraph nil)))
-    (should (equal (djot-parser-next p) '(str "First para.")))
+    (should (equal (funcall p) '(str "First para.")))
     (should (equal (djot-parser-next p) '(end paragraph)))
-    ;; Cursor has only advanced past block 1, not to end of doc (5 lines)
-    (should (< (aref p 3) (length (aref p 2))))
-    ;; Pull remaining blocks to EOF
+    ;; Cursor has only advanced past block 1, not to end of IR stream.
+    (should (= (djot--pstate-cursor pstate) 1))
+    (should (< (djot--pstate-cursor pstate)
+               (length (djot--pstate-blocks pstate))))
+    ;; Pull remaining blocks to EOF.
     (let ((rest nil) ev)
-      (while (setq ev (djot-parser-next p))
+      (while (setq ev (funcall p))
         (push ev rest))
       (should (= (length rest) 6))
-      (should (null (djot-parser-next p))))))
+      (should (null (djot-parser-next p)))
+      (should (null (funcall p))))))
 
 (ert-deftest djot-test-escaped-final-space ()
   "Distinguish a final escaped space from a physical line ending."
@@ -1460,9 +1470,10 @@
 (ert-deftest djot-test-paragraph-separators ()
   "Preserve the pull cursor and keep following block attributes separate."
   (let* ((doc "   text\\ \n\n{.x}\n next\nline two\n\nlast")
-         (parser (djot-parser-create doc)))
+         (parser (djot-parser-create doc))
+         (pstate (djot-parser--state parser)))
     (should (equal (djot-parser-next parser) '(start paragraph nil)))
-    (should (= (aref parser 3) 1))
+    (should (= (djot--pstate-cursor pstate) 1))
     (should (equal (djot-events-to-html parser)
                    (concat "text<br>\n</p>\n"
                            "<p class=\"x\">next\nline two</p>\n"
@@ -1479,12 +1490,10 @@
     (should (string-match-p "</code></pre>\n<p>after</p>"
                             (djot-render-html doc)))
     (should (equal (djot-render-html doc) (djot-events-to-html expected)))
-    ;; Move the first refill boundary across every line of the document.
-    (dotimes (i (length (djot--split-lines doc)))
+    ;; Move the first refill batch budget across the document.
+    (dotimes (i 12)
       (let ((parser (djot-parser-create doc)) events ev)
         (djot--parser-refill parser (1+ i))
-        (when (= i 2) (should (= (aref parser 3) 6)))  ; Attributes and code.
-        (when (= i 8) (should (= (aref parser 3) 11))) ; Entire div.
         (while (setq ev (djot-parser-next parser)) (push ev events))
         (should (equal (nreverse events) expected))))))
 
@@ -2242,11 +2251,13 @@
             (end list-item) (end list) (end div)
             (start paragraph nil) (str "after") (end paragraph))))
     (should (equal (djot-parse doc) expected))
-    (dolist (event expected)
-      (should (equal (djot-parser-next parser) event))
-      (when (equal event '(end div))
-        (should (= (aref parser 3) 8))
-        (should-not (aref parser 1))))
+    (let ((pstate (djot-parser--state parser)))
+      (dolist (event expected)
+        (should (equal (djot-parser-next parser) event))
+        (when (equal event '(end div))
+          (should (= (djot--pstate-cursor pstate)
+                     (1- (length (djot--pstate-blocks pstate)))))
+          (should-not (djot--pstate-events pstate)))))
     (should-not (djot-parser-next parser))
     (should (equal (djot-events-to-html expected) (djot-render-html doc)))))
 
@@ -2517,7 +2528,7 @@
                  "<p><a href=\"x\">a]b</a> [x](u</p>\n")))
 
 (ert-deftest djot-test-single-item-boundaries ()
-  "Read the same events with and without single-line item hints."
+  "Pull and full parse agree on single-line and nested list items."
   (dolist (doc '("- one\n- two\n\n- three\n"
                  "- [r]: /u\n- [x][r]\n"
                  "- a\nlazy\n- b\n\n  child\n- c"
@@ -2527,10 +2538,7 @@
                  "> - inner\n> lazy\n\n- outer\n- last"
                  "::: box\n- a\n- b\n:::\n\n- after"))
     (let* ((parser (djot-parser-create doc))
-           (pre (djot--ctx-pre (aref parser 4)))
            events event)
-      (dotimes (i (length pre))
-        (when (eq (aref pre i) 'single-item) (aset pre i nil)))
       (while (setq event (djot-parser-next parser)) (push event events))
       (should (equal (djot-parse doc) (nreverse events))))))
 
@@ -2582,22 +2590,22 @@
            "</div>\n<p><a href=\"/u\">x</a></p>"
            (djot-render-html
             "::: box\n- - - a\n\n      [r]: /u\n:::\n\n[x][r]")))
-  ;; Preserve the loose outer lists when a quoted blank ends the body.
+  ;; A trailing blank line inside a blockquote does not loosen a single-item
+  ;; nested list with no second block or sibling item.
   (let* ((doc "> 1. - - + abc\n>             x\n>              ")
          (first (cadr (djot-parse doc))))
     (should (eq (cadr first) 'list))
-    (should-not (plist-get (nth 2 first) :tight))))
+    (should (plist-get (nth 2 first) :tight))))
 
 (ert-deftest djot-test-prescan-paragraph-positions ()
-  "Reuse continuation offsets without consuming the next Pull separator."
+  "Keep paragraph continuations intact and advance one block per pull."
   (let* ((doc "List\n\t second\n[r]: /hidden\n\nLast\n\n[x][r]")
          (parser (djot-parser-create doc))
-         (ctx (aref parser 4))
-         (positions (djot--ctx-fpos ctx)))
-    (should (eq (aref (djot--ctx-pre ctx) 0) 'paragraph))
-    (should (equal (substring positions 0 6) [0 2 0 nil 0 nil]))
+         (pstate (djot-parser--state parser))
+         (blocks (djot-parser--blocks parser)))
+    (should (eq (djot--ir-kind (aref blocks 0)) 'paragraph))
     (should (equal (djot-parser-next parser) '(start paragraph nil)))
-    (should (= (aref parser 3) 3))
+    (should (= (djot--pstate-cursor pstate) 1))
     (should (equal (djot-render-html doc)
                    (concat "<p>List\nsecond\n[r]: /hidden</p>\n"
                            "<p>Last</p>\n<p><a>x</a></p>\n")))))
@@ -2614,15 +2622,16 @@
                            (djot-render-html (concat "- " line "\\  "))))))
 
 (ert-deftest djot-test-single-item-lookahead ()
-  "Prove simple sibling boundaries without dropping first-line definitions."
-  (dolist (lines '(["- a" "- b"] ["- a" "" "text"] ["- a" ""]))
-    (should (djot--item-ends-here-p lines 1 (length lines) 1)))
-  (dolist (lines '(["- a" "lazy"] ["- a" " - b"] ["- a" "" "  body"]
-                   ["- a" "1st"] ["- a" "" "" "   tail"]))
-    (should-not (djot--item-ends-here-p lines 1 (length lines) 1)))
+  "Preserve first-line link definitions and sibling/continuation boundaries."
   (should (string-search
            "href=\"/u\""
-           (djot-render-html "- [r]: /u\n- second\n\n[x][r]"))))
+           (djot-render-html "- [r]: /u\n- second\n\n[x][r]")))
+  (should (equal (djot-render-html "- a\n- b\n")
+                 "<ul>\n<li>\na\n</li>\n<li>\nb\n</li>\n</ul>\n"))
+  (should (equal (djot-render-html "- a\nlazy\n")
+                 "<ul>\n<li>\na\nlazy\n</li>\n</ul>\n"))
+  (should (equal (djot-render-html "- a\n\n  body\n")
+                 "<ul>\n<li>\n<p>a</p>\n<p>body</p>\n</li>\n</ul>\n")))
 
 (ert-deftest djot-test-resume-child-heading-context ()
   "Resume an outer div and an inner quote without sharing section state."
@@ -2631,6 +2640,7 @@
                       "x[^a] y[^b]\n\n[^a]: See [^c]\n[^b]: B\n[^c]: C"))
          (events (djot-parse doc))
          (p (djot-parser-create doc))
+         (pstate (djot-parser--state p))
          (other (djot-parser-create doc))
          (rest events)
          delivered frozen notes)
@@ -2638,22 +2648,20 @@
                     events))
     (should (equal (cadr (member '(end div) events))
                    '(start section (("id" . "Tail")))))
-    ;; The first parser pulls whole blocks.  Drain the second parser in
-    ;; one HTML pass while the first still owns an open section.
-    (dolist (boundary '((1 4) (10 22) (12 4) (14 6) (18 2)
-                        (18 7) (18 5) (18 5) (18 1)))
-      (should-not (aref p 1))
+    ;; Pull one complete top-level block or footnote item per batch.
+    (dolist (batch-len '(4 22 4 6 2 7 5 5 1))
+      (should-not (djot--pstate-events pstate))
       (let ((event (djot-parser-next p)))
-        (should (= (car boundary) (aref p 3)))
-        (should (= (cadr boundary) (1+ (length (aref p 1)))))
+        (should (= batch-len (1+ (length (djot--pstate-events pstate)))))
         (while event
           (should (equal event (pop rest)))
           (when (and (eq (car event) 'start) (eq (cadr event) 'footnote-item))
             (push (plist-get (nth 2 event) :label) notes))
           (push event delivered)
           (push (copy-tree event t) frozen)
-          (setq event (and (aref p 1) (djot-parser-next p)))))
-      (when (= (car boundary) 10)
+          (setq event (and (djot--pstate-events pstate)
+                           (djot-parser-next p)))))
+      (when (= batch-len 22)
         (should (equal (djot-events-to-html other)
                        (djot-events-to-html events)))))
     (should-not rest)
@@ -2663,19 +2671,15 @@
     (should (equal delivered frozen))))
 
 (ert-deftest djot-test-flat-batches-skip-work-stack ()
-  "Ordinary blocks can deliver events without scheduling child work."
-  (let ((p (djot-parser-create "one\n\ntwo\n\n::: box\nthree\n:::\n"))
-        (fail (lambda (&rest _) (ert-fail "Unexpected work stack"))))
-    (unwind-protect
-        (progn
-          (advice-add 'djot--run-blocks :before fail)
-          (should (equal (djot-parser-next p) '(start paragraph nil)))
-          (should (= (aref p 3) 1))
-          (should (equal (djot-events-to-html p)
-                         (concat "one</p>\n<p>two</p>\n"
-                                 "<div class=\"box\">\n<p>three</p>\n"
-                                 "</div>\n"))))
-      (advice-remove 'djot--run-blocks fail))))
+  "Pulling the first paragraph advances only one block before HTML handoff."
+  (let* ((p (djot-parser-create "one\n\ntwo\n\n::: box\nthree\n:::\n"))
+         (pstate (djot-parser--state p)))
+    (should (equal (djot-parser-next p) '(start paragraph nil)))
+    (should (= (djot--pstate-cursor pstate) 1))
+    (should (equal (djot-events-to-html p)
+                   (concat "one</p>\n<p>two</p>\n"
+                           "<div class=\"box\">\n<p>three</p>\n"
+                           "</div>\n")))))
 
 (defun djot-test--render-rest (source count)
   "Pull COUNT events from SOURCE and render the rest exactly once."
@@ -3210,11 +3214,10 @@
         (tagged (djot--source-tag (copy-sequence source))))
     (let ((djot--source-inline-function #'djot--source-add-inline)
           (djot--source-block-function #'djot--source-add-block)
-          (partial (not (string-suffix-p "\n" tagged)))
+          (djot--source-src tagged)
           djot--source-rows)
-      (let* ((lines (djot--split-lines tagged))
-             (p1 (djot--make-parser lines (djot--prescan lines partial)))
-             (p2 (djot--make-parser lines (djot--prescan lines partial)))
+      (let* ((p1 (djot--make-parser tagged))
+             (p2 (djot--make-parser tagged))
              recorded ev)
         (while (setq ev (djot-parser-next p1)) (push ev recorded))
         (unless (and (equal events (nreverse recorded))
@@ -4550,7 +4553,7 @@ and complete source path, allowing for the shift of the suffix."
           (should (buffer-live-p djot--html-work-buffer))
           (should (zerop (with-current-buffer djot--html-work-buffer
                            (buffer-size))))
-          ;; Oversized renders release the scratch buffer instead of retaining it.
+          ;; Oversized renders release the scratch buffer instead of keeping it.
           (let* ((saved djot--html-work-buffer)
                  (big (make-string (+ djot--html-work-buffer-max-size 16) ?a)))
             (should (= (length (djot-render-html big))

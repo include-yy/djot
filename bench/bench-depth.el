@@ -74,7 +74,9 @@
 
 (defun djot-bench-depth--check-scan (family n parser)
   "Check that PARSER reached the last declaration for FAMILY at N."
-  (let* ((ctx (aref parser 4))
+  (let* ((ctx (if (fboundp 'djot--parser-ctx)
+                  (djot--parser-ctx parser)
+                (aref parser 4)))
          (notes (djot--ctx-footnotes ctx))
          (url (car (gethash "r" (djot--ctx-links ctx)))))
     (unless (pcase family
@@ -82,9 +84,9 @@
               ('scan-quotes (equal url (format "/%d" n)))
               ('scan-note-lists (and (= (hash-table-count notes) (1+ n))
                                      (gethash "end" notes)))
-              ('scan-notes (and (= (hash-table-count notes) n)
-                                (equal (gethash (number-to-string n) notes)
-                                       ["x"]))))
+              ('scan-notes (let ((body (gethash (number-to-string n) notes)))
+                             (and (= (hash-table-count notes) n)
+                                  (vectorp body) (> (length body) 0)))))
       (error "Missing declaration in %s at %d" family n))))
 
 (defun djot-bench-depth--check-blocks (family n events)

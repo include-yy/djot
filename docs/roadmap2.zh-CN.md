@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [B2a 设计单遍开放容器栈块解析器与分层对象模型](#b-架构升级代码可读性与结构整理本轮主线)。**
+**当前下一项是 [B3 拆解行内状态机与 HTML 渲染器，补齐轻量源码行偏移换算](#b-架构升级代码可读性与结构整理本轮主线)。**
 
 ## 本轮原则
 
@@ -86,7 +86,7 @@
     `spec/links.py` 通过（同步刷新 `spec/conformance.zh-CN.md`）；14,500 差分语料保持
     14,021 一致 / 479 差异（0 回退）；三份指南 3 轮字节码计时与重构前处于同一噪声带。
 
-- [ ] **B2a 设计单遍开放容器栈块解析器与分层对象模型**
+- [x] **B2a 设计单遍开放容器栈块解析器与分层对象模型**
   - **问题**：当前块层采用“`split-string` 切行 + 遇到引用/列表/脚注剥前缀重拼子 `lines`”
     模型，不仅把块边界识别复制到 `djot--scan-definitions`、`djot--scan-div`、
     `djot--read-blocks` 三处、被迫编写 `djot--peel-container-chain` / `djot--strip-common-quotes`
@@ -104,8 +104,11 @@
        确保每个提交全部测试保持全绿。
   - **验收**：设计文档评审确认，涵盖容器嵌套、懒延续、紧/松列表、div/quote/list/table/footnote
     边界、源码偏移换算与过渡兼容方案。
+  - **2026-12-18 完成**：在 [architecture.zh-CN.md](architecture.zh-CN.md#单遍开放容器栈块解析器设计b2a)
+    完成并确认完整架构设计（单原始串 + 整数偏移游标、两阶段扁平块 IR、`oclosure` 可调用 `djot-parser`、
+    `cl-defstruct` 热路径帧、关键规范边界对照与 B2b 过渡兼容方案）。
 
-- [ ] **B2b 实现单遍开放容器栈块解析器并完成全量语料验证**
+- [x] **B2b 实现单遍开放容器栈块解析器并完成全量语料验证**
   - **任务**：按 B2a 设计重写 [djot.el](../djot.el) 块级引擎（替代 `djot--scan-definitions`、
     `djot--scan-div`、`djot--read-blocks`、`djot--parse-list`、`djot--peel-container-chain`、
     `djot--strip-common-quotes` 及多态 `pre-vec`），同时保持行内解析与 HTML 渲染接口稳定，
@@ -113,6 +116,40 @@
   - **验收**：纯内部架构升级（公开事件流与 HTML 输出不变）。严格编译 0 警告，源码/字节码 ERT
     全通过、规范 3/3、指南 74/74、深度检查（limit=400）12/12、57,325 差分语料零回退；
     刷新 `spec/conformance.zh-CN.md`；三份指南字节码与原生编译耗时及分配量对照记录清楚。
+  - **2026-12-19 完成**：
+    - 在 [djot.el](../djot.el) 落地单遍开放容器栈块解析器（`djot--block-parse` /
+      `djot--pass1-process-line` / `djot--pass1-open-blocks`），直接以 `(src col line-end)`
+      零拷贝推进，取消整篇 `split-string` 与子容器剥前缀重拼；热路径使用 `cl-defstruct (:type vector)`
+      （`djot--ir`、`djot--cframe`、`djot--leaf`、`djot--pstate` 等），公开 `djot-parser` 升级为
+      可调用 `oclosure`（支持 `(funcall parser)` 与 `(oclosure-type p) => djot-parser`）。
+    - 彻底删除 `djot--scan-definitions`、`djot--scan-div`、`djot--read-blocks`、`djot--parse-list`、
+      `djot--peel-container-chain`、`djot--strip-common-quotes`、`djot--register-note-body` 与
+      `pre-vec`/`fpos-vec`/`ctx-partial`。
+    - 在 [djot-incremental.el](../djot-incremental.el) 用块 IR 原生 `beg`/`end`/`attr-beg`/
+      `body-beg`/`close-beg` 桥接顶层块索引、源码路径与定义跳转；更新 [bench/bench-depth.el](../bench/bench-depth.el)、
+      [test/djot-tests.el](../test/djot-tests.el) 中白盒访问器断言及 [spec/conformance.zh-CN.md](../spec/conformance.zh-CN.md)。
+    - 紧随初版完成后做了一轮热路径与多字节复杂度精修：
+      1. 合并相邻 LF 连续切片（`djot--leaf-append-slice`）并在 Pass 2 直切整块文本（`syntax.md` 89.5% 段落免拆拼）；
+      2. 在 `djot--block-parse` 加顶层（`cdepth == 1`）空行/新块/段落续行/代码块续行快路径，在
+         `djot--pass1-open-blocks` 加 128 字节 ASCII 首字符分派表 `djot--block-starter-table`；
+      3. 将 `djot--cframe` 从 27 槽瘦身到 16 槽（`djot--fn-scope` 独立），消除全部 2 处未内联的
+         `cl-defstruct` 关键字构造器调用（`0` 处运行时 `&rest` 构造）；
+      4. 捕获并根除 **Emacs multibyte `string_char_to_byte` 单槽缓存 $O(N^2)$ 陷阱**：当输入含非 ASCII
+         字符（`(> (string-bytes src) (length src))`）时，Pass 1 顺序前向切出各叶子文本（且不在主循环内
+         触碰子串，将表格单元格切分移到 Pass 2、标题去脚注推迟到 Pass 1 收尾），确保大中文/UTF-8 文档
+         严格线性 $O(N)$（127,000 字中文 `parse` 由 86.00 ms 降至 13.17 ms，反超 B1 的 18.90 ms）。
+  - **验证**（本地 Emacs 32.0.50，未跑远程 CI / 原生编译 / 57,325 扩展语料）：
+    - 严格字节编译 8 核心/测试文件（`byte-compile-warnings t byte-compile-error-on-warn t`）：**0 警告**；
+    - 源码 ERT **255/255**、字节码 ERT **255/255**、规范 ERT **3/3**（311 上游 HTML + 194 边界 + 7 文档）、
+      指南 ERT **74/74**、深度检查（limit=400）**12/12** 全部通过；
+    - `spec/snapshot.py`、`spec/links.py` 通过；所有修改的 Lisp 文件均 <= 80 列；
+    - `python test/corpus/check.py`：14,500 例保持 **14,021 一致 / 479 差异（0 回退）**，双路径 14,500 例一致；
+    - 4 轮交替字节码计时中位数对照（64 MiB GC 阈值、0 GC，基线 `162f2d8` → B2b 精修后）：
+      `quickstart`（3.1 KB）parse 0.234 → 0.271 ms（+16.0%）/ html 0.330 → 0.343 ms（+3.9%）；
+      `cheatsheet`（5.0 KB）parse 0.428 → 0.522 ms（+21.7%）/ html 0.573 → 0.639 ms（+11.6%）；
+      `syntax`（25.5 KB）parse 2.308 → 2.372 ms（+2.7%）/ html 2.850 → 3.011 ms（+5.7%）；
+      `syntax × 10`（255 KB）parse 30.000 → 27.180 ms（**-9.4%**）/ html 31.514 → 30.978 ms（**-1.7%**）；
+      纯中文 127,000 字（287 KB）parse 18.90 → 13.17 ms（**-30.3%**）。
 
 - [ ] **B3 拆解行内状态机与 HTML 渲染器，补齐轻量源码行偏移换算**
   - **问题**：[djot--push-inlines](../djot.el#L3515-L3908)（394 行）、
