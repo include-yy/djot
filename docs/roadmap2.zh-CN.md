@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [C1 段落重排与注释基础集成](#c-djot-mode-日常写作体验补齐)。**
+**当前下一项是 [C3 视觉层级与语法高亮增强](#c-djot-mode-日常写作体验补齐)。**
 
 ## 本轮原则
 
@@ -323,23 +323,28 @@
     4. 在 [djot-tests.el](../test/djot-tests.el) 新增 `djot-test-narrowed-edits-and-widen`、`djot-test-quote-body-safe-edges`、`djot-test-incremental-local-path-sentinels`（8 类局部编辑哨兵），并更新 [architecture.zh-CN.md](architecture.zh-CN.md) 中 `djot-incremental.el` 行号链接；
     5. 本地 Emacs 32.0.50 验证：40 文件严格编译 0 警告、源码与字节码 ERT **340/340** 全绿、20,702 次源码编辑回放 + 5,520 次 Font Lock 回放 + `bench-edit`（336 随机 + 4,000 批处理 + 3,255 表格编辑）全绿、`spec/snapshot.py` 与 `spec/links.py` 通过。
 
-- [ ] **C1 段落重排与注释基础集成**
+- [x] **C1 段落重排与注释基础集成**（2026-12-19 完成）
   - **问题**：当前 `djot-mode` 未设置 `comment-start`/`comment-end`、`paragraph-start`/
     `paragraph-separate` 与 `fill-paragraph-function`。在列表、引用、标题、块属性或表格上
     执行 `M-q` 会破坏文档结构，`M-;` 无法插入 Djot 注释。
-  - **任务**：配置 `comment-start`（`"{% "`）与 `comment-end`（`" %}"`），设置与 Djot 块边界
-    匹配的 `paragraph-start`/`paragraph-separate`；实现 Djot 感知的 `fill-paragraph`
-    （保护代码围栏、表格、标题、块属性与链接定义，在普通段落、引用和列表项内安全折行并保持前缀）。
-  - **验收**：新增 ERT 覆盖普通段落、中英文混排、多级列表、引用、表格、代码围栏、属性行和注释命令。
+  - **实现与验证**：
+    - 在 [djot-mode.el](../djot-mode.el#L611-L852) 新增 `Paragraph filling and comments`：
+      - 配置 `comment-start`（`"{% "`）、`comment-end`（`" %}"`）、`comment-start-skip`、`comment-end-skip`、`comment-padding`（`""`）与 `comment-use-syntax`（`nil`），支持 `M-;` / `comment-region` / `uncomment-region`；
+      - 配置 Djot 感知的 `paragraph-start` / `paragraph-separate` 支持 `M-{` / `M-}` 段落移动；
+      - 实现基于 `djot-source-path-at-point` 的 `djot--fill-paragraph`：自动保护代码/raw 围栏、表格与表注、标题、分隔线、链接定义、定义项 `term` 与块属性行；对顶层带属性段落跳过前导块属性行仅折行正文；按显示宽度派生续行前缀（保留 `>` 引用层，列表/任务/脚注标记转等宽空格）；切分保护行尾奇数个 `\` 的硬换行；借助临时缓冲区调用原生 `fill-region-as-paragraph` 完整支持中英文混排、`fill-column` 与 `kinsoku`，并以最小差量 + `atomic-change-group` 写回支持一步撤销与窄化；
+    - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1268-L1459) 新增 6 组 ERT（普通/中英混排/硬换行与撤销、属性与 div、多级列表/任务/定义/脚注、单/多层与嵌套引用、保护块与窄化、注释与段落移动）；
+    - 本地 Emacs 32.0.50 验证：40 文件严格编译 0 警告、源码与字节码 ERT **346/346** 全绿、5,520 次 Font Lock 回放通过、ELPA 包安装验证通过、`spec/snapshot.py` 与 `spec/links.py` 通过。
 
-- [ ] **C2 任务列表切换与常用写作辅助**
-  - **任务**：提供 `djot-toggle-checkbox`（建议绑定 `C-c C-c`），基于源码路径/块索引在任务列表
-    项的 `- [ ]` 与 `- [x]` 之间切换（忽略代码围栏与字面文本）；评估补齐列表项续写或
-    `syntax-table` 基础适配，不侵占用户全局编辑习惯。
-  - **验收**：覆盖普通/缩进/多级任务列表、只读缓冲区、缩窄和代码围栏内字面 `- [ ]` 的 ERT 用例。
+- [x] **C2 任务列表切换与常用写作辅助**（2026-12-19 完成）
+  - **实现与验证**：
+    - 在 [djot-mode.el](../djot-mode.el#L854-L936) 新增 `List and task helpers`，绑定 `C-c C-c` 到 `djot-toggle-checkbox`、`M-RET` 到 `djot-insert-item`（不劫持普通 `RET`，`syntax-table` 保持继承 `text-mode-syntax-table` 不做侵入式改动）；
+    - `djot-toggle-checkbox` 复用 `djot-source-path-at-point` 与 `djot--list-marker-match` 精准定位最内层任务列表项 `:open` 复选框，原地单字符切换 `[ ]` ↔ `[x]`（`[X]` 清为 `[ ]`），自动忽略代码/raw 围栏、行内字面代码与普通列表项，保护只读缓冲区与缩窄边界；
+    - `djot-insert-item` 支持无序、任务（续写为未勾选 `[ ]`）、有序数字/单字母递增、定义列表及引用块内列表的同级续写；
+    - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1462-L1600) 新增 3 组 ERT（普通/多行/多级/引用/空任务切换、代码围栏/字面文本/只读/缩窄守卫、各类列表项续写），同步刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 行号链接；
+    - 本地 Emacs 32.0.50 验证：40 文件严格编译 0 警告、源码与字节码 ERT **349/349** 全绿、5,520 次 Font Lock 回放通过、`spec/snapshot.py` 与 `spec/links.py` 通过。
 
 - [ ] **C3 视觉层级与语法高亮增强**
-  - **问题**：[djot-mode.el](../djot-mode.el#L109-L154) 中六级标题共用单一 `djot-heading`
+  - **问题**：[djot-mode.el](../djot-mode.el#L111-L156) 中六级标题共用单一 `djot-heading`
     face，缺乏大纲层次；引用、列表标记与表格视觉区分弱；围栏代码块无论语言标签统一涂 `djot-code`。
   - **任务**：增加 `djot-heading-1`～`djot-heading-6`（默认继承主题或 `djot-heading` 保持兼容）
     及适度的引用/列表/表格标记 face；设计可选的围栏代码块按语言着色（借用对应 major mode 的

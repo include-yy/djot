@@ -43,6 +43,8 @@ Use \\[widen] to restore access to the whole buffer."
   "C-c C-@"   #'djot-mark-block
   "C-c C-n"   #'djot-narrow-to-block
   "C-c C-o"   #'djot-follow-link
+  "C-c C-c"   #'djot-toggle-checkbox
+  "M-RET"     #'djot-insert-item
   "C-c <"     #'djot-promote-heading
   "C-c >"     #'djot-demote-heading
   "C-c C-p"   #'djot-render-buffer)
@@ -606,6 +608,332 @@ external resources.  In the report, press RET to visit a reference,
              (widen)
              (djot--lint-display (djot--lint-collect)))))))))
 
+;;;; Paragraph filling and comments
+
+(defvar comment-padding)
+(defvar comment-use-syntax)
+(defvar enable-kinsoku)
+(defvar word-wrap-by-category)
+
+(defconst djot--paragraph-separate-re
+  (concat
+   "[ \t]*\\(?:"
+   "$"
+   "\\|`\\{3,\\}\\|~\\{3,\\}\\|:\\{3,\\}"
+   "\\|\\(?:[-*_][ \t]*\\)\\{3,\\}$"
+   "\\|{.*}$"
+   "\\||.*|[ \t]*$"
+   "\\)")
+  "Regexp matching lines that separate Djot paragraphs.")
+
+(defconst djot--paragraph-start-re
+  (concat
+   djot--paragraph-separate-re
+   "\\|[ \t]*\\(?:"
+   "#+\\(?:[ \t]\\|$\\)"
+   "\\|\\^[ \t]"
+   "\\|\\[[^]\n]+\\]:"
+   "\\|>\\(?:[ \t]\\|$\\)"
+   "\\|\\(?:[-+*:]\\|\\(?:[0-9]+\\|[a-zA-Z]+\\)[.)]\\|"
+   "([0-9]+\\|[a-zA-Z]+)\\)[ \t]"
+   "\\)")
+  "Regexp matching lines that start a new Djot paragraph or block.")
+
+(defun djot--fill-cont-prefix (prefix has-quote)
+  "Convert first-line PREFIX into a continuation prefix of equal display width.
+When HAS-QUOTE is non-nil, keep `>' blockquote markers intact."
+  (let (parts)
+    (dotimes (i (length prefix))
+      (let ((ch (aref prefix i)))
+        (push (if (or (eq ch ?\s) (eq ch ?\t) (and has-quote (eq ch ?>)))
+                  (char-to-string ch)
+                (make-string (max 1 (char-width ch)) ?\s))
+              parts)))
+    (apply #'concat (nreverse parts))))
+
+(defun djot--fill-strip-prefix (line quote-depth)
+  "Strip up to QUOTE-DEPTH blockquote prefixes and leading space from LINE."
+  (let ((pos 0)
+        (len (length line))
+        (rem quote-depth))
+    (while (and (> rem 0) (< pos len))
+      (let ((p pos))
+        (while (and (< p len) (djot--hspace-p (aref line p)))
+          (setq p (1+ p)))
+        (if (and (< p len) (eq (aref line p) ?>))
+            (progn
+              (setq p (1+ p))
+              (when (and (< p len) (djot--hspace-p (aref line p)))
+                (setq p (1+ p)))
+              (setq pos p rem (1- rem)))
+          (setq rem 0))))
+    (while (and (< pos len) (djot--hspace-p (aref line pos)))
+      (setq pos (1+ pos)))
+    (if (zerop pos) line (substring line pos))))
+
+(defun djot--fill-hardbreak-p (line)
+  "Return non-nil if LINE ends with a Djot hard line break."
+  (let ((i (1- (length line)))
+        (slashes 0))
+    (while (and (>= i 0) (memq (aref line i) '(?\s ?\t ?\r)))
+      (setq i (1- i)))
+    (while (and (>= i 0) (eq (aref line i) ?\\))
+      (setq slashes (1+ slashes) i (1- i)))
+    (= (logand slashes 1) 1)))
+
+(defun djot--fill-split-hardbreaks (lines)
+  "Split logical LINES into hardbreak-delimited segments of (LINES . TAIL)."
+  (let (segments cur)
+    (while lines
+      (let ((line (pop lines)))
+        (if (and lines (djot--fill-hardbreak-p line))
+            ;; Keep spaced trailing backslash attached after refilling so
+            ;; filling never strands a lone `\' on its own line.
+            (let ((tail nil))
+              (when (string-match "\\([ \t]+\\\\[ \t]*\\)\\'" line)
+                (setq tail (match-string 1 line)
+                      line (substring line 0 (match-beginning 1))))
+              (push line cur)
+              (push (cons (nreverse cur) tail) segments)
+              (setq cur nil))
+          (push line cur))))
+    (when cur
+      (push (cons (nreverse cur) nil) segments))
+    (nreverse segments)))
+
+(defun djot--fill-segment (lines first-prefix cont-prefix justify opts)
+  "Fill one logical segment LINES with FIRST-PREFIX and CONT-PREFIX.
+JUSTIFY is passed to `fill-region-as-paragraph'.  OPTS carries caller
+buffer settings as (FILL-COL SEDS WORD-WRAP KINSOKU NOBREAK)."
+  (pcase-let ((`(,fill-col ,seds ,word-wrap ,kinsoku ,nobreak) opts))
+    (with-temp-buffer
+      (setq-local fill-column fill-col
+                  sentence-end-double-space seds
+                  word-wrap-by-category word-wrap
+                  enable-kinsoku kinsoku
+                  fill-nobreak-predicate nobreak
+                  fill-prefix cont-prefix
+                  adaptive-fill-mode nil
+                  comment-start nil
+                  comment-start-skip nil)
+      (let ((first t))
+        (dolist (line lines)
+          (unless first (insert "\n"))
+          (insert cont-prefix line)
+          (setq first nil)))
+      (fill-region-as-paragraph (point-min) (point-max) justify)
+      (goto-char (point-min))
+      (unless (equal first-prefix cont-prefix)
+        (when (and (<= (+ (point-min) (length cont-prefix)) (point-max))
+                   (equal (buffer-substring-no-properties
+                           (point-min) (+ (point-min) (length cont-prefix)))
+                          cont-prefix))
+          (delete-region (point-min) (+ (point-min) (length cont-prefix)))
+          (insert first-prefix)))
+      (let ((end (point-max)))
+        (when (and (> end (point-min)) (eq (char-before end) ?\n))
+          (setq end (1- end)))
+        (buffer-substring-no-properties (point-min) end)))))
+
+(defun djot--fill-paragraph-bounds (path)
+  "Return (BODY-BEG BODY-END QUOTE-DEPTH) for fillable PATH, or nil."
+  (let ((blocked nil)
+        (para nil)
+        (qdepth 0))
+    (dolist (entry path)
+      (let ((type (plist-get entry :type)))
+        (cond
+         ((memq type '(attributes code-block raw-block table heading
+                       thematic-break link-definition caption term))
+          (setq blocked t))
+         ((eq type 'blockquote)
+          (setq qdepth (1+ qdepth)))
+         ((eq type 'paragraph)
+          (setq para entry)))))
+    (when (and para (not blocked))
+      (let ((beg (plist-get para :beg))
+            (end (plist-get para :end)))
+        (when (and (> end beg) (eq (char-before end) ?\n))
+          (setq end (1- end)))
+        ;; Top-level attributed paragraphs include leading attribute lines
+        ;; in their block bounds; advance BEG to the paragraph body start.
+        (when (and (null (cdr path)) (< beg end))
+          (save-excursion
+            (goto-char beg)
+            (skip-chars-forward " \t" end)
+            (when (eq (char-after) ?\{)
+              (let* ((case-fold-search nil)
+                     (blocks (car (djot--block-parse
+                                   (buffer-substring-no-properties beg end))))
+                     (ir (and (> (length blocks) 0) (aref blocks 0))))
+                (when (and ir (eq (djot--ir-kind ir) 'paragraph))
+                  (setq beg (+ beg (djot--ir-beg ir))))))))
+        (when (and (< beg end)
+                   (>= (point) (save-excursion
+                                 (goto-char beg)
+                                 (line-beginning-position))))
+          (list beg end qdepth))))))
+
+(defun djot--fill-replace (beg end new-text)
+  "Replace BEG..END with NEW-TEXT using minimal diff inside one change group."
+  (let* ((old-text (buffer-substring-no-properties beg end))
+         (olen (length old-text))
+         (nlen (length new-text))
+         (common-max (min olen nlen))
+         (pre 0)
+         (suf 0))
+    (unless (equal old-text new-text)
+      (barf-if-buffer-read-only)
+      (while (and (< pre common-max)
+                  (eq (aref old-text pre) (aref new-text pre)))
+        (setq pre (1+ pre)))
+      (while (and (< (+ pre suf) common-max)
+                  (eq (aref old-text (- olen 1 suf))
+                      (aref new-text (- nlen 1 suf))))
+        (setq suf (1+ suf)))
+      (atomic-change-group
+        (save-excursion
+          (goto-char (+ beg pre))
+          (delete-region (+ beg pre) (- end suf))
+          (insert (substring new-text pre (- nlen suf))))))))
+
+(defun djot--fill-paragraph (&optional justify)
+  "Fill the Djot paragraph at point, preserving prefixes and non-prose blocks.
+Passed to `fill-paragraph-function' with optional JUSTIFY."
+  (save-match-data
+    (let* ((path (save-excursion
+                   (when (and (or (eolp) (eobp)) (not (bolp)))
+                     (backward-char))
+                   (djot-source-path-at-point)))
+           (info (and path (djot--fill-paragraph-bounds path))))
+      (when info
+        (pcase-let* ((`(,beg ,end ,qdepth) info)
+                     (p-bol (max (point-min)
+                                 (save-excursion
+                                   (goto-char beg)
+                                   (line-beginning-position))))
+                     (end (min (point-max) end))
+                     (first-prefix (buffer-substring-no-properties p-bol beg))
+                     (cont-prefix (djot--fill-cont-prefix
+                                   first-prefix (> qdepth 0)))
+                     (raw-lines (split-string
+                                 (buffer-substring-no-properties beg end)
+                                 "\n"))
+                     (logical-lines
+                      (cons (car raw-lines)
+                            (mapcar (lambda (l)
+                                      (djot--fill-strip-prefix l qdepth))
+                                    (cdr raw-lines))))
+                     (segments (djot--fill-split-hardbreaks logical-lines))
+                     (opts (list fill-column
+                                 sentence-end-double-space
+                                 (bound-and-true-p word-wrap-by-category)
+                                 (bound-and-true-p enable-kinsoku)
+                                 fill-nobreak-predicate))
+                     (first-seg t)
+                     (rendered nil))
+          (dolist (seg segments)
+            (let ((filled (djot--fill-segment
+                           (car seg)
+                           (if first-seg first-prefix cont-prefix)
+                           cont-prefix justify opts)))
+              (push (if (cdr seg) (concat filled (cdr seg)) filled) rendered)
+              (setq first-seg nil)))
+          (djot--fill-replace
+           p-bol end (mapconcat #'identity (nreverse rendered) "\n"))))
+      t)))
+
+;;;; List and task helpers
+
+(defun djot--innermost-list-item (&optional allow-inline-code)
+  "Return the innermost `list-item' source-path entry at point, or nil.
+Return nil inside code or raw blocks (and inside inline code unless
+ALLOW-INLINE-CODE is non-nil)."
+  (let ((path (save-excursion
+                (when (and (or (eolp) (eobp)) (not (bolp)))
+                  (backward-char))
+                (djot-source-path-at-point)))
+        (blocked nil)
+        (item nil))
+    (dolist (entry path)
+      (let ((type (plist-get entry :type)))
+        (cond
+         ((or (memq type '(code-block raw-block))
+              (and (not allow-inline-code) (memq type '(code raw-inline))))
+          (setq blocked t))
+         ((eq type 'list-item)
+          (setq item entry)))))
+    (and (not blocked) item)))
+
+(defun djot-toggle-checkbox ()
+  "Toggle the Djot task list checkbox of the innermost list item at point.
+Switch between `[ ]' and `[x]' (clearing `[X]' to `[ ]').  Ignore code
+fences, verbatim spans and non-task list items."
+  (interactive "*")
+  (save-match-data
+    (let* ((item (djot--innermost-list-item))
+           (open (and item (plist-get item :open)))
+           (obeg (car open))
+           (oend (cdr open))
+           (marker (and obeg oend
+                        (<= (point-min) obeg oend (point-max))
+                        (buffer-substring-no-properties obeg oend)))
+           (lm (and marker (djot--list-marker-match (concat marker " "))))
+           (box (and lm (djot--lm-task lm) (- oend 2))))
+      (unless (and box
+                   (<= (point-min) (1- box))
+                   (<= (+ box 2) (point-max))
+                   (eq (char-after (1- box)) ?\[)
+                   (eq (char-after (1+ box)) ?\]))
+        (user-error "No Djot task list item at point"))
+      (let ((replacement (if (eq (char-after box) ?\s) "x" " ")))
+        (atomic-change-group
+          (save-excursion
+            (goto-char box)
+            (delete-char 1)
+            (insert replacement)))))))
+
+(defun djot--next-list-marker (marker lm)
+  "Return the next item marker string following MARKER described by LM."
+  (cond
+   ((and lm (djot--lm-task lm))
+    (concat (substring marker 0 (- (length marker) 3)) "[ ] "))
+   ((string-match "\\`(\\([0-9]+\\))\\'" marker)
+    (format "(%d) " (1+ (string-to-number (match-string 1 marker)))))
+   ((string-match "\\`\\([0-9]+\\)\\([.)]\\)\\'" marker)
+    (format "%d%s "
+            (1+ (string-to-number (match-string 1 marker)))
+            (match-string 2 marker)))
+   ((string-match "\\`(\\([a-yA-Y]\\))\\'" marker)
+    (format "(%c) " (1+ (aref (match-string 1 marker) 0))))
+   ((string-match "\\`\\([a-yA-Y]\\)\\([.)]\\)\\'" marker)
+    (format "%c%s "
+            (1+ (aref (match-string 1 marker) 0))
+            (match-string 2 marker)))
+   (t (concat marker " "))))
+
+(defun djot-insert-item ()
+  "Insert a new Djot list item after the current line matching the item here.
+Task list items continue as unchecked `[ ]' items, and decimal or
+single-letter ordered markers increment automatically."
+  (interactive "*")
+  (save-match-data
+    (let* ((item (djot--innermost-list-item t))
+           (open (and item (plist-get item :open)))
+           (obeg (car open))
+           (oend (cdr open)))
+      (unless (and obeg oend (<= (point-min) obeg oend (point-max)))
+        (user-error "No Djot list item at point"))
+      (let* ((lead (save-excursion
+                     (goto-char obeg)
+                     (buffer-substring-no-properties
+                      (line-beginning-position) obeg)))
+             (marker (buffer-substring-no-properties obeg oend))
+             (lm (djot--list-marker-match (concat marker " ")))
+             (next (djot--next-list-marker marker lm)))
+        (end-of-line)
+        (insert "\n" lead next)))))
+
 (defun djot--mode-cleanup ()
   "Release the local Djot cache when leaving the mode."
   ;; The local kill hook survives a change of major mode.
@@ -620,6 +948,15 @@ external resources.  In the report, press RET to visit a reference,
 Imenu, Outline, Font Lock and block queries share the incremental cache.
 Enable `outline-minor-mode' to fold sections.
 \\{djot-mode-map}"
+  (setq-local comment-start "{% ")
+  (setq-local comment-end " %}")
+  (setq-local comment-start-skip "{%+[ \t]*")
+  (setq-local comment-end-skip "[ \t]*%}")
+  (setq-local comment-padding "")
+  (setq-local comment-use-syntax nil)
+  (setq-local paragraph-start djot--paragraph-start-re)
+  (setq-local paragraph-separate djot--paragraph-separate-re)
+  (setq-local fill-paragraph-function #'djot--fill-paragraph)
   (setq-local imenu-create-index-function #'djot--imenu-index)
   (setq-local outline-search-function #'djot--outline-search)
   (setq-local outline-level #'djot--outline-level)

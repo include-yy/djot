@@ -1265,4 +1265,340 @@
         (dolist (buffer (list first second one two))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
+(defun djot-mt--norm-fill-events (str)
+  "Parse STR into events, normalizing `softbreak' to spaces for fill checks."
+  (let (out)
+    (dolist (ev (djot-parse str))
+      (let ((cur (if (equal ev '(softbreak)) '(str " ") ev)))
+        (if (and (eq (car cur) 'str) (eq (caar out) 'str))
+            (setcar out (list 'str (concat (cadar out) (cadr cur))))
+          (push cur out))))
+    (nreverse out)))
+
+(ert-deftest djot-mode-test-fill-plain-and-cjk ()
+  "Fill plain, CJK-mixed and hardbreak paragraphs with single-step undo."
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 30)
+    (let ((src "Alpha beta gamma delta epsilon zeta eta theta.\n"))
+      (insert src)
+      (buffer-enable-undo)
+      (undo-boundary)
+      (goto-char 10)
+      (fill-paragraph)
+      (undo-boundary)
+      (should-not (equal (buffer-string) src))
+      (should (equal (djot-mt--norm-fill-events (buffer-string))
+                     (djot-mt--norm-fill-events src)))
+      (dolist (line (split-string (string-trim-right (buffer-string)) "\n"))
+        (should (<= (string-width line) 30)))
+      (undo 1)
+      (should (equal (buffer-string) src))))
+  ;; CJK and ASCII mixed text wraps cleanly and rejoins without extra spaces.
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 24)
+    (let ((src "这是一段包含 English words 和中文标点的长段落用于测试自动折行。\n"))
+      (insert src)
+      (goto-char 5)
+      (fill-paragraph)
+      (should (> (count-lines (point-min) (point-max)) 1))
+      (setq-local fill-column 80)
+      (fill-paragraph)
+      (should (equal (buffer-string) src))))
+  ;; Hard line breaks (trailing odd backslash) stay intact across refilling.
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 28)
+    (let ((src (concat "First alpha beta gamma delta\\\n"
+                       "Second epsilon zeta eta \\\n"
+                       "Third line.\n")))
+      (insert src)
+      (goto-char 5)
+      (fill-paragraph)
+      (should (equal (djot-mt--norm-fill-events (buffer-string))
+                     (djot-mt--norm-fill-events src)))
+      (should (string-search "<br>\n" (djot-render-html (buffer-string)))))))
+
+(ert-deftest djot-mode-test-fill-attributed-and-div ()
+  "Protect attribute lines while filling attributed and div paragraphs."
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 24)
+    (let ((src (concat "{.note\n #intro}\n"
+                       "Alpha beta gamma delta epsilon zeta.\n\n"
+                       "{*strong*} alpha beta gamma delta epsilon.\n\n"
+                       "::: tip\n"
+                       "Inside div alpha beta gamma delta.\n"
+                       ":::\n")))
+      (insert src)
+      ;; Point on attribute line leaves the buffer unchanged.
+      (goto-char 3)
+      (fill-paragraph)
+      (should (equal (buffer-string) src))
+      ;; Point in attributed paragraph fills only the body.
+      (goto-char 1)
+      (search-forward "Alpha")
+      (fill-paragraph)
+      (should (string-prefix-p "{.note\n #intro}\n" (buffer-string)))
+      ;; Point in paragraph starting with inline braced markup fills normally.
+      (goto-char 1)
+      (search-forward "strong")
+      (fill-paragraph)
+      ;; Point in div paragraph keeps fence delimiters untouched.
+      (goto-char 1)
+      (search-forward "Inside div")
+      (fill-paragraph)
+      (should (string-search "::: tip\n" (buffer-string)))
+      (should (string-suffix-p "\n:::\n" (buffer-string)))
+      (should (equal (djot-mt--norm-fill-events (buffer-string))
+                     (djot-mt--norm-fill-events src))))))
+
+(ert-deftest djot-mode-test-fill-lists-and-definitions ()
+  "Preserve list, task, definition and footnote prefixes when filling."
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 28)
+    (let ((src (concat "- Alpha beta gamma delta epsilon zeta.\n\n"
+                       "  - Nested alpha beta gamma delta epsilon.\n\n"
+                       "- [ ] Task alpha beta gamma delta epsilon.\n\n"
+                       ": Term alpha beta gamma delta epsilon\n\n"
+                       "  Definition alpha beta gamma delta epsilon.\n\n"
+                       "See[^n].\n\n"
+                       "[^n]: Note alpha beta gamma delta epsilon.\n")))
+      (insert src)
+      (dolist (needle '("Alpha" "Nested" "Task" "Definition" "Note"))
+        (goto-char 1)
+        (search-forward needle)
+        (fill-paragraph))
+      ;; Term line is left untouched.
+      (let ((before (buffer-string)))
+        (goto-char 1)
+        (search-forward "Term")
+        (fill-paragraph)
+        (should (equal (buffer-string) before)))
+      (should (string-search "\n    " (buffer-string)))
+      (should (string-search "\n      " (buffer-string)))
+      (should (equal (djot-mt--norm-fill-events (buffer-string))
+                     (djot-mt--norm-fill-events src))))))
+
+(ert-deftest djot-mode-test-fill-blockquotes ()
+  "Preserve single, nested blockquote and quote-list prefixes when filling."
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 26)
+    (let ((src (concat "> Alpha beta gamma delta epsilon zeta.\n\n"
+                       "> > Deep alpha beta gamma delta epsilon.\n\n"
+                       "> - Item alpha beta gamma delta epsilon.\n")))
+      (insert src)
+      (dolist (needle '("Alpha" "Deep" "Item"))
+        (goto-char 1)
+        (search-forward needle)
+        (fill-paragraph))
+      (should (string-search "\n> " (buffer-string)))
+      (should (string-search "\n> > " (buffer-string)))
+      (should (string-search "\n>   " (buffer-string)))
+      (should (equal (djot-mt--norm-fill-events (buffer-string))
+                     (djot-mt--norm-fill-events src))))))
+
+(ert-deftest djot-mode-test-fill-protected-blocks ()
+  "Leave non-prose blocks untouched and respect narrowing."
+  (let ((src (concat "# Very long heading alpha beta gamma delta epsilon\n\n"
+                     "```elisp\n(alpha beta gamma delta epsilon zeta)\n```\n\n"
+                     "| Alpha beta gamma | Delta epsilon zeta |\n"
+                     "|------------------|--------------------|\n"
+                     "| One two three    | Four five six      |\n\n"
+                     "^ Very long caption alpha beta gamma delta\n\n"
+                     "[ref]: https://example.org/very/long/path/here\n\n"
+                     "---\n")))
+    (with-temp-buffer
+      (djot-mode)
+      (setq-local fill-column 20)
+      (insert src)
+      (setq buffer-read-only t)
+      (dolist (needle '("heading" "epsilon zeta" "One two"
+                        "caption" "example.org" "---"))
+        (goto-char 1)
+        (search-forward needle)
+        (fill-paragraph)
+        (should (equal (buffer-string) src)))))
+  ;; Narrowing restricts filling to the visible region.
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 20)
+    (insert "First alpha beta gamma delta.\n\nSecond alpha beta gamma delta.\n")
+    (goto-char 1)
+    (search-forward "Second")
+    (save-restriction
+      (narrow-to-region (line-beginning-position) (line-end-position))
+      (fill-paragraph))
+    (goto-char 1)
+    (should (looking-at "First alpha beta gamma delta\\.\n"))))
+
+(ert-deftest djot-mode-test-comments-and-paragraphs ()
+  "Support Djot {% ... %} comments and paragraph motion."
+  (with-temp-buffer
+    (djot-mode)
+    (insert "Alpha\n\nBeta\n")
+    ;; Comment and uncomment a region spanning a blank line safely.
+    (comment-region (point-min) (point-max))
+    (should (equal (buffer-string) "{% Alpha %}\n\n{% Beta %}\n"))
+    (should (equal (djot-render-html (buffer-string)) ""))
+    (uncomment-region (point-min) (point-max))
+    (should (equal (buffer-string) "Alpha\n\nBeta\n"))
+    ;; `comment-dwim' on an empty line inserts {%  %} with point inside.
+    (erase-buffer)
+    (comment-dwim nil)
+    (should (equal (buffer-string) "{%  %}"))
+    (should (= (point) 4)))
+  ;; Paragraph motion stops at Djot headings, fences and list boundaries.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "# Heading\nPara line 1\nPara line 2\n```\ncode\n```\n- item\n")
+    (goto-char 1)
+    (forward-paragraph)
+    (should (looking-at "```\n"))))
+
+(ert-deftest djot-mode-test-toggle-checkbox ()
+  "Toggle checkboxes on plain, indented, nested, multiline and quoted items."
+  (with-temp-buffer
+    (djot-mode)
+    (should (eq (key-binding (kbd "C-c C-c")) #'djot-toggle-checkbox))
+    (insert (concat "- [ ] plain\n"
+                    "+ [X] upper\n"
+                    "* [ ] multi\n  second line\n\n"
+                    "- [ ] outer\n\n"
+                    "  - [ ] inner\n\n"
+                    "  - plain child\n\n"
+                    "> - [ ] quoted\n\n"
+                    "- [ ]\n"))
+    ;; Plain unchecked -> checked -> unchecked, keeping point unchanged.
+    (goto-char 1)
+    (search-forward "pla")
+    (let ((pt (point)))
+      (djot-toggle-checkbox)
+      (should (= (point) pt))
+      (should (string-prefix-p "- [x] plain\n" (buffer-string)))
+      (djot-toggle-checkbox)
+      (should (string-prefix-p "- [ ] plain\n" (buffer-string))))
+    ;; Uppercase [X] clears to [ ] then toggles to [x].
+    (goto-char 1)
+    (search-forward "upper")
+    (djot-toggle-checkbox)
+    (should (string-search "+ [ ] upper\n" (buffer-string)))
+    (djot-toggle-checkbox)
+    (should (string-search "+ [x] upper\n" (buffer-string)))
+    ;; Point on continuation line toggles its item's checkbox.
+    (goto-char 1)
+    (search-forward "second")
+    (djot-toggle-checkbox)
+    (should (string-search "* [x] multi\n" (buffer-string)))
+    ;; Nested inner task toggles without affecting outer task.
+    (goto-char 1)
+    (search-forward "inner")
+    (djot-toggle-checkbox)
+    (should (string-search "- [ ] outer\n\n  - [x] inner\n" (buffer-string)))
+    ;; Plain child inside outer task refuses instead of toggling outer.
+    (goto-char 1)
+    (search-forward "plain child")
+    (should-error (djot-toggle-checkbox) :type 'user-error)
+    (should (string-search "- [ ] outer\n" (buffer-string)))
+    ;; Quoted task item and empty task item at EOF both toggle cleanly.
+    (goto-char 1)
+    (search-forward "quoted")
+    (djot-toggle-checkbox)
+    (should (string-search "> - [x] quoted\n" (buffer-string)))
+    (goto-char (1- (point-max)))
+    (djot-toggle-checkbox)
+    (should (string-suffix-p "- [x]\n" (buffer-string)))))
+
+(ert-deftest djot-mode-test-toggle-checkbox-guards ()
+  "Ignore fenced code, verbatim spans, read-only buffers and out-of-narrowing."
+  (let ((src (concat "- [ ] task with `- [ ]` code\n\n"
+                     "  ```\n  - [ ] fenced inside task\n  ```\n\n"
+                     "```\n- [ ] top fence\n```\n\n"
+                     "Plain `- [ ]` paragraph.\n\n"
+                     "- plain bullet\n")))
+    (with-temp-buffer
+      (djot-mode)
+      (insert src)
+      (dolist (needle '("`- [ ]" "fenced inside" "top fence"
+                        "Plain `- [ ]" "plain bullet"))
+        (goto-char 1)
+        (search-forward needle)
+        (backward-char)
+        (should-error (djot-toggle-checkbox) :type 'user-error)
+        (should (equal (buffer-string) src)))))
+  ;; Read-only buffer signals buffer-read-only on interactive call.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- [ ] locked\n")
+    (setq buffer-read-only t)
+    (goto-char 7)
+    (should-error (call-interactively #'djot-toggle-checkbox)
+                  :type 'buffer-read-only)
+    (should (equal (buffer-string) "- [ ] locked\n")))
+  ;; Narrowing allows toggling inside the restriction and blocks outside it.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- [ ] first\n  continuation\n\n- [ ] second\n")
+    (goto-char 1)
+    (search-forward "continuation")
+    (save-restriction
+      (narrow-to-region (line-beginning-position) (line-end-position))
+      (should-error (djot-toggle-checkbox) :type 'user-error))
+    (should (string-prefix-p "- [ ] first\n" (buffer-string)))
+    (goto-char 1)
+    (search-forward "second")
+    (save-restriction
+      (narrow-to-region (line-beginning-position) (line-end-position))
+      (djot-toggle-checkbox))
+    (should (string-suffix-p "- [x] second\n" (buffer-string)))))
+
+(ert-deftest djot-mode-test-insert-item ()
+  "Insert matching next items for bullet, task, ordered, definition and quotes."
+  (with-temp-buffer
+    (djot-mode)
+    (should (eq (key-binding (kbd "M-RET")) #'djot-insert-item))
+    (insert (concat "- [x] done\n\n"
+                    "1. first\n\n"
+                    "(3) paren\n\n"
+                    "a) alpha\n\n"
+                    ": term\n\n"
+                    "> - quoted\n\n"
+                    "```\n- code\n```\n"))
+    (goto-char 1)
+    (search-forward "done")
+    (djot-insert-item)
+    (insert "next")
+    (should (string-prefix-p "- [x] done\n- [ ] next\n" (buffer-string)))
+    (goto-char 1)
+    (search-forward "first")
+    (djot-insert-item)
+    (insert "two")
+    (should (string-search "1. first\n2. two\n" (buffer-string)))
+    (goto-char 1)
+    (search-forward "paren")
+    (djot-insert-item)
+    (insert "four")
+    (should (string-search "(3) paren\n(4) four\n" (buffer-string)))
+    (goto-char 1)
+    (search-forward "alpha")
+    (djot-insert-item)
+    (insert "beta")
+    (should (string-search "a) alpha\nb) beta\n" (buffer-string)))
+    (goto-char 1)
+    (search-forward "term")
+    (djot-insert-item)
+    (insert "second")
+    (should (string-search ": term\n: second\n" (buffer-string)))
+    (goto-char 1)
+    (search-forward "quoted")
+    (djot-insert-item)
+    (insert "two")
+    (should (string-search "> - quoted\n> - two\n" (buffer-string)))
+    (goto-char 1)
+    (search-forward "- code")
+    (should-error (djot-insert-item) :type 'user-error)))
+
 ;;; djot-mode-tests.el ends here
