@@ -1,0 +1,192 @@
+# djot.el 第二轮开发清单（Roadmap 2）
+
+本清单承接已归档的[第一轮开发清单](roadmap.zh-CN.md)（核心语法兼容、显式栈、
+基础性能恢复、编辑缓存初版、MPS 与 Windows 内存管理研究均已结项）。
+
+第一轮后期为了追逐局部微优化，代码在裸下标向量、同槽多态、超长状态机和重复扫描上
+累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
+把地基整理干净后再推进写作体验与实时预览。
+
+**当前下一项是 [B1 用零开销具名访问器消除魔术下标与同槽多态](#b-代码可读性与结构整理本轮主线)。**
+
+## 本轮原则
+
+1. **可读性与性能并重**：先用清晰的抽象和模块化替代零散的微优化补丁；每步重构都在
+   字节码和原生编译下对照三份指南基线，确保可读性提升不以明显性能退化为代价。
+2. **纯重构与行为变更分开提交、分开验证**：纯重构前后逐例核对事件、HTML 与差分语料。
+3. **守住核心约束**：纯 Elisp、Emacs 30.1+、核心不依赖 `cl-lib` 与外部运行时、
+   `byte-compile-warnings t` 零警告；编辑器与预览增强留在可选模块中。
+
+## A. 先手缺陷止血
+
+先清掉已经复现的明确缺陷和边界歧义，避免带着隐患做大规模重构。
+
+- [x] **A1 修复 HTML 工作缓冲区毒化与文本属性泄漏**
+  - **问题**：[djot--with-html-buffer](../djot.el#L4031-L4044) 复用全局隐藏缓冲区
+    ` *djot-html-work*` 时未绑定 `inhibit-read-only`，且入口未剥离输入字符串的文本属性。
+    传入带 `read-only` 文本属性的字符串给 `djot-render-html` / `djot-events-to-html` 时，
+    [djot--insert-escaped-html](../djot.el#L3985-L4000) 抛出 `(text-read-only)`，且脏文本
+    滞留在工作缓冲区内，导致同一会话中后续所有正常 HTML 渲染在 `(erase-buffer)` 处永久失败；
+    普通文本属性也会沿 `substring` 透传进事件列表与 HTML 返回值。此外，渲染超大文档后
+    隐藏工作缓冲区只做 `erase-buffer` 而不重置，可能长期占用大块内存。
+  - **任务**：在 `djot--with-html-buffer` 内绑定 `(inhibit-read-only t)` 并确保异常退出
+    不留毒化状态；在解析/渲染边界对含文本属性的输入做零开销快路径剥离（纯无属性字符串不额外复制）；
+    对超过阈值的大工作缓冲区在返回前重建或释放。
+  - **验收**：补 ERT 覆盖 `read-only` 属性、普通属性、异常后恢复及大缓冲区回收；
+    三份指南无属性输入的耗时与分配量无回归。
+  - **2026-12-18 完成**：在 [djot.el](../djot.el) 新增 `djot--plain-string` 于 `djot-parser-create`
+    入口零复制快路径剥离文本属性；`djot--with-html-buffer` 绑定 `inhibit-read-only` 并用
+    `unwind-protect` 清空或释放超过 256 KiB 的工作缓冲区；`djot-events-to-html` 改为
+    `buffer-substring-no-properties`。新增 `djot-test-propertized-and-read-only-input` 覆盖全部路径。
+
+- [x] **A2 核对罗马数字列表规则与隐式边界守卫**
+  - **问题**：[djot--roman-to-int](../djot.el#L687-L701) 当前接受 `il.`（49）、`vx.`（5）、
+    `iiii.`（4）等非常规组合；此外如 [djot--hardbreak-end](../djot.el#L3129-L3139) 与
+    [djot--push-inlines](../djot.el#L3499-L3521) 之间存在依赖隐式不变量防越界的写法。
+  - **任务**：对照[语法规范](../spec/djot/doc/syntax.md)、djot.js 与 jotdown 核实罗马数字
+    匹配规则（与上游一致时补注释与测试锁定，不一致则修正并复跑差分）；排查并加固高风险隐式索引假设。
+  - **验收**：离线规范测试、严格指南测试与 14,500 差分语料核对无意外回退。
+  - **2026-12-18 完成**：核实 djot.js（`f39060e` `src/block.ts`、`src/parse.ts`）与 jotdown
+    （`13f17f6` `src/block.rs`、`src/lib.rs`）均对 `[ivxlcdm]+` 宽松匹配并采用**从右向左**减法转换。
+    将 `djot--roman-to-int` 改为一致的从右向左算法（修平 `ivx.` 14→4 差异）；在
+    `djot--table-separator-alignments` 与 `djot--push-inlines` 的 `?\\` 分支补显式边界守卫，
+    新增 `djot-test-roman-numeral-lists`。
+  - **联合验证（A1+A2）**：Emacs 32.0.50 严格字节编译 0 警告，源码与字节码 ERT 各 255/255，
+    规范 3/3（311 上游 HTML + 194 边界），指南 74/74，`spec/snapshot.py`、`spec/links.py` 通过
+    （同步刷新 `spec/conformance.zh-CN.md` 3 处行号），14,500 差分语料保持 14,021 一致 / 479 差异。
+
+## B. 代码可读性与结构整理（本轮主线）
+
+在不牺牲核心性能、不引入 `cl-lib` 依赖的前提下，把三个运行时模块的可读性拉回一流水准。
+
+- [ ] **B1 用零开销具名访问器消除魔术下标与同槽多态**
+  - **问题**：三个运行时文件合计 **878 处**裸 `aref`/`aset`（`djot.el` 532、
+    `djot-incremental.el` 334、`djot-mode.el` 12）；十余种内部向量（`parser`、`frame`、
+    `range`、`block`、`row`、`damage`、`span` 等）靠数字下标读写，且跨模块直接穿透私有结构
+    （如 [djot-mode.el:503](../djot-mode.el#L503) 的 `(aref parser 4)` 与
+    [djot-mode.el:164](../djot-mode.el#L164) 解构 6 槽 `row`）；同时存在 `pre-vec`、
+    `heading[4]`、`item-task`、`range[5]` 等同槽多态复用。
+  - **任务**：使用纯 Elisp 轻量宏（生成内联 `defsubst` 读写访问器，展开等价于直接 `aref`/`aset`，
+    源码与字节码均不依赖 `cl-lib`）为所有内部数据结构建立具名字段与构造器；收拢或拆分同槽多态字段；
+    为 `djot-incremental.el` / `djot-mode.el` 建立明确的内部契约函数，消除跨文件裸下标。
+  - **验收**：纯重构。严格编译 0 警告，源码/字节码/原生编译 ERT 与 57,325 差分输入零差异，
+    三份指南计时与分配计数无退化。
+
+- [ ] **B2 拆解超大状态机并收拢平行块边界识别**
+  - **问题**：[djot--push-inlines](../djot.el#L3447-L3836)（390 行）、
+    [djot--read-blocks](../djot.el#L1910-L2156)（247 行）、
+    [djot--insert-html](../djot.el#L4249-L4442)（194 行）、
+    [djot--inline-pairs](../djot.el#L3244-L3418)（175 行）、
+    [djot--parse-list](../djot.el#L2431-L2552)（122 行）体量过重、嵌套过深；
+    且块边界识别在 `djot--scan-definitions`、`djot--scan-div`、`djot--read-blocks` 三处平行重复。
+  - **任务**：按职责把超长状态机拆为语义清晰的短函数（热点保持 `defsubst` 或低开销传递，
+    同时理清每个函数的文件内分组与文档字符串）；抽取三处块扫描共享的边界跳过/识别辅助，
+    让修改一条块语法规则不再需要多处同步。
+  - **验收**：纯重构。严格编译 0 警告，全部 ERT、57,325 差分与深度测试一致，三份指南字节码与
+    原生编译耗时及分配量对照无明显退化。
+
+- [ ] **B3 梳理核心观察者钩子与 `djot-incremental.el` 瘦身**
+  - **问题**：`djot.el` 中散落 5 个全局动态观察变量（`djot--source-inline-function`、
+    `djot--source-block-function`、`djot--definition-item-function`、`djot--definition-function`、
+    `djot--reference-function`），局部反向侵入核心分支（如 [djot.el:908](../djot.el#L908)、
+    [djot.el:2485](../djot.el#L2485)）；[djot-incremental.el](../djot-incremental.el)（1,734 行）
+    维护了两套并行的源码坐标映射（`djot--source-tag` 文本属性右边界法 vs `djot--edit-with-path`
+    行映射拼接法）以及 6 套狭隘条件下的局部更新特判。
+  - **任务**：收窄并规范核心观察者接口，确保普通解析路径干净且零额外分配；统一源码坐标映射
+    机制，盘点 `djot-incremental.el` 各类局部特判的真实命中面与维护代价，删繁就简。
+  - **验收**：源码结构与局部状态变量明显简化；全部编辑、路径、高亮回放与 ERT 测试通过；
+    真实文章与大文档编辑基准对照记录清楚，无明显交互退化。
+
+- [ ] **B4 清晰架构下的真实性能复核与热点优化**
+  - **任务**：在 B1–B3 整理干净的代码基础上，用字节码与原生编译系统复测解析、渲染和编辑器热点，
+    优先解决**结构性浪费**而非脆弱微优化：
+    1. 为 [djot--link-at-point](../djot-incremental.el#L1690-L1731) 增加当前块内联外链/自动链接/
+       本地文件快路径，避免点普通链接也触发全文带 tag 重解析；
+    2. 改善 [djot--font-lock-after-change](../djot-mode.el#L242-L249) 在不确定编辑时直接标脏
+       整篇 buffer 的粗放行为；
+    3. 视实测剖面决定是否优化预扫描重复扫描、行内热点或事件拼装开销（有实测收益才做，不做无依据改动）。
+  - **验收**：每项优化附独立前后对照（耗时、分配量、GC、字节码与原生编译），全部回归与差分零回退。
+
+## C. `djot-mode` 日常写作体验补齐
+
+地基理顺后，让 [djot-mode.el](../djot-mode.el) 具备真正顺手的日常写作体验。
+
+- [ ] **C1 段落重排与注释基础集成**
+  - **问题**：当前 `djot-mode` 未设置 `comment-start`/`comment-end`、`paragraph-start`/
+    `paragraph-separate` 与 `fill-paragraph-function`。在列表、引用、标题、块属性或表格上
+    执行 `M-q` 会破坏文档结构，`M-;` 无法插入 Djot 注释。
+  - **任务**：配置 `comment-start`（`"{% "`）与 `comment-end`（`" %}"`），设置与 Djot 块边界
+    匹配的 `paragraph-start`/`paragraph-separate`；实现 Djot 感知的 `fill-paragraph`
+    （保护代码围栏、表格、标题、块属性与链接定义，在普通段落、引用和列表项内安全折行并保持前缀）。
+  - **验收**：新增 ERT 覆盖普通段落、中英文混排、多级列表、引用、表格、代码围栏、属性行和注释命令。
+
+- [ ] **C2 任务列表切换与常用写作辅助**
+  - **任务**：提供 `djot-toggle-checkbox`（建议绑定 `C-c C-c`），基于源码路径/块索引在任务列表
+    项的 `- [ ]` 与 `- [x]` 之间切换（忽略代码围栏与字面文本）；评估补齐列表项续写或
+    `syntax-table` 基础适配，不侵占用户全局编辑习惯。
+  - **验收**：覆盖普通/缩进/多级任务列表、只读缓冲区、缩窄和代码围栏内字面 `- [ ]` 的 ERT 用例。
+
+- [ ] **C3 视觉层级与语法高亮增强**
+  - **问题**：[djot-mode.el](../djot-mode.el#L109-L154) 中六级标题共用单一 `djot-heading`
+    face，缺乏大纲层次；引用、列表标记与表格视觉区分弱；围栏代码块无论语言标签统一涂 `djot-code`。
+  - **任务**：增加 `djot-heading-1`～`djot-heading-6`（默认继承主题或 `djot-heading` 保持兼容）
+    及适度的引用/列表/表格标记 face；设计可选的围栏代码块按语言着色（借用对应 major mode 的
+    font-lock，默认可配置并设单块大小保护，避免卡顿与状态污染）。
+  - **验收**：验证高亮结果、大文件编辑流畅度与关闭多语言高亮时的向后兼容。
+
+- [ ] **C4 接入标准 `xref` 后端**
+  - **任务**：在 `djot-mode` 中注册局部 `xref-backend-functions`，复用 B4 优化后的定位逻辑，
+    使标准 `M-.`（`xref-find-definitions`）支持跳转到链接/图片引用定义、脚注定义及文内/跨文件
+    标题锚点，与 `M-,`（`xref-go-back`）形成完整闭环。
+  - **验收**：覆盖定义跳转、同名覆盖、前向引用、缺失定义、跨文件锚点及退出模式清理的 ERT 用例。
+
+## D. 渲染扩展性与实时预览
+
+为渲染器补出清晰扩展边界，并承接第一轮的 **4.7 实时预览**。
+
+- [ ] **D1 渲染器扩展接口与公共事件消费抽象**
+  - **问题**：[djot--insert-html](../djot.el#L4249-L4442) 将所有 HTML 标签、`:symbol:`
+    （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
+    链接改写或接入其他输出后端。
+  - **任务**：提供向后兼容的可选渲染扩展机制（如可选 options plist：`symbol-handler`、
+    `code-highlighter`、`raw-handler` 等，未传时保持原快速路径）；把图片 alt 收集、脚注编号、
+    tight list 深度等公共消费逻辑从 HTML 写入中解耦出来，供 HTML 与 Emacs 预览共用。
+  - **验收**：默认入口输出与性能不变；新增自定义 `:symbol:`、代码高亮回调与 raw 处理测试。
+
+- [ ] **D2 实时预览：排版对照**（承接第一轮 4.7a）
+  - 对同一份 Djot 输入在 GUI Emacs 下比较三种渲染路径：(a) 内置 `shr` 渲染 HTML 片段、
+    (b) 直接把事件渲染为带 face 的 Emacs 文本、(c) ETAF 视图（对比 `etaf-doc-markdown-view-block`
+    与直接构造 View）。
+  - 保留 Djot 标题 ID、链接语义与脚注顺序，核对中文混排、嵌套列表、表格、代码块、图片 alt、
+    脚注及宽窄窗口表现。
+
+- [ ] **D3 实时预览：局部更新与基准选型**（承接第一轮 4.7b、4.7c）
+  - 验证编辑单段时复用未变块与阅读状态，覆盖插入、删除、拆合、重复段落、位置平移及全局依赖
+    变化时的回退；复用增量快照且不消费 Font Lock 专用失效范围。
+  - 用真实博客与长列表测首次显示、连续输入、结构变化与窗口改宽的耗时和分配量，选定首版实现与
+    降级策略；若采用 ETAF，严格隔离可选依赖，未安装时核心与主模式仍正常可用。
+
+- [ ] **D4 实时预览：交互刷新与一致性清理**（承接第一轮 4.7d、4.7e）
+  - 旁窗显示且保持源窗口焦点与分屏布局；合并连续修改并在输入繁忙时让出调度，验证中文输入法、
+    未保存缓冲区、多文档并用及预览不可见时的行为；支持按块同步滚动与预览跳回源码。
+  - 停止输入后与完整排版逐项一致；渲染出错时保留上次成功内容并可恢复；关闭预览、切换模式或
+    关闭源缓冲区时彻底清理计时器、钩子与视图资源。
+
+## E. 暂缓与远期候选
+
+不自动启动，按实际需求决定是否排入执行。
+
+- [ ] **E1 独立页面导出 (`djot-export`)**（承接第一轮 4.8，暂缓）
+  - 把现有 HTML 片段包装为完整页面（UTF-8、默认标题、自定义 `head`/前言/后记），支持从当前
+    缓冲区含未保存内容导出，复用 `djot-render-file` 的文件替换与失败恢复机制。
+- [ ] **E2 Eldoc 提示**（承接第一轮 4.5）
+  - 复用定位能力，在光标停留在链接、引用和脚注处时展示目标或定义摘要。
+- [ ] **E3 Flymake 实时诊断**（承接第一轮 4.6）
+  - 复用 `djot-lint` 的全文引用与锚点检查，接入 Flymake 后端并在补全定义后自动消除诊断。
+
+## 常用入口
+
+- [第一轮开发清单（已归档）](roadmap.zh-CN.md)
+- [公开 API 与测试命令](../README.md#running-tests)
+- [维护者架构指南](architecture.zh-CN.md) · [时间与空间复杂度](complexity.zh-CN.md)
+- [规范快照](../spec/README.md) · [章节对应表](../spec/conformance.zh-CN.md)

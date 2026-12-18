@@ -685,19 +685,19 @@ prefix or lazy continuation goes through normal block parsing."
   (aref djot--roman-val-table ch))
 
 (defun djot--roman-to-int (str)
-  "Convert Roman numeral STR to integer, or nil if invalid."
-  (let ((len (length str))
-        (i 0)
+  "Convert Roman numeral STR to integer, or nil if invalid.
+Scan right-to-left over `[ivxlcdm]+' to match djot.js and jotdown."
+  (let ((i (1- (length str)))
         (total 0)
+        (prev 0)
         (ok (> (length str) 0)))
-    (while (and ok (< i len))
-      (let ((cur (djot--roman-char-val (aref str i)))
-            (nxt (and (< (1+ i) len) (djot--roman-char-val (aref str (1+ i))))))
+    (while (and ok (>= i 0))
+      (let ((cur (djot--roman-char-val (aref str i))))
         (if (null cur)
             (setq ok nil)
-          (if (and nxt (< cur nxt))
-              (setq total (+ total (- nxt cur)) i (+ i 2))
-            (setq total (+ total cur) i (1+ i))))))
+          (setq total (if (< cur prev) (- total cur) (+ total cur))
+                prev cur
+                i (1- i)))))
     (when ok total)))
 
 ;; List marker match tuple:
@@ -847,7 +847,7 @@ Begin scanning at START."
     (while (and ok (< i end))
       (let* ((bar (string-search "|" line i))
              (left (= (aref line i) ?:))
-             (right (= (aref line (1- bar)) ?:))
+             (right (and (> bar i) (= (aref line (1- bar)) ?:)))
              (beg (if left (1+ i) i))
              (stop (if right (1- bar) bar)))
         (setq i beg)
@@ -3498,7 +3498,8 @@ Nested slices share one delimiter index and an explicit stack of frames."
               ;; Backslash escape, hard break or nonbreaking space.
               (?\\
                (let ((break-end (djot--hardbreak-end
-                                 str i len (and terminated (not frames)))))
+                                 str i len (and terminated (not frames))))
+                     (next (and (< (1+ i) len) (aref str (1+ i)))))
                  (cond
                   (break-end
                    (setq chunks (djot--hardbreak-chunks str run-start i chunks)
@@ -3506,11 +3507,11 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (djot--flush-text run-start i str full-len chunks events)
                    (push '(hardbreak) events)
                    (setq i break-end))
-                  ((= (aref str (1+ i)) ?\s)
+                  ((eq next ?\s)
                    (djot--flush-text run-start i str full-len chunks events)
                    (push '(non-breaking-space) events)
                    (setq i (+ i 2)))
-                  ((djot--ascii-punct-p (aref str (1+ i)))
+                  ((and next (djot--ascii-punct-p next))
                    (djot--source-inline 'escape str i (+ i 2) (1+ i))
                    (when (and run-start (< run-start i))
                      (push (substring str run-start i) chunks))
@@ -3837,14 +3838,23 @@ Nested slices share one delimiter index and an explicit stack of frames."
 
 ;;;; Pull Parser API (Lazy Block-by-Block)
 
+(defsubst djot--plain-string (str)
+  "Return STR without text properties, avoiding a copy when already plain."
+  (if (and (> (length str) 0)
+           (or (text-properties-at 0 str)
+               (next-property-change 0 str)))
+      (substring-no-properties str)
+    str))
+
 ;;;###autoload
 (defun djot-parser-create (str)
   "Return a fresh Pull parser for the Djot source string STR.
 Scan definitions and heading IDs now, then read whole blocks on demand.
 Pass the parser to `djot-parser-next' or `djot-events-to-html'."
-  (let ((lines (djot--split-lines str)))
+  (let* ((plain (djot--plain-string str))
+         (lines (djot--split-lines plain)))
     (djot--make-parser
-     lines (djot--prescan lines (not (string-suffix-p "\n" str))))))
+     lines (djot--prescan lines (not (string-suffix-p "\n" plain))))))
 
 (defun djot--next-footnote (parser state)
   "Return the next footnote batch for PARSER and its footnote STATE."
@@ -4028,10 +4038,14 @@ not force a full translation scan of a long plain suffix."
 (defvar djot--html-work-buffer-busy nil
   "Non-nil while `djot--html-work-buffer' is actively rendering.")
 
+(defconst djot--html-work-buffer-max-size (* 256 1024)
+  "Release `djot--html-work-buffer' after renders larger than this many chars.")
+
 (defmacro djot--with-html-buffer (&rest body)
   "Execute BODY in a clean output buffer, reusing `djot--html-work-buffer'."
   (declare (indent 0) (debug t))
-  `(let ((inhibit-modification-hooks t))
+  `(let ((inhibit-modification-hooks t)
+         (inhibit-read-only t))
      (if djot--html-work-buffer-busy
          (with-temp-buffer ,@body)
        (let ((buf (if (buffer-live-p djot--html-work-buffer)
@@ -4041,7 +4055,15 @@ not force a full translation scan of a long plain suffix."
              (djot--html-work-buffer-busy t))
          (with-current-buffer buf
            (erase-buffer)
-           ,@body)))))
+           (unwind-protect
+               (progn ,@body)
+             (when (buffer-live-p buf)
+               (if (> (buffer-size) djot--html-work-buffer-max-size)
+                   (progn
+                     (when (eq djot--html-work-buffer buf)
+                       (setq djot--html-work-buffer nil))
+                     (kill-buffer buf))
+                 (erase-buffer)))))))))
 
 (defconst djot--heading-bare-open-tags
   ["" "<h1>" "<h2>" "<h3>" "<h4>" "<h5>" "<h6>"]
@@ -4450,7 +4472,7 @@ Starting inside a block can produce unmatched closing tags.  An empty
 list or exhausted parser yields the empty string."
   (djot--with-html-buffer
     (djot--insert-html events)
-    (buffer-string)))
+    (buffer-substring-no-properties (point-min) (point-max))))
 
 ;;;###autoload
 (defun djot-render-html (str)
