@@ -237,14 +237,18 @@ Nested images contribute their description to the outer alt text."
             (cons "</p>\n</li>\n" (cons backlink out))
           (cons "</p>\n</li>\n" (cons backlink (cons "<p>" out)))))))))
 
-(defsubst djot--html-ends-newline-p (out)
-  "Return non-nil if reversed output list OUT ends with a newline."
-  (let ((p out) found)
-    (while (and p (not found))
-      (let* ((s (car p)) (n (length s)))
-        (if (> n 0)
-            (setq found (if (eq (aref s (1- n)) ?\n) 'yes 'no))
-          (setq p (cdr p)))))
+(defsubst djot--html-ends-newline-p (out &optional flushed)
+  "Return non-nil if reversed output list OUT (or FLUSHED) ends with a newline."
+  (let ((p out) (second flushed) found)
+    (while (not found)
+      (while (and p (not found))
+        (let* ((s (car p)) (n (length s)))
+          (if (> n 0)
+              (setq found (if (eq (aref s (1- n)) ?\n) 'yes 'no))
+            (setq p (cdr p)))))
+      (if (and (not found) second)
+          (setq p second second nil)
+        (unless found (setq found 'no))))
     (eq found 'yes)))
 
 (cl-defstruct (djot--resume
@@ -468,6 +472,8 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
                        (setf (djot--pstate-events parser) nil))
                    events))
          (out nil)
+         (flushed nil)
+         (chunk-n 0)
          (ev nil))
     (when (and parser (djot--pstate-batch-head parser))
       (let ((state (djot--html-resume (djot--pstate-batch-head parser)
@@ -527,7 +533,8 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
             ('list-item
              (when (> tight-item-depth 0)
                (setq tight-item-depth (1- tight-item-depth)))
-             (push (if (djot--html-ends-newline-p out) "</li>\n" "\n</li>\n")
+             (push (if (djot--html-ends-newline-p out flushed)
+                       "</li>\n" "\n</li>\n")
                    out))
             ('table-cell
              (push (if (eq (pop close-stack) 'th) "</th>\n" "</td>\n") out))
@@ -545,8 +552,23 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
            (setq fn-nums (if parser
                              (djot--fn-numbers (djot--footnote-state parser))
                            (make-hash-table :test #'equal :size 8))))
-         (setq out (djot--push-note-reference ev fn-nums parser out)))))
-    (if out (apply #'concat (nreverse out)) "")))
+         (setq out (djot--push-note-reference ev fn-nums parser out))))
+      ;; Bound peak `out' list and `apply #'concat' argument vector on large
+      ;; documents.  Skip while inside a footnote item so `djot--push-note-end'
+      ;; can inspect its trailing `</p>\n' directly.
+      (setq chunk-n (1+ chunk-n))
+      (when (and (>= chunk-n 1024)
+                 out
+                 (or (null close-stack)
+                     (not (integerp (car close-stack)))))
+        (push (apply #'concat (nreverse out)) flushed)
+        (setq out nil chunk-n 0)))
+    (cond
+     (flushed
+      (when out (push (apply #'concat (nreverse out)) flushed))
+      (apply #'concat (nreverse flushed)))
+     (out (apply #'concat (nreverse out)))
+     (t ""))))
 
 (defun djot--insert-html (events)
   "Insert HTML for EVENTS, a list or a pull parser, at point."

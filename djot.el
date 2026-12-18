@@ -1218,8 +1218,29 @@ EXTRA holds kind-specific data: div colon width, `djot--list-meta',
 (cl-defstruct (djot--bstate (:type vector) (:copier nil)
                             (:constructor djot--make-bstate))
   "Mutable Pass 1 block-scanner state."
-  src len cstack cdepth leaf line-no next-pos headings used-ids
+  src len cstack cdepth leaf free-leaf line-no next-pos headings used-ids
   same-line-frames note-depth multibyte-p no-lf observer)
+
+(defsubst djot--bstate-alloc-leaf
+    (bs kind beg end &optional body-beg attrs slices extra
+        single-item-p attr-beg attr-spans)
+  "Return BS's cached `djot--leaf' initialized with fields, or allocate one."
+  (let ((leaf (djot--bstate-free-leaf bs)))
+    (if (not leaf)
+        (djot--make-leaf kind beg end body-beg attrs slices extra
+                         single-item-p attr-beg attr-spans)
+      (setf (djot--bstate-free-leaf bs) nil
+            (djot--leaf-kind leaf) kind
+            (djot--leaf-beg leaf) beg
+            (djot--leaf-end leaf) end
+            (djot--leaf-body-beg leaf) body-beg
+            (djot--leaf-attrs leaf) attrs
+            (djot--leaf-slices leaf) slices
+            (djot--leaf-extra leaf) extra
+            (djot--leaf-single-item-p leaf) single-item-p
+            (djot--leaf-attr-beg leaf) attr-beg
+            (djot--leaf-attr-spans leaf) attr-spans)
+      leaf)))
 
 ;;;; Pass 1 Helpers: Bounded Lookups, Attributes & IR Builders
 
@@ -1789,7 +1810,12 @@ previous slice's LF, extend the previous slice in place."
                                :body-beg (djot--leaf-body-beg leaf)
                                :attrs attrs :attr-beg abeg :attr-spans aspans
                                :meta label))
-           (djot--cframe-touch-end cf end)))))))
+           (djot--cframe-touch-end cf end))))
+      (setf (djot--leaf-attrs leaf) nil
+            (djot--leaf-slices leaf) nil
+            (djot--leaf-extra leaf) nil
+            (djot--leaf-attr-spans leaf) nil
+            (djot--bstate-free-leaf bs) leaf))))
 
 ;;;; Pass 1 State Machine: Closing & Unwinding Containers
 
@@ -2047,8 +2073,8 @@ consuming pending attributes and add one column of base indent."
     (unless def-term-p
       (setf (djot--cframe-prev-table cf) nil))
     (setf (djot--bstate-leaf bs)
-          (djot--make-leaf
-           'code fpos line-end line-end (car ap) nil
+          (djot--bstate-alloc-leaf
+           bs 'code fpos line-end line-end (car ap) nil
            (djot--make-code-leaf (nth 0 match) (nth 1 match) (nth 2 match)
                                  findent)
            nil (cadr ap) (cddr ap)))))
@@ -2117,8 +2143,8 @@ consuming pending attributes and add one column of base indent."
           (djot--pass1-open-code bs cf match fpos col line-end t))
       (let ((te (djot--trim-end-hspace src fpos line-end)))
         (setf (djot--bstate-leaf bs)
-              (djot--make-leaf
-               'term fpos line-end nil nil (list (cons fpos te))))))))
+              (djot--bstate-alloc-leaf
+               bs 'term fpos line-end nil nil (list (cons fpos te))))))))
 
 (defun djot--pass1-open-attr (bs cf match fpos)
   "Record parsed block attribute MATCH at FPOS onto CF and advance BS."
@@ -2141,8 +2167,8 @@ consuming pending attributes and add one column of base indent."
          (nested-p (not (eq (djot--cframe-kind cf) 'doc))))
     (setf (djot--cframe-prev-table cf) nil
           (djot--bstate-leaf bs)
-          (djot--make-leaf
-           'heading fpos line-end tb (car ap)
+          (djot--bstate-alloc-leaf
+           bs 'heading fpos line-end tb (car ap)
            (when (< tb te) (list (cons tb te)))
            (djot--make-heading-leaf level nested-p)
            nil (cadr ap) (cddr ap)))))
@@ -2152,8 +2178,8 @@ consuming pending attributes and add one column of base indent."
   (let ((ap (djot--pass1-consume-attrs cf)))
     (setf (djot--cframe-prev-table cf) nil
           (djot--bstate-leaf bs)
-          (djot--make-leaf
-           'link-def fpos line-end fpos (car ap) nil
+          (djot--bstate-alloc-leaf
+           bs 'link-def fpos line-end fpos (car ap) nil
            (djot--make-link-def-leaf (car match) (cdr match) (- fpos col))
            nil (cadr ap) (cddr ap)))))
 
@@ -2162,8 +2188,8 @@ consuming pending attributes and add one column of base indent."
   (let* ((ap (djot--pass1-consume-attrs cf))
          (tbl (djot--cframe-prev-table cf)))
     (setf (djot--bstate-leaf bs)
-          (djot--make-leaf
-           (if tbl 'caption 'orphan-caption)
+          (djot--bstate-alloc-leaf
+           bs (if tbl 'caption 'orphan-caption)
            fpos line-end body-beg (car ap)
            (when (< body-beg line-end) (list (cons body-beg line-end)))
            tbl nil (cadr ap) (cddr ap)))))
@@ -2190,8 +2216,8 @@ consuming pending attributes and add one column of base indent."
                         (substring src fpos line-end)))))
     (setf (djot--cframe-prev-table cf) nil
           (djot--bstate-leaf bs)
-          (djot--make-leaf
-           'table fpos line-end nil (car ap) nil
+          (djot--bstate-alloc-leaf
+           bs 'table fpos line-end nil (car ap) nil
            (list entry) nil (cadr ap) (cddr ap)))))
 
 (defun djot--pass1-open-blocks (bs col line-end)
@@ -2281,8 +2307,8 @@ consuming pending attributes and add one column of base indent."
                                               src fpos t line-end)))))
                     (setf (djot--cframe-prev-table cf) nil
                           (djot--bstate-leaf bs)
-                          (djot--make-leaf
-                           'paragraph fpos line-end nil (car ap)
+                          (djot--bstate-alloc-leaf
+                           bs 'paragraph fpos line-end nil (car ap)
                            (list (cons fpos line-end)) nil single-p
                            (cadr ap) (cddr ap)))
                     (setq done t)))))))))))
