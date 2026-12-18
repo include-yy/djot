@@ -51,7 +51,8 @@
     (should (eq (key-binding (kbd "C-c C-@")) #'djot-mark-block))
     (should (eq (key-binding (kbd "C-c C-n")) #'djot-narrow-to-block))
     (should (eq (key-binding (kbd "C-c C-o")) #'djot-follow-link))
-    (should (eq (key-binding (kbd "C-c C-p")) #'djot-render-buffer))))
+    (should (eq (key-binding (kbd "C-c C-p")) #'djot-render-buffer))
+    (should (eq (key-binding (kbd "C-c C-e")) #'djot-export))))
 
 (ert-deftest djot-mode-test-mark-and-narrow ()
   "Select the whole attributed list, even after an edit above it."

@@ -4804,5 +4804,169 @@ and complete source path, allowing for the shift of the suffix."
               (when (eobp) (backward-char))
               (should (djot-source-path-at-point)))))))))
 
+;;;; Standalone HTML5 Page Export
+
+(ert-deftest djot-test-export-html-wrapper ()
+  "Wrap HTML5 fragments with escaped titles and verbatim head/body hooks."
+  (let* ((src (concat "# 标题 & *<Djot>*\n\n"
+                      "See [local](docs/guide.html#Sec) "
+                      "and ![图](pic.png)[^n].\n\n"
+                      "## 锚点\n\n"
+                      "[^n]: Footnote *back*.\n"))
+         (frag (djot-render-html src))
+         (page (djot-export-html src)))
+    (should (string-prefix-p "<!DOCTYPE html>\n<html>\n<head>\n" page))
+    (should (string-search "<meta charset=\"utf-8\">\n" page))
+    (should (string-search "<title>标题 &amp; &lt;Djot&gt;</title>\n" page))
+    (should (string-search (concat "<body>\n" frag "</body>\n</html>\n") page))
+    ;; Event list and Pull parser inputs match string input verbatim.
+    (let ((events (djot-parse src)))
+      (should (equal (djot-export-html events) page))
+      (should (equal events (djot-parse src))))
+    (should (equal (djot-export-html (djot-parser-create src)) page)))
+  ;; Fallback to first heading of any level when no level-1 heading exists.
+  (should (string-search
+           "<title>Sub &amp; Title</title>\n"
+           (djot-export-html "## Sub & *Title*\n\nBody.\n")))
+  ;; Custom variables and per-call options: escaped text vs verbatim HTML.
+  (let ((djot-export-language "zh-CN")
+        (djot-export-head "<link rel=\"stylesheet\" href=\"a.css\">")
+        (djot-export-preamble "<header><nav>Top</nav></header>")
+        (djot-export-postamble "<footer>End</footer>"))
+    (let ((page (djot-export-html "Hello.\n" '(:title "A <B> & \"C\""))))
+      (should (string-search "<html lang=\"zh-CN\">\n" page))
+      (should (string-search "<title>A &lt;B&gt; &amp; \"C\"</title>\n" page))
+      (should (string-search
+               "<link rel=\"stylesheet\" href=\"a.css\">\n</head>\n" page))
+      (should (string-search
+               "<body>\n<header><nav>Top</nav></header>\n<p>Hello.</p>\n"
+               page))
+      (should (string-search "<footer>End</footer>\n</body>\n</html>\n" page)))
+    ;; Explicit nil options override custom defaults; lang is attr-escaped.
+    (let ((page (djot-export-html
+                 ""
+                 '(:title "" :lang "en\"x" :head nil
+                          :preamble nil :postamble nil))))
+      (should (equal page
+                     (concat "<!DOCTYPE html>\n"
+                             "<html lang=\"en&quot;x\">\n"
+                             "<head>\n<meta charset=\"utf-8\">\n"
+                             "<title></title>\n</head>\n"
+                             "<body>\n</body>\n</html>\n"))))))
+
+(ert-deftest djot-test-export-buffer-unsaved-and-narrowed ()
+  "Export unsaved, read-only, incremental and narrowed buffers accurately."
+  (let* ((dir (make-temp-file "djot-export-" t))
+         (src (expand-file-name "draft.dj" dir))
+         (dst (expand-file-name "draft.html" dir))
+         (narrow-dst (expand-file-name "narrow.html" dir))
+         (unvisited-dst (expand-file-name "scratch.html" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file src (insert "# Saved\n\nOld text.\n"))
+          (let ((buf (find-file-noselect src)))
+            (unwind-protect
+                (with-current-buffer buf
+                  (djot-incremental-mode 1)
+                  ;; Modify without saving, then export while read-only.
+                  (goto-char (point-max))
+                  (insert "\nUnsaved *中文* [ref][r].\n\n[r]: ./next.html\n")
+                  (let ((events (djot-buffer-events))
+                        (buffer-read-only t))
+                    (should (equal (djot-export) dst))
+                    (should (eq events (djot-buffer-events))))
+                  (with-temp-buffer
+                    (set-buffer-multibyte nil)
+                    (insert-file-contents-literally dst)
+                    (let ((raw (decode-coding-string (buffer-string) 'utf-8)))
+                      (should-not (string-search "\r" raw))
+                      (should (string-search "<title>Saved</title>\n" raw))
+                      (should (string-search
+                               "Unsaved <strong>中文</strong>" raw))
+                      (should (string-search "href=\"./next.html\"" raw))))
+                  ;; Narrowed export treats the restriction as standalone.
+                  (goto-char 1)
+                  (search-forward "Unsaved")
+                  (save-restriction
+                    (narrow-to-region (line-beginning-position)
+                                      (line-end-position))
+                    (should (equal (djot-export narrow-dst) narrow-dst)))
+                  (with-temp-buffer
+                    (insert-file-contents narrow-dst)
+                    (should (string-search "<title>draft</title>\n"
+                                           (buffer-string)))
+                    ;; Definition [r] outside narrowing is unavailable.
+                    (should-not (string-search "href=\"./next.html\""
+                                               (buffer-string))))
+                  ;; Refusing to overwrite the visited source file.
+                  (should-error (djot-export src) :type 'user-error))
+              (with-current-buffer buf (set-buffer-modified-p nil))
+              (kill-buffer buf)))
+          ;; Unvisited buffer requires an explicit output path.
+          (let ((ubuf (generate-new-buffer "My Notes")))
+            (unwind-protect
+                (with-current-buffer ubuf
+                  (insert "Plain paragraph.\n")
+                  (should-error (djot-export) :type 'user-error)
+                  (should (equal (djot-export unvisited-dst) unvisited-dst))
+                  (with-temp-buffer
+                    (insert-file-contents unvisited-dst)
+                    (should (string-search "<title>My Notes</title>\n"
+                                           (buffer-string)))
+                    (should (string-search "<p>Plain paragraph.</p>\n"
+                                           (buffer-string)))))
+              (kill-buffer ubuf))))
+      (delete-directory dir t))))
+
+(ert-deftest djot-test-export-file-and-protection ()
+  "Preserve input protection, relative names and failure recovery on export."
+  (let* ((dir (file-truename (make-temp-file "djot-exfile-" t)))
+         (default-directory (file-name-as-directory dir))
+         (dst (expand-file-name "out.html"))
+         (handlers file-name-handler-alist)
+         failure
+         (handler
+          (lambda (op &rest args)
+            (let ((file-name-handler-alist handlers))
+              (cond
+               ((and (eq failure 'write) (eq op 'write-region))
+                (setq failure nil)
+                (write-region "partial" nil (nth 2 args) nil 'silent)
+                (signal 'file-error '("Short write")))
+               ((and (eq failure 'rename) (eq op 'rename-file)
+                     (equal (expand-file-name (nth 1 args)) dst))
+                (setq failure nil)
+                (signal 'file-error '("Rename failed")))
+               (t (apply op args)))))))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'utf-8-unix))
+            (with-temp-file "note" (insert "中文 body.\n")))
+          (should (equal (djot-export-file "note") "note.html"))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally "note.html")
+            (let ((s (decode-coding-string (buffer-string) 'utf-8)))
+              (should-not (string-search "\r" s))
+              (should (string-search "<title>note</title>\n" s))
+              (should (string-search "<p>中文 body.</p>\n" s))))
+          ;; Overwriting input (or hard link to input) signals user-error.
+          (should-error (djot-export-file "note" "note") :type 'user-error)
+          ;; Failed write or rename keeps existing output intact.
+          (with-temp-file dst (insert "original-page"))
+          (dolist (stage '(write rename))
+            (setq failure stage)
+            (let ((file-name-handler-alist
+                   (cons (cons (regexp-quote default-directory) handler)
+                         handlers)))
+              (should-error (djot-export-file "note" dst) :type 'file-error))
+            (should-not failure)
+            (with-temp-buffer
+              (insert-file-contents dst)
+              (should (equal (buffer-string) "original-page"))))
+          ;; Clean temp directories after failure.
+          (should-not (directory-files dir nil "\\`\\.djot-")))
+      (delete-directory dir t))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

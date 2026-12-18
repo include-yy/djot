@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [D1 渲染器扩展接口与公共事件消费抽象](#d-渲染扩展性与实时预览)。**
+**当前下一项是 [E1 渲染器扩展接口与公共事件消费抽象](#e-渲染扩展性与实时预览)。**
 
 ## 本轮原则
 
@@ -359,11 +359,23 @@
     - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1766-L1947) 新增 4 组 ERT（`djot-mode-test-xref-definitions-and-return`、`djot-mode-test-xref-completion-and-missing`、`djot-mode-test-xref-cross-file`、`djot-mode-test-xref-cleanup`），刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 对应行号与说明；
     - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码全量 ERT **356/356**（1 skipped `djot-spec-differential`，其中 `djot-mode-tests` 61/61）全绿、`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
 
-## D. 渲染扩展性与实时预览
+## D. 独立页面导出
+
+先补齐独立 HTML 页面导出，把现有 HTML 片段包装为可直接打开的完整页面。
+
+- [x] **D1 独立页面导出 (`djot-export`)**（承接第一轮 4.8，2026-12-19 完成）
+  - **实现与验证**：
+    - 在 [djot-html.el](../djot-html.el#L693-L962) 抽出通用原子写盘函数 `djot--write-file-atomically`（与 `djot-render-file` 共用临时目录、权限保留、同文件/硬链接覆盖保护及 Windows 备份回滚恢复）；新增定制选项 `djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble` 与公开入口 `djot-export-html`、`djot-export`、`djot-export-file`；
+    - 完整 HTML5 骨架包含 `<!DOCTYPE html>`、`<meta charset="utf-8">` 与 `<title>`；纯文本标题（优先 `:title` > 首个一级/任意级标题纯文本 > 文件名基名/缓冲名 > 空串）与 `:lang` 属性严格 HTML 转义，`:head` / `:preamble` / `:postamble` 原样插入原始 HTML；`<body>` 正文与 `djot-render-html` / `djot-events-to-html` 逐字节一致；
+    - `djot-export` 支持未保存编辑与只读缓冲区，未缩窄开启 `djot-incremental-mode` 时复用 `djot-buffer-events`，缩窄时作为独立文档导出；在 [djot.el](../djot.el#L4677-L4684) 补充 autoload 桥接并在 [djot-mode.el](../djot-mode.el#L53) 绑定 `C-c C-e`；同步更新 [README.md](../README.md#public-api) 与 [architecture.zh-CN.md](architecture.zh-CN.md)；
+    - 在 [djot-tests.el](../test/djot-tests.el#L4809-L4972) 新增 3 组 ERT（`djot-test-export-html-wrapper`、`djot-test-export-buffer-unsaved-and-narrowed`、`djot-test-export-file-and-protection`），同步补充 [djot-mode-tests.el](../test/djot-mode-tests.el#L55) 与 [djot-package.el](../test/djot-package.el#L71) 校验；
+    - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码全量 ERT **359/359**（1 skipped `djot-spec-differential`）全绿、`test/release.py` ELPA 打包安装与 autoload 验证通过、`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
+
+## E. 渲染扩展性与实时预览
 
 为渲染器补出清晰扩展边界，并承接第一轮的 **4.7 实时预览**。
 
-- [ ] **D1 渲染器扩展接口与公共事件消费抽象**
+- [ ] **E1 渲染器扩展接口与公共事件消费抽象**
   - **问题**：[djot--render-html-string](../djot-html.el#L448-L549) 将所有 HTML 标签、`:symbol:`
     （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
     链接改写或接入其他输出后端。
@@ -372,36 +384,47 @@
     tight list 深度等公共消费逻辑从 HTML 写入中解耦出来，供 HTML 与 Emacs 预览共用。
   - **验收**：默认入口输出与性能不变；新增自定义 `:symbol:`、代码高亮回调与 raw 处理测试。
 
-- [ ] **D2 实时预览：排版对照**（承接第一轮 4.7a）
+- [ ] **E2 实时预览：排版对照**（承接第一轮 4.7a）
   - 对同一份 Djot 输入在 GUI Emacs 下比较三种渲染路径：(a) 内置 `shr` 渲染 HTML 片段、
     (b) 直接把事件渲染为带 face 的 Emacs 文本、(c) ETAF 视图（对比 `etaf-doc-markdown-view-block`
     与直接构造 View）。
   - 保留 Djot 标题 ID、链接语义与脚注顺序，核对中文混排、嵌套列表、表格、代码块、图片 alt、
     脚注及宽窄窗口表现。
 
-- [ ] **D3 实时预览：局部更新与基准选型**（承接第一轮 4.7b、4.7c）
+- [ ] **E3 实时预览：局部更新与基准选型**（承接第一轮 4.7b、4.7c）
   - 验证编辑单段时复用未变块与阅读状态，覆盖插入、删除、拆合、重复段落、位置平移及全局依赖
     变化时的回退；复用增量快照且不消费 Font Lock 专用失效范围。
   - 用真实博客与长列表测首次显示、连续输入、结构变化与窗口改宽的耗时和分配量，选定首版实现与
     降级策略；若采用 ETAF，严格隔离可选依赖，未安装时核心与主模式仍正常可用。
 
-- [ ] **D4 实时预览：交互刷新与一致性清理**（承接第一轮 4.7d、4.7e）
+- [ ] **E4 实时预览：交互刷新与一致性清理**（承接第一轮 4.7d、4.7e）
   - 旁窗显示且保持源窗口焦点与分屏布局；合并连续修改并在输入繁忙时让出调度，验证中文输入法、
     未保存缓冲区、多文档并用及预览不可见时的行为；支持按块同步滚动与预览跳回源码。
   - 停止输入后与完整排版逐项一致；渲染出错时保留上次成功内容并可恢复；关闭预览、切换模式或
     关闭源缓冲区时彻底清理计时器、钩子与视图资源。
 
-## E. 暂缓与远期候选
+## F. 远期候选
 
 不自动启动，按实际需求决定是否排入执行。
 
-- [ ] **E1 独立页面导出 (`djot-export`)**（承接第一轮 4.8，暂缓）
-  - 把现有 HTML 片段包装为完整页面（UTF-8、默认标题、自定义 `head`/前言/后记），支持从当前
-    缓冲区含未保存内容导出，复用 `djot-render-file` 的文件替换与失败恢复机制。
-- [ ] **E2 Eldoc 提示**（承接第一轮 4.5）
-  - 复用定位能力，在光标停留在链接、引用和脚注处时展示目标或定义摘要。
-- [ ] **E3 Flymake 实时诊断**（承接第一轮 4.6）
-  - 复用 `djot-lint` 的全文引用与锚点检查，接入 Flymake 后端并在补全定义后自动消除诊断。
+- [ ] **Eldoc 提示**（承接第一轮 4.5）：复用定位能力，在光标停留在链接、引用和脚注处时展示
+  目标或定义摘要。
+- [ ] **Flymake 实时诊断**（承接第一轮 4.6）：复用 `djot-lint` 的全文引用与锚点检查，接入
+  Flymake 后端并在补全定义后自动消除诊断。
+- [ ] **CAPF 补全**（`completion-at-point-functions`）：复用 `djot--xref-definitions-table`，支持
+  链接引用 `[text][`、脚注 `[^`、文内标题锚点 `(#` 与代码块语言名补全。
+- [ ] **表格编辑辅助**：管道表格列宽自动对齐、`TAB`/`S-TAB` 单元格跳转以及行列增删。
+- [ ] **行内与块级格式包裹/插入命令**：选中文本一键包裹或切换 `*strong*`、`_emph_`、`` `code` ``、
+  `{=mark=}`、`{-del-}`、`{+ins+}`、`[text](url)`，以及快速插入链接、脚注与代码块模板。
+- [ ] **结构化移动与智能缩进**：列表项缩进/反缩进、列表项与章节子树上下移动，以及面向列表与引用
+  续行的 `indent-line-function`。
+- [ ] **代码块专用编辑缓冲与 `major-mode-remap` 联动**：类似 Org 的 `C-c '` 独立语言缓冲区编辑
+  （保存时还原外层 `>` 与缩进）；代码块高亮接入 `major-mode-remap-alist` 以自动支持用户配置的
+  `*-ts-mode`。
+- [ ] **`xref` 引用反查与章节面包屑**：补齐 `xref-backend-references`（`M-?` 查找定义/标题在全文的
+  所有引用处），以及 `add-log-current-defun-function` / `which-function-mode` 章节路径显示。
+- [ ] **阅读视觉增强**：可选的标记隐藏（Markup hiding / Conceal，光标进入时显露）与本地图片内联预览
+  （`djot-toggle-inline-images`）。
 
 ## 常用入口
 

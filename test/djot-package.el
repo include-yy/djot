@@ -12,6 +12,7 @@
 
 ;; Let the installed autoloads resolve these functions at run time.
 (declare-function djot-render-html "djot-html" (str))
+(declare-function djot-export-html "djot-html" (source &optional options))
 (declare-function djot-parser-create "djot" (str))
 (declare-function djot-parser-next "djot" (parser))
 (declare-function djot-events-to-html "djot-html" (events))
@@ -23,6 +24,10 @@
 (defvar imenu-create-index-function)
 (declare-function outline-hide-subtree "outline" (&optional event))
 (declare-function outline-show-subtree "outline" (&optional event))
+(declare-function djot-follow-link "djot-mode" ())
+(declare-function djot-promote-heading "djot-mode" (&optional subtree))
+(declare-function djot-demote-heading "djot-mode" (&optional subtree))
+(declare-function djot-lint "djot-mode" ())
 
 (defun djot-package-describe ()
   "Write the package descriptor from the core library's headers."
@@ -67,7 +72,8 @@
   (djot-package--activate)
   (dolist (group '(("djot" djot-parse djot-parser-create djot-parser-next)
                    ("djot-html" djot-events-to-html djot-render-html
-                    djot-render-buffer djot-render-region djot-render-file)
+                    djot-render-buffer djot-render-region djot-render-file
+                    djot-export-html djot-export djot-export-file)
                    ("djot-incremental" djot-incremental-mode djot-buffer-events
                     djot-block-at-point djot-source-path-at-point)
                    ("djot-mode" djot-mode)))
@@ -77,6 +83,8 @@
         (should (equal (cadr definition) (car group))))))
   (should (equal (djot-render-html "Hello *world*!")
                  "<p>Hello <strong>world</strong>!</p>\n"))
+  (should (string-search "<title>Hi</title>"
+                         (djot-export-html "# Hi\n\nBody.\n")))
   (let ((parser (djot-parser-create "One\n\nTwo")))
     (dotimes (_ 3) (djot-parser-next parser))
     (should (equal (djot-events-to-html parser) "<p>Two</p>\n"))
@@ -119,7 +127,7 @@
             (should (equal (funcall imenu-create-index-function)
                            '(("Title" . 1))))
             (font-lock-ensure)
-            (should (eq (get-text-property 3 'face) 'djot-heading))
+            (should (eq (get-text-property 3 'face) 'djot-heading-1))
             (should (eq (get-text-property 11 'face) 'djot-code))
             (goto-char 1)
             (outline-minor-mode 1)

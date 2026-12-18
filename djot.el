@@ -4674,6 +4674,14 @@ first reference.  Return nil when the source produces no events."
 (autoload 'djot-render-file "djot-html"
   "Render Djot INPUT-FILE to OUTPUT-FILE and return the output file name."
   t)
+(autoload 'djot-export-html "djot-html"
+  "Render Djot SOURCE into a standalone UTF-8 HTML5 document string.")
+(autoload 'djot-export "djot-html"
+  "Export the current buffer's accessible Djot text as a standalone HTML5 file."
+  t)
+(autoload 'djot-export-file "djot-html"
+  "Export Djot INPUT-FILE to standalone HTML5 OUTPUT-FILE and return its name."
+  t)
 
 (provide 'djot)
 ;;; djot.el ends here

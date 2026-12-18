@@ -50,7 +50,8 @@ Use \\[widen] to restore access to the whole buffer."
   "M-RET"     #'djot-insert-item
   "C-c <"     #'djot-promote-heading
   "C-c >"     #'djot-demote-heading
-  "C-c C-p"   #'djot-render-buffer)
+  "C-c C-p"   #'djot-render-buffer
+  "C-c C-e"   #'djot-export)
 
 ;;;; Section navigation
 

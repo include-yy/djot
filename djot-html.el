@@ -690,13 +690,14 @@ When DIRECTORY is non-nil, leave any recovery copy inside it intact."
                      (list "Cannot restore Djot output, original saved at"
                            backup (error-message-string err))))))))))
 
-(defun djot--write-output (parser input output)
-  "Render PARSER from INPUT and replace OUTPUT only after a full write."
+(defun djot--write-file-atomically (write-fn input output)
+  "Write content produced by WRITE-FN to OUTPUT atomically.
+When INPUT is non-nil, refuse to overwrite INPUT (including hard links)."
   (let* ((target (file-truename output))
          (exists (file-exists-p target))
          (coding-system-for-write 'utf-8-unix)
          dir temp)
-    (when (and exists (file-equal-p input target))
+    (when (and input exists (file-equal-p input target))
       (user-error "Djot output would overwrite input: %s" input))
     (unless (and (not (directory-name-p target))
                  (or (not exists) (file-regular-p target))
@@ -704,7 +705,7 @@ When DIRECTORY is non-nil, leave any recovery copy inside it intact."
       (signal 'file-error (list "Not a writable output file" output)))
     (unwind-protect
         (with-temp-buffer
-          (djot--insert-html parser)
+          (funcall write-fn)
           ;; A private directory keeps even a failed first write
           ;; recoverable.  Keep the basename for file name handlers.
           (let ((inhibit-quit t))
@@ -719,6 +720,11 @@ When DIRECTORY is non-nil, leave any recovery copy inside it intact."
           (setq temp nil))
       (when temp (djot--cleanup-output temp))
       (when dir (djot--cleanup-output dir t)))))
+
+(defun djot--write-output (parser input output)
+  "Render PARSER from INPUT and replace OUTPUT only after a full write."
+  (djot--write-file-atomically
+   (lambda () (djot--insert-html parser)) input output))
 
 ;;;###autoload
 (defun djot-render-file (input-file &optional output-file)
@@ -739,6 +745,219 @@ Write a temporary file beside the destination before replacing it."
     (djot--write-output parser input-file out)
     (when (called-interactively-p 'interactive)
       (message "Wrote %s" out))
+    out))
+
+;;;; Standalone HTML5 Page Export
+
+(defgroup djot nil
+  "Editing and exporting Djot documents."
+  :group 'text)
+
+(defcustom djot-export-language nil
+  "Default language tag for the `<html lang=\"...\">' attribute in exports.
+Plain text; escaped as an HTML attribute when non-nil and non-empty."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Language tag"))
+  :group 'djot)
+
+(defcustom djot-export-head nil
+  "Raw HTML inserted verbatim inside `<head>' after `<title>' on export."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Raw HTML"))
+  :group 'djot)
+
+(defcustom djot-export-preamble nil
+  "Raw HTML inserted verbatim at the start of `<body>' before document HTML."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Raw HTML"))
+  :group 'djot)
+
+(defcustom djot-export-postamble nil
+  "Raw HTML inserted verbatim at the end of `<body>' after document HTML."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Raw HTML"))
+  :group 'djot)
+
+(defun djot--events-first-heading-title (events)
+  "Return plain text of the first level-1 heading in EVENTS, or first heading.
+Return nil if EVENTS contains no non-empty heading."
+  (let ((cursor events)
+        first-any
+        best)
+    (while (and cursor (not best))
+      (let ((ev (pop cursor)))
+        (when (and (eq (car ev) 'start) (eq (cadr ev) 'heading))
+          (let ((level (plist-get (nth 2 ev) :level))
+                (inner nil))
+            (while (and cursor
+                        (not (and (eq (caar cursor) 'end)
+                                  (eq (cadar cursor) 'heading))))
+              (push (pop cursor) inner))
+            (when cursor (pop cursor))
+            (let ((title (string-trim
+                          (djot--events-plain-text (nreverse inner)))))
+              (unless (string-empty-p title)
+                (if (eq level 1)
+                    (setq best title)
+                  (unless first-any (setq first-any title)))))))))
+    (or best first-any)))
+
+(defun djot--export-append-raw (out raw)
+  "Push RAW HTML onto reversed list OUT, adding a trailing newline if needed."
+  (if (and (stringp raw) (not (string-empty-p raw)))
+      (let ((out (cons raw out)))
+        (if (eq (aref raw (1- (length raw))) ?\n)
+            out
+          (cons "\n" out)))
+    out))
+
+(defun djot--wrap-html-page (body title options)
+  "Wrap HTML fragment BODY in a standalone UTF-8 HTML5 page with TITLE.
+OPTIONS is an optional plist supporting `:lang', `:head', `:preamble'
+and `:postamble', falling back to `djot-export-*' custom variables."
+  (let* ((lang (if (plist-member options :lang)
+                   (plist-get options :lang)
+                 djot-export-language))
+         (head (if (plist-member options :head)
+                   (plist-get options :head)
+                 djot-export-head))
+         (preamble (if (plist-member options :preamble)
+                       (plist-get options :preamble)
+                     djot-export-preamble))
+         (postamble (if (plist-member options :postamble)
+                        (plist-get options :postamble)
+                      djot-export-postamble))
+         (out (list "<!DOCTYPE html>\n")))
+    (push (if (and (stringp lang) (not (string-empty-p lang)))
+              (concat "<html lang=\"" (djot--escape-attr-str lang) "\">\n")
+            "<html>\n")
+          out)
+    (push "<head>\n<meta charset=\"utf-8\">\n<title>" out)
+    (push (djot--escape-html-str (or title "")) out)
+    (push "</title>\n" out)
+    (setq out (djot--export-append-raw out head))
+    (push "</head>\n<body>\n" out)
+    (setq out (djot--export-append-raw out preamble))
+    (setq out (djot--export-append-raw out body))
+    (setq out (djot--export-append-raw out postamble))
+    (push "</body>\n</html>\n" out)
+    (djot--plain-string (apply #'concat (nreverse out)))))
+
+;;;###autoload
+(defun djot-export-html (source &optional options)
+  "Render Djot SOURCE into a standalone UTF-8 HTML5 document string.
+SOURCE may be a Djot string, a reusable event list from `djot-parse',
+or a Pull parser from `djot-parser-create'.  The body inside `<body>'
+matches `djot-render-html' / `djot-events-to-html' verbatim.
+
+OPTIONS is an optional plist supporting:
+  :title     Plain-text document title (HTML-escaped).  When omitted,
+             uses the first level-1 heading (or first heading), else
+             `:default-title' or the empty string.
+  :lang      Plain-text `<html lang=\"...\">' attribute (defaults to
+             `djot-export-language').
+  :head      Raw HTML inserted verbatim inside `<head>' after `<title>'
+             (defaults to `djot-export-head').
+  :preamble  Raw HTML inserted verbatim before the body HTML (defaults
+             to `djot-export-preamble').
+  :postamble Raw HTML inserted verbatim after the body HTML (defaults
+             to `djot-export-postamble')."
+  (let* ((has-title (plist-member options :title))
+         (explicit-title (and has-title (or (plist-get options :title) "")))
+         (events (cond
+                  ((stringp source)
+                   (if has-title nil (djot-parse source)))
+                  ((djot-parser-p source)
+                   (if has-title nil
+                     (let (acc ev)
+                       (while (setq ev (djot-parser-next source))
+                         (push ev acc))
+                       (nreverse acc))))
+                  (t source)))
+         (title (if has-title
+                    explicit-title
+                  (or (djot--events-first-heading-title events)
+                      (plist-get options :default-title)
+                      "")))
+         (body (cond
+                ((and (stringp source) has-title)
+                 (djot-render-html source))
+                ((and (djot-parser-p source) has-title)
+                 (djot-events-to-html source))
+                (t
+                 (djot-events-to-html events)))))
+    (djot--wrap-html-page body title options)))
+
+;;;###autoload
+(defun djot-export (&optional output-file options)
+  "Export the current buffer's accessible Djot text as a standalone HTML5 file.
+Includes unsaved edits and works on read-only buffers.  Narrowed text is
+exported as an independent document; a full buffer with
+`djot-incremental-mode' reuses cached events.
+
+When OUTPUT-FILE is nil, default to the visited file's name with its
+last extension replaced by `.html' (or appended if absent), signaling a
+`user-error' for unvisited buffers.  Refuse to overwrite the visited
+input file and write atomically via a temporary file beside OUTPUT-FILE.
+OPTIONS is passed to `djot-export-html'.  Return the output file name."
+  (interactive
+   (let* ((default (and buffer-file-name
+                        (concat (file-name-sans-extension buffer-file-name)
+                                ".html")))
+          (dir (and default (file-name-directory default)))
+          (init (and default (file-name-nondirectory default))))
+     (list (read-file-name "Export Djot HTML to: " dir default nil init))))
+  (let ((out (or output-file
+                 (and buffer-file-name
+                      (concat (file-name-sans-extension buffer-file-name)
+                              ".html")))))
+    (unless (and (stringp out) (not (string-empty-p out)))
+      (user-error "Specify an output file for an unvisited buffer"))
+    (let* ((input buffer-file-name)
+           (source (if (and (bound-and-true-p djot-incremental-mode)
+                            (not (buffer-narrowed-p)))
+                       (djot-buffer-events)
+                     (buffer-substring-no-properties (point-min) (point-max))))
+           (opts (if (or (plist-member options :title)
+                         (plist-member options :default-title))
+                     options
+                   (append (list :default-title
+                                 (if input
+                                     (file-name-base input)
+                                   (buffer-name)))
+                           options)))
+           (page (djot-export-html source opts)))
+      (djot--write-file-atomically
+       (lambda () (insert page)) input out)
+      (when (called-interactively-p 'interactive)
+        (message "Exported %s" out))
+      out)))
+
+;;;###autoload
+(defun djot-export-file (input-file &optional output-file options)
+  "Export Djot INPUT-FILE to standalone HTML5 OUTPUT-FILE and return its name.
+Read UTF-8 and write UTF-8 with LF line endings using the same atomic
+replacement and input-overwrite protection as `djot-render-file'.
+When OUTPUT-FILE is nil, replace the last extension of INPUT-FILE with
+`.html', or append it if there is no extension.  OPTIONS is passed to
+`djot-export-html'."
+  (interactive "fDjot file: ")
+  (let* ((out (or output-file
+                  (concat (file-name-sans-extension input-file) ".html")))
+         (text (with-temp-buffer
+                 (let ((coding-system-for-read 'utf-8))
+                   (insert-file-contents input-file))
+                 (buffer-string)))
+         (opts (if (or (plist-member options :title)
+                       (plist-member options :default-title))
+                   options
+                 (append (list :default-title (file-name-base input-file))
+                         options)))
+         (page (djot-export-html text opts)))
+    (djot--write-file-atomically
+     (lambda () (insert page)) input-file out)
+    (when (called-interactively-p 'interactive)
+      (message "Exported %s" out))
     out))
 
 (provide 'djot-html)

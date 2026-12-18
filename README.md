@@ -10,7 +10,7 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 
 - **Pure Emacs Lisp** — zero external dependencies (uses only built-in `cl-lib` and `oclosure`), clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
 - **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
-- **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
+- **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, `M-x djot-render-file`, `M-x djot-export`, and `M-x djot-export-file`.
 - **Optional [Djot major mode](#editing-djot-files)** — jump to sections with Imenu, fold them with Outline, highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
 - **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
 - **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
@@ -224,6 +224,7 @@ share the cache. Switching modes or killing the buffer releases it.
 | `C-c <` | `djot-promote-heading` | Raise the heading one level. With `C-u`, include its subsections. |
 | `C-c >` | `djot-demote-heading` | Lower the heading one level. With `C-u`, include its subsections. |
 | `C-c C-p` | `djot-render-buffer` | Preview the accessible text as an HTML fragment. |
+| `C-c C-e` | `djot-export` | Export the accessible text (including unsaved edits) as a standalone UTF-8 HTML5 page. |
 
 For example, inside a list item, marking selects the whole list.
 On a separator, both block commands signal a user error. At the end of
@@ -478,6 +479,9 @@ Sanitize untrusted output before embedding it in a page.
 | `(djot-render-region beg end)` | Parses `[beg, end)` as a separate document. Displays the fragment in `*djot-html*` and returns that buffer. |
 | `(djot-render-buffer)` | Displays the accessible part of the current buffer in `*djot-html*` and returns that preview buffer. Narrowing excludes definitions outside the restriction. |
 | `(djot-render-file input-file &optional output-file)` | Reads UTF-8, writes a UTF-8 fragment with LF endings and returns the output file name. Relative names stay relative. By default, replaces the last extension with `.html` or appends it if absent. |
+| `(djot-export-html source &optional options)` | Wraps a Djot string, event list or Pull parser in a standalone UTF-8 HTML5 page. Supports `:title` (escaped plain text, defaulting to the first heading), `:lang` (escaped attribute) and verbatim raw HTML `:head`, `:preamble` and `:postamble`. |
+| `(djot-export &optional output-file options)` | Exports the accessible text of the current buffer (including unsaved edits; narrowed text as a standalone document) as a UTF-8 HTML5 page using atomic replacement. |
+| `(djot-export-file input-file &optional output-file options)` | Reads UTF-8 `input-file` and writes a standalone UTF-8 HTML5 page with the same default naming and overwrite protection as `djot-render-file`. |
 
 The preview commands accept read-only source buffers and respect narrowing.
 They reuse `*djot-html*` and refuse to replace it if it is read-only,
