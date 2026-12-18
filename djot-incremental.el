@@ -2052,5 +2052,51 @@ With FRAGMENT, locate that heading ID instead of reading a link."
                  (djot--decode-link (substring target 1))))
                (t (substring-no-properties target)))))))))))
 
+(defun djot--xref-definitions-table ()
+  "Return a hash table mapping definition identifiers to buffer positions.
+Keys are normalized link labels, `[^name]' for footnotes, and `#id' for
+heading anchors, following the parser's effective definition rules."
+  (save-excursion
+    (save-match-data
+      (save-restriction
+        (widen)
+        (let* ((case-fold-search nil)
+               (locations (make-hash-table :test #'eq))
+               (on-def
+                (lambda (table key source offset)
+                  (djot--navigation-record
+                   locations table key source offset)))
+               (obs (djot--make-observer nil nil on-def nil))
+               (parser (djot--edit-parser 1 (point-max) obs))
+               (ctx (djot--parser-ctx parser))
+               (defs (make-hash-table :test #'equal)))
+          (while (djot-parser-next parser))
+          (let ((links-map (gethash (djot--ctx-links ctx) locations))
+                (heads (gethash 'heading locations)))
+            ;; Record heading aliases first so explicit link defs win on ties.
+            (when heads
+              (maphash (lambda (k entry)
+                         (let ((url (car entry)))
+                           (when (and (stringp url) (string-prefix-p "#" url))
+                             (when-let* ((pos (gethash (substring url 1)
+                                                       heads)))
+                               (puthash k pos defs)))))
+                       (djot--ctx-links ctx)))
+            (when links-map
+              (maphash (lambda (k pos)
+                         (when (integerp pos) (puthash k pos defs)))
+                       links-map))
+            (when-let* ((notes (gethash (djot--ctx-footnotes ctx) locations)))
+              (maphash (lambda (k pos)
+                         (when (integerp pos)
+                           (puthash (concat "[^" k "]") pos defs)))
+                       notes))
+            (when heads
+              (maphash (lambda (k pos)
+                         (when (integerp pos)
+                           (puthash (concat "#" k) pos defs)))
+                       heads)))
+          defs)))))
+
 (provide 'djot-incremental)
 ;;; djot-incremental.el ends here

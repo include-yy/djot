@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [C4 接入标准 `xref` 后端](#c-djot-mode-日常写作体验补齐)。**
+**当前下一项是 [D1 渲染器扩展接口与公共事件消费抽象](#d-渲染扩展性与实时预览)。**
 
 ## 本轮原则
 
@@ -351,11 +351,13 @@
     - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1606-L1767) 新增 3 组 ERT（`djot-mode-test-font-lock-headings`、`djot-mode-test-font-lock-structure`、`djot-mode-test-font-lock-code-blocks`）并同步更新既有 3 处 face 断言，刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 中 `djot-mode.el` 行号链接；
     - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码 ERT **352/352**（1 skipped `djot-spec-differential`）全绿、5,520 次既有 + 2,620 次多语言/表格/多行标题 Font Lock 随机编辑回放全部 0 差异、235 KB 含 1,200 代码块大文档字节码基准（0 GC）：普通段落单字符编辑 **0.059 ms**（关闭语言高亮 `0.060 ms`）、`elisp` 代码块内编辑 **0.775 ms**、8.7 KB 超大块安全触发上限回退 `djot-code`（**0.452 ms**）；`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
 
-- [ ] **C4 接入标准 `xref` 后端**
-  - **任务**：在 `djot-mode` 中注册局部 `xref-backend-functions`，复用 B5 优化后的定位逻辑，
-    使标准 `M-.`（`xref-find-definitions`）支持跳转到链接/图片引用定义、脚注定义及文内/跨文件
-    标题锚点，与 `M-,`（`xref-go-back`）形成完整闭环。
-  - **验收**：覆盖定义跳转、同名覆盖、前向引用、缺失定义、跨文件锚点及退出模式清理的 ERT 用例。
+- [x] **C4 接入标准 `xref` 后端**（2026-12-19 完成）
+  - **实现与验证**：
+    - 在 [djot-incremental.el](../djot-incremental.el#L2055-L2098) 新增 `djot--xref-definitions-table`，复用 `djot--edit-parser` 与 `djot--navigation-record` 按解析器生效规则收集链接/图片定义（显式覆盖同名标题、后定义覆盖先定义）、脚注定义（`[^name]`，后定义覆盖）与标题锚点（`#id`，同 ID 取首次出现）；
+    - 在 [djot-mode.el](../djot-mode.el#L902-L1052) 实现标准 `xref` 后端 `'djot`（`djot--xref-backend`、`xref-backend-identifier-at-point`、`xref-backend-identifier-completion-table`、`xref-backend-definitions`），并在 `djot-mode` 中局部注册 `xref-backend-functions`、`djot--mode-cleanup` 中显式清理；
+    - 光标处标识符提取直接复用 `djot-source-path-at-point`（非链接/代码块零全文扫描），定义跳转复用 B5 优化后的 `djot--link-at-point`（支持缩窄外跳、同名覆盖、前向引用与跨文件 `.dj`/`.djot` 锚点，未打开目标文件仅用临时读取构造 `xref-file-location` 不留冗余缓冲，已打开目标文件实时识别未保存标题）；
+    - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1766-L1947) 新增 4 组 ERT（`djot-mode-test-xref-definitions-and-return`、`djot-mode-test-xref-completion-and-missing`、`djot-mode-test-xref-cross-file`、`djot-mode-test-xref-cleanup`），刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 对应行号与说明；
+    - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码全量 ERT **356/356**（1 skipped `djot-spec-differential`，其中 `djot-mode-tests` 61/61）全绿、`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
 
 ## D. 渲染扩展性与实时预览
 

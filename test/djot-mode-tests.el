@@ -1763,4 +1763,187 @@
     (should (equal (djot-mode-test--face "'x'")
                    '(font-lock-string-face djot-code-block)))))
 
+;;;; Xref backend
+
+(ert-deftest djot-mode-test-xref-definitions-and-return ()
+  "Jump via standard xref across defs, overrides, forward refs and anchors."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "[see *more*][ref] ![a *word*][] [^a]\n\n"
+              "[call][A] [dup](#A-1) [zh](#%E4%B8%AD) [id](#x)\n\n"
+              "# A\n\n# A\n\n{#x}\n## Heading\n\n# 中\n\n"
+              "[ref]: old\n\n> [ref]: new\n\n"
+              "[a word]: photo.png\n\n[A]: /explicit\n\n"
+              "[^a]: old\n\n[^a]: new\n")
+      (djot-mode)
+      (should (eq (xref-find-backend) 'djot))
+      (let* ((history (cons nil nil))
+             (xref-history-storage (lambda () history))
+             (xref-after-jump-hook nil))
+        (dolist (case '(("more" "\\[ref\\]: new")
+                        ("word" "\\[a word\\]: photo\\.png")
+                        ("^a" "\\[\\^a\\]: new")
+                        ("call" "\\[A\\]: /explicit")
+                        ("dup" "# A\n\n{#x}")
+                        ("zh" "# 中")
+                        ("id" "## Heading")))
+          (goto-char 1)
+          (search-forward (car case))
+          (backward-char)
+          (let* ((origin (point))
+                 (ident (xref-backend-identifier-at-point 'djot)))
+            (should (stringp ident))
+            (xref-find-definitions ident)
+            (should (looking-at (cadr case)))
+            (xref-go-back)
+            (should (= (point) origin))))
+        (should-not (car history))
+        ;; Narrowed jump widens to the target outside the restriction.
+        (goto-char 1)
+        (search-forward "more")
+        (let ((origin (1- (point))))
+          (narrow-to-region 1 (line-end-position))
+          (goto-char origin)
+          (xref-find-definitions (xref-backend-identifier-at-point 'djot))
+          (should-not (buffer-narrowed-p))
+          (should (looking-at "\\[ref\\]: new"))
+          (xref-go-back)
+          (should (= (point) origin)))))))
+
+(ert-deftest djot-mode-test-xref-completion-and-missing ()
+  "Support completion table lookups and fail cleanly on missing definitions."
+  (with-temp-buffer
+    (insert "Plain text\n\n"
+            "[x][missing] [y](#missing) [^missing] [web](https://a.org)\n\n"
+            "[bad](no-such-djot-xref-file.dj)\n\n"
+            "~~~\n[in-code][ref]\n~~~\n\n"
+            "# Intro\n\n[ref]: old\n\n[ref]: new\n\n[^n]: note\n")
+    (djot-mode)
+    ;; Completion table lists effective definitions without duplicates.
+    (let ((table (xref-backend-identifier-completion-table 'djot)))
+      (should (member "ref" table))
+      (should (member "[^n]" table))
+      (should (member "#Intro" table)))
+    ;; Plain string lookup (without text properties) resolves overrides.
+    (dolist (case '(("ref" "\\[ref\\]: new")
+                    ("[^n]" "\\[\\^n\\]: note")
+                    ("#Intro" "# Intro")))
+      (let ((defs (xref-backend-definitions 'djot (car case))))
+        (should (= (length defs) 1))
+        (let ((marker (xref-location-marker (xref-item-location (car defs)))))
+          (save-excursion
+            (goto-char marker)
+            (should (looking-at (cadr case)))))))
+    ;; Plain text and fenced code report no identifier at point.
+    (goto-char 1)
+    (should-not (xref-backend-identifier-at-point 'djot))
+    (search-forward "in-code")
+    (should-not (xref-backend-identifier-at-point 'djot))
+    ;; Unresolved references, external URLs and missing files return nil.
+    (let* ((history (cons nil nil))
+           (xref-history-storage (lambda () history)))
+      (dolist (needle '("missing]" "#missing" "^missing" "web" "bad"))
+        (goto-char 1)
+        (search-forward needle)
+        (backward-char)
+        (let* ((pos (point))
+               (ident (xref-backend-identifier-at-point 'djot)))
+          (should (stringp ident))
+          (should-not (xref-backend-definitions 'djot ident))
+          (should-error (xref-find-definitions ident) :type 'user-error)
+          (should (= (point) pos))))
+      (should-not (car history)))))
+
+(ert-deftest djot-mode-test-xref-cross-file ()
+  "Resolve cross-file Djot anchors for both closed and unsaved buffers."
+  (let* ((dir (make-temp-file "djot-xref-" t))
+         (file (expand-file-name "my page.dj" dir))
+         (txt (expand-file-name "note.txt" dir))
+         (history (cons nil nil))
+         (xref-history-storage (lambda () history))
+         (xref-after-jump-hook nil))
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-file file (insert "# First\n\n# Second\n"))
+          (with-temp-file txt (insert "# Not Djot\n"))
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (setq default-directory (file-name-as-directory dir))
+            (insert "[go](my%20page.dj#Second) "
+                    "[top](my%20page.dj) "
+                    "[unsaved](my%20page.dj#Unsaved) "
+                    "[absent](my%20page.dj#Absent) "
+                    "[txt](note.txt#Not-Djot)\n")
+            (djot-mode)
+            (let ((origin (current-buffer)))
+              ;; Absent anchor and non-Djot fragment return nil without opening.
+              (goto-char 1)
+              (search-forward "absent")
+              (should-not (xref-backend-definitions
+                           'djot (xref-backend-identifier-at-point 'djot)))
+              (should-not (find-buffer-visiting file))
+              (search-forward "txt")
+              (should-not (xref-backend-definitions
+                           'djot (xref-backend-identifier-at-point 'djot)))
+              (should-not (find-buffer-visiting txt))
+              ;; Querying closed file leaves it unopened until jumping.
+              (goto-char 2)
+              (let ((ident (xref-backend-identifier-at-point 'djot)))
+                (should (= 1 (length (xref-backend-definitions 'djot ident))))
+                (should-not (find-buffer-visiting file))
+                (xref-find-definitions ident))
+              (should (file-equal-p buffer-file-name file))
+              (should (looking-at "# Second"))
+              ;; Unsaved edit in open target buffer is visible to xref.
+              (goto-char (point-max))
+              (insert "\n# Unsaved\n")
+              (xref-go-back)
+              (should (eq (current-buffer) origin))
+              (should (= (point) 2))
+              (search-forward "unsaved")
+              (xref-find-definitions (xref-backend-identifier-at-point 'djot))
+              (should (file-equal-p buffer-file-name file))
+              (should (looking-at "# Unsaved"))
+              (xref-go-back)
+              (should (eq (current-buffer) origin))
+              ;; Whole-file link without fragment jumps to start of file.
+              (goto-char 1)
+              (search-forward "top")
+              (xref-find-definitions (xref-backend-identifier-at-point 'djot))
+              (should (file-equal-p buffer-file-name file))
+              (should (= (point) 1))
+              (xref-go-back)
+              (should (eq (current-buffer) origin))
+              (should-not (car history)))))
+      (dolist (f (list file txt))
+        (when-let* ((buf (find-buffer-visiting f)))
+          (with-current-buffer buf (set-buffer-modified-p nil))
+          (kill-buffer buf)))
+      (delete-directory dir t))))
+
+(ert-deftest djot-mode-test-xref-cleanup ()
+  "Remove the local xref backend when leaving `djot-mode' or killing buffer."
+  (with-temp-buffer
+    (djot-mode)
+    (should (memq #'djot--xref-backend xref-backend-functions))
+    (should (eq (xref-find-backend) 'djot))
+    (text-mode)
+    (should-not (memq #'djot--xref-backend xref-backend-functions))
+    (should-not (eq (xref-find-backend) 'djot)))
+  (let ((buf (generate-new-buffer " *djot-xref-kill*"))
+        cleaned)
+    (unwind-protect
+        (with-current-buffer buf
+          (djot-mode)
+          (should (memq #'djot--xref-backend xref-backend-functions))
+          (add-hook 'kill-buffer-hook
+                    (lambda ()
+                      (setq cleaned
+                            (not (memq #'djot--xref-backend
+                                       xref-backend-functions))))
+                    90 t))
+      (kill-buffer buf))
+    (should cleaned)))
+
 ;;; djot-mode-tests.el ends here

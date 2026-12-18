@@ -9,10 +9,12 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'djot-incremental)
 (require 'font-lock)
 (require 'imenu)
 (require 'outline)
+(require 'xref)
 
 (defun djot--current-block ()
   "Return the top-level block at point or signal a user error.
@@ -846,13 +848,10 @@ Include indentation in the match so motion always lands at line start."
     (skip-chars-forward " \t")
     (skip-chars-forward "#")))
 
-;;;; Following links
-
-(declare-function xref-push-marker-stack "xref" (&optional marker))
+;;;; Following links and Xref backend
 
 (defun djot--visit-link (buffer pos)
   "Visit POS in BUFFER, saving the origin in the standard xref history."
-  (require 'xref)
   (xref-push-marker-stack)
   (unless (eq buffer (current-buffer)) (switch-to-buffer buffer))
   (when pos
@@ -899,6 +898,157 @@ return after a jump.  Widen if the destination is outside narrowing."
            (not (file-name-absolute-p target)))
       (user-error "Unsupported link scheme"))
      (t (djot--follow-file target)))))
+
+(defun djot--xref-backend ()
+  "Return the Djot xref backend when the buffer uses `djot-mode'."
+  (and (derived-mode-p 'djot-mode) 'djot))
+
+(defun djot--xref-summary (buffer pos)
+  "Return a trimmed single-line summary at POS in BUFFER."
+  (with-current-buffer buffer
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char pos)
+        (string-trim
+         (buffer-substring-no-properties
+          (line-beginning-position) (line-end-position)))))))
+
+(defun djot--xref-make-local (buffer pos)
+  "Build an xref item pointing at POS in BUFFER."
+  (xref-make (djot--xref-summary buffer pos)
+             (xref-make-buffer-location buffer pos)))
+
+(defun djot--xref-resolve-file (target)
+  "Resolve local file TARGET (optionally `PATH#FRAGMENT') to an xref list."
+  (when (and (stringp target)
+             (not (string-empty-p target))
+             (or (file-name-absolute-p target)
+                 (not (let ((case-fold-search t))
+                        (string-match-p "\\`[a-z][a-z0-9+.-]*:" target)))))
+    (let* ((hash (string-search "#" target))
+           (path (djot--decode-link (substring target 0 hash)))
+           (file (and (not (string-empty-p path)) (expand-file-name path)))
+           (fragment (and hash
+                          (djot--decode-link (substring target (1+ hash))))))
+      (when (and file (not (file-remote-p file))
+                 (file-regular-p file) (file-readable-p file))
+        (if-let* ((buf (find-buffer-visiting file)))
+            (let ((pos (if fragment
+                           (with-current-buffer buf
+                             (and (derived-mode-p 'djot-mode)
+                                  (djot--link-at-point fragment)))
+                         1)))
+              (when pos (list (djot--xref-make-local buf pos))))
+          (when (or (not fragment)
+                    (string-match-p "\\.dj\\(?:ot\\)?\\'" file))
+            (with-temp-buffer
+              (insert-file-contents file)
+              (let ((pos (if fragment (djot--link-at-point fragment) 1)))
+                (when pos
+                  (goto-char pos)
+                  (let* ((line (line-number-at-pos pos t))
+                         (col (- pos (line-beginning-position)))
+                         (summary (string-trim
+                                   (buffer-substring-no-properties
+                                    (line-beginning-position)
+                                    (line-end-position)))))
+                    (list (xref-make
+                           (if (string-empty-p summary)
+                               (file-name-nondirectory file)
+                             summary)
+                           (xref-make-file-location file line col)))))))))))))
+
+(defun djot--xref-identifier-from-node (node)
+  "Extract a readable identifier string for link/image/footnote NODE."
+  (save-match-data
+    (let* ((type (plist-get node :type))
+           (beg (plist-get node :beg))
+           (end (plist-get node :end))
+           (open (plist-get node :open))
+           (close (plist-get node :close))
+           (label (and open close (<= (cdr open) (car close))
+                       (buffer-substring-no-properties (cdr open) (car close))))
+           (suffix (and close (buffer-substring-no-properties
+                               (car close) (cdr close)))))
+      (cond
+       ((and (eq type 'footnote-ref) label)
+        (concat "[^" label "]"))
+       ((and open (eq (char-after beg) ?<) label)
+        label)
+       ((and suffix
+             (string-match "\\`\\](\\(\\(?:\\\\.\\|[^)\n]\\)*\\))" suffix)
+             (not (string-empty-p (match-string 1 suffix))))
+        (match-string 1 suffix))
+       ((and suffix (string-match "\\`\\]\\[\\([^]\n]+\\)\\]" suffix))
+        (match-string 1 suffix))
+       ((and label (not (string-empty-p (string-trim label))))
+        (string-trim label))
+       (t (buffer-substring-no-properties beg end))))))
+
+(cl-defmethod xref-backend-identifier-at-point ((_backend (eql djot)))
+  "Return the Djot link, image or footnote identifier at point, or nil."
+  (save-excursion
+    (when (and (eobp) (not (bolp))) (backward-char))
+    (let ((pos (point))
+          node)
+      (dolist (item (djot-source-path-at-point))
+        (when (memq (plist-get item :type) '(link image footnote-ref))
+          (setq node item)))
+      (when node
+        (let ((id (djot--xref-identifier-from-node node)))
+          (when (and id (not (string-empty-p id)))
+            (propertize id 'djot--xref
+                        (list (current-buffer) pos
+                              (buffer-chars-modified-tick)))))))))
+
+(cl-defmethod xref-backend-identifier-completion-table ((_backend (eql djot)))
+  "Return all resolvable link, footnote and heading definitions in this buffer."
+  (let ((defs (djot--xref-definitions-table))
+        keys)
+    (maphash (lambda (k _v) (push k keys)) defs)
+    (sort keys #'string<)))
+
+(defun djot--xref-lookup-name (identifier)
+  "Resolve plain IDENTIFIER string against definitions in the current buffer."
+  (let* ((defs (djot--xref-definitions-table))
+         (pos (or (gethash identifier defs)
+                  (cond
+                   ((and (string-prefix-p "[^" identifier)
+                         (string-suffix-p "]" identifier)
+                         (> (length identifier) 3))
+                    (gethash (concat "[^"
+                                     (djot--normalize-ref
+                                      (substring identifier 2 -1))
+                                     "]")
+                             defs))
+                   ((string-prefix-p "#" identifier)
+                    (gethash (concat "#"
+                                     (djot--decode-link
+                                      (substring identifier 1)))
+                             defs))
+                   (t
+                    (gethash (djot--normalize-ref identifier) defs))))))
+    (if pos
+        (list (djot--xref-make-local (current-buffer) pos))
+      (djot--xref-resolve-file identifier))))
+
+(cl-defmethod xref-backend-definitions ((_backend (eql djot)) identifier)
+  "Find the Djot definition or anchor corresponding to IDENTIFIER."
+  (let ((ctx (get-text-property 0 'djot--xref identifier)))
+    (if (and ctx
+             (eq (car ctx) (current-buffer))
+             (eq (nth 2 ctx) (buffer-chars-modified-tick)))
+        (let ((target (save-excursion
+                        (goto-char (cadr ctx))
+                        (djot--link-at-point))))
+          (cond
+           ((integerp target)
+            (list (djot--xref-make-local (current-buffer) target)))
+           ((stringp target)
+            (djot--xref-resolve-file target))
+           (t nil)))
+      (djot--xref-lookup-name identifier))))
 
 ;;;; Heading level changes
 
@@ -1468,6 +1618,7 @@ single-letter ordered markers increment automatically."
   ;; The local kill hook survives a change of major mode.
   (remove-hook 'kill-buffer-hook #'djot--mode-cleanup t)
   (remove-hook 'change-major-mode-hook #'djot--mode-cleanup t)
+  (remove-hook 'xref-backend-functions #'djot--xref-backend t)
   (setq djot--code-fontify-cache nil)
   (when djot-incremental-mode
     (djot-incremental-mode -1)))
@@ -1496,6 +1647,7 @@ Enable `outline-minor-mode' to fold sections.
               (cons #'djot--font-lock-extend font-lock-extend-region-functions))
   (setq-local font-lock-extend-after-change-region-function
               #'djot--font-lock-after-change)
+  (add-hook 'xref-backend-functions #'djot--xref-backend nil t)
   (add-hook 'change-major-mode-hook #'djot--mode-cleanup nil t)
   (add-hook 'kill-buffer-hook #'djot--mode-cleanup nil t)
   (djot-incremental-mode 1))
