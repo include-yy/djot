@@ -4577,5 +4577,59 @@ and complete source path, allowing for the shift of the suffix."
                  "<ol start=\"4\" type=\"i\">\n<li>\nitem\n</li>\n</ol>\n"))
   (should-not (djot--table-separator-alignments "|-:||-|" 1 6)))
 
+(ert-deftest djot-test-slice-map ()
+  "Map logical inline offsets back to 0-based raw source offsets via slices."
+  ;; Empty slices yield nil.
+  (should-not (djot--slice-map-create nil))
+  ;; Single coalesced slice returns an integer offset directly (zero alloc).
+  (let* ((src "hello\n_world_\n")
+         (blocks (car (djot--block-parse src)))
+         (ir (aref blocks 0))
+         (smap (djot--slice-map-create (djot--ir-slices ir))))
+    (should (integerp smap))
+    (should (= smap 0))
+    (should (equal (djot--slice-map-span smap 6 13) '(6 . 13)))
+    (should (equal (substring src 6 13) "_world_")))
+  ;; Multi-slice blockquote strips "> " prefixes while preserving raw offsets.
+  (let* ((src "> foo _bar\n> baz_ qux\n")
+         (blocks (car (djot--block-parse src)))
+         (para (aref blocks 1))
+         (slices (djot--ir-slices para))
+         (text (djot--slices-text src slices "\n"))
+         (smap (djot--slice-map-create slices)))
+    (should (equal text "foo _bar\nbaz_ qux"))
+    (should (vectorp smap))
+    ;; "_bar\nbaz_" is logical [4..13) -> raw "_bar\n> baz_" [6..17).
+    (let ((span (djot--slice-map-span smap 4 13)))
+      (should (equal (substring src (car span) (cdr span)) "_bar\n> baz_")))
+    ;; Second line word "qux" is logical [14..17) -> raw [18..21).
+    (let ((span (djot--slice-map-span smap 14 17)))
+      (should (equal (substring src (car span) (cdr span)) "qux"))))
+  ;; CRLF multi-line paragraph keeps each line slice exact without CR drift.
+  (let* ((src "ab\r\ncd\r\n")
+         (blocks (car (djot--block-parse src)))
+         (para (aref blocks 0))
+         (smap (djot--slice-map-create (djot--ir-slices para))))
+    (should (vectorp smap))
+    (should (= (djot--slice-map-pos smap 0) 0))
+    (should (= (djot--slice-map-pos smap 2) 2))
+    (should (= (djot--slice-map-pos smap 3) 4))
+    (should (= (djot--slice-map-pos smap 5) 6)))
+  ;; More than 8 segments exercises the binary search path.
+  (let* ((lines nil)
+         (_ (dotimes (k 12) (push (format "> line%02d" k) lines)))
+         (src (concat (mapconcat #'identity (nreverse lines) "\n") "\n"))
+         (blocks (car (djot--block-parse src)))
+         (para (aref blocks 1))
+         (slices (djot--ir-slices para))
+         (text (djot--slices-text src slices "\n"))
+         (smap (djot--slice-map-create slices)))
+    (should (= (length smap) 12))
+    (dotimes (k 12)
+      (let* ((lpos (* k 7))
+             (rpos (djot--slice-map-pos smap lpos)))
+        (should (equal (substring text lpos (+ lpos 6))
+                       (substring src rpos (+ rpos 6))))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

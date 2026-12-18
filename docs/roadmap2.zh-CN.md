@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [B3 拆解行内状态机与 HTML 渲染器，补齐轻量源码行偏移换算](#b-架构升级代码可读性与结构整理本轮主线)。**
+**当前下一项是 [B4 基于原生偏移瘦身 `djot-incremental.el` 并移除全局观察者钩子](#b-架构升级代码可读性与结构整理本轮主线)。**
 
 ## 本轮原则
 
@@ -151,7 +151,7 @@
       `syntax × 10`（255 KB）parse 30.000 → 27.180 ms（**-9.4%**）/ html 31.514 → 30.978 ms（**-1.7%**）；
       纯中文 127,000 字（287 KB）parse 18.90 → 13.17 ms（**-30.3%**）。
 
-- [ ] **B3 拆解行内状态机与 HTML 渲染器，补齐轻量源码行偏移换算**
+- [x] **B3 拆解行内状态机与 HTML 渲染器，补齐轻量源码行偏移换算**
   - **问题**：[djot--push-inlines](../djot.el#L3515-L3908)（394 行）、
     [djot--inline-pairs](../djot.el#L3310-L3487)（178 行）、
     [djot--insert-html](../djot.el#L4340-L4538)（199 行）体量过重、快路径与状态转移混杂；
@@ -160,6 +160,30 @@
     为行内解析补齐基于段落行切片表的小开销坐标换算接口（替代逐字文本属性追踪）。
   - **验收**：纯重构。严格编译 0 警告，全部 ERT、57,325 差分与深度测试一致，三份指南字节码与
     原生编译耗时及分配量对照无明显退化。
+  - **2026-12-19 完成**：
+    - 在 [djot.el](../djot.el) 新增基于 `slices` 的轻量源码行偏移换算接口：`djot--ir-slices`、
+      `djot--slice-map-create`（单段/连续合并切片直接返回整数偏移零分配，多段返回紧凑有序段表）、
+      `djot--slice-map-pos`（<= 8 段线性、> 8 段二分）与 `djot--slice-map-span`，并在
+      [test/djot-tests.el](../test/djot-tests.el) 新增 `djot-test-slice-map` 覆盖单段、引用多段、
+      CRLF 与 12 段二分查找路径。
+    - 拆解 `djot--inline-pairs`（178 → ~55 行 + `djot--pidx` 与 `djot--pair-close-paren` /
+      `djot--pair-close-bracket` / `djot--pair-open-brace` / `djot--pair-delimiter`）。
+    - 拆解 `djot--push-inlines`（394 → ~170 行 + 复用 `djot--istate` 与 `djot--inline-read-delimiter` /
+      `djot--inline-read-label` / `djot--inline-read-brace` / `djot--inline-read-quote` /
+      `djot--inline-read-autolink`，以 `defsubst` `djot--inline-unbraced-p`/`djot--inline-pair-at`
+      替代可变局部变量宏）。
+    - 拆解 `djot--insert-html`（199 → ~125 行声明式分派，保留完整 `Bswitch` 跳转表 + 7 个标签辅助函数
+      `djot--insert-section-open`/`heading-open`/`heading-close`/`code-block-open`/`list-item-open`/
+      `list-close`/`math-open`），刷新 [spec/conformance.zh-CN.md](../spec/conformance.zh-CN.md)。
+  - **验证**（本地 Emacs 32.0.50，未跑远程 CI / 原生编译 / 57,325 扩展语料）：
+    - 严格字节编译 8 文件：**0 警告**；源码 ERT **256/256**、字节码 ERT **256/256**、
+      规范 ERT **3/3**、指南 ERT **74/74**、深度检查（limit=400）**12/12** 全通过；
+    - `python test/corpus/check.py`：14,500 例保持 **14,021 一致 / 479 差异（0 回退）**；
+    - `spec/links.py`、`spec/snapshot.py`、`git diff --check`、全部改动 <= 80 列通过；
+    - 4 轮交替字节码计时中位数对照（B2b `4c9962b` → B3，64 MiB GC 阈值、0 GC）：
+      `quickstart` html 0.323 → 0.332 ms（+2.9%）；`cheatsheet` parse 0.525 → 0.525 ms（0.0%）/
+      html 0.607 → 0.644 ms（+6.1%）；`syntax` parse 2.719 → 2.799 ms（+2.9%）/
+      html 3.072 → 3.157 ms（+2.8%）；`syntax × 10` html 41.374 → 40.586 ms（-1.9%）。
 
 - [ ] **B4 基于原生偏移瘦身 `djot-incremental.el` 并移除全局观察者钩子**
   - **问题**：`djot.el` 仍残留 5 个侵入核心的全局动态观察变量（`djot--source-inline-function`、
