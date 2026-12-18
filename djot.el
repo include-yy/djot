@@ -4720,35 +4720,34 @@ Nested images contribute their description to the outer alt text."
       (cons "\">" (cons (djot--escape-attr-str href) (cons "<a href=\"" out))))
      (t (cons "<a>" out)))))
 
-(defun djot--strip-trailing-close-p (out)
-  "Strip a trailing \"</p>\\n\" from reversed list OUT, or return nil."
-  (cond
-   ((null out) nil)
-   ((equal (car out) "</p>\n") (cdr out))
-   (t
-    ;; Collect at most 5 trailing characters across pieces (for raw HTML).
-    (let ((p out) (need 5) taken)
-      (while (and p (> need 0))
-        (let* ((s (car p)) (n (length s)))
-          (push s taken)
-          (setq need (- need n) p (cdr p))))
-      (when (<= need 0)
-        (let* ((joined (apply #'concat taken))
-               (len (length joined)))
-          (when (string-suffix-p "</p>\n" joined)
-            (if (> len 5)
-                (cons (substring joined 0 (- len 5)) p)
-              p))))))))
-
 (defun djot--push-note-end (num out)
   "Push the backlink for NUM and close the footnote item onto OUT."
-  (let* ((backlink (format (concat "<a href=\"#fnref%d\""
-                                   " role=\"doc-backlink\">\u21a9\ufe0e</a>")
-                           num))
-         (stripped (djot--strip-trailing-close-p out)))
-    (if stripped
-        (cons "</p>\n</li>\n" (cons backlink stripped))
-      (cons "</p>\n</li>\n" (cons backlink (cons "<p>" out))))))
+  (let ((backlink (format (concat "<a href=\"#fnref%d\""
+                                  " role=\"doc-backlink\">\u21a9\ufe0e</a>")
+                          num)))
+    (cond
+     ((null out)
+      (list "</p>\n</li>\n" backlink "<p>"))
+     ((equal (car out) "</p>\n")
+      (cons "</p>\n</li>\n" (cons backlink (cdr out))))
+     (t
+      ;; Collect at most 5 trailing characters across pieces (for raw HTML).
+      (let ((p out) (need 5) taken matched)
+        (while (and p (> need 0))
+          (let* ((s (car p)) (n (length s)))
+            (push s taken)
+            (setq need (- need n) p (cdr p))))
+        (when (<= need 0)
+          (let* ((joined (apply #'concat taken))
+                 (len (length joined)))
+            (when (string-suffix-p "</p>\n" joined)
+              (setq out (if (> len 5)
+                            (cons (substring joined 0 (- len 5)) p)
+                          p)
+                    matched t))))
+        (if matched
+            (cons "</p>\n</li>\n" (cons backlink out))
+          (cons "</p>\n</li>\n" (cons backlink (cons "<p>" out)))))))))
 
 (defsubst djot--html-ends-newline-p (out)
   "Return non-nil if reversed output list OUT ends with a newline."
@@ -5048,9 +5047,8 @@ EVENTS is a list or a Pull parser.  The caller owns the change group."
   (let ((inhibit-modification-hooks t))
     (erase-buffer)
     (let ((modified (buffer-modified-p)))
-      ;; Escaping and footnote backlinks edit freshly inserted text.
-      ;; Record only the resulting insertion, even on a nonlocal exit,
-      ;; so the change group can roll back a partially rendered block.
+      ;; Record only the final insertion, even on a nonlocal exit, so the
+      ;; caller's change group can roll back cleanly.
       (unwind-protect
           (let ((buffer-undo-list t))
             (djot--insert-html events))

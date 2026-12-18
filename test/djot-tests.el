@@ -2749,6 +2749,17 @@
       (dotimes (n (1+ (length (djot-parse doc))))
         (should (string-suffix-p (djot-test--render-rest doc n) full))))))
 
+(ert-deftest djot-test-handoff-footnote-close-p ()
+  "Strip a sole trailing `</p>\\n' on Pull handoff inside a footnote."
+  (let* ((doc "Hi[^a]\n\n[^a]: note\n")
+         (backlink "<a href=\"#fnref1\" role=\"doc-backlink\">\u21a9\ufe0e</a>")
+         (expected (concat backlink "</p>\n</li>\n</ol>\n</section>\n")))
+    (should (equal (djot-test--render-rest doc 8) expected))
+    ;; Multi-piece exact 5-char \"</p>\\n\" with empty remainder also strips.
+    (should (equal (apply #'concat
+                          (nreverse (djot--push-note-end 1 '("\n" "</p>"))))
+                   (concat backlink "</p>\n</li>\n")))))
+
 (ert-deftest djot-test-public-entry-points ()
   "Check the arity and interactive status of each documented entry point."
   (dolist (entry '((djot-parser-create 1 1)
