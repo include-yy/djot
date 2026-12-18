@@ -10,16 +10,16 @@
 
 | 要排查的现象 | 从这里读起 | 相关测试 |
 |---|---|---|
-| 标题 ID 或前向链接错误 | `djot--prescan`、`djot--push-heading` | `djot-test-heading-punctuation` |
-| 列表续行掉到外面 | `djot--parse-list`、`djot--chain-continuations` | `djot-test-indented-list-prefixes` |
+| 标题 ID 或前向链接错误 | `djot--block-parse`、`djot--emit-heading-ir` | `djot-test-heading-punctuation` |
+| 列表续行掉到外面 | `djot--pass1-open-list-item`、`djot--pass1-try-open-list` | `djot-test-indented-list-prefixes` |
 | 引号、强调穿过标签边界 | `djot--inline-pairs`、`djot--pop-through` | `djot-test-crossing-quote-boundaries`、`djot-test-label-scope` |
-| 图片描述或隐式引用丢字 | `djot--label-piece`、`djot--finish-reference`、`djot--insert-image` | `djot-test-nested-implicit-labels` |
+| 图片描述或隐式引用丢字 | `djot--label-piece`、`djot--finish-reference`、`djot--push-image` | `djot-test-nested-implicit-labels` |
 | 脚注顺序不一致 | `djot--record-footnote-ref`、`djot--next-footnote` | `djot-test-nested-footnote-order`、`djot-test-image-note-numbering` |
 | 只在编辑之后出错 | `djot--edit-before`、`djot--edit-after`、`djot--edit-refresh` | `djot-test-incremental-local-edits`、`djot-test-block-index-edits` |
 | 选区或模式切换异常 | `djot--current-block`、`djot--mode-cleanup` | `djot-mode-test-mark-and-narrow`、`djot-mode-test-switch`、`djot-mode-test-kill` |
 
-核心代码见 [djot.el](../djot.el)，编辑缓存见 [djot-incremental.el](../djot-incremental.el)，
-主模式见 [djot-mode.el](../djot-mode.el)。
+核心解析器见 [djot.el](../djot.el)，HTML 渲染与交互命令见 [djot-html.el](../djot-html.el)，
+编辑缓存见 [djot-incremental.el](../djot-incremental.el)，主模式见 [djot-mode.el](../djot-mode.el)。
 在 Emacs 中用 `M-x imenu` 跳转到符号。公开调用约定见 [README](../README.md#public-api)。
 
 ## 一份输入的三条读取路径
@@ -362,7 +362,7 @@ flowchart TD
 撤回实验时直接使用主模式的匹配函数。个人配置里的私有调用失效时，单点操作可退回公开路径，
 章节跳转可交给 Imenu。公开路径不提供全文枚举或跨编辑跟踪。
 
-[章节读取](../djot-incremental.el#L1610)由 `djot--headings` 返回按源码顺序排列的
+[章节读取](../djot-incremental.el#L1813)由 `djot--headings` 返回按源码顺序排列的
 `(级别 绝对位置 标题源码)`。这与 `djot--push-heading` 只为顶层标题开启章节的规则一致。
 引用、列表、div、脚注内部的标题可以通过源码路径访问，不参与文档章节分组。
 刷新一次后扫描顶层块，只对标题还原延迟偏移。对命中的块用 `djot--try-block-attrs` 跳过属性，
@@ -428,7 +428,7 @@ flowchart TD
   调整祖先末尾和后续行的位置、父序号。行数相同时复用区间向量。仅操作已移出缓存的私有数据，
   开始前把脏槽改回 `t`，即使被中断也不会再次使用部分更新的旧索引。
   `djot--map-source-blocks` 的回调只可在当次调用内借用区间。公开路径保留的是查询当时的位置，
-  编辑后要重新定位，见[路径缓存测试](../test/djot-tests.el#L3153)。
+  编辑后要重新定位，见[路径缓存测试](../test/djot-tests.el#L3185)。
 
 超长单项仍可能需要平移许多后续区间。[段落重画](history/editing/paragraph-repaint.zh-CN.md)将这部分开销和着色分开测量。
 
@@ -646,10 +646,10 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 [跟随链接](../README.md#following-links)需要知道引用选中了哪条定义。两个定义可以指向同一个地址，
 链接事件只保留目标及属性，块内源码路径又缺少全文的定义上下文。因此仅在用户执行命令时，
-[定位函数](../djot-incremental.el#L1690)临时放宽限制，对当前文本做一次带位置标记的独立 Pull 解析。
+[定位函数](../djot-incremental.el#L1954)临时放宽限制，对当前文本做一次带位置标记的独立 Pull 解析。
 它不改动已返回的事件、编辑缓存或高亮范围。每次调用承担全文解析和标记副本的成本。
 
-1. 预扫描写入定义时，`djot--record-definition` 通知[位置记录函数](../djot-incremental.el#L1626)。
+1. 预扫描写入定义时，`djot--record-definition` 通知[位置记录函数](../djot-incremental.el#L1829)。
    每张链接表和脚注表各有自己的位置表，按规范化键记录左方括号。合并脚注时只传递实际写入的键，
    因而前向引用、重复定义和嵌套脚注都沿用解析器的选择。普通解析不建立这些位置表。
 2. 行内回调使用去掉容器前缀的逻辑文本，按原文的半开范围判断光标是否命中。外层先报告，
@@ -657,27 +657,27 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
    显式定义优先跳到定义行。标题引用按当时链接表里的目标查找，避免后登记的别名改变先前的解析结果。
 3. 生成标题时记录实际 ID 和首个 `#` 的位置。对重复的显式 ID 取首次输出，自动编号沿用解析器。
    正文之后按引用顺序读取脚注。未引用的脚注里也可以跟随链接，其中的标题不向页面提供锚点。
-4. [命令](../djot-mode.el#L348)确认目标后才将出发点交给 xref。普通编辑不为每个链接创建 marker。
+4. [命令](../djot-mode.el#L352)确认目标后才将出发点交给 xref。普通编辑不为每个链接创建 marker。
    访问其他 Djot 文件时在目标缓冲区查找标题。浏览器调用与 Emacs 内部跳转分开处理。
-   见[定义、返回历史和跨文件测试](../test/djot-mode-tests.el#L718)。
+   见[定义、返回历史和跨文件测试](../test/djot-mode-tests.el#L752)。
 
 ### 按需检查引用
 
-[交互命令](../djot-mode.el#L587)临时放宽限制，读取当前缓冲区的未保存内容。
+[交互命令](../djot-mode.el#L592)临时放宽限制，读取当前缓冲区的未保存内容。
 它复用导航的源码标记、定义表和未引用脚注读取逻辑。没有为每个引用重新调用全文导航，
 也不消费编辑缓存的失效范围。
 
-1. [收集引用](../djot-mode.el#L499)时在预扫描后绑定[观察函数](../djot.el#L3442)。
+1. [收集引用](../djot-mode.el#L503)时在预扫描后绑定[观察函数](../djot.el#L105)。
    它把逻辑文本中的半开范围换成原文的绝对位置，同时临时保存事件所在的列表单元。
    对 `[a *word*][]` 这样的隐式引用，开始事件等到标签闭合才填入，因此不能在看到左括号时判定缺失。
    普通解析不创建检查记录，公开事件格式不变。
 2. 按 Pull 顺序读取正文和脚注，收集标题、显式属性及脚注产生的 ID。图片描述只贡献替代文字。
    未引用的脚注也检查其正文，但其中的标题不提供页面锚点。原始 HTML 内的 ID 不在检查范围内。
-3. [判定问题](../djot-mode.el#L479)时沿用事件中的目标。链接和图片的 `nil` 表示未解析，空字符串表示
+3. [判定问题](../djot-mode.el#L483)时沿用事件中的目标。链接和图片的 `nil` 表示未解析，空字符串表示
    合法空目标。脚注查定义表，不能凭渲染器生成的空脚注项认定已有定义。文内片段在全部锚点收集后
    再核对，考虑 `href` 属性覆盖和百分号编码。按原文位置排序，保留同一问题的多处引用。
 4. 每份源码有独立的只读报告。按钮保存引用起止位置。跳转前核对源缓冲区及正文修改计数，
-   失效时提示用 `g` 刷新。命中时沿用 4.4a 的跳转和返回历史。见[交互测试](../test/djot-mode-tests.el#L1084)。
+   失效时提示用 `g` 刷新。命中时沿用 4.4a 的跳转和返回历史。见[交互测试](../test/djot-mode-tests.el#L1178)。
 
 ### Imenu 章节目录
 
@@ -697,14 +697,14 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 进入主模式时不加载 Outline，也不主动改变 `TAB`。折叠保留标题的第一个物理行，续行随正文折叠。
 属性行不作为标题起点，相邻章节之间的属性行可能随前一节隐藏。
 
-[首次搜索](../djot-mode.el#L258)临时放宽限制，沿用 Imenu 的顶层标题读取器，
+[首次搜索](../djot-mode.el#L262)临时放宽限制，沿用 Imenu 的顶层标题读取器，
 防止从围栏或容器内部开始缩窄时误认标题。只保留按源码排序的整数区间
 `(行首 . 最后一个 # 之后的位置)`。同一正文版本内重复搜索复用向量，着色和折叠不会使它失效。
 关闭增量模式时，构造向量所需的解析索引是临时的，Outline 仍按正文修改计数复用前缀。
 
-[双向搜索](../djot-mode.el#L277)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
+[双向搜索](../djot-mode.el#L281)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
 命中从行首算起，级别只数缩进后的 `#`。光标处匹配只设置匹配数据，不移动光标。
-见[命令和边界测试](../test/djot-mode-tests.el#L589)及[批量对照](../test/corpus/README.md#q4-imenu-对照)。
+见[命令和边界测试](../test/djot-mode-tests.el#L623)及[批量对照](../test/corpus/README.md#q4-imenu-对照)。
 
 ### 调整标题级别
 
@@ -713,12 +713,12 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 从第一个 `#` 所在行到块尾都可以发起修改，属性行除外。指定前缀参数时按修改前的级别划定子树，
 保留内部的级别差。任何待改标题不完整可见时拒绝整次操作。
 
-[编辑计划](../djot-mode.el#L392)只对确认为标题前缀的行增删一个 `#`。
+[编辑计划](../djot-mode.el#L396)只对确认为标题前缀的行增删一个 `#`。
 在 `# A` 和紧邻的 `## B` 之间没有空行时，提升 B 会让两行变成同一标题。
 因此检查改动范围的两端，仅在相邻标题将同级且没有分隔时，按原行尾补一个空行。
-[按位置倒序应用](../djot-mode.el#L428)使后续修改不影响尚未使用的坐标。
+[按位置倒序应用](../djot-mode.el#L432)使后续修改不影响尚未使用的坐标。
 用 `atomic-change-group` 保证中途失败可回滚。完成后展开原来遮住当前标题正文的折叠，
-避免把新的同级章节继续藏在其中。其他章节的折叠保持原样。见[回归测试](../test/djot-mode-tests.el#L876)。
+避免把新的同级章节继续藏在其中。其他章节的折叠保持原样。见[回归测试](../test/djot-mode-tests.el#L970)。
 
 ### Font Lock 分区着色
 
@@ -748,17 +748,19 @@ Font Lock 默认先放宽限制，因此缩窄到围栏内部时仍然能识别�
 从仓库根目录运行。先确认源码和字节码分别通过，避免旧的 `.elc` 掩盖改动。
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
-  -l ./test/djot-tests.el -l ./test/djot-mode-tests.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
+  -l ./djot-mode.el -l ./test/djot-tests.el -l ./test/djot-mode-tests.el \
+  -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
-  -f batch-byte-compile djot.el djot-incremental.el djot-mode.el \
+  -f batch-byte-compile djot.el djot-html.el djot-incremental.el djot-mode.el \
   test/djot-tests.el test/djot-mode-tests.el test/djot-package.el \
   bench/bench-scaling.el bench/bench-depth.el bench/bench-memory.el \
   bench/bench-edit.el bench/bench-phases.el bench/bench-isolate.el test/djot-spec.el \
   test/djot-guide.el test/corpus/render.el
-emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc -l ./djot-mode.elc \
-  -l ./test/djot-tests.elc -l ./test/djot-mode-tests.elc -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./djot-incremental.elc \
+  -l ./djot-mode.elc -l ./test/djot-tests.elc -l ./test/djot-mode-tests.elc \
+  -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l test/djot-spec.elc \
   --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
 emacs -Q --batch -L . -l test/djot-guide.elc -f ert-run-tests-batch-and-exit

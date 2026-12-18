@@ -8,7 +8,7 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 
 ## Features
 
-- **Pure Emacs Lisp** — no `cl-lib`, no external binaries, clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
+- **Pure Emacs Lisp** — zero external dependencies (uses only built-in `cl-lib` and `oclosure`), clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
 - **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, and `M-x djot-render-file`.
 - **Optional [Djot major mode](#editing-djot-files)** — jump to sections with Imenu, fold them with Outline, highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
