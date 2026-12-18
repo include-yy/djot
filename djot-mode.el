@@ -161,10 +161,13 @@ Work backwards so children are complete when their parent is visited."
 (defun djot--font-lock-row (row base start limit)
   "Apply the relative ROW at BASE within START..LIMIT.
 The closing suffix includes the destination of a link or image."
-  (pcase-let* ((`[,a ,z ,type ,open ,close ,_] row)
-               (beg (+ base a)) (end (+ base z))
-               (from (if open (+ base open) beg))
-               (to (if close (+ base close) end)))
+  (let* ((beg (+ base (djot--srow-beg row)))
+         (end (+ base (djot--srow-end row)))
+         (type (djot--srow-type row))
+         (open (djot--srow-open-end row))
+         (close (djot--srow-close-beg row))
+         (from (if open (+ base open) beg))
+         (to (if close (+ base close) end)))
     (when (and (< beg limit) (> end start))
       (when open
         (djot--font-lock-paint beg from 'djot-markup start limit))
@@ -188,11 +191,12 @@ The closing suffix includes the destination of a link or image."
     ;; that already ended on a previous line.
     (while slot
       (let ((row (aref rows slot)))
-        (when (> (+ base (aref row 1)) start) (push row parents))
-        (setq slot (aref row 5))))
+        (when (> (+ base (djot--srow-end row)) start) (push row parents))
+        (setq slot (djot--srow-parent row))))
     (dolist (row parents)
       (djot--font-lock-row row base start limit))
-    (while (and (< i (length rows)) (< (+ base (aref (aref rows i) 0)) limit))
+    (while (and (< i (length rows))
+                (< (+ base (djot--srow-beg (aref rows i))) limit))
       (djot--font-lock-row (aref rows i) base start limit)
       (setq i (1+ i)))))
 
@@ -500,7 +504,7 @@ Insert a blank line if two adjacent headings would otherwise merge."
   "Read the widened buffer once and return (BEG END MESSAGE) in source order."
   (let* ((case-fold-search nil)
          (parser (djot--edit-parser (point-min) (point-max) t))
-         (notes (djot--ctx-footnotes (aref parser 4)))
+         (notes (djot--ctx-footnotes (djot--parser-ctx parser)))
          (ids (make-hash-table :test #'equal))
          (images 0) refs problems event
          ;; Bind only after prescan.  The cell for an implicit reference

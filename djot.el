@@ -50,6 +50,22 @@
 
 (require 'subr-x)
 
+(defmacro djot--define-slots (prefix &rest slots)
+  "Define inline vector getter and setter accessors for SLOTS under PREFIX.
+Each non-nil slot name S creates `PREFIX-S' and `PREFIX-set-S' that expand
+directly to `aref' and `aset' with zero runtime overhead or `cl-lib' use."
+  (declare (indent 1))
+  (let ((forms nil)
+        (i 0))
+    (dolist (slot slots)
+      (when slot
+        (let ((getter (intern (format "%s-%s" prefix slot)))
+              (setter (intern (format "%s-set-%s" prefix slot))))
+          (push `(defsubst ,getter (obj) (aref obj ,i)) forms)
+          (push `(defsubst ,setter (obj val) (aset obj ,i val)) forms)))
+      (setq i (1+ i)))
+    (cons 'progn (nreverse forms))))
+
 ;; The optional editor binds these only while reading a private source
 ;; copy.  Do not allocate source records or change public event payloads
 ;; during ordinary parsing.  Evaluate coordinates only when requested.
@@ -200,6 +216,9 @@ BODY is the offset after the first marker.  CLOSE is a closing line."
 ;; alist.  At eight keys, add a hash index and keep both in [alist index].
 ;; Repeated classes use a reversed list of strings until finalization.
 
+(djot--define-slots djot--attrs pairs index)
+(djot--define-slots djot--attr-src lines next-line current-line limit)
+
 (defun djot--index-attrs (pairs)
   "Index the cells of the private alist PAIRS as it grows."
   (let ((index (make-hash-table :test #'equal :size 16)))
@@ -220,13 +239,13 @@ BODY is the offset after the first marker.  CLOSE is a closing line."
 
 (defun djot--indexed-attrs-add (attrs key value)
   "Insert or update KEY with VALUE in the indexed accumulator ATTRS."
-  (let* ((index (aref attrs 1))
+  (let* ((index (djot--attrs-index attrs))
          (cell (gethash key index)))
     (if cell
         (djot--attrs-update cell value)
       (let ((kv (cons key value)))
         (puthash key kv index)
-        (aset attrs 0 (cons kv (aref attrs 0))))))
+        (djot--attrs-set-pairs attrs (cons kv (djot--attrs-pairs attrs))))))
   attrs)
 
 (defsubst djot--attrs-add (attrs key value)
@@ -243,7 +262,7 @@ BODY is the offset after the first marker.  CLOSE is a closing line."
 
 (defsubst djot--attrs-alist (attrs)
   "Consume ATTRS, joining class values and restoring first-seen key order."
-  (let ((pairs (if (listp attrs) attrs (aref attrs 0))))
+  (let ((pairs (if (listp attrs) attrs (djot--attrs-pairs attrs))))
     (when (and pairs (or (cdr pairs) (consp (cdar pairs))))
       (let* ((class (assoc "class" pairs))
              (parts (cdr class)))
@@ -384,7 +403,8 @@ Return (ATTRS . END-POS) on success or nil on failure."
                       (when replay (setcdr replay (or (cdr quoted) len)))
                       (when quoted
                         (when source
-                          (setq str (aref source 2) len (length str)))
+                          (setq str (djot--attr-src-current-line source)
+                                len (length str)))
                         (setq value (car quoted) i (cdr quoted))))
                   (setq i (djot--attr-ident-end str (1+ stop) len))
                   (when (> i (1+ stop))
@@ -710,14 +730,8 @@ Scan right-to-left over `[ivxlcdm]+' to match djot.js and jotdown."
 ;;   [6] task (`checked' | `unchecked' | nil)
 ;;   [7] inner (ordered marker digits/letters or nil)
 
-(defsubst djot--lm-kind (lm)       (aref lm 0))
-(defsubst djot--lm-marker (lm)     (aref lm 1))
-(defsubst djot--lm-style (lm)      (aref lm 2))
-(defsubst djot--lm-start (lm)      (aref lm 3))
-(defsubst djot--lm-indent (lm)     (aref lm 4))
-(defsubst djot--lm-body-start (lm) (aref lm 5))
-(defsubst djot--lm-task (lm)       (aref lm 6))
-(defsubst djot--lm-inner (lm)      (aref lm 7))
+(djot--define-slots djot--lm
+  kind marker style start indent body-start task inner)
 
 (defsubst djot--list-plausible-p (line fpos &optional item)
   "Can LINE start a list item at its first nonblank position FPOS?
@@ -1051,23 +1065,28 @@ definitions replace earlier entries, nested ones only fill missing keys."
 ;;       or the symbols paragraph and single-item for known text blocks
 ;;   [6] source containing the unterminated final line, or nil
 
-(defsubst djot--ctx-links (ctx)     (aref ctx 0))
-(defsubst djot--ctx-footnotes (ctx) (aref ctx 1))
-(defsubst djot--ctx-used-ids (ctx)  (aref ctx 2))
-(defsubst djot--ctx-lines (ctx)     (aref ctx 3))
-(defsubst djot--ctx-fpos (ctx)      (aref ctx 4))
-(defsubst djot--ctx-pre (ctx)       (aref ctx 5))
+(djot--define-slots djot--ctx
+  links footnotes used-ids lines fpos pre partial)
+
+(djot--define-slots djot--heading
+  tag level next text id explicit-id multiline)
+
+(djot--define-slots djot--code-pre
+  tag info close-line next-line indent)
+
+(djot--define-slots djot--scan
+  ctx next-line div-widths headings note-queue partial)
 
 (defsubst djot--partial-end-p (ctx lines end)
   "Does END of LINES reach EOF without a final LF in CTX?"
-  (and (eq lines (aref ctx 6)) (= end (length lines))))
+  (and (eq lines (djot--ctx-partial ctx)) (= end (length lines))))
 
 (defsubst djot--child-context (ctx lines end child)
   "Carry a missing final LF from LINES to CHILD only at the actual END.
 Keep the parent CTX unchanged and share its definition tables."
   (if (djot--partial-end-p ctx lines end)
       (let ((copy (copy-sequence ctx)))
-        (aset copy 6 child)
+        (djot--ctx-set-partial copy child)
         copy)
     ctx))
 
@@ -1385,11 +1404,11 @@ Inside a note, queue nested bodies in CHILDREN instead."
         (setq body (car result) nested (cdr result))))
     ;; A definition chain may have peeled several labels.  Only the
     ;; final body owns the end of the physical input.
-    (when (djot--partial-end-p ctx lines end) (aset ctx 6 body))
+    (when (djot--partial-end-p ctx lines end) (djot--ctx-set-partial ctx body))
     (cond ((not nested) end)
           (children (push body (car children)) end)
-          (t (cons end (djot--scan-frame body (eq body (aref ctx 6))
-                                        nil (list nil)))))))
+          (t (cons end (djot--scan-frame body (eq body (djot--ctx-partial ctx))
+                                         nil (list nil)))))))
 
 (defun djot--container-definitions (lines ctx end)
   "Return a scan frame for unprefixed LINES ending at END in CTX.
@@ -1459,11 +1478,11 @@ a separate body for potential keys in CTX.  WIDTH bounds it in a div."
 (defun djot--scan-definitions (frame)
   "Advance FRAME until a child needs scanning or the source ends.
 Return the child frame, or nil after resolving this source's headings."
-  (let* ((ctx (aref frame 0))
-         (i (aref frame 1))
-         (widths (aref frame 2))
-         (headings-found (aref frame 3))
-         (children (aref frame 4))
+  (let* ((ctx (djot--scan-ctx frame))
+         (i (djot--scan-next-line frame))
+         (widths (djot--scan-div-widths frame))
+         (headings-found (djot--scan-headings frame))
+         (children (djot--scan-note-queue frame))
          (lines (djot--ctx-lines ctx))
          (n (length lines))
          (links (djot--ctx-links ctx))
@@ -1505,7 +1524,7 @@ Return the child frame, or nil after resolving this source's headings."
                      (heading (djot--read-heading lines i n match fpos-vec id)))
                 (aset pre-vec i heading)
                 (push heading headings-found)
-                (setq i (aref heading 2) attr-groups nil)))
+                (setq i (djot--heading-next heading) attr-groups nil)))
              ((and (= fc ?\[) (setq match (djot--link-def-match line)))
               (let ((next (djot--prescan-link
                            lines i match links attr-groups fpos-vec)))
@@ -1555,9 +1574,9 @@ Return the child frame, or nil after resolving this source's headings."
                            lines i n (car widths) used-ids fpos-vec))))))))))
     (if child
         (progn
-          (aset frame 1 i)
-          (aset frame 2 widths)
-          (aset frame 3 headings-found))
+          (djot--scan-set-next-line frame i)
+          (djot--scan-set-div-widths frame widths)
+          (djot--scan-set-headings frame headings-found))
       (djot--resolve-headings headings-found ctx))
     child))
 
@@ -1568,15 +1587,15 @@ Return the child frame, or nil after resolving this source's headings."
     ;; Markup delimiters have no width in an ID.  Use the label reader
     ;; for formatted titles, retaining literal punctuation in plain ones.
     (dolist (hf (nreverse headings-found))
-      (let* ((raw-text (aref hf 4))
-             (explicit-id (aref hf 5))
+      (let* ((raw-text (djot--heading-id hf))
+             (explicit-id (djot--heading-explicit-id hf))
              (title (if (and (not explicit-id)
                              (string-match-p "[[*_`{}~^<\\'\"]" raw-text))
                         (djot--heading-id-text raw-text ctx)
                       raw-text))
              (sec-id (or explicit-id (djot--slugify title used-ids)))
              (norm (djot--normalize-ref raw-text)))
-        (aset hf 4 sec-id)
+        (djot--heading-set-id hf sec-id)
         (unless (or (string-empty-p norm) (gethash norm links))
           (puthash norm (cons (concat "#" sec-id) nil) links))))))
 
@@ -1584,14 +1603,15 @@ Return the child frame, or nil after resolving this source's headings."
   "Merge FRAME into PARENT and return the next note frame, if any.
 Container declarations replace earlier notes.  Nested notes only fill
 gaps, after all direct definitions in the current body are known."
-  (let* ((local (aref frame 0))
-         (ctx (aref parent 0))
+  (let* ((local (djot--scan-ctx frame))
+         (ctx (djot--scan-ctx parent))
          (notes (djot--ctx-footnotes ctx))
-         (queue (aref frame 4))
-         (owner (aref local 6)))
+         (queue (djot--scan-note-queue frame))
+         (owner (djot--ctx-partial local)))
     ;; Preserve the outer source unless EOF moved into a note body.
-    (when (and (aref frame 5) (not (eq owner (djot--ctx-lines local))))
-      (aset ctx 6 owner))
+    (when (and (djot--scan-partial frame)
+               (not (eq owner (djot--ctx-lines local))))
+      (djot--ctx-set-partial ctx owner))
     (maphash (lambda (key value)
                (unless (and queue (gethash key notes))
                  (djot--record-definition notes key (djot--ctx-footnotes local)
@@ -1602,7 +1622,8 @@ gaps, after all direct definitions in the current body are known."
       ;; The car collects children in reverse order, the cdr holds siblings.
       (let ((pending (nconc (nreverse (car queue)) (cdr queue))))
         (when pending
-          (djot--scan-frame (car pending) (eq (car pending) (aref ctx 6))
+          (djot--scan-frame (car pending)
+                            (eq (car pending) (djot--ctx-partial ctx))
                             nil (cons nil (cdr pending))))))))
 
 (defun djot--prescan (lines &optional partial)
@@ -1618,7 +1639,7 @@ PARTIAL indicates a missing final LF.  Return the root context."
          (parents
           (setq frame (or (djot--finish-scan frame (car parents))
                           (pop parents))))
-         (t (setq result (aref frame 0) frame nil)))))
+         (t (setq result (djot--scan-ctx frame) frame nil)))))
     result))
 
 ;; A block attribute source is [lines next-index current-line limit].  Inline
@@ -1626,14 +1647,14 @@ PARTIAL indicates a missing final LF.  Return the root context."
 (defun djot--next-attr-line (source)
   "Advance SOURCE to a nonblank continuation starting with a space."
   (when source
-    (let ((lines (aref source 0))
-          (i (aref source 1)))
-      (when (< i (aref source 3))
+    (let ((lines (djot--attr-src-lines source))
+          (i (djot--attr-src-next-line source)))
+      (when (< i (djot--attr-src-limit source))
         (let ((line (aref lines i)))
           (when (and (> (length line) 0) (= (aref line 0) ?\s)
                      (not (djot--blank-line-p line)))
-            (aset source 1 (1+ i))
-            (aset source 2 line)))))))
+            (djot--attr-src-set-next-line source (1+ i))
+            (djot--attr-src-set-current-line source line)))))))
 
 (defun djot--try-block-attrs (lines idx &optional limit)
   "Read standalone attribute groups in LINES starting at IDX before LIMIT.
@@ -1647,7 +1668,8 @@ Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
          (res (djot--parse-attrs-at line 0 nil source)))
     (when res
       (when source
-        (setq next (aref source 1) line (aref source 2)))
+        (setq next (djot--attr-src-next-line source)
+              line (djot--attr-src-current-line source)))
       ;; Once a group closes, all adjacent groups must fit on this line.
       (when (< (cdr res) (length line))
         (setq res (djot--more-attrs line res (length line) t)))
@@ -1704,6 +1726,28 @@ Return (ATTRS . NEXT-IDX) when the final group ends at the line boundary."
 ;;   [6] phase: 'blocks | 'footnotes | 'done
 ;;   [7] optional footnote state: [queue label-to-number next-number tail]
 ;;   [8] head of a partly consumed Pull batch, for HTML handoff
+
+(djot--define-slots djot--parser
+  tag events lines index ctx sections phase footnotes batch-head)
+
+(djot--define-slots djot--fn
+  queue numbers next-num tail)
+
+(defsubst djot--frame-tag (frame)
+  "Return the type tag of a block work-stack FRAME."
+  (aref frame 0))
+
+(djot--define-slots djot--bframe
+  tag parser stop limit outer-limits div-ends lines index ctx)
+
+(djot--define-slots djot--lframe
+  tag items definition tight ctx opener)
+
+(djot--define-slots djot--body-frame
+  tag lines ctx)
+
+(djot--define-slots djot--caption
+  text attrs next)
 
 (defun djot--make-parser (lines ctx)
   "Make a parser for LINES with context CTX."
@@ -1812,11 +1856,11 @@ CTX distinguishes an unterminated final line from a container boundary."
 Only top-level headings have a SECTION-OWNER parser.  Nested headings
 carry their own ID instead of putting it on a section."
   (let* ((nested (not section-owner))
-         (level (aref heading 1))
-         (inlines (djot--parse-inlines (aref heading 3) ctx))
+         (level (djot--heading-level heading))
+         (inlines (djot--parse-inlines (djot--heading-text heading) ctx))
          (explicit-id (cdr (assoc "id" attrs)))
-         (known-id (and (not explicit-id) (aref heading 4)))
-         (registered (and known-id (not (aref heading 6))
+         (known-id (and (not explicit-id) (djot--heading-id heading)))
+         (registered (and known-id (not (djot--heading-multiline heading))
                           (eq (caar inlines) 'str) (null (cdr inlines))))
          (plain (unless registered (djot--events-plain-text inlines)))
          (id (or explicit-id known-id
@@ -1834,14 +1878,14 @@ carry their own ID instead of putting it on a section."
         (unless (or (string-empty-p label) (gethash label links))
           (puthash label (cons (concat "#" id) nil) links))))
     (unless nested
-      (let ((sections (aref section-owner 5)))
+      (let ((sections (djot--parser-sections section-owner)))
         (while (and sections (>= (car sections) level))
           (push '(end section) events)
           (pop sections))
         (push (list 'start 'section
                     (if explicit-id attrs (list (cons "id" id))))
               events)
-        (aset section-owner 5 (cons level sections))))
+        (djot--parser-set-sections section-owner (cons level sections))))
     (push (if (and (null heading-attrs) (<= level 6))
               (aref djot--bare-heading-starts level)
             (list 'start 'heading (list :level level :attrs heading-attrs)))
@@ -1878,8 +1922,8 @@ Return its unprefixed lines and the next line index."
 SOURCE-PRE holds the original prescan records, even inside a div.
 Reuse a reserved ID only when the whole heading fits in this reader."
   (let ((row (and source-pre (aref source-pre index))))
-    (if (and (vectorp row) (eq (aref row 0) 'heading)
-             (<= (aref row 2) limit))
+    (if (and (vectorp row) (eq (djot--heading-tag row) 'heading)
+             (<= (djot--heading-next row) limit))
         row
       (let ((match (djot--heading-match (aref lines index))))
         (and match (djot--read-heading lines index limit match))))))
@@ -1889,7 +1933,7 @@ Reuse a reserved ID only when the whole heading fits in this reader."
 STOP is a soft, zero-based limit.  Use zero for the next block only."
   ;; Start without a work stack.  Most Pull batches finish in this call.
   (let ((stack (djot--read-blocks parser stop)))
-    (when stack (aset parser 1 (djot--run-blocks stack)))))
+    (when stack (djot--parser-set-events parser (djot--run-blocks stack)))))
 
 ;; The stack's car is the reversed event list.  Its cdr contains frames
 ;; and closing events in execution order.  Only the root has a soft stop.
@@ -1899,12 +1943,14 @@ STOP is a soft, zero-based limit.  Use zero for the next block only."
     (let ((frame (pop (cdr stack))))
       (cond
        ((consp frame) (push frame (car stack)))
-       ((eq (aref frame 0) 'blocks)
-        (djot--read-blocks (aref frame 1) (aref frame 2) stack frame))
-       ((eq (aref frame 0) 'list) (djot--push-list frame stack))
-       ((eq (aref frame 0) 'body)
-        (djot--push-blocks (aref frame 1) (aref frame 2) stack))
-       (t (error "Unknown block frame %S" (aref frame 0))))))
+       ((eq (djot--frame-tag frame) 'blocks)
+        (djot--read-blocks (djot--bframe-parser frame)
+                           (djot--bframe-stop frame) stack frame))
+       ((eq (djot--frame-tag frame) 'list) (djot--push-list frame stack))
+       ((eq (djot--frame-tag frame) 'body)
+        (djot--push-blocks (djot--body-frame-lines frame)
+                           (djot--body-frame-ctx frame) stack))
+       (t (error "Unknown block frame %S" (djot--frame-tag frame))))))
   (car stack))
 
 (defun djot--read-blocks (parser stop &optional stack frame)
@@ -1914,16 +1960,17 @@ FRAME holds [blocks parser stop limit outer-limits div-ends].
 The root cursor lives in PARSER, even during a suspension.  A child
 has nil in both parser and stop slots and owns [lines index context]
 at the end of its frame.  LIMIT bounds all reads, including lookahead."
-  (let* ((lines (if parser (aref parser 2) (aref frame 6)))
-         (i (if parser (aref parser 3) (aref frame 7)))
-         (ctx (if parser (aref parser 4) (aref frame 8)))
+  (let* ((lines (if parser (djot--parser-lines parser)
+                  (djot--bframe-lines frame)))
+         (i (if parser (djot--parser-index parser) (djot--bframe-index frame)))
+         (ctx (if parser (djot--parser-ctx parser) (djot--bframe-ctx frame)))
          (stop (or stop (length lines)))
-         (n (if frame (aref frame 3) (length lines)))
-         (outer-limits (and frame (aref frame 4)))
-         (div-ends (and frame (aref frame 5)))
+         (n (if frame (djot--bframe-limit frame) (length lines)))
+         (outer-limits (and frame (djot--bframe-outer-limits frame)))
+         (div-ends (and frame (djot--bframe-div-ends frame)))
          ;; BEFORE identifies an empty batch by tail identity.  While
          ;; suspended, the latest event head lives on STACK alone.
-         (before (and parser (aref parser 1)))
+         (before (and parser (djot--parser-events parser)))
          (events (if stack (car stack) before))
          ;; A div keeps source coordinates but shortens the read limit.
          ;; General prescan shortcuts apply only outside all divs.
@@ -1996,17 +2043,20 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
               t)))
 
          ;; Memoized top-level fenced code block / raw block
-         ((and (vectorp pre) (eq (aref pre 0) 'code))
-          (djot--source-block
-           (if (string-prefix-p "=" (aref pre 1)) 'raw-block 'code-block)
-           line fpos lines (aref pre 3) (length line)
-           (and (< (aref pre 2) (aref pre 3)) (aref pre 2)))
-          (setq events
-                (djot--push-code-block
-                 lines (1+ i) (aref pre 2) (aref pre 4)
-                 (aref pre 1) (djot--finish-attrs attr-groups) events ctx)
-                i (aref pre 3)
-                attr-groups nil))
+         ((and (vectorp pre) (eq (djot--code-pre-tag pre) 'code))
+          (let ((info (djot--code-pre-info pre))
+                (close-line (djot--code-pre-close-line pre))
+                (next-line (djot--code-pre-next-line pre)))
+            (djot--source-block
+             (if (string-prefix-p "=" info) 'raw-block 'code-block)
+             line fpos lines next-line (length line)
+             (and (< close-line next-line) close-line))
+            (setq events
+                  (djot--push-code-block
+                   lines (1+ i) close-line (djot--code-pre-indent pre)
+                   info (djot--finish-attrs attr-groups) events ctx)
+                  i next-line
+                  attr-groups nil)))
 
          (t
           (let ((fc (aref line fpos))
@@ -2046,13 +2096,14 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
              ((and (= fc ?#)
                    (setq heading
                          (djot--block-heading lines i n source-pre)))
-              (djot--source-block 'heading line fpos lines (aref heading 2)
-                                  (+ fpos (aref heading 1)))
+              (djot--source-block 'heading line fpos lines
+                                  (djot--heading-next heading)
+                                  (+ fpos (djot--heading-level heading)))
               (setq events
                     (djot--push-heading
                      ctx heading pending-attrs events
                      (unless outer-limits parser) line fpos)
-                    i (aref heading 2)))
+                    i (djot--heading-next heading)))
 
              ;; Fenced code and raw blocks inside containers.
              ((and (not pre-vec) (memq fc '(?` ?~))
@@ -2134,10 +2185,10 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
                 ;; Decide whether the last line was terminated before
                 ;; consuming the separator in a multi-block batch.
                 (when (and (< i n) (< i stop)) (setq i (1+ i)))))))))))
-    (when parser (aset parser 3 i))
+    (when parser (djot--parser-set-index parser i))
     (cond (stack (setcar stack events))
           (child (setq stack (list events)))
-          (t (aset parser 1 events)))
+          (t (djot--parser-set-events parser events)))
     (when child
       ;; Schedule in reverse order: resume here after the child and
       ;; its closer.  A list frame schedules its own closing event.
@@ -2145,27 +2196,27 @@ at the end of its frame.  LIMIT bounds all reads, including lookahead."
         ;; Save the root only if it has work left after the child.
         (if (not frame)
             (setq frame (vector 'blocks parser stop n outer-limits div-ends))
-          (unless parser (aset frame 7 i))
-          (aset frame 3 n)
-          (aset frame 4 outer-limits)
-          (aset frame 5 div-ends))
+          (unless parser (djot--bframe-set-index frame i))
+          (djot--bframe-set-limit frame n)
+          (djot--bframe-set-outer-limits frame outer-limits)
+          (djot--bframe-set-div-ends frame div-ends))
         (push frame (cdr stack)))
-      (when (eq (aref child 0) 'body)
+      (when (eq (djot--frame-tag child) 'body)
         (push '(end blockquote) (cdr stack)))
       (push child (cdr stack)))
     stack))
 
 (defun djot--close-sections (parser)
   "Push closing events for open sections onto PARSER's reversed events."
-  (let ((events (aref parser 1)))
-    (dolist (_ (aref parser 5))
+  (let ((events (djot--parser-events parser)))
+    (dolist (_ (djot--parser-sections parser))
       (push '(end section) events))
-    (aset parser 5 nil)
-    (aset parser 1 events)))
+    (djot--parser-set-sections parser nil)
+    (djot--parser-set-events parser events)))
 
 (defun djot--parse-blocks (parser)
   "Parse all remaining blocks of PARSER and return the reversed events."
-  (djot--parse-block-batch parser (length (aref parser 2)))
+  (djot--parse-block-batch parser (length (djot--parser-lines parser)))
   (djot--close-sections parser))
 
 (defun djot--list-start-event (lm tight attrs)
@@ -2308,7 +2359,8 @@ Keep the last marker for normal parsing, including item whitespace rules."
      ((and pos (= (length lines) 1)
            (not (aref djot--subblock-starter-table (aref first pos))))
       (setcar stack (djot--push-paragraph-line
-                     first pos ctx (car stack) (eq lines (aref ctx 6)))))
+                     first pos ctx (car stack)
+                     (eq lines (djot--ctx-partial ctx)))))
      (t (djot--schedule-blocks lines ctx stack)))))
 
 (defun djot--disambiguate-roman-style (lines start-idx first-lm limit)
@@ -2336,8 +2388,8 @@ Keep the last marker for normal parsing, including item whitespace rules."
                                     (1+ (- (aref inner 0) ?a))
                                   (1+ (- (aref inner 0) ?A))))
                      (copy (copy-sequence first-lm)))
-                (aset copy 2 new-style)
-                (aset copy 3 new-start)
+                (djot--lm-set-style copy new-style)
+                (djot--lm-set-start copy new-start)
                 copy)
             first-lm))
       first-lm)))
@@ -2390,21 +2442,22 @@ The car holds an optional source line, the cdr a string or line vector."
               (djot--list-plausible-p line start t))
           (vector line)
         (setcar stack (djot--push-paragraph-line
-                       line start ctx (car stack) (eq line (aref ctx 6)) t))
+                       line start ctx (car stack)
+                       (eq line (djot--ctx-partial ctx)) t))
         nil))))
 
 (defun djot--push-list (frame stack)
   "Emit items from FRAME until a child needs to run on STACK.
 FRAME holds [list remaining-items definition tight context opener].
 Consume the opener once and handle simple items without suspending."
-  (let ((items (aref frame 1))
-        (definition (aref frame 2))
-        (tight (aref frame 3))
-        (ctx (aref frame 4))
+  (let ((items (djot--lframe-items frame))
+        (definition (djot--lframe-definition frame))
+        (tight (djot--lframe-tight frame))
+        (ctx (djot--lframe-ctx frame))
         pending)
-    (when (aref frame 5)
-      (push (aref frame 5) (car stack))
-      (aset frame 5 nil))
+    (when (djot--lframe-opener frame)
+      (push (djot--lframe-opener frame) (car stack))
+      (djot--lframe-set-opener frame nil))
     (while (and items (not pending))
       (let* ((item (pop items))
              (body (cdr item)))
@@ -2421,7 +2474,7 @@ Consume the opener once and handle simple items without suspending."
         (push '(end list) (car stack))
       (if (null items)
           (push '(end list) (cdr stack))
-        (aset frame 1 items)
+        (djot--lframe-set-items frame items)
         (push frame (cdr stack)))
       (if definition
           (djot--push-definition-item pending ctx stack)
@@ -2602,14 +2655,14 @@ EVENTS and return (EVENTS . NEXT-IDX)."
           (when (eq (car entry) 'row)
             (djot--source-block 'table-row (aref lines j) 0 lines (1+ j))))))
     (setq caption (djot--table-caption lines i n ctx))
-    (when caption (setq i (aref caption 2)))
+    (when caption (setq i (djot--caption-next caption)))
     (setq rows (nreverse rows))
     (let ((aligns nil))
       (push (if attrs (list 'start 'table attrs) '(start table nil)) events)
-      (when (and caption (aref caption 0))
-        (push (list 'start 'caption (aref caption 1)) events)
+      (when (and caption (djot--caption-text caption))
+        (push (list 'start 'caption (djot--caption-attrs caption)) events)
         (setq events
-              (djot--push-inlines (aref caption 0) ctx events
+              (djot--push-inlines (djot--caption-text caption) ctx events
                                   (not (djot--partial-end-p ctx lines i))))
         (push '(end caption) events))
       (while rows
@@ -3210,6 +3263,18 @@ for parentheses and brackets.")
 (defconst djot--head-count (+ 6 (* 2 (length djot--delimiter-events)))
   "Two bracket stacks, four quote slots and two per delimiter.")
 
+(djot--define-slots djot--opener
+  key pos prev parent extra)
+
+(djot--define-slots djot--pending
+  opener close brackets)
+
+(djot--define-slots djot--suffix
+  kind target attrs resume)
+
+(djot--define-slots djot--resume
+  cursor closers tight)
+
 (defsubst djot--pop-through (heads stack match)
   "Remove MATCH and all newer openers from STACK and update HEADS.
 Frames hold [kind position previous-of-kind parent].  An optional
@@ -3218,27 +3283,28 @@ Completed pairs have left the stack and cannot be invalidated here."
   ;; Parentheses inside a completed span no longer balance the URL.
   (let ((parens (aref heads djot--paren-slot)))
     (when parens
-      (while (and parens (> (car parens) (aref match 1))) (pop parens))
+      (while (and parens (> (car parens) (djot--opener-pos match)))
+        (pop parens))
       (aset heads djot--paren-slot parens)))
-  (let ((rest (aref match 3)))
+  (let ((rest (djot--opener-parent match)))
     (while (not (eq stack rest))
-      (let ((key (aref stack 0)))
-        (aset heads key (aref stack 2))
-        (setq stack (aref stack 3))))
+      (let ((key (djot--opener-key stack)))
+        (aset heads key (djot--opener-prev stack))
+        (setq stack (djot--opener-parent stack))))
     rest))
 
 (defun djot--pair-run (str pos end open pairs)
   "Match adjacent closers in STR at POS up to END against run OPEN.
 Record each pair in PAIRS.  Return the first unconsumed position.
 Keep any unclosed prefix on OPEN for later, staggered closers."
-  (let ((first (aref open 4))
-        (last (aref open 1))
+  (let ((first (djot--opener-extra open))
+        (last (djot--opener-pos open))
         (c (aref str pos)))
     (while (and (>= last first) (< pos end) (= (aref str pos) c)
                 (or (= (1+ pos) end) (/= (aref str (1+ pos)) ?\})))
       (puthash last pos pairs)
       (setq last (1- last) pos (1+ pos)))
-    (aset open 1 last)
+    (djot--opener-set-pos open last)
     pos))
 
 (defun djot--inline-pairs (str start end)
@@ -3287,11 +3353,11 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
           (cond
            ((aref heads djot--paren-slot)
             (pop (aref heads djot--paren-slot)))
-           ((eq (aref pending 0) (aref heads djot--bracket-slot))
+           ((eq (djot--pending-opener pending) (aref heads djot--bracket-slot))
             (pcase-let ((`[,open ,close ,balance] pending))
               (let ((url (djot--scan-destination str (+ close 2) i pairs)))
                 (when url
-                  (puthash (aref open 1) close pairs)
+                  (puthash (djot--opener-pos open) close pairs)
                   (puthash (1+ close) (cons url after) pairs)
                   (setq stack (djot--pop-through heads stack open)
                         brackets balance)))
@@ -3304,8 +3370,8 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
          ((= c ?\])
           (let* ((raw (pop brackets))
                  (open (aref heads djot--bracket-slot))
-                 (pos (and open (aref open 1)))
-                 (ref (and open (aref open 4)))
+                 (pos (and open (djot--opener-pos open)))
+                 (ref (and open (djot--opener-extra open)))
                  (note (and pos (= (aref str (1+ pos)) ?^))))
             (cond
              ((or note ref)
@@ -3319,7 +3385,7 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                    (or (>= i (cdr replay)) (> pos (car replay))))
               ;; Reusing the pending label or starting a nested target
               ;; disqualifies the previous destination.
-              (when (and pending (or (eq open (aref pending 0))
+              (when (and pending (or (eq open (djot--pending-opener pending))
                                      (eq next ?\()))
                 (setq pending nil)
                 (aset heads djot--paren-slot nil))
@@ -3328,7 +3394,7 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                ((eq next ?\[)
                 ;; The reference is provisional.  A closer inside the
                 ;; key can still match a delimiter outside the label.
-                (aset open 4 i)
+                (djot--opener-set-extra open i)
                 (aset heads djot--bracket-slot open)
                 (push (1+ i) brackets)
                 (setq stack open after (+ i 2)))
@@ -3356,10 +3422,11 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
              ;; [a]b](u) can still acquire the later suffix.
              ;; A footnote key, unlike link text, cannot absorb a
              ;; bare bracket pair.  Leave the inner opener eligible.
-             ((and open (eq raw pos) brackets (aref open 2)
-                   (eq (car brackets) (aref (aref open 2) 1))
+             ((and open (eq raw pos) brackets (djot--opener-prev open)
+                   (eq (car brackets)
+                       (djot--opener-pos (djot--opener-prev open)))
                    (/= (aref str (1+ (car brackets))) ?^))
-              (aset heads djot--bracket-slot (aref open 2))))))
+              (aset heads djot--bracket-slot (djot--opener-prev open))))))
          ((= c ?\{)
           ;; _ and - can also begin keys, as in a{_lang=en}.  Keep
           ;; the marker pending, but skip the complete group once.
@@ -3383,21 +3450,22 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
                  (prev (and (> i start) (aref str (1- i)))))
             (cond
              ((and open pending
-                   (eq (aref pending 0) (aref heads djot--bracket-slot))
-                   (< (aref open 1) (aref pending 1))
+                   (eq (djot--pending-opener pending)
+                       (aref heads djot--bracket-slot))
+                   (< (djot--opener-pos open) (djot--pending-close pending))
                    (or explicit (not (djot--ws-char-p prev))))
               ;; A target cannot close a marker from outside the link.
               nil)
              ((and open
-                   (> i (+ (aref open 1) (if explicit 2 1)))
+                   (> i (+ (djot--opener-pos open) (if explicit 2 1)))
                    (or explicit (not (djot--ws-char-p prev))))
               (setq stack (djot--pop-through heads stack open))
               (if (= (length open) 4)
                   (progn
-                    (puthash (aref open 1) i pairs)
+                    (puthash (djot--opener-pos open) i pairs)
                     (when quote-p (puthash i t pairs)))
                 (setq after (djot--pair-run str i end open pairs))
-                (when (>= (aref open 1) (aref open 4))
+                (when (>= (djot--opener-pos open) (djot--opener-extra open))
                   (aset heads key open)
                   (setq stack open))))
              ((and (not explicit) next
@@ -3858,19 +3926,19 @@ Pass the parser to `djot-parser-next' or `djot-events-to-html'."
 
 (defun djot--next-footnote (parser state)
   "Return the next footnote batch for PARSER and its footnote STATE."
-  (let ((queue (aref state 0)))
+  (let ((queue (djot--fn-queue state)))
     (if (null queue)
         (progn
-          (aset parser 6 'done)
+          (djot--parser-set-phase parser 'done)
           (list '(end footnote-section)))
       (let* ((label (car queue))
-             (num (aref state 2))
-             (ctx (aref parser 4))
+             (num (djot--fn-next-num state))
+             (ctx (djot--parser-ctx parser))
              (body (gethash label (djot--ctx-footnotes ctx)))
              (events nil))
-        (aset state 0 (cdr queue))
-        (unless (cdr queue) (aset state 3 nil))
-        (aset state 2 (1+ num))
+        (djot--fn-set-queue state (cdr queue))
+        (unless (cdr queue) (djot--fn-set-tail state nil))
+        (djot--fn-set-next-num state (1+ num))
         (when (= num 1)
           (push '(start footnote-section nil) events))
         (push (list 'start 'footnote-item (list :label label :num num)) events)
@@ -3888,58 +3956,59 @@ Pass the parser to `djot-parser-next' or `djot-events-to-html'."
   "Fill PARSER's empty event queue with one block or footnote item.
 With BATCH-LINES, read complete blocks covering at least that many
 source lines, or up to the end of the body."
-  (while (and (null (aref parser 1))
-              (not (eq (aref parser 6) 'done)))
+  (while (and (null (djot--parser-events parser))
+              (not (eq (djot--parser-phase parser) 'done)))
     (cond
-     ((eq (aref parser 6) 'blocks)
-      (if (< (aref parser 3) (length (aref parser 2)))
+     ((eq (djot--parser-phase parser) 'blocks)
+      (if (< (djot--parser-index parser) (length (djot--parser-lines parser)))
           (djot--parse-block-batch
            parser
-           (if batch-lines (+ (aref parser 3) batch-lines) 0))
+           (if batch-lines (+ (djot--parser-index parser) batch-lines) 0))
         (djot--close-sections parser)
-        (aset parser 6 'footnotes))
-      (aset parser 1 (nreverse (aref parser 1))))
-     ((aref parser 7)
-      (aset parser 1 (djot--next-footnote parser (aref parser 7))))
-     (t (aset parser 6 'done)))))
+        (djot--parser-set-phase parser 'footnotes))
+      (djot--parser-set-events parser (nreverse (djot--parser-events parser))))
+     ((djot--parser-footnotes parser)
+      (djot--parser-set-events
+       parser (djot--next-footnote parser (djot--parser-footnotes parser))))
+     (t (djot--parser-set-phase parser 'done)))))
 
 (defsubst djot--footnote-state (parser)
   "Return PARSER's footnote queue and numbering state, creating it on demand."
-  (or (aref parser 7)
-      (aset parser 7 (vector nil (make-hash-table :test #'equal :size 8)
-                             1 nil))))
+  (or (djot--parser-footnotes parser)
+      (djot--parser-set-footnotes
+       parser (vector nil (make-hash-table :test #'equal :size 8) 1 nil))))
 
 (defun djot--record-footnote-ref (parser label)
   "Record footnote reference LABEL in PARSER if not seen yet."
   (let* ((fn-state (djot--footnote-state parser))
-         (seen (aref fn-state 1)))
+         (seen (djot--fn-numbers fn-state)))
     (unless (gethash label seen)
       ;; HTML can take over after any number of references were pulled.
       (puthash label (1+ (hash-table-count seen)) seen)
       (let ((cell (list label))
-            (tail (aref fn-state 3)))
+            (tail (djot--fn-tail fn-state)))
         (if tail
             (setcdr tail cell)
-          (aset fn-state 0 cell))
-        (aset fn-state 3 cell)))))
+          (djot--fn-set-queue fn-state cell))
+        (djot--fn-set-tail fn-state cell)))))
 
 ;;;###autoload
 (defun djot-parser-next (parser)
   "Consume one read-only event from PARSER, or return nil at EOF.
 PARSER is a cursor returned by `djot-parser-create'.  At EOF, repeated
 calls return nil.  Events and their payloads may share storage."
-  (let ((queue (aref parser 1)))
+  (let ((queue (djot--parser-events parser)))
     (unless queue
       (let ((case-fold-search nil))
         (djot--parser-refill parser))
       ;; Keep only the current batch.  Reconstruct HTML state on demand
       ;; instead of maintaining a second stack for every Pull consumer.
-      (setq queue (aref parser 1))
-      (aset parser 8 queue))
+      (setq queue (djot--parser-events parser))
+      (djot--parser-set-batch-head parser queue))
     (when queue
       (let ((ev (car queue)) (next (cdr queue)))
-        (aset parser 1 next)
-        (unless next (aset parser 8 nil))
+        (djot--parser-set-events parser next)
+        (unless next (djot--parser-set-batch-head parser nil))
         (when (eq (car ev) 'footnote-ref)
           (djot--record-footnote-ref parser (cadr ev)))
         ev))))
@@ -3958,15 +4027,15 @@ first reference.  Return nil when the source produces no events."
     (if (not (string-search "[^" str))
         events
       (let ((batches nil))
-        (aset parser 6 'footnotes)
+        (djot--parser-set-phase parser 'footnotes)
         (while events
           (push events batches)
           (dolist (ev events)
             (when (eq (car ev) 'footnote-ref)
               (djot--record-footnote-ref parser (cadr ev))))
-          (aset parser 1 nil)
+          (djot--parser-set-events parser nil)
           (djot--parser-refill parser)
-          (setq events (aref parser 1)))
+          (setq events (djot--parser-events parser)))
         (apply #'nconc (nreverse batches))))))
 
 ;;;; HTML Renderer
@@ -4096,9 +4165,9 @@ Batches amortize setup across short blocks in a streaming render.")
        (pop ,cursor)
      (when ,parser
        (djot--parser-refill ,parser djot--html-batch-lines)
-       (let ((queue (aref ,parser 1)))
+       (let ((queue (djot--parser-events ,parser)))
          (when queue
-           (aset ,parser 1 nil)
+           (djot--parser-set-events ,parser nil)
            (setq ,cursor (cdr queue))
            (car queue))))))
 
@@ -4281,20 +4350,22 @@ Restrict escaping and footnote edits to the newly inserted text."
            (close-stack nil)
            (tight-item-depth 0)
            (parser (and (vectorp events) (> (length events) 0)
-                        (eq (aref events 0) 'djot-parser) events))
+                        (eq (djot--parser-tag events) 'djot-parser) events))
            fn-nums
            ;; Take the parser's queue.  Advance a local list cursor
            ;; without changing any cells shared with the caller.
            (cursor (if parser
-                       (prog1 (aref parser 1) (aset parser 1 nil))
+                       (prog1 (djot--parser-events parser)
+                         (djot--parser-set-events parser nil))
                      events))
            (ev nil))
-      (when (and parser (aref parser 8))
-        (let ((state (djot--html-resume (aref parser 8) cursor)))
-          (aset parser 8 nil)
-          (setq cursor (aref state 0)
-                close-stack (aref state 1)
-                tight-item-depth (aref state 2))))
+      (when (and parser (djot--parser-batch-head parser))
+        (let ((state (djot--html-resume (djot--parser-batch-head parser)
+                                        cursor)))
+          (djot--parser-set-batch-head parser nil)
+          (setq cursor (djot--resume-cursor state)
+                close-stack (djot--resume-closers state)
+                tight-item-depth (djot--resume-tight state))))
       (while (setq ev (djot--next-html-event cursor parser))
         (pcase (car ev)
           ('str (djot--insert-escaped-html (cadr ev)))
@@ -4319,7 +4390,8 @@ Restrict escaping and footnote edits to the newly inserted text."
            (djot--insert-open-tag "<hr>\n" "<hr" (cadr ev) ">\n"))
           ('footnote-ref
            (unless fn-nums
-             (setq fn-nums (if parser (aref (djot--footnote-state parser) 1)
+             (setq fn-nums (if parser
+                               (djot--fn-numbers (djot--footnote-state parser))
                              (make-hash-table :test #'equal :size 8))))
            (djot--insert-note-reference ev fn-nums parser))
 
