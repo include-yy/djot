@@ -11,10 +11,10 @@
 (require 'ert)
 
 ;; Let the installed autoloads resolve these functions at run time.
-(declare-function djot-render-html "djot" (str))
+(declare-function djot-render-html "djot-html" (str))
 (declare-function djot-parser-create "djot" (str))
 (declare-function djot-parser-next "djot" (parser))
-(declare-function djot-events-to-html "djot" (events))
+(declare-function djot-events-to-html "djot-html" (events))
 (declare-function djot-parse "djot" (str))
 (declare-function djot-incremental-mode "djot-incremental" (&optional arg))
 (declare-function djot-block-at-point "djot-incremental" ())
@@ -55,7 +55,7 @@
   "Check that activating the installed copy loads no Djot modules."
   (djot-package-initialize)
   (let ((dir (expand-file-name (getenv "DJOT_PACKAGE") package-user-dir)))
-    (dolist (module '(djot djot-incremental djot-mode))
+    (dolist (module '(djot djot-html djot-incremental djot-mode))
       (let ((lib (symbol-name module)))
         (should-not (featurep module))
         (should (file-equal-p (locate-library lib)
@@ -65,9 +65,9 @@
 (defun djot-package-check ()
   "Verify the installed core and buffer APIs without loading the mode."
   (djot-package--activate)
-  (dolist (group '(("djot" djot-parse djot-parser-create djot-parser-next
-                    djot-events-to-html djot-render-html djot-render-buffer
-                    djot-render-region djot-render-file)
+  (dolist (group '(("djot" djot-parse djot-parser-create djot-parser-next)
+                   ("djot-html" djot-events-to-html djot-render-html
+                    djot-render-buffer djot-render-region djot-render-file)
                    ("djot-incremental" djot-incremental-mode djot-buffer-events
                     djot-block-at-point djot-source-path-at-point)
                    ("djot-mode" djot-mode)))
@@ -82,6 +82,7 @@
     (should (equal (djot-events-to-html parser) "<p>Two</p>\n"))
     (should-not (djot-parser-next parser)))
   (should (featurep 'djot))
+  (should (featurep 'djot-html))
   (should-not (featurep 'djot-incremental))
   (should-not (featurep 'djot-mode))
   (with-temp-buffer

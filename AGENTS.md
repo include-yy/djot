@@ -14,7 +14,7 @@
 
 在仓库根目录运行 `git ls-files --cached --others --exclude-standard` 查看当前文件，结合 `git status --short` 区分已跟踪文件和新文件。移动文件时同步核对 CI、脚本和文档链接。
 
-- 根目录放核心 [djot.el](djot.el)、可选缓存 [djot-incremental.el](djot-incremental.el) 和主模式 [djot-mode.el](djot-mode.el)，直接用 `-L .` 加载。
+- 根目录放核心解析器 [djot.el](djot.el)、HTML 渲染器 [djot-html.el](djot-html.el)、可选缓存 [djot-incremental.el](djot-incremental.el) 和主模式 [djot-mode.el](djot-mode.el)，直接用 `-L .` 加载。
 - [test/](test/) 放 ERT 和差分测试，入口为 [djot-tests.el](test/djot-tests.el)、[djot-mode-tests.el](test/djot-mode-tests.el)、[djot-spec.el](test/djot-spec.el) 和 [djot-guide.el](test/djot-guide.el)。`test/fixtures/` 放固定样本，`test/corpus/` 放大规模差分工具和快照。
 - [spec/](spec/README.md) 保存当前语法快照、许可和[章节对应表](spec/conformance.zh-CN.md)。上游原件逐字节保存，保留行尾空格。语法指南示例与 `.test` 分开验证，已知差异见[指南测试说明](spec/README.md#语法指南示例)。升级时按[升级流程](spec/README.md#升级流程)生成候选快照。
 - [bench/](bench/) 放性能基准。[docs/](docs/) 放架构指南与开发清单，`docs/history/` 放历史记录、数据和图表。

@@ -15,8 +15,9 @@ import check
 
 # The stage-one review froze 14,021 matches, including fixes after 1fab2fd.
 REVIEW = "86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1"
-SUITES = ("djot", "djot-incremental", "djot-mode", "test/djot-tests",
-          "test/djot-mode-tests", "test/djot-spec", "test/djot-guide")
+SUITES = ("djot", "djot-html", "djot-incremental", "djot-mode",
+          "test/djot-tests", "test/djot-mode-tests", "test/djot-spec",
+          "test/djot-guide")
 
 
 def main():
@@ -101,16 +102,19 @@ def main():
             ert("elc")
             sources = dest / "sources.json"
             sources.write_bytes(check.corpus_bytes())
-            run("source paths", [*emacs, "-l", "./djot.elc", "-l",
-                                 "./djot-incremental.elc", "-l", "./test/djot-tests.elc",
+            run("source paths", [*emacs, "-l", "./djot.elc", "-l", "./djot-html.elc",
+                                 "-l", "./djot-incremental.elc", "-l",
+                                 "./test/djot-tests.elc",
                                  "-f", "djot-test-source-batch", sources,
                                  "-f", "djot-test-source-edits"])
-            run("Font Lock", [*emacs, "-l", "./djot.elc", "-l", "./djot-incremental.elc",
+            run("Font Lock", [*emacs, "-l", "./djot.elc", "-l", "./djot-html.elc",
+                              "-l", "./djot-incremental.elc",
                               "-l", "./djot-mode.elc", "-l", "./test/djot-mode-tests.elc",
                               "-f", "djot-mode-test-font-lock-replay"])
             run("depth", [*emacs, "-l", "./djot.elc", "-l", "./bench/bench-depth.el",
                           "-f", "djot-bench-depth-check"])
-            run("edits", [*emacs, "-l", "./djot.elc", "-l", "./djot-incremental.elc",
+            run("edits", [*emacs, "-l", "./djot.elc", "-l", "./djot-html.elc",
+                          "-l", "./djot-incremental.elc",
                           "-l", "./bench/bench-edit.elc", "-f", "djot-bench-edit-check",
                           "-f", "djot-bench-edit-bursts", "-f", "djot-bench-edit-tables"])
 

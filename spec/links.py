@@ -10,7 +10,7 @@ SPEC = Path(__file__).resolve().parent
 INDEX = SPEC / "conformance.zh-CN.md"
 AUDIT = SPEC / "typescript-tests.zh-CN.md"
 SYNTAX = SPEC / "djot" / "doc" / "syntax.md"
-SOURCE = "../djot.el"
+SOURCES = ("../djot.el", "../djot-html.el")
 TESTS = "../test/djot-tests.el"
 DEFINITION = re.compile(r"^\((?:defun|defsubst|defmacro|defconst|ert-deftest) (\S+)")
 LINK = re.compile(r"\[`([^`]+)`\]\(([^)#]+)#L\d+\)")
@@ -71,7 +71,7 @@ def guide_link(items):
 def check(refresh):
     check_audit()
     original = INDEX.read_text(encoding="utf-8")
-    files = {path: definitions(path) for path in (SOURCE, TESTS)}
+    files = {path: definitions(path) for path in (*SOURCES, TESTS)}
     headings = sections()
     rows = [s for s in original.splitlines() if s.startswith("| [")]
     if not headings or len(rows) != len(headings):
@@ -82,7 +82,8 @@ def check(refresh):
         slug = re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
         if not row.startswith(f"| [{title}](djot/doc/syntax.md#{slug}) |"):
             raise ValueError(f"Check heading and order for {title}")
-        if [path for _, path in LINK.findall(row)] != [SOURCE, TESTS]:
+        paths = [path for _, path in LINK.findall(row)]
+        if len(paths) != 2 or paths[0] not in SOURCES or paths[1] != TESTS:
             raise ValueError(f"Missing implementation or ERT link for {title}")
         fields = row.split(" | ")
         if len(fields) != 6:

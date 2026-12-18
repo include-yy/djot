@@ -77,16 +77,34 @@ def git_source(revision):
     )
 
 
-def render(data, emacs, source_bytes):
+def git_html_source(commit):
+    """Return djot-html.el bytes at COMMIT, or None for pre-split commits."""
+    res = subprocess.run(
+        ["git", "show", f"{commit}:djot-html.el"],
+        cwd=ROOT, capture_output=True,
+    )
+    return res.stdout if res.returncode == 0 else None
+
+
+def render(data, emacs, source_bytes, html_bytes=None):
     with tempfile.TemporaryDirectory(prefix="djot-corpus-") as directory:
         work = Path(directory)
         source = work / "djot.el"
         source.write_bytes(source_bytes)
+        if html_bytes is None and b'(autoload \'djot-render-html "djot-html"' in source_bytes:
+            html_path = ROOT / "djot-html.el"
+            if html_path.is_file():
+                html_bytes = html_path.read_bytes()
+        cmd = [emacs, "-Q", "--batch", "-L", work, "-l", source]
+        if html_bytes is not None:
+            html_source = work / "djot-html.el"
+            html_source.write_bytes(html_bytes)
+            cmd.extend(["-l", html_source])
         inputs, output = work / "docs.json", work / "html.json"
         inputs.write_bytes(data)
         # Explicit .el paths prevent stale bytecode from changing the result.
         subprocess.run([
-            emacs, "-Q", "--batch", "-l", source, "-l", HERE / "render.el",
+            *cmd, "-l", HERE / "render.el",
             "-f", "djot-corpus-render", inputs, output,
         ], check=True)
         return json.loads(output.read_bytes())

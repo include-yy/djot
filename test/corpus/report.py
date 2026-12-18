@@ -122,15 +122,19 @@ def versions(args, data, docs, expected):
         previous = load_previous(args.previous_report, docs, expected)
     else:
         commit, old = check.git_source(args.previous or check.BASELINE)
+        old_html = check.git_html_source(commit)
     emacs = check.find_emacs(args.emacs)
     source = (check.ROOT / "djot.el").read_bytes()
-    actual = check.render(data, emacs, source)
-    current = version("工作区", digest(source), actual)
+    html_path = check.ROOT / "djot-html.el"
+    cur_html = html_path.read_bytes() if html_path.is_file() else None
+    actual = check.render(data, emacs, source, cur_html)
+    current = version("工作区", digest(source + (cur_html or b"")), actual)
     if not args.previous_report:
-        before = actual if old == source else check.render(data, emacs, old)
+        same = (old == source and old_html == cur_html)
+        before = actual if same else check.render(data, emacs, old, old_html)
         if commit == check.BASELINE:
             check.verify(check.compact(before), check.EL_HTML, "1fab2fd HTML")
-        previous = version(commit, digest(old), before), before
+        previous = version(commit, digest(old + (old_html or b"")), before), before
     return previous, (current, actual)
 
 

@@ -36,7 +36,8 @@ def main():
         env = dict(os.environ, HOME=temp, DJOT_PACKAGE=name)
         command = [emacs, "-Q", "--batch", "-l", ROOT / "test/djot-package.el"]
         # Derive the descriptor from the same bytes that will be installed.
-        files = ("djot.el", "djot-incremental.el", "djot-mode.el", "LICENSE")
+        files = ("djot.el", "djot-html.el", "djot-incremental.el",
+                 "djot-mode.el", "LICENSE")
         for file in files:
             (work / file).write_bytes((ROOT / file).read_bytes())
         subprocess.run([*command, "-f", "djot-package-describe"], cwd=work,

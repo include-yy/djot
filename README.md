@@ -21,10 +21,12 @@ Deep containers and nested references can require quadratic work or space.
 
 ## Installation
 
-Use Emacs 30.1 or later. The core requires only `djot.el`. Install
+Use Emacs 30.1 or later. The core parser lives in `djot.el`, and the HTML5
+renderer and interactive preview/file commands live in `djot-html.el`
+(autoloaded automatically when `djot.el` is on `load-path`). Install
 `djot-incremental.el` from the same revision for buffer snapshots,
-block lookup and source paths. The optional `djot-mode.el` uses both libraries.
-The current development tree still reports `0.1.0`, so
+block lookup and source paths. The optional `djot-mode.el` uses these
+libraries. The current development tree still reports `0.1.0`, so
 use the Git commit to distinguish builds of that version.
 
 ### From a checkout
@@ -44,13 +46,13 @@ To try the parser without changing your init file, run this from the
 repository root. It prints `<p>Hello <strong>world</strong>!</p>`.
 
 ```sh
-emacs -Q --batch -l ./djot.el --eval '(princ (djot-render-html "Hello *world*!"))'
+emacs -Q --batch -L . -l ./djot.el --eval '(princ (djot-render-html "Hello *world*!"))'
 ```
 
 ### With package.el
 
 Use `M-x package-install-file` and select the built `djot-0.1.0.tar`.
-It contains all three modules, package metadata and the MIT license. After
+It contains all four modules, package metadata and the MIT license. After
 package activation, try `M-x djot-render-buffer` in a buffer containing
 Djot text. If you installed a previous build with the same version,
 remove that copy first and restart Emacs to avoid mixing loaded code.
@@ -537,8 +539,9 @@ It also tests a temporary package installation. To keep a tar, use the
 For a quick source-only check of the core and editing tests, run
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
-  -l ./test/djot-tests.el -l ./test/djot-mode-tests.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
+  -l ./djot-mode.el -l ./test/djot-tests.el -l ./test/djot-mode-tests.el \
+  -f ert-run-tests-batch-and-exit
 ```
 
 Run the pinned upstream HTML examples and saved local boundary cases offline

@@ -128,14 +128,26 @@ def rejected(source, ref, errors):
 
 def candidates(rows, emacs, js, old, current, errors):
     with tempfile.TemporaryDirectory(prefix="djot-reduce-") as tmp, ExitStack() as stack:
-        def elisp(name, source):
+        def elisp(name, source, html=None):
             path = Path(tmp) / name / "djot.el"
             path.parent.mkdir()
             path.write_bytes(source)
-            subprocess.run([emacs, "-Q", "--batch", "-f", "batch-byte-compile", path],
+            to_compile = [path]
+            loads = ["-L", path.parent, "-l", path.with_suffix(".elc")]
+            if html is None and b'(autoload \'djot-render-html "djot-html"' in source:
+                html_path = check.ROOT / "djot-html.el"
+                if html_path.is_file():
+                    html = html_path.read_bytes()
+            if html is not None:
+                hpath = path.with_name("djot-html.el")
+                hpath.write_bytes(html)
+                to_compile.append(hpath)
+                loads.extend(["-l", hpath.with_suffix(".elc")])
+            subprocess.run([emacs, "-Q", "--batch", "-L", path.parent,
+                            "-f", "batch-byte-compile", *to_compile],
                            check=True)
             return stack.enter_context(worker([
-                emacs, "-Q", "--batch", "-l", path.with_suffix(".elc"),
+                emacs, "-Q", "--batch", *loads,
                 "-l", check.HERE / "render.el", "-f", "djot-corpus-stream",
             ], stop=b"\n"))
 

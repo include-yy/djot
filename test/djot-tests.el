@@ -7,6 +7,7 @@
 
 (require 'ert)
 (require 'djot)
+(require 'djot-html)
 (require 'djot-incremental)
 
 (defsubst djot-t--owner ()
