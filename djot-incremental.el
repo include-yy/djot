@@ -13,19 +13,51 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'djot)
 
 ;; Shared [beg end shift] prefix for deferred-offset range and block indexes.
-(djot--define-slots djot--node beg end shift)
-(djot--define-slots djot--range beg end shift cell rule dirty)
-(djot--define-slots djot--block beg end shift type items)
-(djot--define-slots djot--damage tick beg end shift)
-(djot--define-slots djot--span tick beg end delta)
-(djot--define-slots djot--saved-path key data block delta)
-(djot--define-slots djot--def-rec first body end cell)
-(djot--define-slots djot--srow beg end type open-end close-beg parent)
-(djot--define-slots djot--lmap offset delta)
-(djot--define-slots djot--prose-parts groups ranges blocks)
+(cl-defstruct (djot--node (:type vector) (:constructor nil))
+  "Deferred-offset range/block prefix [BEG END SHIFT]."
+  beg end shift)
+
+(cl-defstruct (djot--range (:type vector) (:include djot--node)
+                           (:constructor nil))
+  "Independently editable range [BEG END SHIFT CELL RULE DIRTY]."
+  cell rule dirty)
+
+(cl-defstruct (djot--block (:type vector) (:include djot--node)
+                           (:constructor nil))
+  "Top-level block index entry [BEG END SHIFT TYPE &optional ITEMS]."
+  type items)
+
+(cl-defstruct (djot--damage (:type vector) (:constructor nil))
+  "Pending font-lock damage interval [TICK BEG END SHIFT]."
+  tick beg end shift)
+
+(cl-defstruct (djot--span (:type vector) (:constructor nil))
+  "Coalesced outer edit span [TICK BEG END DELTA]."
+  tick beg end delta)
+
+(cl-defstruct (djot--saved-path (:type vector) (:constructor nil))
+  "Evicted warm source-path cache entry [KEY DATA BLOCK DELTA]."
+  key data block delta)
+
+(cl-defstruct (djot--def-rec (:type vector) (:constructor nil))
+  "Definition-item layout record [FIRST BODY END CELL]."
+  first body end cell)
+
+(cl-defstruct (djot--srow (:type vector) (:constructor nil))
+  "Source-index tree row [BEG END TYPE OPEN-END CLOSE-BEG PARENT]."
+  beg end type open-end close-beg parent)
+
+(cl-defstruct (djot--lmap (:type vector) (:constructor nil))
+  "Line-to-source offset mapping entry [OFFSET DELTA]."
+  offset delta)
+
+(cl-defstruct (djot--prose-parts (:type vector) (:constructor nil))
+  "Reparsed prose replacement parts [GROUPS RANGES BLOCKS]."
+  groups ranges blocks)
 
 (defsubst djot--block-has-items-p (block)
   "Return non-nil when top-level BLOCK carries a per-item index."
@@ -70,13 +102,13 @@ Include the shifted block or definition paragraph at SLOT in INDEX."
               (offset (cdr (djot--edit-locate index slot t))))
           (setq beg (+ offset (djot--node-beg entry))
                 end (+ offset (djot--node-end entry)))))
-      (djot--damage-set-tick state (buffer-chars-modified-tick))
-      (djot--damage-set-beg
-       state (min beg (or (djot--damage-beg state) beg)))
-      (djot--damage-set-end
-       state (max end (+ (or (djot--damage-end state) 0) delta)))
+      (setf (djot--damage-tick state) (buffer-chars-modified-tick)
+            (djot--damage-beg state) (min beg (or (djot--damage-beg state) beg))
+            (djot--damage-end state)
+            (max end (+ (or (djot--damage-end state) 0) delta)))
       (unless djot--edit-tick
-        (djot--damage-set-shift state (+ (djot--damage-shift state) delta))))))
+        (setf (djot--damage-shift state)
+              (+ (djot--damage-shift state) delta))))))
 
 (defun djot--edit-provisional-damage (beg end)
   "Return a safe local repaint interval for BEG..END, or nil if uncertain.
@@ -338,7 +370,7 @@ unpublished event spine after the entire container has been checked."
         (push events groups)
         (setq events (cdr last) previous last)
         (setcdr last nil)
-        (djot--range-set-cell range groups)
+        (setf (djot--range-cell range) groups)
         (push range ranges)))
     (push events groups))
   (list groups ranges (and items (vconcat (nreverse items)))))
@@ -384,7 +416,7 @@ groups.  Each list item can then be located independently."
                                   (cons anchor last) rule nil)
                           parts))
                   (when item
-                    (djot--block-set-end item (- (aref starts i) base)))
+                    (setf (djot--block-end item) (- (aref starts i) base)))
                   (setq anchor last start nil marker nil)))
               (when (and item (or new-item (not line)))
                 (unless (equal (cadr anchor) '(end list-item))
@@ -568,11 +600,11 @@ Only pivots strictly after SLOT need their start moved as well."
         (if (< mid slot)
             (setq lo (1+ mid))
           (let ((entry (aref index mid)))
-            (djot--node-set-end entry (+ delta (djot--node-end entry)))
-            (djot--node-set-shift entry (+ delta (djot--node-shift entry)))
+            (setf (djot--node-end entry) (+ delta (djot--node-end entry))
+                  (djot--node-shift entry) (+ delta (djot--node-shift entry)))
             (if (= mid slot)
                 (setq hi lo)
-              (djot--node-set-beg entry (+ delta (djot--node-beg entry)))
+              (setf (djot--node-beg entry) (+ delta (djot--node-beg entry)))
               (setq hi mid))))))))
 
 (defun djot--edit-containing (index beg end)
@@ -655,7 +687,7 @@ with a blank line after the edited text, or end after at most one LF."
     (if (and (eq djot--edit-owner (current-buffer))
              (eq (djot--damage-tick djot--edit-damage)
                  (buffer-chars-modified-tick)))
-        (djot--damage-set-tick djot--edit-damage nil)
+        (setf (djot--damage-tick djot--edit-damage) nil)
       (setq djot--edit-damage nil)))
   (when (and (eq djot--edit-owner (current-buffer))
              (eq djot--edit-tick (buffer-chars-modified-tick)))
@@ -681,12 +713,12 @@ different range makes the saved coordinates ineligible for reuse."
     (remhash key djot--edit-paths)
     (cond
      ((vectorp dirty)
-      (djot--saved-path-set-delta
-       dirty (+ delta (djot--saved-path-delta dirty))))
+      (setf (djot--saved-path-delta dirty)
+            (+ delta (djot--saved-path-delta dirty))))
      ((and (not (cdr djot--edit-dirty)) (car data)
            (memq (car (djot--range-rule range))
                  '(paragraph definition item quote)))
-      (djot--range-set-dirty range (vector key data block delta))))))
+      (setf (djot--range-dirty range) (vector key data block delta))))))
 
 (defun djot--edit-after (beg end old-length)
   "Update both position indexes for a replacement of OLD-LENGTH at BEG..END."
@@ -712,7 +744,8 @@ different range makes the saved coordinates ineligible for reuse."
      ;; A paired property change (e.g., before undoing a yank) leaves
      ;; the previous text snapshot and any queued edits intact.
      ((and matched (zerop delta) (eq tick djot--edit-tick))
-      (when djot--edit-damage (djot--damage-set-tick djot--edit-damage tick)))
+      (when djot--edit-damage
+        (setf (djot--damage-tick djot--edit-damage) tick)))
      ((not (and matched slot
                 (or (not body)
                     (djot--edit-body-safe-p
@@ -733,16 +766,17 @@ different range makes the saved coordinates ineligible for reuse."
      (t
       (setq djot--edit-result nil)
       (unless (djot--range-dirty range)
-        (djot--range-set-dirty range t)
+        (setf (djot--range-dirty range) t)
         (push slot djot--edit-dirty))
       (let* ((key (aref djot--edit-blocks block))
              (items (and item (djot--block-items key))))
         ;; Include the borrowed LFs in this read, not in the suffix shift.
         ;; The block already owned one LF, unlike the editable range.
         (when extra
-          (djot--range-set-end range (+ (djot--range-end range) extra))
-          (djot--block-set-end
-           key (+ (djot--block-end key) extra (if (= end (point-max)) -1 0))))
+          (setf (djot--range-end range) (+ (djot--range-end range) extra)
+                (djot--block-end key)
+                (+ (djot--block-end key) extra
+                   (if (= end (point-max)) -1 0))))
         (when djot--edit-paths
           (djot--edit-invalidate-path
            range block (if items (aref items item) key) delta))
@@ -919,9 +953,9 @@ PATHS under their new keys without modifying the live index."
                (entry old))
           (unless (and (zerop offset) (zerop (djot--node-shift entry)))
             (setq entry (copy-sequence old))
-            (djot--node-set-beg entry (+ offset (djot--node-beg old)))
-            (djot--node-set-end entry (+ offset (djot--node-end old)))
-            (djot--node-set-shift entry 0))
+            (setf (djot--node-beg entry) (+ offset (djot--node-beg old))
+                  (djot--node-end entry) (+ offset (djot--node-end old))
+                  (djot--node-shift entry) 0))
           (when-let* ((data (and paths (not (eq old entry))
                                  (gethash old paths))))
             (remhash old paths)
@@ -991,7 +1025,7 @@ be updated only on commit.  Reject the entire span on any unsafe part."
       (when (and ranges (not failed)
                  (equal (djot--edit-span-notes head tail)
                         (djot--edit-span-notes groups tail)))
-        (djot--range-set-cell (car ranges) head)
+        (setf (djot--range-cell (car ranges)) head)
         (vector groups (nreverse ranges) (nreverse blocks))))))
 
 (defun djot--edit-localize (index slot entries)
@@ -999,8 +1033,8 @@ be updated only on commit.  Reject the entire span on any unsafe part."
 When the paragraph count stays the same, so do the binary partitions."
   (dolist (entry entries)
     (let ((offset (cdr (djot--edit-locate index slot t))))
-      (djot--node-set-beg entry (- (djot--node-beg entry) offset))
-      (djot--node-set-end entry (- (djot--node-end entry) offset)))
+      (setf (djot--node-beg entry) (- (djot--node-beg entry) offset)
+            (djot--node-end entry) (- (djot--node-end entry) offset)))
     (setq slot (1+ slot))))
 
 (defun djot--edit-overwrite (index slot entries delta &optional paths)
@@ -1011,7 +1045,7 @@ Called only during commit.  Preserve the shift at each old pivot."
   (dolist (entry entries)
     (let ((old (aref index slot)))
       (when paths (remhash old paths))
-      (djot--node-set-shift entry (djot--node-shift old))
+      (setf (djot--node-shift entry) (djot--node-shift old))
       (aset index slot entry))
     (setq slot (1+ slot))))
 
@@ -1071,9 +1105,9 @@ Only `djot--edit-commit-prose' may install the returned values."
             djot--edit-paths paths djot--edit-dirty nil djot--edit-span nil
             djot--edit-tick (buffer-chars-modified-tick))
       (when-let* ((state djot--edit-damage) (start (djot--damage-beg state)))
-        (djot--damage-set-beg state (min start beg))
-        (djot--damage-set-end state (max (djot--damage-end state) limit))
-        (djot--damage-set-shift state 0)))))
+        (setf (djot--damage-beg state) (min start beg)
+              (djot--damage-end state) (max (djot--damage-end state) limit)
+              (djot--damage-shift state) 0)))))
 
 (defun djot--edit-remove-prose (slot last delta)
   "Include one adjacent paragraph when SLOT through LAST disappear.
@@ -1129,8 +1163,9 @@ total edit length, so their deferred suffix shifts stay unchanged."
            (block (aref djot--edit-blocks slot))
            (limit (if (eq (char-after end) ?\n) (1+ end) end))
            (inhibit-quit t))
-      (djot--range-set-end range (+ (djot--range-end range) (- cut end)))
-      (djot--block-set-end block (+ (djot--block-end block) (- (1+ cut) limit)))
+      (setf (djot--range-end range) (+ (djot--range-end range) (- cut end))
+            (djot--block-end block)
+            (+ (djot--block-end block) (- (1+ cut) limit)))
       cut)))
 
 (defun djot--edit-refresh-ranges (request)
@@ -1154,7 +1189,7 @@ Return nil on failure, leaving the event groups and dirty queue intact."
                         (progn
                           ;; Transfer sole ownership before any mutation.
                           ;; A quit leaves no stale index for a retry.
-                          (djot--range-set-dirty range t)
+                          (setf (djot--range-dirty range) t)
                           (djot--edit-with-path beg end (car cell) rule saved))
                       (djot--edit-reparse beg end (car cell) rule))))
         (if events (push (cons range events) replacements) (setq failed t))))
@@ -1162,7 +1197,7 @@ Return nil on failure, leaving the event groups and dirty queue intact."
       (dolist (replacement replacements)
         (let ((range (car replacement)))
           (setcar (djot--range-cell range) (cdr replacement))
-          (djot--range-set-dirty range nil)))
+          (setf (djot--range-dirty range) nil)))
       (setq djot--edit-dirty nil)
       t)))
 
@@ -1212,8 +1247,8 @@ accessible buffer.  A narrowed read never consumes whole-buffer changes."
         (cond ((not state) (cons (point-min) (point-max)))
               ((djot--damage-beg state)
                (prog1 (cons (djot--damage-beg state) (djot--damage-end state))
-                 (djot--damage-set-beg state nil)
-                 (djot--damage-set-end state nil))))))))
+                 (setf (djot--damage-beg state) nil
+                       (djot--damage-end state) nil))))))))
 
 ;;;###autoload
 (defun djot-buffer-events ()
@@ -1360,7 +1395,7 @@ Pipes and backslashes split runs where the table reader may splice text."
     (while (and parent (>= (djot--srow-beg row)
                            (djot--srow-end (aref index parent))))
       (setq parent (djot--srow-parent (aref index parent))))
-    (djot--srow-set-parent row parent)
+    (setf (djot--srow-parent row) parent)
     (aset index i row)
     (setq parent i i (1+ i)))
   index)
@@ -1454,7 +1489,7 @@ both the edited paragraph and later paragraphs keep their numbers."
             (dolist (k '(0 1 3 4))
               (when (aref row k) (aset row k (+ delta (aref row k))))))
           (when (and parent (>= parent tail))
-            (djot--srow-set-parent row (+ parent shift))))
+            (setf (djot--srow-parent row) (+ parent shift))))
         (setq i (1+ i))))))
 
 (defun djot--source-splice (data start finish delta rows)
@@ -1481,9 +1516,9 @@ Public paths contain fresh plists and never reference these vectors."
              (row para))
         ;; Containers ending with this paragraph exclude trailing spaces.
         (while row
-          (djot--srow-set-end
-           row (if (= (djot--srow-end row) stop)
-                   finish (+ (djot--srow-end row) delta)))
+          (setf (djot--srow-end row)
+                (if (= (djot--srow-end row) stop)
+                    finish (+ (djot--srow-end row) delta)))
           (setq row (if (djot--srow-parent row)
                         (aref old (djot--srow-parent row))
                       (unless (eq row (car data)) (car data)))))

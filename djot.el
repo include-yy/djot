@@ -51,22 +51,6 @@
 (require 'cl-lib)
 (require 'subr-x)
 
-(defmacro djot--define-slots (prefix &rest slots)
-  "Define inline vector getter and setter accessors for SLOTS under PREFIX.
-Each non-nil slot name S creates `PREFIX-S' and `PREFIX-set-S' that expand
-directly to `aref' and `aset' with zero runtime overhead or `cl-lib' use."
-  (declare (indent 1))
-  (let ((forms nil)
-        (i 0))
-    (dolist (slot slots)
-      (when slot
-        (let ((getter (intern (format "%s-%s" prefix slot)))
-              (setter (intern (format "%s-set-%s" prefix slot))))
-          (push `(defsubst ,getter (obj) (aref obj ,i)) forms)
-          (push `(defsubst ,setter (obj val) (aset obj ,i val)) forms)))
-      (setq i (1+ i)))
-    (cons 'progn (nreverse forms))))
-
 ;; The optional editor binds these only while reading a private source
 ;; copy.  Do not allocate source records or change public event payloads
 ;; during ordinary parsing.  Evaluate coordinates only when requested.
@@ -215,8 +199,13 @@ table and the offset is nil.")
 ;; alist.  At eight keys, add a hash index and keep both in [alist index].
 ;; Repeated classes use a reversed list of strings until finalization.
 
-(djot--define-slots djot--attrs pairs index)
-(djot--define-slots djot--attr-src lines next-line current-line limit)
+(cl-defstruct (djot--attrs (:type vector) (:constructor nil))
+  "Indexed attribute accumulator [PAIRS INDEX]."
+  pairs index)
+
+(cl-defstruct (djot--attr-src (:type vector) (:constructor nil))
+  "Multi-line block attribute cursor [LINES NEXT-LINE CURRENT-LINE LIMIT]."
+  lines next-line current-line limit)
 
 (defun djot--index-attrs (pairs)
   "Index the cells of the private alist PAIRS as it grows."
@@ -244,7 +233,7 @@ table and the offset is nil.")
         (djot--attrs-update cell value)
       (let ((kv (cons key value)))
         (puthash key kv index)
-        (djot--attrs-set-pairs attrs (cons kv (djot--attrs-pairs attrs))))))
+        (setf (djot--attrs-pairs attrs) (cons kv (djot--attrs-pairs attrs))))))
   attrs)
 
 (defsubst djot--attrs-add (attrs key value)
@@ -721,7 +710,8 @@ Scan right-to-left over `[ivxlcdm]+' to match djot.js and jotdown."
 ;;   [6] task (`checked' | `unchecked' | nil)
 ;;   [7] inner (ordered marker digits/letters or nil)
 
-(djot--define-slots djot--lm
+(cl-defstruct (djot--lm (:type vector) (:constructor nil))
+  "Matched list item marker tuple."
   kind marker style start indent body-start task inner)
 
 (defsubst djot--list-plausible-p (line fpos &optional item end)
@@ -1181,8 +1171,8 @@ Return resulting column offset, or nil if any physical container mismatches."
               (let ((line (aref backing i)))
                 (when (and (> (length line) 0) (= (aref line 0) ?\s)
                            (not (djot--blank-line-p line)))
-                  (djot--attr-src-set-next-line source (1+ i))
-                  (djot--attr-src-set-current-line source line)))))
+                  (setf (djot--attr-src-next-line source) (1+ i)
+                        (djot--attr-src-current-line source) line)))))
         (let* ((src backing)
                (pos (djot--attr-src-next-line source))
                (slen (length src))
@@ -1215,8 +1205,9 @@ Return resulting column offset, or nil if any physical container mismatches."
                                        (djot--div-closer-p
                                         src fpos lend div-width))))
                     (let ((line (substring src col lend)))
-                      (djot--attr-src-set-next-line source after)
-                      (djot--attr-src-set-current-line source line))))))))))))
+                      (setf (djot--attr-src-next-line source) after
+                            (djot--attr-src-current-line source)
+                            line))))))))))))
 
 (defun djot--try-block-attrs (lines idx &optional limit)
   "Read standalone attribute groups in LINES starting at IDX before LIMIT.
@@ -1894,7 +1885,7 @@ Return the new column offset after the item marker."
                :kind 'list :ir lir :open-idx lidx
                :indent eff-indent :out out
                :last-end line-end :extra lmeta)))
-    (djot--lm-set-indent match eff-indent)
+    (setf (djot--lm-indent match) eff-indent)
     (djot--pass1-note-def-beg cf abeg)
     (setf (djot--cframe-prev-table cf) nil)
     (djot--cstack-push bs lcf)
@@ -3497,16 +3488,23 @@ for parentheses and brackets.")
 (defconst djot--head-count (+ 6 (* 2 (length djot--delimiter-events)))
   "Two bracket stacks, four quote slots and two per delimiter.")
 
-(djot--define-slots djot--opener
+(cl-defstruct (djot--opener
+               (:type vector)
+               (:constructor djot--make-opener
+                             (key pos prev parent &optional extra)))
+  "Inline delimiter opener frame on the pairing stack."
   key pos prev parent extra)
 
-(djot--define-slots djot--pending
+(cl-defstruct (djot--pending (:type vector) (:constructor nil))
+  "Provisional inline link target [OPENER CLOSE BRACKETS]."
   opener close brackets)
 
-(djot--define-slots djot--suffix
+(cl-defstruct (djot--suffix (:type vector) (:constructor nil))
+  "Parsed link/image/span label suffix [KIND TARGET ATTRS RESUME]."
   kind target attrs resume)
 
-(djot--define-slots djot--resume
+(cl-defstruct (djot--resume (:type vector) (:constructor nil))
+  "Recovered HTML render state [CURSOR CLOSERS TIGHT]."
   cursor closers tight)
 
 (defsubst djot--pop-through (heads stack match)
@@ -3538,7 +3536,7 @@ Keep any unclosed prefix on OPEN for later, staggered closers."
                 (or (= (1+ pos) end) (/= (aref str (1+ pos)) ?\})))
       (puthash last pos pairs)
       (setq last (1- last) pos (1+ pos)))
-    (djot--opener-set-pos open last)
+    (setf (djot--opener-pos open) last)
     pos))
 
 (cl-defstruct (djot--pidx (:type vector) (:constructor djot--make-pidx))
@@ -3601,7 +3599,7 @@ Return the updated scan position AFTER."
        ((eq next ?\[)
         ;; The reference is provisional.  A closer inside the
         ;; key can still match a delimiter outside the label.
-        (djot--opener-set-extra open i)
+        (setf (djot--opener-extra open) i)
         (aset heads djot--bracket-slot open)
         (push (1+ i) (djot--pidx-brackets st))
         (setf (djot--pidx-stack st) open)
@@ -3650,7 +3648,8 @@ Return the updated scan position AFTER."
                       str i end (djot--pidx-pairs st) (djot--pidx-replay st)))))
     (when marker
       (let* ((key (1+ (aref djot--head-slots next)))
-             (frame (vector key i (aref heads key) (djot--pidx-stack st))))
+             (frame (djot--make-opener key i (aref heads key)
+                                       (djot--pidx-stack st))))
         (setf (djot--pidx-stack st) frame)
         (aset heads key frame)
         (setq after (+ i 2))))
@@ -3679,7 +3678,7 @@ Return the updated scan position AFTER."
            (> i (+ (djot--opener-pos open) (if explicit 2 1)))
            (or explicit (not (djot--ws-char-p prev))))
       (let ((stack (djot--pop-through heads (djot--pidx-stack st) open)))
-        (if (= (length open) 4)
+        (if (null (djot--opener-extra open))
             (progn
               (puthash (djot--opener-pos open) i pairs)
               (when quote-p (puthash i t pairs))
@@ -3695,7 +3694,7 @@ Return the updated scan position AFTER."
              (not (djot--ws-char-p next))))
       (let ((frame
              (if (or quote-p (not (eq next c)))
-                 (vector key i open (djot--pidx-stack st))
+                 (djot--make-opener key i open (djot--pidx-stack st))
                ;; Adjacent identical markers cannot close one another.
                ;; Leave the last marker for an explicit closer or space.
                (while (and (< after end) (= (aref str after) c))
@@ -3703,7 +3702,8 @@ Return the updated scan position AFTER."
                (when (or (= after end) (= (aref str after) ?\})
                          (djot--ws-char-p (aref str after)))
                  (setq after (1- after)))
-               (vector key (1- after) open (djot--pidx-stack st) i))))
+               (djot--make-opener key (1- after) open (djot--pidx-stack st)
+                                  i))))
         (setf (djot--pidx-stack st) frame)
         (aset heads key frame))))
     after))
@@ -3753,9 +3753,9 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
          ((= c ?\() (push i (aref heads djot--paren-slot)))
          ((= c ?\)) (djot--pair-close-paren st str i after))
          ((= c ?\[)
-          (let ((frame (vector djot--bracket-slot i
-                               (aref heads djot--bracket-slot)
-                               (djot--pidx-stack st) nil)))
+          (let ((frame (djot--make-opener djot--bracket-slot i
+                                          (aref heads djot--bracket-slot)
+                                          (djot--pidx-stack st))))
             (setf (djot--pidx-stack st) frame)
             (push i (djot--pidx-brackets st))
             (aset heads djot--bracket-slot frame)))
