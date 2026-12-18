@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [B6 基于 `.elc`/`.eln` 编译产物剖面的热点与产物精修](#b-架构升级代码可读性与结构整理本轮主线)。**
+**当前下一项是 [C1 段落重排与注释基础集成](#c-djot-mode-日常写作体验补齐)。**
 
 ## 本轮原则
 
@@ -256,43 +256,55 @@
       - **字节码（`.elc`）**：`parse-sy` 2.996 → **2.735 ms**（-8.7%），`html-sy` 3.569 → **3.096 ms**（-13.2%），`parse-sy10` 37.805 → **35.544 ms**（-6.0%），`html-sy10` 41.809 → **37.623 ms**（-10.0%），`parse-cjk` 10.980 → **8.545 ms**（**-22.2%**），`pass1-sy` 1.888 → **1.357 ms**（-28.1%），`pass2-sy` 1.170 → **0.974 ms**（-16.8%），`rebuild-sy10` 52.387 → **47.907 ms**（-8.6%），`edit-para-sy10` 0.1074 → **0.0879 ms**（-18.2%），`link-sy` 2.990 → **0.0237 ms**（**126x**）；
       - **原生编译（`.eln`）**：`html-sy` 2.122 → **1.710 ms**（-19.4%），`pass1-sy` 0.957 → **0.581 ms**（**-39.3%**），`pass2-sy` 0.577 → **0.493 ms**（-14.6%），`pass1-sy10` 7.889 → **6.114 ms**（**-22.5%**），`pass2-sy10` 9.959 → **7.185 ms**（**-27.9%**），`rebuild-sy` 2.647 → **2.323 ms**（-12.2%），`rebuild-sy10` 36.897 → **32.828 ms**（-11.0%），`edit-para-sy10` 0.0792 → **0.0613 ms**（**-22.6%**），`link-sy` 1.699 → **0.0085 ms**（**200x**）。
 
-- [ ] **B6 基于 `.elc`/`.eln` 编译产物剖面的热点与产物精修**
-  - **背景（2026-12-19 编译产物审计）**：在 Emacs 32.0.50（MPS + `NATIVE_COMP`）上对
-    `.elc` 字节码与 `native-comp-debug=2` 导出的 libgccjit pseudo-C 做静态+动态联合剖析，
-    确认当前 87 个 `defsubst` 全部内联、0 处运行期 `&rest` 结构体构造，但仍存在 5 处高确定性
-    编译器级优化空间（按实测收益与改动面分项推进，每项独立 A/B 验证）：
-    - **B6-1（HTML 渲染改列表累积 + 单次 `concat`）**：当前 `djot--insert-html` 在 `.eln`
-      自耗时占 19.4%（93 处 `Finsert`），且 `djot--insert-escaped-html` 对 99% 无 `[&<>]`
-      的文本仍执行 `point`+`insert`+`goto-char`+`skip-chars-forward`+`eobp`。将 HTML 生成改为
-      字符串列表收集 + 单次 `(apply #'concat (nreverse out))`（隔离微基准：`.elc` -27.1%、
-      `.eln` -62.0%，10 万片拼接 0.95 ms），`djot--replace-preview` 末尾单次 `insert`，
-      同步精简隐藏工作缓冲区与脚注回删路径。
-    - **B6-2（内联空白判断与热路径 fixnum `eq`）**：以 `(or (eq ch ?\s) (eq ch ?\t))` 与
-      `(and (<= ch ?\s) (or (eq ch ?\s) (eq ch ?\n) (eq ch ?\t) (eq ch ?\r)))` 替代在
-      40+ 个循环体中反复触发 `Fsymbol_value`+`Faref` 的 `djot--hspace-table` /
-      `djot--ws-table`（微基准：`.elc` -5.7%/-9.1%，`.eln` -44.5%/-34.0%）；将
-      `djot--block-parse`、`djot--push-inlines`、`djot--pass1-process-line`、
-      `djot--list-marker-match`、`djot--paragraph-slices-text` 等热循环中的字符/fixnum
-      `=`/`/=` 替换为 `eq`（消除 `.eln` 中的 `Feqlsign` 外部 C 调用，微基准 `.eln` -65.5%）；
-      将 `djot--paren-slot` / `djot--bracket-slot` 改为编译期常量。
-    - **B6-3（瘦身 `djot--push-inlines` 与 `djot--inline-read-*` 参数面）**：当前
-      `djot--push-inlines` 因 `djot--flush-text` 宏展开 10 次膨胀至 3,272 B / 7,038 行 C /
-      606 BB / 57 槽，且循环内 9 处整串判断恒假；4 个 `djot--inline-read-*` 传参 10–12 个
-      退化为 `MANY` ABI。抽出 `djot--flush-text` 的 `chunks` 非空冷路径并去除循环内死分支，
-      将不变切片上下文收入 `djot--istate`，把 `djot--inline-read-*` 参数压至 `<= 6` 个。
-    - **B6-4（`djot--edit-rebuild` 消除重复 `oclosure` 检查与无脚注全量扫描）**：复用已解包
-      `pstate` 避免每块调 `djot-parser-p`（5 轮 1,275 次），并仿 `djot-parse` 用
-      `(string-search "[^" src)` 短路无脚注文档的逐事件 `'footnote-ref` 扫描。
-    - **B6-5（缩减 `.elc`/`.eln` 体积与首次原生编译耗时）**：当前 `djot.eln` 含 190 个
-      `cl-defstruct` 编译期辅助函数（27,699 行 C，占 18%）与 35 个未使用 copier，编译耗时
-      42.7s / 967 KB。为内部 `cl-defstruct` 补 `(:copier nil)` 及合理的 `:read-only t`。
-  - **已排雷不采纳项**：实测确认重排 `pcase`（`Bswitch` 在 `.eln` 展开的线性 `if` 链）收益可忽略
-    （0.596 vs 0.615 ms），文件级开启 `native-comp-speed 3` 仅提速 2.3%–6.5% 且破坏可 advice 性，
-    均不纳入本项。
-  - **验收**：纯内部性能优化（公开事件流、HTML 输出与只读语义不变）。严格字节编译 0 警告，
-    源码/字节码/原生编译 ERT、规范 3/3、指南 74/74、深度检查 12/12、44,520 次编辑回放与
-    14,500 差分语料零回退；三份指南及 `syntax × 10` / 中文 / `rebuild` 在 `.elc` 与 `.eln`
-    下逐项记录同批 A/B 耗时、分配量及 `.eln` 体积与编译耗时对照。
+- [x] **B6 基于 `.elc`/`.eln` 编译产物剖面的热点与产物精修**
+  - **2026-12-19 完成**（基于 `182a46e`）：
+    - **B6-1（HTML 列表累积 + 单次 `concat` + 整篇零转义快路径）**：在 [djot.el](../djot.el) 以
+      `djot--render-html-string`（逆序字符串列表 + 末尾单次 `(apply #'concat (nreverse out))`）
+      取代逐事件 `insert` 与隐藏工作缓冲区 ` *djot-html-work*`（移除 `djot--html-escapes`、
+      `djot--escape-html-run`、`djot--html-work-buffer*` 与 `djot--with-html-buffer`）；
+      `djot--insert-html` 简化为单次 `(insert (djot--render-html-string events))`，
+      `djot-events-to-html` 改为 `(djot--plain-string (djot--render-html-string events))`；
+      新增 `djot--strip-trailing-close-p` 与 `djot--html-ends-newline-p` 保持脚注回链与列表项闭合
+      逐字节等价；文本转义采用 1 字节 `string-search`（命中 C `memchr` 避免中文 UTF-8 正则逐字解码）
+      并对 Pull 解析器补充整篇无 `&`/`<`/`>` 时的 `need-escape` 零转义快路径。同步更新
+      [test/djot-tests.el](../test/djot-tests.el) 3 处旧工作缓冲区白盒断言与
+      [spec/conformance.zh-CN.md](../spec/conformance.zh-CN.md) 2 处符号名。
+    - **B6-2（内联空白判断与热循环 fixnum `eq`）**：删除 `djot--hspace-table` 与
+      `djot--ws-table`，将 `djot--hspace-p` 改为 `(or (eq ch ?\s) (eq ch ?\t))`、
+      `djot--ws-char-p` 改为 `(and (<= ch ?\s) (or (eq ch ?\s) (eq ch ?\n) (eq ch ?\t) (eq ch ?\r)))`；
+      将 `djot--paren-slot` / `djot--bracket-slot` 改为编译期宏常量 `0`/`1`；将
+      `djot--block-parse`、`djot--pass1-process-line`、`djot--list-marker-match`、
+      `djot--ordered-marker-match`、`djot--heading-bounds`、`djot--paragraph-last-end`、
+      `djot--slices-contiguous-last`、`djot--find-matching-backticks`、`djot--push-inlines`
+      等热循环字符/偏移 `=`/`/=` 替换为 `eq`（消除 `.eln` 中的 `Feqlsign` 外部 C 调用）。
+    - **B6-3（瘦身 `djot--push-inlines` 与收拢 `djot--inline-read-*` 参数面）**：抽出
+      `djot--flush-chunks` 冷路径并去除循环内 9 处恒假整串判断（`djot--push-inlines` 字节码
+      由 3,272 B 降至 **2,761 B**）；将 `str`/`ctx`/`beg`/`len` 收入 `djot--istate`（改为位置
+      构造器），5 个 `djot--inline-read-*` 全部收拢为 `FIXED(5..7)` 参数且免除调用前 `save-state`。
+    - **B6-4（`djot--edit-rebuild` 消除重复 `oclosure` 检查与无脚注空扫）**：在
+      [djot-incremental.el](../djot-incremental.el) 复用已解包 `pstate` 并以 `djot--edit-record-notes`
+      替代 `djot--edit-take-events`（消除每块 `djot-parser-p` 查表），对不含 `"[^"` 的文档直接短路
+      逐事件 `'footnote-ref` 扫描。
+    - **B6-5（精简 `cl-defstruct` 产物）**：为 [djot.el](../djot.el) 与
+      [djot-incremental.el](../djot-incremental.el) 全部 36 个 `cl-defstruct` 补加 `(:copier nil)`
+      移除 36 个未使用 copier；经 `macroexpand-1` 实测确认 Emacs 32 对 `:read-only t` 会额外生成
+      `gv-define-expander` 错误闭包反而增大 `.elc`（+3.9%），故不启用 `:read-only t`。
+    - **已排雷不采纳项**：实测确认重排 `pcase`（`Bswitch` 在 `.eln` 展开的线性 `if` 链）收益可忽略
+      （0.596 vs 0.615 ms），文件级开启 `native-comp-speed 3` 仅提速 2.3%–6.5% 且破坏可 advice 性，
+      均未采纳。
+  - **验证**（本地 Emacs 32.0.50 MPS + `NATIVE_COMP`，未跑远程 CI / 57,325 扩展语料）：
+    - 严格字节编译 7 核心/测试文件（`byte-compile-warnings t byte-compile-error-on-warn t`）：**0 警告**；
+      修改文件全部 <= 80 列；`git diff --check` 零告警；
+    - 字节码 ERT+Spec+Guide **336/336**（1 skipped `djot-spec-differential`）、原生编译 ERT+Spec+Guide
+      **336/336**（1.02s）、源码 ERT **259/259**、深度检查 **12/12** 全通过；
+    - 增量编辑回放压测：**46,854 次**编辑与重绘区间（容器 8,095 + 跨段 12,523 + 脚注 3,200 +
+      路径与批处理 20,702 + 选区 2,334）全部 **0 差异**；
+    - `python test/corpus/check.py`：14,500 例保持 **14,021 一致 / 479 差异（0 回退）**，双路径一致；
+    - `spec/snapshot.py`、`spec/links.py --refresh`、`spec/links.py` 全部通过；
+    - 空闲机器 3×5 轮交替同批 A/B 中位数对照（`182a46e` → B6，256 MiB GC 阈值、0 GC）：
+      - **原生编译（`.eln`）**：`pass1-sy` 0.557 → **0.508 ms**（-8.8%），`parse-qs` 0.080 → **0.075 ms**（-5.8%），`html-qs` 0.119 → **0.097 ms**（**-18.1%**），`parse-cs` 0.169 → **0.149 ms**（-11.3%），`html-cs` 0.237 → **0.168 ms**（**-28.9%**），`e2h-cs` 0.049 → **0.034 ms**（**-30.3%**），`html-sy` 1.229 → **1.137 ms**（-7.5%），`parse-sy10` 18.151 → **14.030 ms**（**-22.7%**），`html-sy10` 20.103 → **14.163 ms**（**-29.5%**），`e2h-sy10` 2.747 → **2.386 ms**（-13.1%），`parse-cjk` 18.205 → **9.985 ms**（**-45.2%**），`html-cjk` 20.559 → **13.571 ms**（**-34.0%**），`rebuild-sy10` 40.562 → **27.610 ms**（**-31.9%**），`edit-para-sy10` 0.865 → **0.684 ms**（**-20.9%**）；
+      - **字节码（`.elc`）**：`html-qs` 0.347 → **0.332 ms**（-4.3%），`e2h-cs` 0.091 → **0.075 ms**（**-17.0%**），`parse-sy10` 30.887 → **30.108 ms**（-2.5%），`e2h-sy10` 5.427 → **4.805 ms**（**-11.5%**），`parse-cjk` 24.021 → **21.521 ms**（**-10.4%**），`rebuild-sy10` 44.640 → **40.485 ms**（-9.3%），`edit-para-sy10` 1.049 → **0.943 ms**（**-10.1%**）；
+      - 产物大小：`djot.elc` 342,003 → 344,268 B（+0.7%），`djot-incremental.elc` 100,967 → 100,618 B（-0.3%），`djot.eln` 967,707 → 994,985 B（+2.8%），`djot-incremental.eln` 351,792 → 353,843 B（+0.6%）。
 
 ## C. `djot-mode` 日常写作体验补齐
 

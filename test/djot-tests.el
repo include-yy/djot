@@ -1523,7 +1523,6 @@
     (insert "Before\n\nHello *world* & 世界!\n\nAfter")
     (let* ((source (buffer-string))
            (expected (djot-render-html source))
-           (djot--html-work-buffer nil)
            (out-buf (djot-render-buffer)))
       (unwind-protect
           (progn
@@ -1539,8 +1538,7 @@
               (should (equal (buffer-string)
                              (concat
                               "<p>Hello <strong>world</strong>"
-                              " &amp; 世界!</p>\n"))))
-            (should-not djot--html-work-buffer))
+                              " &amp; 世界!</p>\n")))))
         (kill-buffer out-buf)))))
 
 (ert-deftest djot-test-insert-html-boundaries ()
@@ -1648,14 +1646,12 @@
          (dst (expand-file-name "in.html" dir))
          (text "中文 & *text*[^x]\n\n[^x]: <tag>\n")
          (expected (encode-coding-string (djot-render-html text) 'utf-8-unix))
-         (djot--html-work-buffer nil)
          (fail (lambda (&rest _) (error "Test rendering failure"))))
     (unwind-protect
         (progn
           (let ((coding-system-for-write 'utf-8-dos))
             (with-temp-file src (insert text)))
           (should (equal (djot-render-file src) dst))
-          (should-not djot--html-work-buffer)
           ;; If a failed render writes anything, it will differ from the
           ;; HTML already on disk.
           (with-temp-file src (insert "different content"))
@@ -4554,45 +4550,36 @@ and complete source path, allowing for the shift of the suffix."
     (princ (format "Checked %d note edits, %d local\n" edits local))))
 
 (ert-deftest djot-test-propertized-and-read-only-input ()
-  "Strip text properties on entry and keep the HTML work buffer healthy."
-  (let ((djot--html-work-buffer nil))
-    (unwind-protect
-        (let* ((plain "Hello *world* & <tag>")
-               (prop (propertize plain 'face 'bold 'read-only t 'foo 'bar))
-               (mid (concat "plain " (propertize "a & b" 'read-only t)))
-               (evs (djot-parse prop))
-               (html (djot-render-html prop)))
-          (should (equal html (djot-render-html plain)))
-          (should-not (text-properties-at 0 html))
-          (should-not (next-property-change 0 html))
-          (dolist (ev evs)
-            (when (eq (car ev) 'str)
-              (should-not (text-properties-at 0 (cadr ev)))
-              (should-not (next-property-change 0 (cadr ev)))))
-          (should (equal (djot-render-html mid) "<p>plain a &amp; b</p>\n"))
-          ;; Hand-crafted events carrying read-only text must not poison reuse.
-          (let ((raw-evs (list '(start paragraph nil)
-                               (list 'str (propertize "x & y" 'read-only t))
-                               '(end paragraph))))
-            (let ((out (djot-events-to-html raw-evs)))
-              (should (equal out "<p>x &amp; y</p>\n"))
-              (should-not (text-properties-at 0 out))
-              (should-not (next-property-change 0 out))))
-          ;; A failed render leaves the scratch buffer clean for the next call.
-          (should-error (djot-events-to-html (list '(str (bad)))))
-          (should (equal (djot-render-html "plain") "<p>plain</p>\n"))
-          (should (buffer-live-p djot--html-work-buffer))
-          (should (zerop (with-current-buffer djot--html-work-buffer
-                           (buffer-size))))
-          ;; Oversized renders release the scratch buffer instead of keeping it.
-          (let* ((saved djot--html-work-buffer)
-                 (big (make-string (+ djot--html-work-buffer-max-size 16) ?a)))
-            (should (= (length (djot-render-html big))
-                       (+ (length big) 8)))
-            (should-not djot--html-work-buffer)
-            (should-not (buffer-live-p saved))))
-      (when (buffer-live-p djot--html-work-buffer)
-        (kill-buffer djot--html-work-buffer)))))
+  "Strip text properties on entry and render HTML without scratch buffers."
+  (let* ((plain "Hello *world* & <tag>")
+         (prop (propertize plain 'face 'bold 'read-only t 'foo 'bar))
+         (mid (concat "plain " (propertize "a & b" 'read-only t)))
+         (evs (djot-parse prop))
+         (html (djot-render-html prop)))
+    (should (equal html (djot-render-html plain)))
+    (should-not (text-properties-at 0 html))
+    (should-not (next-property-change 0 html))
+    (dolist (ev evs)
+      (when (eq (car ev) 'str)
+        (should-not (text-properties-at 0 (cadr ev)))
+        (should-not (next-property-change 0 (cadr ev)))))
+    (should (equal (djot-render-html mid) "<p>plain a &amp; b</p>\n"))
+    ;; Hand-crafted events carrying read-only text render cleanly without props.
+    (let* ((raw-evs (list '(start paragraph nil)
+                          (list 'str (propertize "x & y" 'read-only t))
+                          '(end paragraph)))
+           (out (djot-events-to-html raw-evs)))
+      (should (equal out "<p>x &amp; y</p>\n"))
+      (should-not (text-properties-at 0 out))
+      (should-not (next-property-change 0 out)))
+    ;; A failed render does not affect subsequent renders.
+    (should-error (djot-events-to-html (list '(str (bad)))))
+    (should (equal (djot-render-html "plain") "<p>plain</p>\n"))
+    (should-not (get-buffer " *djot-html-work*"))
+    ;; Oversized renders succeed without creating any hidden work buffer.
+    (let ((big (make-string (+ (* 256 1024) 16) ?a)))
+      (should (= (length (djot-render-html big)) (+ (length big) 8)))
+      (should-not (get-buffer " *djot-html-work*")))))
 
 (ert-deftest djot-test-roman-numeral-lists ()
   "Match djot.js and jotdown right-to-left Roman numeral conversion."

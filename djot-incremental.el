@@ -17,11 +17,11 @@
 (require 'djot)
 
 ;; Shared [beg end shift] prefix for deferred-offset range and block indexes.
-(cl-defstruct (djot--node (:type vector) (:constructor nil))
+(cl-defstruct (djot--node (:type vector) (:constructor nil) (:copier nil))
   "Deferred-offset range/block prefix [BEG END SHIFT]."
   beg end shift)
 
-(cl-defstruct (djot--rule (:type vector)
+(cl-defstruct (djot--rule (:type vector) (:copier nil)
                           (:constructor djot--make-rule
                            (kind links &optional slot extra single)))
   "Local reparse metadata for an editable range.
@@ -32,35 +32,37 @@ SLOT is the container item index, if any.  EXTRA stores fence data for
 SINGLE marks a single-line list item paragraph."
   kind links slot extra single)
 
-(cl-defstruct (djot--range (:type vector) (:include djot--node)
+(cl-defstruct (djot--range (:type vector) (:include djot--node) (:copier nil)
                            (:constructor djot--make-range
                             (beg end shift chunk rule dirty)))
   "Independently editable range [BEG END SHIFT CHUNK RULE DIRTY].
 CHUNK is the 0-based index of this range's event list in `chunks'."
   chunk rule dirty)
 
-(cl-defstruct (djot--block (:type vector) (:include djot--node)
+(cl-defstruct (djot--block (:type vector) (:include djot--node) (:copier nil)
                            (:constructor nil))
   "Top-level block index entry [BEG END SHIFT TYPE &optional ITEMS]."
   type items)
 
-(cl-defstruct (djot--damage (:type vector) (:constructor nil))
+(cl-defstruct (djot--damage (:type vector) (:constructor nil) (:copier nil))
   "Pending font-lock damage interval [TICK BEG END SHIFT]."
   tick beg end shift)
 
-(cl-defstruct (djot--span (:type vector) (:constructor nil))
+(cl-defstruct (djot--span (:type vector) (:constructor nil) (:copier nil))
   "Coalesced outer edit span [TICK BEG END DELTA]."
   tick beg end delta)
 
-(cl-defstruct (djot--srow (:type vector) (:constructor nil))
+(cl-defstruct (djot--srow (:type vector) (:constructor nil) (:copier nil))
   "Source-index tree row [BEG END TYPE OPEN-END CLOSE-BEG PARENT]."
   beg end type open-end close-beg parent)
 
-(cl-defstruct (djot--prose-parts (:type vector) (:constructor nil))
+(cl-defstruct (djot--prose-parts (:type vector) (:constructor nil)
+                                 (:copier nil))
   "Reparsed prose replacement parts [EVENTS RANGES BLOCKS]."
   events ranges blocks)
 
-(cl-defstruct (djot--cache (:type vector) (:constructor djot--make-cache))
+(cl-defstruct (djot--cache (:type vector) (:copier nil)
+                           (:constructor djot--make-cache))
   "Per-buffer incremental parse and source-index cache.
 CHUNKS is a vector of immutable event lists in document order, followed
 by TAIL (closing sections and footnote bodies).  INDEX and BLOCKS are
@@ -366,15 +368,11 @@ block entry."
         (setq finish (1- finish)))
       (djot--make-range beg finish 0 chunk rule nil))))
 
-(defun djot--edit-take-events (parser)
-  "Take PARSER's forward event queue and record its footnote references."
-  (let* ((pstate (djot--parser-state parser))
-         (events (djot--pstate-events pstate)))
-    (setf (djot--pstate-events pstate) nil)
-    (dolist (event events)
-      (when (eq (car event) 'footnote-ref)
-        (djot--record-footnote-ref pstate (cadr event))))
-    events))
+(defun djot--edit-record-notes (pstate events)
+  "Record any footnote references in EVENTS onto PSTATE."
+  (dolist (event events)
+    (when (eq (car event) 'footnote-ref)
+      (djot--record-footnote-ref pstate (cadr event)))))
 
 (defun djot--edit-ir-block-type (ir)
   "Map top-level IR node to the public block-index type symbol."
@@ -645,9 +643,10 @@ events.  Reject lazy continuations, nested blocks and `]:' definitions."
 Uses the buffer cursor for O(1) multibyte-safe line boundaries while
 keeping nested source positions lazy."
   (let* ((src (buffer-substring-no-properties (point-min) (point-max)))
+         (has-notes (string-search "[^" src))
          (parser (djot--make-parser src))
          (pstate (djot-parser--state parser))
-         (ctx (djot--parser-ctx parser))
+         (ctx (djot-parser--ctx parser))
          (ir-blocks (djot-parser--blocks parser))
          (ir-count (length ir-blocks))
          chunks-rev ranges blocks
@@ -668,8 +667,7 @@ keeping nested source positions lazy."
           (let ((ev (nreverse (djot--emit-ir-range
                                ir-blocks cursor next ctx nil pstate))))
             (when ev
-              (setf (djot--pstate-events pstate) ev)
-              (setq ev (djot--edit-take-events parser))
+              (when has-notes (djot--edit-record-notes pstate ev))
               (let* ((opener (car ev))
                      (parts
                       (cond
@@ -707,9 +705,12 @@ keeping nested source positions lazy."
     (setf (djot--pstate-cursor pstate) ir-count)
     ;; Closing sections and footnote bodies come from the normal pull
     ;; reader.  A footnote may itself enqueue another referenced note.
-    (let (tail-batches tail)
-      (while (progn (djot--parser-refill pstate) (djot--pstate-events pstate))
-        (push (djot--edit-take-events parser) tail-batches))
+    (let (tail-batches tail batch)
+      (while (progn (djot--parser-refill pstate)
+                    (setq batch (djot--pstate-events pstate)))
+        (setf (djot--pstate-events pstate) nil)
+        (when has-notes (djot--edit-record-notes pstate batch))
+        (push batch tail-batches))
       (dolist (batch tail-batches)
         (setq tail (append batch tail)))
       (let* ((new (vconcat (nreverse blocks)))
