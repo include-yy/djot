@@ -1,0 +1,6 @@
+label,version,build,revision,units,jit,timer,mi,idle,exe_sha256
+installed,32.0.50,7,0ce5e0dbec2244d9c499e969a9ba0c5b3c2cabcd,56,byte,native,0,0,95040c0d3c54c643010bb7cfe7a7290132e84d116125a7fc42e95cf6e973bdc2
+stock,32.0.50,1,,127,native,other,0,0,b3980eb1700bcbf97a952093fe465d34fde4928d1bba219db7f3e8cce90fe110
+ucrt,32.0.50,1,,127,native,other,0,0,b00125e241b8fb519714cf5533db472e7f09d921fff50471fd31a41229d7c0c5
+arena,32.0.50,2,cf7c31e186b7201567b086bbe7b2d5c0a4e4b0b5,127,native,other,0,0,0cfe0307b53102237fa5ee8425688df845cd5f980d4b3151b3bda74f8eae3d43
+mi,32.0.50,1,,132,native,native,1,0,ad7b88ca37615934520fef29c3305f892bd5e05cc40dc8df89acb095a6cc3910
