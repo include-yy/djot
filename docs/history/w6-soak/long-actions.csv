@@ -1,0 +1,8 @@
+profile,code,run,kind,steps,total_us,ops_per_s,p50,p99,p999,max_us,over_8ms,over_16ms,worst_cycle,worst_step,worst_action
+hybrid,native,1,insert,84000,83688869,1003.72,789,9531,16219,171281,1171,91,110,385,insert
+hybrid,native,1,delete,12000,16913682,709.48,1299,8126,17194,52127,122,21,88,127,delete
+hybrid,native,1,preview,12000,2580197,4650.81,195,380,8813,37430,17,2,66,348,preview
+hybrid,native,1,undo,12000,24278955,494.26,1871,9868,19843,244565,160,34,87,929,undo
+hybrid,native,1,mode,120,322405,372.2,1930,14181,14764,14764,9,0,9,1000,mode
+hybrid,native,1,close,600,35000,17142.86,53,212,272,272,0,0,13,1001,close
+hybrid,native,1,open,600,1239487,484.07,1237,19683,36240,36240,22,12,30,1010,open

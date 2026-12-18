@@ -1,0 +1,7 @@
+build,mode,revision,exe_sha256,dumped,native_units,pdump_bufs_ok,indirect_checks,indirect_ok,mixed_ops,mixed_sha256,oom_str_err,oom_buf_err,oom_ok
+stock,default,,b3980eb1700bcbf9,True,95,True,11,True,400,c3e89bdb59fe34a3,error,error,True
+stock,explicit-pdmp,,b3980eb1700bcbf9,True,95,True,11,True,400,c3e89bdb59fe34a3,error,error,True
+hybrid,default,cf7c31e186b,0cfe0307b5310223,True,95,True,11,True,400,c3e89bdb59fe34a3,error,error,True
+hybrid,explicit-pdmp,cf7c31e186b,0cfe0307b5310223,True,95,True,11,True,400,c3e89bdb59fe34a3,error,error,True
+mi,default,,ad7b88ca37615934,True,100,True,11,True,400,c3e89bdb59fe34a3,error,error,True
+mi,explicit-pdmp,,ad7b88ca37615934,True,100,True,11,True,400,c3e89bdb59fe34a3,error,error,True
