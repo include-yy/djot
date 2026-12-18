@@ -26,12 +26,13 @@
 
 (defun djot-query--slots ()
   "Count retained vector slots for block lookup, excluding shared events."
-  (let ((slots (+ (length djot--edit-blocks) (length djot-query--plan))))
+  (let* ((blocks (and djot--edit-cache (djot--cache-blocks djot--edit-cache)))
+         (slots (+ (length blocks) (length djot-query--plan))))
     (mapc (lambda (row)
             (setq slots (+ slots (length row)))
             (when (> (length row) 4)
               (setq slots (+ slots (* 5 (length (aref row 4)))))))
-          djot--edit-blocks)
+          blocks)
     (mapc (lambda (record)
             (when (vectorp record)
               (setq slots (+ slots 2 (* 5 (length (aref record 1)))))))
@@ -60,13 +61,15 @@
                     (insert text)
                     (goto-char pos)
                     (djot-incremental-mode 1)
-                    (list (djot-source-path-at-point) djot--edit-blocks))))
+                    (list (djot-source-path-at-point)
+                          (djot--cache-blocks djot--edit-cache)))))
       (unless (and (equal-including-properties events (djot-parse text))
                    (equal (djot-events-to-html events) (djot-render-html text))
                    (equal (car fresh) path)
                    ;; Local edits may leave lazy offsets in the block vector.
                    (or (eq op 'edit-path)
-                       (equal (cadr fresh) djot--edit-blocks)))
+                       (equal (cadr fresh)
+                              (djot--cache-blocks djot--edit-cache))))
         (error "Inconsistent result for %s" op)))))
 
 (defun djot-query--case (site op)
@@ -98,9 +101,11 @@
                   (setq trace
                         (append djot-query--reads
                                 (list (djot-query--slots)
-                                      (if djot--edit-paths
-                                          (hash-table-count djot--edit-paths)
-                                        0))))
+                                      (let ((paths (and djot--edit-cache
+                                                        (djot--cache-paths
+                                                         djot--edit-cache))))
+                                        (if paths (hash-table-count paths)
+                                          0)))))
                   (djot-query--verify op)))
                ((= i 1)
                 (setq alloc (djot-bench--event-allocations

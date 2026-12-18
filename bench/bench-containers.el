@@ -49,20 +49,25 @@
     (insert "x")
     (if (eq mode 'warm)
         (djot-commands--paint)
-      (let ((case-fold-search nil)) (djot--edit-refresh 'paint))
+      (let ((case-fold-search nil)) (djot--edit-refresh))
       ;; Both cold cases discard the previous source index before the
       ;; edit.  Use the same damage interval for both.  Ignore the item
       ;; vector only while locating positions in the whole-list control.
-      (let ((djot--edit-blocks
-             (if (eq mode 'whole)
-                 (vector (substring (aref djot--edit-blocks 0) 0 4))
-               djot--edit-blocks)))
-        (djot-commands--paint)))))
+      (let* ((cache djot--edit-cache)
+             (orig (djot--cache-blocks cache)))
+        (unwind-protect
+            (progn
+              (when (eq mode 'whole)
+                (setf (djot--cache-blocks cache)
+                      (vector (substring (aref orig 0) 0 4))))
+              (djot-commands--paint))
+          (setf (djot--cache-blocks cache) orig))))))
 
 (defun djot-containers--trace (mode)
   "Check text, source indexes and faces outside the timed operation."
   (let* ((old (djot-buffer-events)) (saved (copy-tree old t))
-         (ctx djot--edit-context) (paint 0) (body 0) (source 0)
+         (ctx (djot--cache-context djot--edit-cache)) (paint 0) (body 0)
+         (source 0)
          (read (lambda (beg end &optional kind)
                  (if (eq kind 'source)
                      (setq source (+ source (- end beg)))
@@ -76,7 +81,8 @@
       (advice-remove 'djot--edit-lines read)
       (advice-remove 'djot--font-lock-match match))
     (djot-commands--check old saved)
-    (list (if (eq ctx djot--edit-context) 0 1) body source paint)))
+    (list (if (eq ctx (djot--cache-context djot--edit-cache)) 0 1)
+          body source paint)))
 
 (defun djot-containers--measure (name text n mode)
   "Measure the middle of N repeated units in TEXT."
@@ -91,9 +97,10 @@
             (progn
               (unless (eq mode 'first)
                 (djot-commands--warm)
-                (unless (= 1 (length djot--edit-blocks))
+                (unless (= 1 (length (djot--cache-blocks djot--edit-cache)))
                   (error "Expected one container for %s" name))
-                (unless (eq mode 'warm) (setq djot--edit-paths nil)))
+                (unless (eq mode 'warm)
+                  (setf (djot--cache-paths djot--edit-cache) nil)))
               (cond
                ((zerop i)
                 (if (eq mode 'first)

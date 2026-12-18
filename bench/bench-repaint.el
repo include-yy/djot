@@ -20,13 +20,13 @@
 (defun djot-repaint--run (phase)
   (unless (eq phase 'paint) (insert "x"))
   (if (eq phase 'index)
-      (let ((case-fold-search nil)) (djot--edit-refresh 'paint))
+      (let ((case-fold-search nil)) (djot--edit-refresh))
     (font-lock-ensure (1- (point)) (point))))
 
 (defun djot-repaint--trace (phase)
   "Count JIT notification and actual matcher characters outside timing."
   (let* ((old (djot-buffer-events)) (saved (copy-tree old t))
-         (ctx djot--edit-context) (painted 0) notified
+         (ctx (djot--cache-context djot--edit-cache)) (painted 0) notified
          (count (lambda (end) (setq painted (+ painted (- end (point))))))
          (notice (lambda (bounds)
                    (setq notified (- (cdr bounds) (car bounds)))
@@ -41,7 +41,7 @@
       (advice-remove 'djot--font-lock-after-change notice))
     (when (eq phase 'index) (djot-repaint--run 'paint))
     (let ((text (buffer-substring-no-properties 1 (point-max))))
-      (unless (and (eq ctx djot--edit-context)
+      (unless (and (eq ctx (djot--cache-context djot--edit-cache))
                    (equal-including-properties (djot-buffer-events)
                                                (djot-parse text))
                    (equal (djot-events-to-html (djot-buffer-events))

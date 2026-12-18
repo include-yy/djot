@@ -11,14 +11,7 @@
 ;;; Code:
 
 (require 'djot)
-(declare-function djot-block-at-point "djot-incremental" ())
-(declare-function djot-incremental-mode "djot-incremental" (&optional arg))
-(declare-function djot-buffer-events "djot-incremental" ())
-(defvar djot--edit-index)
-(defvar djot--edit-blocks)
-(defvar djot--edit-context)
-(defvar djot--edit-result)
-(defvar djot--edit-groups)
+(require 'djot-incremental)
 
 (defun djot-memory--guides (report)
   "Call REPORT with each guide's name and text."
@@ -225,9 +218,12 @@ point is missing or ambiguous.  Never write to the loaded file."
   "Account for old indexes plus STARTS and new RANGES and BLOCKS.
 One index slot per entry, six slots per range, four per block.
 During a rebuild the new entries still live in lists before edit-clear."
-  (let* ((r (length djot--edit-index)) (b (length djot--edit-blocks))
-         (cells (+ r b (djot-memory--entry-slots djot--edit-index)
-                   (djot-memory--entry-slots djot--edit-blocks))))
+  (let* ((cache djot--edit-cache)
+         (cur-idx (and cache (djot--cache-index cache)))
+         (cur-blk (and cache (djot--cache-blocks cache)))
+         (r (length cur-idx)) (b (length cur-blk))
+         (cells (+ r b (djot-memory--entry-slots cur-idx)
+                   (djot-memory--entry-slots cur-blk))))
     (djot-memory--peak 'cells (+ cells (length starts)
                                  (djot-memory--entry-slots ranges)
                                  (djot-memory--entry-slots blocks)))
@@ -236,19 +232,23 @@ During a rebuild the new entries still live in lists before edit-clear."
 
 (defun djot-memory--watch-index ()
   "Track cache roots and entries, checking integer bounds and lazy shifts."
-  (djot-memory--track djot--edit-result 'snapshot)
-  (djot-memory--track djot--edit-index 'ranges)
-  (djot-memory--track djot--edit-blocks 'blocks)
-  (djot-memory--track djot--edit-context 'context)
-  (djot-memory--track (aref (djot--ctx-lines djot--edit-context) 0) 'line)
-  (djot-memory--track djot--edit-groups 'groups)
-  (dolist (index (list djot--edit-index djot--edit-blocks))
-    (mapc (lambda (entry)
-            (dotimes (i 3)
-              (unless (integerp (aref entry i))
-                (error "Noninteger position or shift")))
-            (djot-memory--track entry 'entry))
-          index)))
+  (let* ((cache djot--edit-cache)
+         (idx (djot--cache-index cache))
+         (blks (djot--cache-blocks cache))
+         (ctx (djot--cache-context cache)))
+    (djot-memory--track (djot--cache-result cache) 'snapshot)
+    (djot-memory--track idx 'ranges)
+    (djot-memory--track blks 'blocks)
+    (djot-memory--track ctx 'context)
+    (djot-memory--track (djot--ctx-src ctx) 'line)
+    (djot-memory--track (djot--cache-chunks cache) 'groups)
+    (dolist (index (list idx blks))
+      (mapc (lambda (entry)
+              (dotimes (i 3)
+                (unless (integerp (aref entry i))
+                  (error "Noninteger position or shift")))
+              (djot-memory--track entry 'entry))
+            index))))
 
 (defun djot-memory--check-events ()
   "Check the refreshed snapshot and record the size of both indexes."
@@ -259,8 +259,12 @@ During a rebuild the new entries still live in lists before edit-clear."
 (defun djot-memory--local-edits ()
   "Replace the first event group repeatedly, discarding old snapshots."
   (dotimes (_ 32)
-    (djot-memory--track djot--edit-result 'snapshot)
-    (djot-memory--track (car (aref (aref djot--edit-index 0) 3)) 'group)
+    (let ((cache djot--edit-cache))
+      (djot-memory--track (djot--cache-result cache) 'snapshot)
+      (djot-memory--track
+       (aref (djot--cache-chunks cache)
+             (djot--range-chunk (aref (djot--cache-index cache) 0)))
+       'group))
     (goto-char 3)
     (insert "x")
     (djot-memory--check-events)))

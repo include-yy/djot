@@ -132,7 +132,8 @@ paragraph with many words to wrap.~" fill)
 (defun djot-commands--trace (name stage steps a b)
   "Trace one refresh interval, then compare with a fresh parse."
   (let* ((snapshot (djot-buffer-events)) (saved (copy-tree snapshot t))
-         (old (buffer-chars-modified-tick)) (context djot--edit-context)
+         (old (buffer-chars-modified-tick))
+         (context (djot--cache-context djot--edit-cache))
          (phase 'command) (count 0) before after reads paints triggers ticks
          failure reasons structure
          (probes
@@ -146,7 +147,8 @@ paragraph with many words to wrap.~" fill)
                    (push (format "a%d" (buffer-chars-modified-tick)) ticks)
                    (push (format "%d:%d:%d" beg end len) after)
                    ;; Inspect pending data before the hook consumes it.
-                   (let ((p djot--edit-pending))
+                   (let ((p (and djot--edit-cache
+                                 (djot--cache-pending djot--edit-cache))))
                      (unless failure
                        (setq failure
                              (cond
@@ -157,28 +159,30 @@ paragraph with many words to wrap.~" fill)
                                'mismatch)
                               ((not (car p)) 'no-slot)))))))
            (list 'djot--edit-refresh :before
-                 (lambda (&optional _request)
-                   (when (or djot--edit-dirty
-                             (not (eq (buffer-chars-modified-tick)
-                                      djot--edit-tick)))
-                     (push phase triggers))))
+                 (lambda ()
+                   (let ((c djot--edit-cache))
+                     (when (or (not c) (djot--cache-dirty c)
+                               (not (eq (buffer-chars-modified-tick)
+                                        (djot--cache-tick c))))
+                       (push phase triggers)))))
            (list 'djot--edit-rebuild :before
                  (lambda ()
-                   (setq count (1+ count))
-                   (push (cond ((bound-and-true-p djot--edit-span)
-                                'span-rejected)
-                               ((bound-and-true-p djot--edit-join)
-                                'join-rejected)
-                               ((not djot--edit-tick) (or failure 'invalid))
-                               (djot--edit-dirty 'reparse-rejected)
-                               (t 'stale))
-                         reasons)
-                   (setq failure nil)))
+                   (let ((c djot--edit-cache))
+                     (setq count (1+ count))
+                     (push (cond ((and c (djot--cache-span c))
+                                  'span-rejected)
+                                 ((not (and c (djot--cache-tick c)))
+                                  (or failure 'invalid))
+                                 ((djot--cache-dirty c) 'reparse-rejected)
+                                 (t 'stale))
+                           reasons)
+                     (setq failure nil))))
            (list 'djot--edit-commit-prose :before
-                 (lambda (change)
+                 (lambda (_cache change)
                    (when change
                      (let ((n (length (aref change 3)))
-                           (old-n (length djot--edit-index)))
+                           (old-n (length (djot--cache-index
+                                           djot--edit-cache))))
                        (push (cond ((< n old-n) 'join)
                                    ((> n old-n) 'split)
                                    (t 'replace))
@@ -202,7 +206,8 @@ paragraph with many words to wrap.~" fill)
           (setq phase 'events)
           (djot-buffer-events))
       (dolist (probe probes) (advice-remove (car probe) (nth 2 probe))))
-    (unless (eq (zerop count) (eq context djot--edit-context))
+    (unless (eq (zerop count)
+                (eq context (djot--cache-context djot--edit-cache)))
       (error "Rebuild count disagrees with cache identity"))
     (djot-commands--check snapshot saved)
     (let ((kind (cond ((> count 0) 'full)
@@ -364,11 +369,13 @@ paragraph with many words to wrap.~" fill)
           (unwind-protect
               (progn
                 (djot-commands--warm)
-                (let ((context djot--edit-context))
+                (let ((context (djot--cache-context djot--edit-cache)))
                   (cond
                    ((zerop i)
                     (djot-commands--dense-edit args)
-                    (setq full (not (eq context djot--edit-context)))
+                    (setq full (not (eq context
+                                        (djot--cache-context
+                                         djot--edit-cache))))
                     (unless (equal (djot-buffer-events)
                                    (djot-parse (buffer-string)))
                       (error "Event mismatch for %s" (car case))))
@@ -382,7 +389,10 @@ paragraph with many words to wrap.~" fill)
                     (push (djot-bench--elapsed
                            args 1 #'djot-commands--dense-edit nil)
                           times)))
-                  (unless (eq full (not (eq context djot--edit-context)))
+                  (unless (eq full
+                              (not (eq context
+                                       (djot--cache-context
+                                        djot--edit-cache))))
                     (error "Unstable rebuild for %s" (car case)))))
             (font-lock-mode -1)))))
     (princ (format "%s,%s,%d,%d,%.6f,%s\n" emacs-version (car case)
@@ -443,7 +453,7 @@ Run instrumented trials separately from the end-to-end measurements."
                 (dolist (fn updates) (advice-add fn :around resize))
                 (garbage-collect)
                 (let ((gc gcs-done) (t0 (current-time)) (case-fold-search nil))
-                  (djot--edit-refresh 'paint)
+                  (djot--edit-refresh)
                   (aset cost 2 (float-time (time-since t0)))
                   (setq t0 (current-time))
                   (djot-commands--paint)

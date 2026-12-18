@@ -75,7 +75,9 @@
 
 (defun djot-deps--record (slot)
   "Index the reference, if any, in the generated paragraph at SLOT."
-  (let ((events (car (aref (aref djot--edit-index slot) 3))))
+  (let* ((cache djot--edit-cache)
+         (chunk (djot--range-chunk (aref (djot--cache-index cache) slot)))
+         (events (aref (djot--cache-chunks cache) chunk)))
     (dolist (event events)
       (when-let* ((key (gethash event djot-deps--capture)))
         (puthash key (cons slot (gethash key djot-deps--uses))
@@ -87,29 +89,34 @@
     (djot-block-at-point)
     (when indexed
       (setq djot-deps--uses (make-hash-table :test #'equal))
-      (dotimes (i (length djot--edit-index)) (djot-deps--record i)))))
+      (dotimes (i (length (djot--cache-index djot--edit-cache)))
+        (djot-deps--record i)))))
 
 (defun djot-deps--update-url ()
   "Refresh just the users of the known final, fixed-width URL definition."
-  (let* ((def (djot--link-def-match
+  (let* ((cache djot--edit-cache)
+         (def (djot--link-def-match
                (buffer-substring-no-properties
                 (line-beginning-position) (point-max))))
-         (ctx (copy-sequence djot--edit-context))
+         (ctx (copy-sequence (djot--cache-context cache)))
          (links (copy-hash-table (djot--ctx-links ctx)))
+         (span (djot--cache-span cache))
          (case-fold-search nil))
     (unless (and (equal def '("r" . "/OLD"))
-                 djot--edit-span (zerop (aref djot--edit-span 3)))
+                 span (zerop (djot--span-delta span)))
       (error "Unexpected definition or length change"))
     (puthash "r" (cons (cdr def) nil) links)
-    (aset ctx 0 links)
-    (setq djot--edit-context ctx
-          djot--edit-dirty (gethash "r" djot-deps--uses))
-    (when djot--edit-paths
-      (dolist (slot djot--edit-dirty)
-        (remhash (aref djot--edit-blocks slot) djot--edit-paths)))
-    (unless (djot--edit-refresh-ranges nil)
+    (setf (djot--ctx-links ctx) links
+          (djot--cache-context cache) ctx
+          (djot--cache-dirty cache) (gethash "r" djot-deps--uses))
+    (when-let* ((paths (djot--cache-paths cache))
+                (blocks (djot--cache-blocks cache)))
+      (dolist (slot (djot--cache-dirty cache))
+        (remhash (aref blocks slot) paths)))
+    (unless (djot--edit-refresh-ranges cache)
       (error "Not an independent reference paragraph"))
-    (setq djot--edit-span nil djot--edit-tick (buffer-chars-modified-tick))))
+    (setf (djot--cache-span cache) nil
+          (djot--cache-tick cache) (buffer-chars-modified-tick))))
 
 (defun djot-deps--run (op)
   "Time a cache build, a definition edit or changing the first reference."
@@ -247,12 +254,14 @@
   "Count published reference openers and document-wide definitions in DOC."
   (let* ((writes (make-hash-table :test #'eq))
          (djot-deps--capture (make-hash-table :test #'eq))
-         (djot--definition-function
-          (lambda (table key _line _pos)
-            (when (hash-table-p table)
-              (puthash table (cons key (gethash table writes)) writes))))
-         (parser (djot-parser-create doc))
-         (links (djot--ctx-links (aref parser 4)))
+         (observer
+          (djot--make-observer
+           nil nil
+           (lambda (table key _line _pos)
+             (when (hash-table-p table)
+               (puthash table (cons key (gethash table writes)) writes)))))
+         (parser (djot--make-parser doc nil observer))
+         (links (djot--ctx-links (djot--parser-ctx parser)))
          (initial (hash-table-count links))
          (counts (make-hash-table :test #'equal))
          (notes (make-hash-table :test #'equal))

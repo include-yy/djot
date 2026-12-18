@@ -54,7 +54,7 @@
 (defun djot-structure--trace (text)
   "Check the edit, its inverse and the original snapshot outside timing."
   (let* ((old (djot-buffer-events)) (saved (copy-tree old t))
-         (ctx djot--edit-context) reads rebuilt
+         (ctx (djot--cache-context djot--edit-cache)) reads rebuilt
          (trace (lambda (beg end &optional purpose)
                   (push (format "%s[%d,%d)" (or purpose 'lines) beg end)
                         reads))))
@@ -63,7 +63,7 @@
           (advice-add 'djot--edit-lines :before trace)
           (djot-structure--edit text))
       (advice-remove 'djot--edit-lines trace))
-    (setq rebuilt (if (eq ctx djot--edit-context) 0 1))
+    (setq rebuilt (if (eq ctx (djot--cache-context djot--edit-cache)) 0 1))
     (djot-e3--check old saved)
     (unless (equal (djot-mode-test--faces) (djot-mode-test--fresh-faces))
       (error "Changed faces after edit"))

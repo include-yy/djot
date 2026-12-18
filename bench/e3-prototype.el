@@ -16,28 +16,31 @@
 
 (defun djot-e3--after (fn beg end old)
   "Save a displaced index in the dirty slot until the next refresh."
-  (let* ((pending djot--edit-pending)
+  (let* ((cache djot--edit-cache)
+         (pending (and cache (djot--cache-pending cache)))
          (block (nth 1 pending))
-         (range (and block djot--edit-paths
-                     (aref djot--edit-index (car pending))))
-         (rule (and range (aref range 4)))
-         (key (and (memq (car rule) '(paragraph definition))
-                   (aref djot--edit-blocks block)))
-         (items (and (eq (car rule) 'definition) (aref key 4)))
-         (item (and items (aref items (nth 2 rule))))
-         (data (and key (gethash (or item key) djot--edit-paths))))
+         (paths (and cache (djot--cache-paths cache)))
+         (blocks (and cache (djot--cache-blocks cache)))
+         (range (and block paths
+                     (aref (djot--cache-index cache) (car pending))))
+         (rule (and range (djot--range-rule range)))
+         (rkind (and rule (djot--rule-kind rule)))
+         (key (and (memq rkind '(paragraph definition))
+                   (aref blocks block)))
+         (items (and (eq rkind 'definition) (aref key 4)))
+         (item (and items (aref items (djot--rule-slot rule))))
+         (data (and key (gethash (or item key) paths))))
     (funcall fn beg end old)
-    (when (and key djot--edit-tick)
+    (when (and key (djot--cache-tick cache))
       ;; A second edit before the read invalidates the saved coordinates.
       (aset range 5
             (if (not data) t
               (let ((base (+ (aref key 0)
-                             (cdr (djot--edit-locate
-                                   djot--edit-blocks block t)))))
+                             (cdr (djot--edit-locate blocks block t)))))
                 (when item
                   (setq base (+ base (aref item 0)
                                 (cdr (djot--edit-locate
-                                      items (nth 2 rule) t)))))
+                                      items (djot--rule-slot rule) t)))))
                 (vector (or item key) data base (- end beg old))))))))
 
 (defun djot-e3--lines (text end base)
@@ -117,31 +120,24 @@ change in trailing whitespace.  ROWS are the new inline ranges."
 (defun djot-e3--capture (fn beg end old rule saved)
   "Collect inline rows on the normal, untagged paragraph event path."
   (pcase-let ((`[,key ,data ,base ,delta] saved))
-    (let* (source lines rows ambiguous
-           (djot--source-inline-function
-            (lambda (kind text a z open close)
-              (unless source
-                (setq source text lines (djot-e3--lines text end base)))
-              (if (not (eq text source)) (setq ambiguous t)
-                (push (vector (djot-e3--pos lines a) (djot-e3--pos lines z)
-                              kind (djot-e3--pos lines open)
-                              (djot-e3--pos lines close) nil)
-                      rows))))
+    (let* ((cache djot--edit-cache)
            (events (funcall fn beg end old rule)))
-      (when (and events (not ambiguous))
+      (when (and events cache (djot--cache-paths cache))
         (let ((finish (save-excursion
                         (goto-char end)
                         (skip-chars-backward " \t\r" beg)
                         (- (point) base))))
           (when-let* ((new (djot-e3--splice data (- beg base) finish
-                                            delta rows)))
-            (puthash key new djot--edit-paths)
+                                            delta nil)))
+            (puthash key new (djot--cache-paths cache))
             (setq djot-e3--hits (1+ djot-e3--hits)))))
       events)))
 
 (defun djot-e3--reparse (fn beg end old rule)
-  (let ((saved (and djot-e3--request (not (cdr djot--edit-dirty))
-                    (aref (aref djot--edit-index (car djot--edit-dirty)) 5))))
+  (let* ((cache djot--edit-cache)
+         (dirty (and cache (djot--cache-dirty cache)))
+         (saved (and djot-e3--request dirty (not (cdr dirty))
+                     (aref (aref (djot--cache-index cache) (car dirty)) 5))))
     (if (and (vectorp saved) (car (aref saved 1))
              (or (eq djot-e3--request 'paint)
                  (<= beg (point) end))

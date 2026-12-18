@@ -147,7 +147,8 @@
            (djot--map-source-blocks
             1 (point-max) (lambda (base data) (push (cons base data) rows)))
            (let ((s (prin1-to-string
-                     (list events html djot--edit-blocks rows))))
+                     (list events html
+                           (djot--cache-blocks djot--edit-cache) rows))))
              (princ (secure-hash 'sha256 (encode-coding-string s 'utf-8-unix)))
              (terpri)))))
      docs)))
@@ -223,8 +224,17 @@
 (defun djot-copy--read-slice (text)
   (djot--push-inlines text nil nil t 2 (length text)))
 
+(defun djot-copy--strip-indent (text indent)
+  "Strip up to INDENT leading spaces or one tab from TEXT."
+  (let ((i 0) (len (length text)))
+    (while (and (< i len) (< i indent) (eq (aref text i) ?\s))
+      (setq i (1+ i)))
+    (when (and (zerop i) (> indent 0) (< i len) (eq (aref text i) ?\t))
+      (setq i 1))
+    (if (zerop i) text (substring text i))))
+
 (defun djot-copy--read-trimmed (text)
-  (djot--push-inlines (djot--trim-left-hws (djot--strip-indent text 1))
+  (djot--push-inlines (djot--trim-left-hws (djot-copy--strip-indent text 1))
                       nil nil t))
 
 (defun djot-copy-slices ()

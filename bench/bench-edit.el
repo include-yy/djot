@@ -51,7 +51,8 @@ Otherwise measure elapsed time.  Each edit starts with the original text."
   (let* (rows
          (sample
           (lambda (name action &optional repeats)
-            (let* ((before djot--edit-context)
+            (let* ((before (and djot--edit-cache
+                                (djot--cache-context djot--edit-cache)))
                    (op (lambda (_) (funcall action)))
                    (result
                     (if allocate
@@ -60,7 +61,12 @@ Otherwise measure elapsed time.  Each edit starts with the original text."
                           (mapcar (lambda (x) (- x (pop base)))
                                   (djot-bench--event-allocations nil op)))
                       (djot-bench--elapsed nil (or repeats 1) op nil))))
-              (push (list name (not (eq before djot--edit-context)) result)
+              (push (list name
+                          (not (eq before
+                                   (and djot--edit-cache
+                                        (djot--cache-context
+                                         djot--edit-cache))))
+                          result)
                     rows)))))
     ;; Start with an event snapshot before any explicit block query.
     (with-temp-buffer
@@ -101,7 +107,8 @@ Otherwise measure elapsed time.  Each edit starts with the original text."
       (djot-edit-bench--locate start (car djot-edit-bench--targets))
       (funcall sample 'edit-block
                (lambda () (insert "x") (djot-block-at-point)))
-      (when djot--edit-result (error "Block lookup materialized a snapshot"))
+      (when (and djot--edit-cache (djot--cache-result djot--edit-cache))
+        (error "Block lookup materialized a snapshot"))
       (funcall sample 'assemble #'djot-buffer-events))
     ;; Start each snapshot edit with a fresh pair of indexes.
     (dolist (target djot-edit-bench--targets)
@@ -184,7 +191,8 @@ Use the Park-Miller generator with SEED for reproducible positions."
              (previous initial) (digest saved)
              (local 0))
         (dotimes (i steps)
-          (let ((old djot--edit-context)
+          (let ((old (and djot--edit-cache
+                          (djot--cache-context djot--edit-cache)))
                 (edit (djot-edit-bench--change draw))
                 block current)
             ;; Exercise both entry points for refreshing dirty ranges.
@@ -207,7 +215,10 @@ Use the Park-Miller generator with SEED for reproducible positions."
             (let* ((kind (car edit))
                    (counts (or (gethash kind totals)
                                (puthash kind (vector 0 0) totals)))
-                   (path (if (eq old djot--edit-context) 0 1)))
+                   (path (if (eq old (and djot--edit-cache
+                                          (djot--cache-context
+                                           djot--edit-cache)))
+                             0 1)))
               (when (zerop path) (setq local (1+ local)))
               (aset counts path (1+ (aref counts path))))
             (setq previous current digest (djot-edit-bench--digest current))))
@@ -233,12 +244,14 @@ Use the Park-Miller generator with SEED for reproducible positions."
 
 (defun djot-edit-bench--markers ()
   "Count actual index markers for comparisons with older parsers."
-  (let ((count 0))
-    (dolist (index (list djot--edit-index djot--edit-blocks))
-      (mapc (lambda (entry)
-              (dotimes (i 2)
-                (when (markerp (aref entry i)) (setq count (1+ count)))))
-            index))
+  (let ((count 0) (cache djot--edit-cache))
+    (when cache
+      (dolist (index (list (djot--cache-index cache)
+                           (djot--cache-blocks cache)))
+        (mapc (lambda (entry)
+                (dotimes (i 2)
+                  (when (markerp (aref entry i)) (setq count (1+ count)))))
+              index)))
     count))
 
 (defun djot-bench-edit-rebuild ()
@@ -331,7 +344,7 @@ Paragraphs alternate with read-only lists so the indexes differ in size."
         (djot-block-at-point)
         (let* ((old (djot-buffer-events))
                (digest (djot-edit-bench--digest old))
-               (index djot--edit-index))
+               (index (djot--cache-index djot--edit-cache)))
           (dotimes (batch 25)
             (dotimes (_ 32)
               (setq state (% (* 48271 state) 2147483647))
@@ -344,7 +357,7 @@ Paragraphs alternate with read-only lists so the indexes differ in size."
               (setq count (1+ count)))
             (unless (and (equal (djot-buffer-events)
                                 (djot-parse (buffer-string)))
-                         (eq index djot--edit-index))
+                         (eq index (djot--cache-index djot--edit-cache)))
               (error "Snapshot mismatch or rebuild at %d/%d" size batch))
             (goto-char (point-min))
             (dotimes (i (* 2 size))
@@ -367,7 +380,8 @@ Return non-nil if the original index survived."
     (djot-incremental-mode 1)
     (goto-char pos)
     (djot-block-at-point)
-    (let ((old (djot-buffer-events)) (ctx djot--edit-context))
+    (let ((old (djot-buffer-events))
+          (ctx (djot--cache-context djot--edit-cache)))
       (if (string-empty-p text)
           (delete-region pos (min (+ pos 2) (point-max)))
         (insert text))
@@ -383,7 +397,7 @@ Return non-nil if the original index survived."
                        (let ((djot-incremental-mode nil))
                          (djot-block-at-point)))
           (error "Block mismatch at %d after %d %S in %S" p pos text doc)))
-      (eq ctx djot--edit-context))))
+      (eq ctx (djot--cache-context djot--edit-cache)))))
 
 (defun djot-bench-edit-tables ()
   "Replay independent edits at every position in and around pipe tables."

@@ -28,24 +28,25 @@
   (save-match-data
     (let ((case-fold-search nil))
       (djot--edit-refresh)
-      (dotimes (i (length djot--edit-blocks))
-        (let* ((key (aref djot--edit-blocks i)) (type (aref key 3))
-               (nested (or (eq kind 'mixed)
-                           (and (eq kind 'titles)
-                                (memq type '(blockquote div list
-                                             footnote-definition))))))
-          (when (or nested (eq type 'heading))
-            (let* ((shift (cdr (djot--edit-locate djot--edit-blocks i t)))
-                   (a (+ shift (aref key 0))) (b (+ shift (aref key 1))))
-              (when (eq type 'heading) (funcall fn '@title type a b))
-              (when nested
-                (if (> (length key) 4)
-                    (djot--map-source-blocks
-                     a b (lambda (base data)
-                           (djot-bq--rows kind fn base (cdr data)))
-                     (aref key 4) a)
-                  (let ((data (djot--source-data a b type key)))
-                    (djot-bq--rows kind fn a (cdr data))))))))))))
+      (let ((blocks (djot--cache-blocks djot--edit-cache)))
+        (dotimes (i (length blocks))
+          (let* ((key (aref blocks i)) (type (aref key 3))
+                 (nested (or (eq kind 'mixed)
+                             (and (eq kind 'titles)
+                                  (memq type '(blockquote div list
+                                               footnote-definition))))))
+            (when (or nested (eq type 'heading))
+              (let* ((shift (cdr (djot--edit-locate blocks i t)))
+                     (a (+ shift (aref key 0))) (b (+ shift (aref key 1))))
+                (when (eq type 'heading) (funcall fn '@title type a b))
+                (when nested
+                  (if (> (length key) 4)
+                      (djot--map-source-blocks
+                       a b (lambda (base data)
+                             (djot-bq--rows kind fn base (cdr data)))
+                       (aref key 4) a)
+                    (let ((data (djot--source-data a b type key)))
+                      (djot-bq--rows kind fn a (cdr data)))))))))))))
 
 (defun djot-bq--rows (kind fn base rows)
   (dotimes (i (length rows))

@@ -20,8 +20,10 @@
 (defvar djot-e3--doc nil)
 
 (defun djot-e3--hit (_beg _end _old _rule saved)
-  (when (gethash (aref saved 0) djot--edit-paths)
-    (setq djot-e3--hits (1+ djot-e3--hits))))
+  (when-let* ((cache djot--edit-cache)
+              (paths (djot--cache-paths cache)))
+    (when (gethash (aref saved 0) paths)
+      (setq djot-e3--hits (1+ djot-e3--hits)))))
 
 (defun djot-e3--trace-reuse ()
   "Count successful replacements only in verification and trace runs."
@@ -38,15 +40,16 @@
 
 (defun djot-e3--cache ()
   "Count cached keys, root and child rows, and occupied vector slots."
-  (let ((keys 0) (rows 0) (slots 0))
-    (when djot--edit-paths
+  (let ((keys 0) (rows 0) (slots 0)
+        (paths (and djot--edit-cache (djot--cache-paths djot--edit-cache))))
+    (when paths
       (maphash
        (lambda (_ data)
          (let* ((children (length (cdr data)))
                 (n (+ children (if (car data) 1 0))))
            (setq keys (1+ keys) rows (+ rows n)
                  slots (+ slots children (* n 6)))))
-       djot--edit-paths))
+       paths))
     (list keys rows slots)))
 
 (defun djot-e3--preview ()
@@ -137,7 +140,7 @@
                                            (aref range 1) t)
                     (push (point) sites)
                     (push kind seen)))))
-            djot--edit-index)
+            (djot--cache-index djot--edit-cache))
            (dolist (pos sites)
              (goto-char pos)
              (djot-source-path-at-point)
@@ -162,7 +165,9 @@
         (unwind-protect
             (cond
              (trace
-              (let* ((old (and djot--edit-tick (djot-buffer-events)))
+              (let* ((old (and djot--edit-cache
+                               (djot--cache-tick djot--edit-cache)
+                               (djot-buffer-events)))
                      (saved (copy-tree old t))
                      (djot-e3--counts (make-vector 6 0))
                      (djot-e3--hits 0))
@@ -219,7 +224,7 @@
           (unwind-protect
               (progn
                 (font-lock-ensure)
-                (unless (= n (length djot--edit-index))
+                (unless (= n (length (djot--cache-index djot--edit-cache)))
                   (error "Expected %d local ranges" n))
                 (let* ((old (djot-buffer-events)) (saved (copy-tree old t))
                        (size (buffer-size))

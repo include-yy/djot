@@ -114,9 +114,13 @@ Use no windows, redisplay timers or file visits for these buffers."
       (when (zerop (% i 20))
         (goto-char (aref sites (/ i 20)))
         (unless (eq kind 'render) (undo-boundary)))
-      (let ((ctx djot--edit-context))
+      (let ((ctx (and djot--edit-cache
+                      (djot--cache-context djot--edit-cache))))
         (djot-gc--step kind doc i)
-        (unless (eq (eq kind 'heading) (not (eq ctx djot--edit-context)))
+        (unless (eq (eq kind 'heading)
+                    (not (eq ctx (and djot--edit-cache
+                                      (djot--cache-context
+                                       djot--edit-cache)))))
           (error "Unexpected refresh in %s at %d" kind i))))
     (sleep-for 0.001)
     (when (or diagnostic djot-gc-probe-interval) (igc--process-messages))
