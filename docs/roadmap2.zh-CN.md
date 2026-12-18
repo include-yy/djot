@@ -7,7 +7,7 @@
 累积了不少可读性与维护债务。本轮以**恢复代码清晰度与验证真实性能**为首要主线，
 把地基整理干净后再推进写作体验与实时预览。
 
-**当前下一项是 [B5 清晰架构下的真实性能复核、增量鲁棒性加固与编辑器热点优化](#b-架构升级代码可读性与结构整理本轮主线)。**
+**当前下一项是 [C1 段落重排与注释基础集成](#c-djot-mode-日常写作体验补齐)。**
 
 ## 本轮原则
 
@@ -235,29 +235,26 @@
       `rebuild-sy10`（255 KB）43.213 → 43.415 ms（+0.5%），
       `edit-para-sy10`（255 KB 两次编辑 + 损伤 + 源码路径）0.068 → 0.091 ms（单次编辑 0.045 ms）。
 
-- [ ] **B5 清晰架构下的真实性能复核、增量鲁棒性加固与编辑器热点优化**
-  - **任务**：在 B2–B4 新架构基础上，用字节码与原生编译系统复测解析、渲染和编辑器热点，
-    优先解决**结构性浪费**与**残余脆弱状态机**（只要有更优、更鲁棒的方案就直接替换）：
-    1. 为 [djot--link-at-point](../djot-incremental.el#L1695-L1738) 增加当前块内联外链/自动链接/
-       本地文件快路径，避免点普通链接也触发全文重解析；
-    2. 改善 [djot--edit-provisional-damage](../djot-incremental.el#L94-L116) 与
-       [djot--font-lock-after-change](../djot-mode.el#L246-L253) 在多行普通段落或非白名单块编辑时
-       直接标脏整篇 buffer 的粗放行为；
-    3. 整理 [djot-incremental.el](../djot-incremental.el) 中 `djot--range-rule` 的多态位置列表
-       （`nth 1..4`）为具名 `cl-defstruct`，清掉最后残留的列表版魔术下标；
-    4. 评估并以更鲁棒的方案替换增量层残余脆弱结构（以实测性能与 44,520 次回放压测为准）：
-       - **替换 `groups` 逆序链表 `setcdr` 手工切分/嫁接**（`djot--edit-partition` /
-         `djot--edit-commit-prose`）：改用按块/按槽存储不可变事件批次（替换时换槽而非
-         `setcdr` 断链），消除事件脊柱对齐脆弱性与 `inhibit-quit` 链表嫁接风险；
-       - **评估替代“尾部换行借用 + 平行语法白名单”状态机**（`djot--edit-paragraph-tail` /
-         `djot--edit-prepare-prose` / `djot--edit-paragraph-p` / `djot--edit-body-safe-p` /
-         `djot--edit-definitions` / `djot--edit-container`）：验证直接复用 B2 `djot--block-parse`
-         做局部窗口重解析并核对边界/定义表（有更优且足够快的方案即直接替换，消除与 `djot.el`
-         平行的手写语法白名单）；
-    5. 视字节码与原生编译（native-comp）实测剖面决定是否优化块扫描热点、行内热点或事件拼装开销
-       （有实测收益才做，不做无依据改动）。
-  - **验收**：每项优化与替换附独立前后对照（耗时、分配量、GC、字节码与原生编译），全部回归、
-    编辑回放压测与差分语料零回退。
+- [x] **B5 清晰架构下的真实性能复核、增量鲁棒性加固与编辑器热点优化**
+  - **2026-12-19 完成**（基于 `2f6b21c`）：
+    - **B5-1（`djot--link-at-point` 当前块快路径）**：在 [djot-incremental.el](../djot-incremental.el) 新增 `djot--link-at-point-local`，对 `(not fragment)` 且开启 `djot-incremental-mode` 时直接查当前顶层块并用单块 `djot--edit-parser` 解析；对空白行 / 代码块 / 原始块 / 分隔线 / 链接定义零解析返回 `nil`，对内联 URL 与自动链接直接返回（嵌套引用图片/脚注/`#fragment`/脚注定义准确回退全文扫描，保持与全文解析语义完全一致，且不破坏已缓存 `djot-buffer-events` 身份）。新增 `djot-mode-test-link-fast-path`。
+    - **B5-2（窄化 `djot--edit-provisional-damage`）**：允许普通多行段落第 2+ 行首词之后的单行编辑返回局部重绘区间，同时对可能开启围栏/div/块属性/链接与脚注定义的行首字符（`` ` ``、`~`、`:`、`{`、`[`）及前导空白编辑保持保守回退。在 `djot-mode-test-provisional-damage` 补充多行段落与围栏行回归用例。
+    - **B5-4（增量核心去脆弱化，同时收口 B5-3）**：
+      - 新增 `cl-defstruct djot--rule` 取代多态 cons/list 规则元数据（关闭 B5-3）；
+      - 以按文档顺序排列的不可变事件槽向量 `chunks` + 独立 `tail`（闭合 section 与脚注体）取代逆序链表 `groups` 与 `setcar`/`setcdr` 脊柱嫁接（全文件清零 `setcdr` 脊柱手术），`djot--range` 仅存整数槽下标 `chunk`；
+      - 以 `djot.el` 自身 B2 `djot--block-parse` + `djot--emit-ir-range` 取代手写平行语法白名单（删除 `djot--edit-paragraph-p`、`djot--edit-buf-paragraph-p`、`djot--edit-table-row-p`、`djot--edit-table-lines-p` 及 [djot.el](../djot.el) 中变死代码的 `djot--first-nonblank-char`），表格改用轻量 `djot--edit-table-sig`；`djot--edit-rebuild` 复用缓冲区 O(1) `PT`/`PT_BYTE` 游标避免多字节 `src` 驱逐 `string_char_to_byte` 缓存，同时不再在重建期预扫普通段落与整表行向量；新增 `djot-test-incremental-b2-local-accuracy` 锁定 B2 精确局部复用（如 `*new*` 与段内次行 `[r]: /new`、`# literal`）。
+    - **B5-5（按 ELP 剖面做定点热点优化）**：
+      - Pass 1：[djot.el](../djot.el) 中 `djot--pass1-try-open-list` 改为 `defsubst` 内联快筛、`djot--pass1-try-list-sibling` 调用点增加栈顶 `'list` 守卫、`djot--make-leaf` 改为位置构造器（消除 `djot.elc` 中唯一未内联的运行期 `&key` 构造器调用）；
+      - Pass 2：`djot--inline-read-delimiter` / `label` / `brace` / `quote` 对不可能闭合或无配对字符的触发器直接跳过 `djot--inline-pairs` 哈希表构建；`djot--push-inlines` 改为惰性分配 `djot--istate`；`djot--inline-pairs` 改用 `pcase` 跳转表。
+  - **验证**（本地 Emacs 32.0.50 MPS + `NATIVE_COMP`，未跑远程 CI / 57,325 扩展语料）：
+    - 严格字节编译 7 核心/测试文件：**0 警告**；全部修改文件 <= 80 列；死代码/重复块扫描零死代码、零 `>= 6` 行重复块；
+    - 字节码 ERT+Spec+Guide **336/336**（1 skipped `djot-spec-differential`）、源码 ERT **259/259**、深度检查（limit=400）**12/12**；
+    - 编辑回放压测：**44,520 次**编辑与重绘区间（容器 8,095 + 跨段 12,523 + 脚注 3,200 + 路径与批处理 20,702）全部 **0 差异**；
+    - `python test/corpus/check.py`：14,500 例保持 **14,021 一致 / 479 差异（0 回退）**；
+    - `spec/snapshot.py`、`spec/links.py --refresh`、`spec/links.py`、`git diff --check` 全部通过；
+    - 同批 A/B 对照（`2f6b21c` → B5，64 MiB GC 阈值、0 GC、3 轮中位数）：
+      - **字节码（`.elc`）**：`parse-sy` 2.996 → **2.735 ms**（-8.7%），`html-sy` 3.569 → **3.096 ms**（-13.2%），`parse-sy10` 37.805 → **35.544 ms**（-6.0%），`html-sy10` 41.809 → **37.623 ms**（-10.0%），`parse-cjk` 10.980 → **8.545 ms**（**-22.2%**），`pass1-sy` 1.888 → **1.357 ms**（-28.1%），`pass2-sy` 1.170 → **0.974 ms**（-16.8%），`rebuild-sy10` 52.387 → **47.907 ms**（-8.6%），`edit-para-sy10` 0.1074 → **0.0879 ms**（-18.2%），`link-sy` 2.990 → **0.0237 ms**（**126x**）；
+      - **原生编译（`.eln`）**：`html-sy` 2.122 → **1.710 ms**（-19.4%），`pass1-sy` 0.957 → **0.581 ms**（**-39.3%**），`pass2-sy` 0.577 → **0.493 ms**（-14.6%），`pass1-sy10` 7.889 → **6.114 ms**（**-22.5%**），`pass2-sy10` 9.959 → **7.185 ms**（**-27.9%**），`rebuild-sy` 2.647 → **2.323 ms**（-12.2%），`rebuild-sy10` 36.897 → **32.828 ms**（-11.0%），`edit-para-sy10` 0.0792 → **0.0613 ms**（**-22.6%**），`link-sy` 1.699 → **0.0085 ms**（**200x**）。
 
 ## C. `djot-mode` 日常写作体验补齐
 

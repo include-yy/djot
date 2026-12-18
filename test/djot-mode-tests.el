@@ -501,6 +501,32 @@
                          (cons (line-beginning-position)
                                (1+ (line-end-position)))))
           (should-not (djot--edit-take-damage)))
+      (font-lock-mode -1)))
+  ;; Multiline paragraph edits on line 2+ past the first word stay local,
+  ;; while line-start or fence/div-opener lines remain conservative.
+  (with-temp-buffer
+    (insert "intro\n\nfirst line\nsecond *word*\n\n``` a ```\n\nother\n")
+    (djot-mode)
+    (setq-local font-lock-mode t)
+    (font-lock-mode-internal t)
+    (unwind-protect
+        (progn
+          (font-lock-ensure)
+          (goto-char 1)
+          (search-forward "first line\n")
+          (let ((p-beg (match-beginning 0)))
+            (search-forward "word")
+            (insert "X")
+            (let* ((end (point)) (beg (1- end))
+                   (p-end (1+ (line-end-position))))
+              (should (equal (cons p-beg p-end)
+                             (djot--edit-provisional-damage beg end)))))
+          (font-lock-ensure)
+          ;; Deleting the closing backticks on a ``` line must not stay local.
+          (goto-char 1)
+          (search-forward "``` a ```")
+          (delete-char -3)
+          (should-not (djot--edit-provisional-damage (point) (point))))
       (font-lock-mode -1))))
 
 (ert-deftest djot-mode-test-imenu-tree ()
@@ -878,6 +904,66 @@
                 (should-not (car history))))))
       (when-let* ((dest (find-buffer-visiting file))) (kill-buffer dest))
       (delete-directory dir t))))
+
+(ert-deftest djot-mode-test-link-fast-path ()
+  "Resolve local inline links without reparsing the entire buffer."
+  (with-temp-buffer
+    (insert
+     (concat "# Top\n\n"
+             "Plain text and [go](https://a.org/u) and <a@b.org>.\n\n"
+             "[![x][ref]](https://a.org/p)\n\n"
+             "[![y][missing]](https://a.org/q)\n\n"
+             "~~~\n[fake](https://a.org/f)\n~~~\n\n"
+             "[^a]: [old](https://a.org/old)\n\n"
+             "[^a]: [new](https://a.org/new)\n\n"
+             "[ref]: https://a.org/ref\n"))
+    (djot-mode)
+    (djot-buffer-events)
+    (let* ((spans nil)
+           (record (lambda (beg end &optional _obs)
+                     (push (cons beg end) spans)))
+           (full (cons 1 (point-max))))
+      (unwind-protect
+          (progn
+            (advice-add 'djot--edit-parser :before record)
+            ;; Inline URL stays in the single paragraph.
+            (goto-char 1) (search-forward "go") (backward-char)
+            (setq spans nil)
+            (should (equal (djot--link-at-point) "https://a.org/u"))
+            (should-not (member full spans))
+            ;; Autolink stays local.
+            (goto-char 1) (search-forward "a@b") (backward-char)
+            (setq spans nil)
+            (should (equal (djot--link-at-point) "mailto:a@b.org"))
+            (should-not (member full spans))
+            ;; Plain text inside a paragraph stays local.
+            (goto-char 1) (search-forward "Plain") (backward-char)
+            (setq spans nil)
+            (should-not (djot--link-at-point))
+            (should-not (member full spans))
+            ;; Code block and blank separator skip parsing completely.
+            (goto-char 1) (search-forward "fake") (backward-char)
+            (setq spans nil)
+            (should-not (djot--link-at-point))
+            (should-not spans)
+            ;; Outer inline link stays local; inner ref image falls back.
+            (goto-char 1) (search-forward "/p") (backward-char)
+            (setq spans nil)
+            (should (equal (djot--link-at-point) "https://a.org/p"))
+            (should-not (member full spans))
+            (goto-char 1) (search-forward "[x]") (backward-char 2)
+            (setq spans nil)
+            (should (integerp (djot--link-at-point)))
+            (should (member full spans))
+            ;; Missing inner ref overrides outer inline link, matching full.
+            (goto-char 1) (search-forward "[y]") (backward-char 2)
+            (should-not (djot--link-at-point))
+            ;; Shadowed footnote definition matches full-document semantics.
+            (goto-char 1) (search-forward "old") (backward-char)
+            (should-not (djot--link-at-point))
+            (goto-char 1) (search-forward "new") (backward-char)
+            (should (equal (djot--link-at-point) "https://a.org/new")))
+        (advice-remove 'djot--edit-parser record)))))
 
 ;;;; Heading level changes
 
