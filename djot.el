@@ -52,6 +52,8 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+;;;; Observer Hooks
+
 ;; Optional explicit parse observer passed via `djot--ctx' instead of
 ;; dynamic globals.  Normal parsing leaves the observer nil with zero
 ;; extra allocation.
@@ -1411,6 +1413,8 @@ Return `paragraph', `caption', `container', a code fence match, or nil."
       (and (< (djot--lm-body-start match) end) 'container))
      (t 'paragraph))))
 
+;;;; Slice Maps & Text Extraction
+
 (defsubst djot--slices-contiguous-last (slices)
   "Return the final slice of non-empty SLICES if all are LF-contiguous, or nil."
   (let* ((prev (car slices))
@@ -1539,7 +1543,7 @@ SMAP is a value returned by `djot--slice-map-create'."
     v)
   "ASCII first-character dispatch table for Pass 1 block openers.")
 
-;;;; Pass 1 State Machine: Open/Close Leaves & Containers
+;;;; Pass 1 State Machine: Closing Leaves
 
 (defsubst djot--pass1-in-note-p (bs)
   "Return non-nil if the current Pass 1 stack is inside a footnote definition."
@@ -1787,6 +1791,8 @@ previous slice's LF, extend the previous slice in place."
                                :meta label))
            (djot--cframe-touch-end cf end)))))))
 
+;;;; Pass 1 State Machine: Closing & Unwinding Containers
+
 (defun djot--pass1-merge-notes (src-table dst-table &optional overwrite obs)
   "Merge footnote entries from SRC-TABLE into DST-TABLE.
 When OVERWRITE is nil, only fill missing keys."
@@ -1910,6 +1916,8 @@ When OVERWRITE is nil, only fill missing keys."
     (dolist (cf frames)
       (setf (djot--cframe-same-line-col cf) nil))
     (setf (djot--bstate-same-line-frames bs) nil)))
+
+;;;; Pass 1 State Machine: Opening Containers & Leaves
 
 (defun djot--pass1-open-list-item (bs list-cf lm fpos line-end col)
   "Open a new `list-item' inside LIST-CF for marker LM at FPOS..LINE-END."
@@ -2278,6 +2286,8 @@ consuming pending attributes and add one column of base indent."
                            (list (cons fpos line-end)) nil single-p
                            (cadr ap) (cddr ap)))
                     (setq done t)))))))))))
+
+;;;; Pass 1 State Machine: Line Loop & Block Entry
 
 (defun djot--pass1-handle-blank (bs)
   "Handle a blank line on the currently matched container stack in BS."
@@ -3045,69 +3055,7 @@ CHAR-BUDGET source characters have been covered (or EOF)."
             (djot--pstate-cursor pstate) total)))
   (djot--close-sections pstate))
 
-;;;; Inline Parser
-
-(defun djot--events-plain-text (events)
-  "Extract the visible text of EVENTS for heading IDs and implicit targets."
-  (if (and events (null (cdr events)) (eq (caar events) 'str))
-      (cadar events)
-    (mapconcat
-     (lambda (ev)
-       (pcase ev
-         (`(str ,s) s)
-         (`(softbreak) " ")
-         (`(hardbreak) " ")
-         (`(non-breaking-space) "\u00a0")
-         (`(left-single-quote) "\u2018")
-         (`(right-single-quote) "\u2019")
-         (`(left-double-quote) "\u201c")
-         (`(right-double-quote) "\u201d")
-         (`(ellipses) "\u2026")
-         (`(en-dash) "\u2013")
-         (`(em-dash) "\u2014")
-         (_ "")))
-     events "")))
-
-;; Body HTML renders "hi" as “hi”.  For !["hi"](u), `djot--push-image'
-;; uses hi as the alt text.  For ["hi"][], `djot--reference-start' looks
-;; up hi while the link still displays “hi”.  Both derive their plain
-;; text with `djot--label-piece'.  Only lookup normalizes whitespace.
-(defsubst djot--label-piece (event)
-  "Return EVENT's literal contribution to label text, or nil to omit it."
-  (pcase (car event)
-    ('str (cadr event))
-    ((or 'softbreak 'hardbreak) "\n")
-    ((or 'left-single-quote 'right-single-quote)
-     (unless (eq (cadr event) 'paired) "'"))
-    ((or 'left-double-quote 'right-double-quote)
-     (unless (eq (cadr event) 'paired) "\""))
-    ('ellipses "...")
-    ('en-dash "--")
-    ('em-dash "---")
-    ('raw-inline (nth 2 event))))
-
-(defun djot--label-content (children &optional stop labels)
-  "Read reversed CHILDREN up to STOP, reusing nested text from LABELS.
-A cached end cell maps to (TEXT . REST), skipping the entire nested
-reference.  Consume only entries inside this label."
-  (let (parts)
-    (while (not (eq children stop))
-      (let ((cached (and labels (gethash children labels))))
-        (if cached
-            (progn
-              ;; The parent will cache its own text for the next level.
-              ;; Siblings outside this slice still need their entries.
-              (remhash children labels)
-              (push (car cached) parts)
-              (setq children (cdr cached)))
-          (let ((piece (djot--label-piece (pop children))))
-            (when piece (push piece parts))))))
-    (if (cdr parts) (apply #'concat parts) (or (car parts) ""))))
-
-(defun djot--heading-id-text (text ctx)
-  "Read the visible characters of formatted heading TEXT using CTX."
-  (djot--label-content
-   (djot--push-inlines text ctx nil nil nil nil 'reference)))
+;;;; Inline Parser: Leaf Elements (Verbatim, Math, Autolinks & Breaks)
 
 (defun djot--find-matching-backticks (str pos count &optional lim)
   "Find matching run of exactly COUNT backticks in STR after POS (up to LIM).
@@ -3138,6 +3086,80 @@ Return index of closing run or nil."
     (setq end (1- end)))
   (if (= start end) "" (substring str start end)))
 
+(defsubst djot--raw-format-end (str pos limit)
+  "Return the position after a {=format} suffix at POS in STR before LIMIT."
+  (when (and (< (+ pos 3) limit)
+             (= (aref str pos) ?\{) (= (aref str (1+ pos)) ?=))
+    (let ((i (+ pos 2)))
+      (while (and (< i limit) (djot--raw-format-char-p (aref str i)))
+        (setq i (1+ i)))
+      (and (> i (+ pos 2)) (< i limit) (= (aref str i) ?\}) (1+ i)))))
+
+(defsubst djot--read-verbatim (str open limit events pairs &optional in-fn smap)
+  "Read backticks at OPEN in STR using PAIRS and return (EVENTS . NEXT).
+Only a closed run can carry a raw format or attributes.  An unmatched
+opener consumes the remainder of the slice up to LIMIT."
+  (let ((body (1+ open)))
+    (while (and (< body limit) (= (aref str body) ?`))
+      (setq body (1+ body)))
+    (let* ((width (- body open))
+           (close (djot--find-matching-backticks str body width limit))
+           ;; A backslash cannot protect spaces in unclosed code.
+           (stop (or close limit))
+           (raw (progn
+                  (unless close
+                    (while (and (> stop body) (= (aref str (1- stop)) ?\s))
+                      (setq stop (1- stop))))
+                  (djot--slice-verbatim str body stop)))
+           (next (if close (+ close width) limit))
+           (format-end (djot--raw-format-end str next limit)))
+      (if format-end
+          (let ((name (substring str (+ next 2) (1- format-end))))
+            (push (list 'raw-inline name raw) events)
+            (setq next format-end))
+        (let ((group (djot--inline-attrs str next limit pairs)))
+          (push (if (car group) (list 'start 'code (car group))
+                  '(start code nil))
+                events)
+          (push (list 'str raw) events)
+          (push '(end code) events)
+          (setq next (or (cdr group) next))))
+      (djot--obs-inline in-fn smap (if format-end 'raw-inline 'code)
+                        str open next body close)
+      (cons events next))))
+
+(defsubst djot--push-math (text display attrs events)
+  "Push math TEXT and its delimiters onto reversed EVENTS.
+DISPLAY selects display math.  Attach ATTRS to its opener."
+  (let ((opener (if display
+                    '(start display-math nil)
+                  '(start inline-math nil))))
+    (push (if attrs (list 'start (cadr opener) attrs) opener) events)
+    (push (list 'str text) events)
+    (cons (if display '(end display-math) '(end inline-math)) events)))
+
+(defun djot--read-math (str pos end pairs &optional in-fn smap)
+  "Read math at POS in STR before END, consulting PAIRS for attributes.
+Return [text display attrs next].
+An unmatched run leaves the dollar sign literal and the backticks free
+to start a separate verbatim span."
+  (let* ((next (1+ pos))
+         (display (and (< next end) (= (aref str next) ?$)))
+         (open (if display (1+ next) next))
+         (body open))
+    (while (and (< body end) (= (aref str body) ?`))
+      (setq body (1+ body)))
+    (let* ((width (- body open))
+           (close (and (> width 0)
+                       (djot--find-matching-backticks str body width end))))
+      (when close
+        (let* ((after (+ close width))
+               (group (djot--inline-attrs str after end pairs)))
+          (djot--obs-inline in-fn smap (if display 'display-math 'inline-math)
+                            str pos (or (cdr group) after) body close)
+          (vector (djot--slice-verbatim str body close) display
+                  (car group) (or (cdr group) after)))))))
+
 (defconst djot--autolink-re
   (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+"
           "\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
@@ -3154,63 +3176,54 @@ On success, match group 1 contains the destination."
        (match-beginning 1)
        (<= (match-end 0) end)))
 
-(defconst djot--delimiter-events
-  '((?_ (start emphasis nil)    (end emphasis))
-    (?* (start strong nil)      (end strong))
-    (?= (start mark nil)        (end mark))
-    (?+ (start insert nil)      (end insert))
-    (?- (start delete nil)      (end delete))
-    (?^ (start superscript nil) (end superscript))
-    (?~ (start subscript nil)   (end subscript)))
-  "Delimiter markers and their shared opening and closing events.")
+(defun djot--hardbreak-chunks (str start end chunks)
+  "Add STR[START..END) to reversed CHUNKS, trimming before a hard break.
+Only the final source fragment touches the break.  Whitespace before
+an intervening comment or empty attribute group stays in CHUNKS."
+  (when start
+    (while (and (> end start) (djot--hspace-p (aref str (1- end))))
+      (setq end (1- end)))
+    (when (< start end)
+      (push (substring str start end) chunks)))
+  chunks)
 
-(defconst djot--delimiter-events-table
-  (let ((v (make-vector 128 nil)))
-    (dolist (entry djot--delimiter-events)
-      (aset v (car entry) (cdr entry)))
-    v)
-  "ASCII lookup table mapping delimiter markers to (OPENER CLOSER).")
+(defsubst djot--hardbreak-end (str pos end terminated)
+  "Return the resume position for a hard break at POS in STR before END.
+TERMINATED means a physical newline was stripped while splitting lines.
+Keep the EOF break for a bare backslash or one followed by a tab."
+  (let ((i (1+ pos)))
+    (while (and (< i end) (djot--hspace-p (aref str i)))
+      (setq i (1+ i)))
+    (cond
+     ((eq i end)
+      (and (or terminated (eq i (1+ pos)) (eq (aref str (1+ pos)) ?\t)) end))
+     ((eq (aref str i) ?\n) (1+ i)))))
 
-(defsubst djot--delimiter-event-pair (ch)
-  "Return (OPENER CLOSER) for inline delimiter marker CH, or nil."
-  (and ch (< ch 128) (aref djot--delimiter-events-table ch)))
+(defun djot--push-dashes (count events)
+  "Push dashes for COUNT hyphens onto reversed EVENTS.
+Prefer all em dashes, then all en dashes.  For mixed runs, leave two
+or four hyphens for the final en dashes."
+  (let ((ems (cond ((zerop (% count 3)) (/ count 3))
+                   ((zerop (% count 2)) 0)
+                   (t (/ (- count 2) 3)))))
+    (dotimes (_ ems) (push '(em-dash) events))
+    (dotimes (_ (/ (- count (* 3 ems)) 2)) (push '(en-dash) events))
+    events))
 
-(defconst djot--inline-special-re
-  "[\n\\$`<\\[{_*^~'\"]\\|\\.\\.\\.\\|--\\|!\\[\\|:[a-zA-Z0-9_+-]"
-  "Match inline triggers, skipping isolated dots, hyphens, colons and bangs.")
+(defsubst djot--dash-end (str pos end)
+  "Find the end of a dash run at POS in STR before END.
+Leave the final hyphen of -} for the closing brace."
+  (let ((i (1+ pos)))
+    (while (and (< i end) (eq (aref str i) ?-))
+      (setq i (1+ i)))
+    (if (and (< i end) (eq (aref str i) ?\})) (1- i) i)))
 
-(defconst djot--plain-end-re
-  (concat djot--inline-special-re "\\|]")
-  "Stop at any inline trigger or possible end of a label.")
-
-(defsubst djot--plain-close (str pos end marker)
-  "Find MARKER before END in STR when the text from POS is plain."
-  (let ((hit (string-match-p djot--plain-end-re str pos)))
-    (and hit (< hit end) (eq (aref str hit) marker) hit)))
-
-(defsubst djot--plain-delimiter-close (str pos end marker first)
-  "Find a simple closing MARKER for text at POS in STR before END.
-FIRST is the character at POS, or nil at the slice boundary.  Reject
-whitespace at either edge and leave explicit closers to the index."
-  (and first (not (djot--ws-char-p first)) (not (eq first ?\}))
-       (let ((hit (djot--plain-close str pos end marker)))
-         (and hit (> hit pos)
-              (not (djot--ws-char-p (aref str (1- hit))))
-              (or (eq (1+ hit) end) (not (eq (aref str (1+ hit)) ?\})))
-              hit))))
-
-(defsubst djot--label-suffix-p (str close end)
-  "Does the bracket at CLOSE in STR begin a suffix before END?"
-  (and (< (1+ close) end) (memq (aref str (1+ close)) '(?\( ?\[ ?\{))))
-
-(defsubst djot--quote-can-open-p (quote-char prev next)
-  "Whether QUOTE-CHAR between PREV and NEXT can open a smart quote pair.
-A single quote after most punctuation is an apostrophe, even at the
-start of a formatted slice."
-  (and next (not (djot--ws-char-p next))
-       (or (eq quote-char ?\")
-           (null prev)
-           (memq prev '(?\s ?\t ?\r ?\n ?\" ?' ?- ?\( ?\[)))))
+(defsubst djot--symbol-close (str pos end)
+  "Return the closing colon of a symbol at POS in STR before END."
+  (let ((i (1+ pos)))
+    (while (and (< i end) (aref djot--symbol-char-table (aref str i)))
+      (setq i (1+ i)))
+    (and (> i (1+ pos)) (< i end) (eq (aref str i) ?:) i)))
 
 (defconst djot--word-space-table
   (djot--make-char-table '((9 . 13) (#x2000 . #x200a))
@@ -3295,9 +3308,97 @@ TAIL-LENGTH bounds the final source fragment of a combined text event."
        (push (list 'str (substring ,str ,run-start ,end-pos)) ,events))
      (setq ,run-start nil))))
 
-(defun djot--parse-inlines (str ctx &optional start end smap)
-  "Return inline events for STR[START..END) using CTX and optional SMAP."
-  (nreverse (djot--push-inlines str ctx nil nil start end nil smap)))
+;;;; Inline Parser: Plain Text, Labels & Links
+
+(defun djot--events-plain-text (events)
+  "Extract the visible text of EVENTS for heading IDs and implicit targets."
+  (if (and events (null (cdr events)) (eq (caar events) 'str))
+      (cadar events)
+    (mapconcat
+     (lambda (ev)
+       (pcase ev
+         (`(str ,s) s)
+         (`(softbreak) " ")
+         (`(hardbreak) " ")
+         (`(non-breaking-space) "\u00a0")
+         (`(left-single-quote) "\u2018")
+         (`(right-single-quote) "\u2019")
+         (`(left-double-quote) "\u201c")
+         (`(right-double-quote) "\u201d")
+         (`(ellipses) "\u2026")
+         (`(en-dash) "\u2013")
+         (`(em-dash) "\u2014")
+         (_ "")))
+     events "")))
+
+;; Body HTML renders "hi" as “hi”.  For !["hi"](u), `djot--push-image'
+;; uses hi as the alt text.  For ["hi"][], `djot--reference-start' looks
+;; up hi while the link still displays “hi”.  Both derive their plain
+;; text with `djot--label-piece'.  Only lookup normalizes whitespace.
+(defsubst djot--label-piece (event)
+  "Return EVENT's literal contribution to label text, or nil to omit it."
+  (pcase (car event)
+    ('str (cadr event))
+    ((or 'softbreak 'hardbreak) "\n")
+    ((or 'left-single-quote 'right-single-quote)
+     (unless (eq (cadr event) 'paired) "'"))
+    ((or 'left-double-quote 'right-double-quote)
+     (unless (eq (cadr event) 'paired) "\""))
+    ('ellipses "...")
+    ('en-dash "--")
+    ('em-dash "---")
+    ('raw-inline (nth 2 event))))
+
+(defun djot--label-content (children &optional stop labels)
+  "Read reversed CHILDREN up to STOP, reusing nested text from LABELS.
+A cached end cell maps to (TEXT . REST), skipping the entire nested
+reference.  Consume only entries inside this label."
+  (let (parts)
+    (while (not (eq children stop))
+      (let ((cached (and labels (gethash children labels))))
+        (if cached
+            (progn
+              ;; The parent will cache its own text for the next level.
+              ;; Siblings outside this slice still need their entries.
+              (remhash children labels)
+              (push (car cached) parts)
+              (setq children (cdr cached)))
+          (let ((piece (djot--label-piece (pop children))))
+            (when piece (push piece parts))))))
+    (if (cdr parts) (apply #'concat parts) (or (car parts) ""))))
+
+(defun djot--heading-id-text (text ctx)
+  "Read the visible characters of formatted heading TEXT using CTX."
+  (djot--label-content
+   (djot--push-inlines text ctx nil nil nil nil 'reference)))
+
+(defconst djot--inline-special-re
+  "[\n\\$`<\\[{_*^~'\"]\\|\\.\\.\\.\\|--\\|!\\[\\|:[a-zA-Z0-9_+-]"
+  "Match inline triggers, skipping isolated dots, hyphens, colons and bangs.")
+
+(defconst djot--plain-end-re
+  (concat djot--inline-special-re "\\|]")
+  "Stop at any inline trigger or possible end of a label.")
+
+(defsubst djot--plain-close (str pos end marker)
+  "Find MARKER before END in STR when the text from POS is plain."
+  (let ((hit (string-match-p djot--plain-end-re str pos)))
+    (and hit (< hit end) (eq (aref str hit) marker) hit)))
+
+(defsubst djot--plain-delimiter-close (str pos end marker first)
+  "Find a simple closing MARKER for text at POS in STR before END.
+FIRST is the character at POS, or nil at the slice boundary.  Reject
+whitespace at either edge and leave explicit closers to the index."
+  (and first (not (djot--ws-char-p first)) (not (eq first ?\}))
+       (let ((hit (djot--plain-close str pos end marker)))
+         (and hit (> hit pos)
+              (not (djot--ws-char-p (aref str (1- hit))))
+              (or (eq (1+ hit) end) (not (eq (aref str (1+ hit)) ?\})))
+              hit))))
+
+(defsubst djot--label-suffix-p (str close end)
+  "Does the bracket at CLOSE in STR begin a suffix before END?"
+  (and (< (1+ close) end) (memq (aref str (1+ close)) '(?\( ?\[ ?\{))))
 
 (defun djot--scan-destination (str start end pairs)
   "Decode the confirmed target in STR from START to END.
@@ -3370,80 +3471,6 @@ Leave escapes, nested parentheses and ambiguous labels to the stack."
                      (t (list :src nil :reference key :attrs attrs)))))
     (list 'start (if image 'image 'link) meta)))
 
-(defsubst djot--push-math (text display attrs events)
-  "Push math TEXT and its delimiters onto reversed EVENTS.
-DISPLAY selects display math.  Attach ATTRS to its opener."
-  (let ((opener (if display
-                    '(start display-math nil)
-                  '(start inline-math nil))))
-    (push (if attrs (list 'start (cadr opener) attrs) opener) events)
-    (push (list 'str text) events)
-    (cons (if display '(end display-math) '(end inline-math)) events)))
-
-(defun djot--hardbreak-chunks (str start end chunks)
-  "Add STR[START..END) to reversed CHUNKS, trimming before a hard break.
-Only the final source fragment touches the break.  Whitespace before
-an intervening comment or empty attribute group stays in CHUNKS."
-  (when start
-    (while (and (> end start) (djot--hspace-p (aref str (1- end))))
-      (setq end (1- end)))
-    (when (< start end)
-      (push (substring str start end) chunks)))
-  chunks)
-
-(defsubst djot--raw-format-end (str pos limit)
-  "Return the position after a {=format} suffix at POS in STR before LIMIT."
-  (when (and (< (+ pos 3) limit)
-             (= (aref str pos) ?\{) (= (aref str (1+ pos)) ?=))
-    (let ((i (+ pos 2)))
-      (while (and (< i limit) (djot--raw-format-char-p (aref str i)))
-        (setq i (1+ i)))
-      (and (> i (+ pos 2)) (< i limit) (= (aref str i) ?\}) (1+ i)))))
-
-(defsubst djot--read-verbatim (str open limit events pairs &optional in-fn smap)
-  "Read backticks at OPEN in STR using PAIRS and return (EVENTS . NEXT).
-Only a closed run can carry a raw format or attributes.  An unmatched
-opener consumes the remainder of the slice up to LIMIT."
-  (let ((body (1+ open)))
-    (while (and (< body limit) (= (aref str body) ?`))
-      (setq body (1+ body)))
-    (let* ((width (- body open))
-           (close (djot--find-matching-backticks str body width limit))
-           ;; A backslash cannot protect spaces in unclosed code.
-           (stop (or close limit))
-           (raw (progn
-                  (unless close
-                    (while (and (> stop body) (= (aref str (1- stop)) ?\s))
-                      (setq stop (1- stop))))
-                  (djot--slice-verbatim str body stop)))
-           (next (if close (+ close width) limit))
-           (format-end (djot--raw-format-end str next limit)))
-      (if format-end
-          (let ((name (substring str (+ next 2) (1- format-end))))
-            (push (list 'raw-inline name raw) events)
-            (setq next format-end))
-        (let ((group (djot--inline-attrs str next limit pairs)))
-          (push (if (car group) (list 'start 'code (car group))
-                  '(start code nil))
-                events)
-          (push (list 'str raw) events)
-          (push '(end code) events)
-          (setq next (or (cdr group) next))))
-      (djot--obs-inline in-fn smap (if format-end 'raw-inline 'code)
-                        str open next body close)
-      (cons events next))))
-
-(defun djot--push-dashes (count events)
-  "Push dashes for COUNT hyphens onto reversed EVENTS.
-Prefer all em dashes, then all en dashes.  For mixed runs, leave two
-or four hyphens for the final en dashes."
-  (let ((ems (cond ((zerop (% count 3)) (/ count 3))
-                   ((zerop (% count 2)) 0)
-                   (t (/ (- count 2) 3)))))
-    (dotimes (_ ems) (push '(em-dash) events))
-    (dotimes (_ (/ (- count (* 3 ems)) 2)) (push '(en-dash) events))
-    events))
-
 (defun djot--plain-label-suffix (str after end)
   "Read a simple link or reference AFTER a plain label in STR before END.
 The caller has ruled out braces and competing openers."
@@ -3510,6 +3537,38 @@ text and return the updated LABELS."
       (puthash events (cons text (cdr cell)) labels)
       labels)))
 
+;;;; Inline Parser: Delimiter & Quote Pairing Index
+
+(defconst djot--delimiter-events
+  '((?_ (start emphasis nil)    (end emphasis))
+    (?* (start strong nil)      (end strong))
+    (?= (start mark nil)        (end mark))
+    (?+ (start insert nil)      (end insert))
+    (?- (start delete nil)      (end delete))
+    (?^ (start superscript nil) (end superscript))
+    (?~ (start subscript nil)   (end subscript)))
+  "Delimiter markers and their shared opening and closing events.")
+
+(defconst djot--delimiter-events-table
+  (let ((v (make-vector 128 nil)))
+    (dolist (entry djot--delimiter-events)
+      (aset v (car entry) (cdr entry)))
+    v)
+  "ASCII lookup table mapping delimiter markers to (OPENER CLOSER).")
+
+(defsubst djot--delimiter-event-pair (ch)
+  "Return (OPENER CLOSER) for inline delimiter marker CH, or nil."
+  (and ch (< ch 128) (aref djot--delimiter-events-table ch)))
+
+(defsubst djot--quote-can-open-p (quote-char prev next)
+  "Whether QUOTE-CHAR between PREV and NEXT can open a smart quote pair.
+A single quote after most punctuation is an apostrophe, even at the
+start of a formatted slice."
+  (and next (not (djot--ws-char-p next))
+       (or (eq quote-char ?\")
+           (null prev)
+           (memq prev '(?\s ?\t ?\r ?\n ?\" ?' ?- ?\( ?\[)))))
+
 (defun djot--open-run (str start close pairs opener events &optional in-fn smap)
   "Read inner pairs after START up to CLOSE in STR using PAIRS.
 Reuse OPENER unless a pair has its own attributes.  Return the updated
@@ -3527,55 +3586,6 @@ EVENTS, child bounds and any gaps to parse between successive closers."
         (push (and (< gap close) (cons gap close)) gaps)
         (setq start (1+ start) close inner)))
     (vector events start close gaps)))
-
-(defsubst djot--hardbreak-end (str pos end terminated)
-  "Return the resume position for a hard break at POS in STR before END.
-TERMINATED means a physical newline was stripped while splitting lines.
-Keep the EOF break for a bare backslash or one followed by a tab."
-  (let ((i (1+ pos)))
-    (while (and (< i end) (djot--hspace-p (aref str i)))
-      (setq i (1+ i)))
-    (cond
-     ((eq i end)
-      (and (or terminated (eq i (1+ pos)) (eq (aref str (1+ pos)) ?\t)) end))
-     ((eq (aref str i) ?\n) (1+ i)))))
-
-(defun djot--read-math (str pos end pairs &optional in-fn smap)
-  "Read math at POS in STR before END, consulting PAIRS for attributes.
-Return [text display attrs next].
-An unmatched run leaves the dollar sign literal and the backticks free
-to start a separate verbatim span."
-  (let* ((next (1+ pos))
-         (display (and (< next end) (= (aref str next) ?$)))
-         (open (if display (1+ next) next))
-         (body open))
-    (while (and (< body end) (= (aref str body) ?`))
-      (setq body (1+ body)))
-    (let* ((width (- body open))
-           (close (and (> width 0)
-                       (djot--find-matching-backticks str body width end))))
-      (when close
-        (let* ((after (+ close width))
-               (group (djot--inline-attrs str after end pairs)))
-          (djot--obs-inline in-fn smap (if display 'display-math 'inline-math)
-                            str pos (or (cdr group) after) body close)
-          (vector (djot--slice-verbatim str body close) display
-                  (car group) (or (cdr group) after)))))))
-
-(defsubst djot--dash-end (str pos end)
-  "Find the end of a dash run at POS in STR before END.
-Leave the final hyphen of -} for the closing brace."
-  (let ((i (1+ pos)))
-    (while (and (< i end) (eq (aref str i) ?-))
-      (setq i (1+ i)))
-    (if (and (< i end) (eq (aref str i) ?\})) (1- i) i)))
-
-(defsubst djot--symbol-close (str pos end)
-  "Return the closing colon of a symbol at POS in STR before END."
-  (let ((i (1+ pos)))
-    (while (and (< i end) (aref djot--symbol-char-table (aref str i)))
-      (setq i (1+ i)))
-    (and (> i (1+ pos)) (< i end) (eq (aref str i) ?:) i)))
 
 (defconst djot--pair-re
   "[]\\`<[{_*^~'\"]\\|[=+-]}\\|:[a-zA-Z0-9_+-]"
@@ -3902,6 +3912,8 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
            (setq after (djot--pair-delimiter st str start i end c next after))))
         (setq i after)))
     pairs))
+
+;;;; Inline Parser: Scanner State Machine & Main Loop
 
 (defsubst djot--quote-event (double left paired)
   "Return a quote event for DOUBLE, LEFT and PAIRED label status."
@@ -4442,6 +4454,10 @@ Nested slices share one delimiter index and an explicit stack of frames."
                              (substring str run-start len)))
                 events)))
         events)))))
+
+(defun djot--parse-inlines (str ctx &optional start end smap)
+  "Return inline events for STR[START..END) using CTX and optional SMAP."
+  (nreverse (djot--push-inlines str ctx nil nil start end nil smap)))
 
 ;;;; Pull Parser API (Lazy Block-by-Block)
 
