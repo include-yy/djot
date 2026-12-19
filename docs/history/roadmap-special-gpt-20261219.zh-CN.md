@@ -6,7 +6,9 @@
 > HTML-02 属性大小写冲突处理、编辑与冷路径回归测试、版本等价对比工具（移至 [compare_rev.py](../../test/corpus/compare_rev.py)）
 > 与 [bench-scaling.el](../../bench/bench-scaling.el) 探针修复；专项分支中的
 > `djot--div-run` 实验、`test/audit/mutate.py` 与 `bench/bench-audit.el`
-> 暂缓合入，保留在历史分支中供后续参考。
+> 暂缓合入，保留在历史分支中供后续参考。正文中含 `test/audit/` 路径的原始命令
+> 仅适用于历史分支 `codex/quality-audit`；主线版本对照请改用
+> `python -B test/corpus/compare_rev.py <REVISION>`。
 
 | 项目 | 记录 |
 |---|---|
@@ -148,6 +150,7 @@
     不同宽度交替时仍可能二次增长，混合前缀小幅退化未排除。
   - Emacs 30.1 严格编译，源码与字节码各 381 项通过，14,500 份语料两条路径一致。
     [`python -B test/audit/compare.py c3d61da`](../../test/corpus/compare_rev.py)
+    （历史分支命令，主线入口为 `test/corpus/compare_rev.py`）
     对 4,124 份原输入和 7,449 份前缀、围栏、属性与栈扩容组合逐条比较，
     两版完整事件与 HTML 相同，分别核对 Pull。输出 SHA-256 为
     `abe525882b01bed2a48fc79f65ac85ab7dd2cb114dc20b90e2e1501e2b3fcaed`。
@@ -180,7 +183,7 @@
     `font-lock-ensure` 可能丢失着色；内置 `emacs-lisp-mode` 同样复现。
     先 `font-lock-flush` 再 `font-lock-ensure` 均恢复。批处理未复现。
     不为此在常规编辑时强制刷新所有共享缓冲区。
-  - 从仓库根目录启动独立进程，探针写日志后退出。批处理改用 `--batch`。
+  - 以下为历史分支 `codex/quality-audit` 上的独立进程复现命令，探针写日志后退出（批处理改用 `--batch`；主线中核心断言已并入 `test/djot-mode-tests.el`）。
 
     ```sh
     emacs -Q --iconic -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el -l ./djot-mode.el -l ./test/djot-mode-tests.el -l ./test/audit/editor.el -f djot-audit-editor-run scratch/g5-gui.log
@@ -262,7 +265,7 @@
   - 重跑 G0 的 4,124 份三方比较，EQ/B1/B2a/B2b/B2c 为
     2655/24/1107/171/167，ERR 为零。仅 `[^n]\n\n[^n]: {#Foo-bar}\n  p\n\n## Foo bar\n`
     从 B2b 转到 B2a。按 ATTR-08 显式 ID 保留，标题改用 `Foo-bar-1`。
-    `python -B test/audit/compare.py 4d434a7` 的 11,573 份输入输出仍逐条一致。
+    `python -B test/audit/compare.py 4d434a7`（历史分支命令，主线对应 `test/corpus/compare_rev.py`）的 11,573 份输入输出仍逐条一致。
     大小写冲突和部分已读整页导出由 G4 定向用例另测。
 
 ### 合入与回退建议

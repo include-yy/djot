@@ -895,17 +895,20 @@ flowchart TD
 
 1. **Step 1 · 自外向内匹配开放容器栈**
    - `doc`：恒匹配。
-   - `div`：恒匹配（不消耗列），记录当前最内层 `div` 索引 `active-div`。
+   - `div`：恒匹配（不消耗列），置位 `has-div`。
    - `blockquote`：跳过水平空白后由 `djot--quote-content-start` 匹配 `>` 接 EOL / 空格 / 制表符，
-     推进 `col` 并重置 `active-div`；否则失配。
+     推进 `col` 并重置 `fpos` 与 `has-div`；否则失配。
    - `list`：跟随其活动 `list-item` 判定；若未进入项内，留待 Case E 的 `djot--pass1-try-list-sibling`
      检查同级下一项。
-   - `list-item` / `footnote-def`：空行暂不关闭；非空行要求当前缩进 `>= min-indent`，满足时消耗
-     `min-indent` 列并推进 `col`，否则失配。
+   - `list-item` / `footnote-def`：复用同一次水平空白扫描结果 `fpos`；空行暂不关闭；非空行要求
+     当前缩进 `>= min-indent`，满足时消耗 `min-indent` 列并推进 `col`（`footnote-def` 同步重置
+     `has-div`），否则失配。
 2. **Case A · 代码围栏优先保护**：活动叶子为 `code` 且所有物理容器均匹配时，优先以
    `djot--code-fence-close-p` 检查闭合围栏；未闭合时整行收入 `slices` 并结束本行。
-3. **Case B / C · 空行处理**：关闭活动叶子（Case C 先回卷失配容器与悬空 `list`），再由
-   `djot--pass1-handle-blank` 清空 `pending-attrs`、结束空定义术语并为祖先 `list-item` 记 `blank-seen`。
+3. **Case B / C · 空行处理**。Case C 先回卷失配容器与悬空 `list`。
+   `djot--pass1-handle-blank` 关闭活动叶子，清空栈顶帧的 `pending-attrs`。
+   若栈顶是 `list-item`，则只为该项设置 `blank-seen`。若该项仍在等待定义词条，
+   则先补一个空词条，转入释义部分。
 4. **Case D · 懒延续**：内层容器失配、本行非空、活动叶子属于可懒延续类型且未命中外层 `div` 闭合符、
    同时 `djot--block-line-kind` 判为 `'paragraph` 时，直接收入当前叶子并结束本行。
 5. **Case E · 回卷、闭合 `div`、续行与开新块**：
