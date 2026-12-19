@@ -4758,7 +4758,8 @@ Consume events with `djot-parser-next', `funcall', or `djot-events-to-html'."
 
 (defun djot--parser-refill (parser &optional batch-lines)
   "Fill PARSER's empty event queue with one block or footnote item.
-With BATCH-LINES, read complete blocks covering roughly that many lines."
+With BATCH-LINES, budget 64 characters per estimated line.  Always
+finish the current top-level block, even if it exceeds the budget."
   (let ((pstate (djot--parser-state parser)))
     (while (and (null (djot--pstate-events pstate))
                 (not (eq (djot--pstate-phase pstate) 'done)))
@@ -4836,6 +4837,7 @@ Optional OBSERVER is a `djot--observer' oclosure passed when parsing."
 (defun djot-parser-create (str)
   "Return a fresh callable Pull parser for the Djot source string STR.
 Parse blocks, definitions and heading IDs now, then expand inlines on demand.
+The parser may retain STR.  Keep it unchanged until the parser is exhausted.
 Pass the parser to `djot-parser-next', `funcall', or `djot-events-to-html'."
   (let ((case-fold-search nil))
     (djot--make-parser (djot--plain-string str))))

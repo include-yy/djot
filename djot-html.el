@@ -116,8 +116,8 @@ in event order, including any generated class before user classes."
      (push ,bare-tag ,out)))
 
 (defconst djot--html-batch-lines 32
-  "Target lines per HTML refill, rounded up to a complete block.
-Batches amortize setup across short blocks in a streaming render.")
+  "Estimated lines per refill, at 64 characters per line.
+The parser rounds up to complete blocks without counting newlines.")
 
 (defmacro djot--next-html-event (cursor parser)
   "Pop an event from CURSOR, drawing another batch from PARSER if present."
@@ -612,8 +612,9 @@ Collect heading candidates in TITLES for automatic page titles."
                            (make-hash-table :test #'equal :size 8))))
          (setq out (djot--push-note-reference ev fn-nums parser out))))
       ;; Bound peak `out' list and `apply #'concat' argument vector on large
-      ;; documents.  Skip while inside a footnote item so `djot--push-note-end'
-      ;; can inspect its trailing `</p>\n' directly.
+      ;; documents.  Keep the last paragraph for `djot--push-note-end'.
+      ;; Integer stack entries include both footnote numbers and heading
+      ;; levels, so we also defer flushing until a heading closes.
       (setq chunk-n (1+ chunk-n))
       (when (and (>= chunk-n 1024)
                  out

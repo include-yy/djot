@@ -629,9 +629,10 @@ Fontifies fence BEG..END (opener BEG..FROM, closer CLOSE) in MODE."
         (puthash key result table)
         result))))
 
-(defun djot--font-lock-code-block (beg end from to close start limit)
-  "Paint code block BEG..END (opener BEG..FROM, closer TO..END) in START..LIMIT.
-CLOSE is the line start of the closing fence, or nil if unclosed."
+(defun djot--font-lock-code-block (beg end from close start limit)
+  "Paint code block BEG..END within START..LIMIT.
+FROM ends the opener.  CLOSE starts the closing fence after any
+container prefix or indentation, or is nil for an unclosed block."
   (when from
     (djot--font-lock-paint beg from 'djot-markup start limit))
   (let ((handled nil))
@@ -641,7 +642,7 @@ CLOSE is the line start of the closing fence, or nil if unclosed."
       (let* ((body-start (save-excursion (goto-char from)
                                          (1+ (line-end-position))))
              (body-stop (if close
-                            (save-excursion (goto-char to)
+                            (save-excursion (goto-char close)
                                             (line-beginning-position))
                           end)))
         (when (and (< body-start body-stop)
@@ -675,9 +676,10 @@ CLOSE is the line start of the closing fence, or nil if unclosed."
                          (car run) (cadr run) (cddr run) start limit))
                       (setq handled t))))))))))
     (unless handled
-      (djot--font-lock-paint (or from beg) to 'djot-code start limit)))
+      (djot--font-lock-paint (or from beg) (or close end)
+                             'djot-code start limit)))
   (when close
-    (djot--font-lock-paint to end 'djot-markup start limit)))
+    (djot--font-lock-paint close end 'djot-markup start limit)))
 
 (defun djot--font-lock-row (row base start limit)
   "Apply the relative ROW at BASE within START..LIMIT.
@@ -704,7 +706,7 @@ The closing suffix includes the destination of a link or image."
          (djot--font-lock-table-row beg end start limit))
         ('code-block
          (djot--font-lock-code-block
-          beg end (and open from) to (and close to) start limit))
+          beg end (and open from) (and close to) start limit))
         (_
          (when open
            (djot--font-lock-paint beg from 'djot-markup start limit))

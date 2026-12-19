@@ -5830,5 +5830,42 @@ and complete source path, allowing for the shift of the suffix."
     (should (string-search "<title>Z &amp; W</title>"
                            (djot-export-html parser)))))
 
+(ert-deftest djot-test-quote-prefix-and-lazy-heading ()
+  "An empty quote and a lazy heading still obey their prefix boundaries."
+  (should (equal (djot-render-html ">\t\t\n")
+                 "<blockquote>\n</blockquote>\n"))
+  (should (equal (djot-render-html "> # h\ntext\n")
+                 (concat "<blockquote>\n<h1 id=\"h-text\">h\ntext</h1>\n"
+                         "</blockquote>\n")))
+  (with-temp-buffer
+    (insert "> a\n> b")
+    (djot-incremental-mode 1)
+    (djot-source-path-at-point)
+    (goto-char 4)
+    (insert "x")
+    (should (equal (djot-buffer-events) (djot-parse "> ax\n> b")))))
+
+(ert-deftest djot-test-multiline-attribute-prefix ()
+  "Require the container prefix on attribute continuation lines."
+  (should (member '(start paragraph (("class" . "x b")))
+                  (djot-parse "- {.x\n  .b}\n  ab\n")))
+  (should (equal (djot-render-html "> {.x\n .b}\n> ab\n")
+                 "<blockquote>\n<p>\nab</p>\n</blockquote>\n")))
+
+(ert-deftest djot-test-definition-with-invisible-first-block ()
+  "A reference definition alone is a body preceded by an empty term."
+  (dolist (source '(": [r]: /u\n" ": [^n]: fn\n"))
+    (should (equal (djot-render-html source)
+                   "<dl>\n<dt></dt>\n<dd>\n</dd>\n</dl>\n"))))
+
+(ert-deftest djot-test-inline-slice-boundaries ()
+  "Respect a closing delimiter and a cell containing just an escaped pipe."
+  (should (equal (djot-render-html "{---}") "<p><del>-</del></p>\n"))
+  (with-temp-buffer
+    (insert "|\\||\n")
+    (goto-char 3)
+    (should (equal (car (last (djot-source-path-at-point)))
+                   '(:type table-cell :beg 3 :end 4)))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

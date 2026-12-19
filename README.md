@@ -114,8 +114,10 @@ repeatedly. If you need a different order, copy the list before rearranging it.
 
 ### Switching from Pull to HTML
 
-Each parser is an independent, one-way cursor. Treat its representation as
-private. Pass the parser to `djot-events-to-html` to consume the rest.
+Each parser is an independent, one-way cursor. It can read the original
+source string on demand. Keep the string unchanged until the parser is
+exhausted, or pass `(copy-sequence source)` if you plan to modify it.
+Pass the parser to `djot-events-to-html` to consume the rest.
 This example skips the first paragraph of a two-paragraph document.
 
 ```elisp

@@ -59,6 +59,14 @@ flowchart TD
 共享的事件常量和已返回的快照都应视为只读。当前批次要补写元数据时，替换私有
 链表节点的 `car`。直接改一个共享的 `(start strong nil)` 会影响其他位置。
 
+- `djot--plain-string` 可借用无文本属性的输入。Pull 游标耗尽前，调用方应保持源串不变。
+  `djot--record-footnote-ref` 只向当前游标的私有队列追加项。
+- `djot--attrs-update` 和 `djot--attrs-alist` 改写私有累加器。`djot--attrs-merge`
+  可以共享未变键值。HTML 层折叠大小写时仅替换新建列表中的节点。
+- `djot-buffer-events` 拼接分片时复制列表骨架，允许复用只读事件和尾部。
+  编辑刷新只替换私有分片槽。测试 `djot-invariants-retained-endnotes` 在源缓冲区
+  销毁后再次导出旧列表，检查属性与尾注引用仍然可用。
+
 ### 从 Pull 交给 HTML
 
 `djot-parser-next` 交付的是只读事件，解析器自身是可推进的游标。`djot-events-to-html`

@@ -36,7 +36,9 @@ SINGLE marks a single-line list item paragraph."
                            (:constructor djot--make-range
                             (beg end shift chunk rule dirty)))
   "Independently editable range [BEG END SHIFT CHUNK RULE DIRTY].
-CHUNK is the 0-based index of this range's event list in `chunks'."
+During container splitting, CHUNK holds (BEFORE . LAST) event list tails.
+Before publication, `djot--edit-partition' replaces these bounds with
+the zero-based slot in the cache's chunk vector."
   chunk rule dirty)
 
 (cl-defstruct (djot--block (:type vector) (:include djot--node) (:copier nil)

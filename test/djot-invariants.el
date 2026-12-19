@@ -1160,6 +1160,29 @@ Return `(ok . LOCAL-HITS)' on success or an error string."
         (djot-incremental-mode -1)
         (check-history)))))
 
+(ert-deftest djot-invariants-retained-endnotes ()
+  "Keep shared references and queued note bodies stable after buffer death."
+  (let ((source (concat "[x][r]{.a} [^a]\n\n"
+                        "{.base}\n[r]: /old\n\n"
+                        "[^a]: [y][r] [^b]\n\n[^b]: end"))
+        (print-length nil) (print-level nil) snapshots)
+    (with-temp-buffer
+      (insert source)
+      (djot-incremental-mode 1)
+      (dolist (edit '((".a" ".new") ("/old" "/other")))
+        (let ((events (djot-buffer-events)))
+          (push (list events (prin1-to-string events)
+                      (djot-export-html (buffer-string)))
+                snapshots))
+        (goto-char (point-min))
+        (search-forward (car edit))
+        (replace-match (cadr edit) t t)
+        (should (equal (djot-buffer-events) (djot-parse (buffer-string))))))
+    (dolist (entry snapshots)
+      (pcase-let ((`(,events ,saved ,page) entry))
+        (should (equal page (djot-export-html events)))
+        (should (equal saved (prin1-to-string events)))))))
+
 (defun djot-invariants-check-json ()
   "Batch entry point to verify a JSON array of Djot documents.
 Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
