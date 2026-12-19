@@ -936,20 +936,17 @@ If unclosed, return nil or skip just the backtick run when LITERAL."
 (defun djot--table-end-visible-p (line start end)
   "Check that the pipe at END in LINE is unescaped and outside code.
 Begin scanning at START."
-  (let ((pos start) (ok t))
-    (while (and ok (< pos end))
-      (let ((c (aref line pos)))
-        (cond
-         ((= c ?\\)
-          (setq pos (+ pos 2))
-          (when (> pos end) (setq ok nil)))
-         ((= c ?`)
-          (let ((next (djot--table-code-end line pos end)))
-            (if (and next (<= next end))
-                (setq pos next)
-              (setq ok nil))))
-         (t (setq pos (1+ pos))))))
-    ok))
+  ;; LINE can be the entire document.  Stop at the physical newline
+  ;; so repeated row checks never search through the following rows.
+  (let ((pos start) hit)
+    (while (and pos (< pos end)
+                (setq hit (string-match-p "[\\`\n]" line pos))
+                (< hit end))
+      (setq pos (pcase (aref line hit)
+                  (?\\ (and (< (1+ hit) end) (+ hit 2)))
+                  (?` (djot--table-code-end line hit end))
+                  (_ (1+ hit)))))
+    (and pos t)))
 
 (defun djot--table-separator-alignments (line start end)
   "Return alignments for the separator between START and END in LINE."
@@ -1022,12 +1019,10 @@ Begin scanning at START."
                            (aref (aref vec 0) 2)
                          vec))))))))
 
-(defun djot--split-table-cells (line start end escaped
-                                     &optional with-maps base)
-  "Split LINE between START and END at unescaped pipes.
-ESCAPED means the row contains backslashes and has already been
-checked for a visible closing pipe.  When WITH-MAPS is non-nil,
-return ((TEXT . SMAP) ...) offset by BASE."
+(defun djot--split-table-cells (line start end &optional with-maps base)
+  "Split LINE at unescaped pipes from START through the pipe at END.
+Return nil if the last pipe is escaped or inside code.  When WITH-MAPS
+is non-nil, return ((TEXT . SMAP) ...) offset by BASE."
   (let ((i start) (seg start) (base (or base 0)) cells parts)
     ;; The final pipe at END terminates the last cell just like any other.
     (while (and i (<= i end))
@@ -1058,21 +1053,19 @@ return ((TEXT . SMAP) ...) offset by BASE."
               (push (djot--slice-table-cell line seg hit) cells)))
           (setq i (1+ hit) seg i))
          ((= ch ?`)
-          (setq i (djot--table-code-end line hit end escaped)))
-         ((= ch ?\\)
-          (cond
-           ((and (< (1+ hit) end) (= (aref line (1+ hit)) ?|))
-            (if with-maps
-                (progn
-                  (when (> hit seg) (push (cons seg hit) parts))
-                  (push (cons (1+ hit) (+ hit 2)) parts))
-              (when (> hit seg) (push (substring line seg hit) parts))
-              (push "|" parts))
-            (setq i (+ hit 2) seg i))
-           ((< (1+ hit) end)
-            (setq i (+ hit 2)))
-           (t (setq i (1+ hit)))))
-         (t (setq i (1+ hit))))))
+          (setq i (djot--table-code-end line hit end)))
+         ;; A backslash quotes the next character.  Only a quoted pipe
+         ;; needs to be unescaped here, before parsing the cell inlines.
+         ((= (1+ hit) end) (setq i nil))
+         ((= (aref line (1+ hit)) ?|)
+          (if with-maps
+              (progn
+                (when (> hit seg) (push (cons seg hit) parts))
+                (push (cons (1+ hit) (+ hit 2)) parts))
+            (when (> hit seg) (push (substring line seg hit) parts))
+            (push "|" parts))
+          (setq i (+ hit 2) seg i))
+         (t (setq i (+ hit 2))))))
     (and i (nreverse cells))))
 
 (defsubst djot--table-final-pipe (line start &optional limit)
@@ -1104,14 +1097,9 @@ When WITH-MAPS is non-nil, each cell is (TEXT . SMAP) offset by BASE."
                           (djot--table-separator-alignments line start end))))
             (if sep
                 (cons 'sep sep)
-              ;; Validation skips every escaped character.  Cell splitting
-              ;; unescapes only pipes, so backslashes need a separate check.
-              (let ((escaped (djot--find-char line ?\\ start (1+ end))))
-                (when (or (not escaped)
-                          (djot--table-end-visible-p line start end))
-                  (let ((cells (djot--split-table-cells
-                                line start end escaped with-maps base)))
-                    (and cells (cons 'row cells))))))))))))
+              (when-let* ((cells (djot--split-table-cells
+                                  line start end with-maps base)))
+                (cons 'row cells)))))))))
 
 (defun djot--find-unescaped-rbracket (line start end)
   "Return index of the first unescaped `]' in LINE[START..END), or nil."

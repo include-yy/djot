@@ -785,9 +785,18 @@
                  '(sep left right center default)))
   (should (equal (djot--table-row "| :-: |") '(row ":-:")))
   (should (equal (djot--table-row "|x\\\\|") '(row "x\\\\")))
+  (should (equal (djot--table-row "|a\\`|b|") '(row "a\\`" "b")))
   (should-not (djot--table-row "|x\\|"))
+  (should-not (djot--table-row "|x\\\\\\|"))
   (should-not (djot--table-row "|`oops|"))
-  (should-not (djot--table-row "|\\``|z|")))
+  (should-not (djot--table-row "|\\``|z|"))
+  ;; Whole-document slices stop at the row's physical newline.
+  (let ((doc "pre\n|a|b|\npost\\|`tail"))
+    (should (djot--table-row-p doc 4 9))
+    (should (equal (djot--table-row doc 4 9) '(row "a" "b")))
+    (should (equal (djot--table-row doc 4 9 t 0)
+                   '(row ("a" . 5) ("b" . 7)))))
+  (should (djot--table-end-visible-p "|\n|" 1 2)))
 
 (ert-deftest djot-test-code-block-bodies ()
   "Preserve code lines at closed, indented and implicit fence boundaries."
