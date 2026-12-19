@@ -140,6 +140,10 @@ the full document's HTML.
 For a complete fragment, render a fresh parser or the full event list.
 A detached tail of a list lacks the parser's context.
 
+Passing a partially consumed parser to `djot-export-html` preserves the same
+context. Automatic page titles consider only headings whose opening event
+is still unread. Use `:title` to supply the page title explicitly.
+
 ### Footnotes and image labels
 
 A footnote reference with attributes has an optional third element.
@@ -202,6 +206,12 @@ Generated section IDs now use the djot.js punctuation separators. For
 example, `# A/B` creates `A-B`, and `# That's all!` creates `That's-all`.
 Existing links to generated IDs may need updating. An explicit `{#id}`
 on the line above a heading keeps a published anchor stable.
+
+HTML attribute names on a single tag are compared without regard to ASCII
+case. Class values are joined in event order. Other collisions favor an
+exact lowercase name, then the first spelling. For example, `[x](u){HREF=v}`
+keeps the generated `href="u"`. This leaves the event list and Djot's
+case-sensitive handling of explicit IDs unchanged.
 
 An unescaped `[` can start another label in a link or image destination.
 In `[x](a[^n])` the destination is `a[^n]`. It creates no footnote.

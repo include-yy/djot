@@ -41,3 +41,21 @@ item
 </li>
 </ol>
 ```
+
+```
+x{.a CLASS=b .c}
+.
+<p><span class="a c b">x</span></p>
+```
+
+```
+x{DATA-x=first Data-X=second} y{Data-x=first data-x=second}
+.
+<p><span DATA-x="first">x</span> <span data-x="second">y</span></p>
+```
+
+```
+[x](u){HREF=v}
+.
+<p><a href="u">x</a></p>
+```

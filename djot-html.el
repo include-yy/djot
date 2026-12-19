@@ -45,9 +45,55 @@
   (cons "\"" (cons (djot--escape-attr-str (cdr attr))
                    (cons "=\"" (cons (car attr) (cons " " out))))))
 
-(defun djot--push-attrs (attrs out)
-  "Push attribute alist ATTRS as HTML attributes onto reversed list OUT."
-  (dolist (attr attrs out)
+(defun djot--html-attr-key (name)
+  "Fold ASCII capitals in NAME independently of buffer-local case tables."
+  (let ((key (copy-sequence name)))
+    (dotimes (i (length key))
+      (let ((ch (aref key i)))
+        (when (<= ?A ch ?Z)
+          (aset key i (+ ch (- ?a ?A))))))
+    key))
+
+(defun djot--html-fold-attrs (attrs)
+  "Merge case variants in ATTRS for one HTML tag, preserving the events.
+Prefer a lowercase spelling, then the first occurrence.  Join classes
+in event order, including any generated class before user classes."
+  (let ((slots (make-hash-table :test #'equal))
+        classes result)
+    (dolist (attr attrs)
+      (let* ((key (djot--html-attr-key (car attr)))
+             (slot (gethash key slots)))
+        ;; Only the new list spine is mutable.  Each slot points at one
+        ;; of its cells, so replacing a winner keeps the initial order.
+        (cond ((not slot)
+               (push attr result)
+               (puthash key result slots))
+              ((equal key (car attr))
+               (setcar slot attr)))
+        (when (and (equal key "class") (not (string-empty-p (cdr attr))))
+          (push (cdr attr) classes))))
+    (when classes
+      (let ((slot (gethash "class" slots)))
+        (setcar slot (cons (caar slot) (string-join (nreverse classes) " ")))))
+    (nreverse result)))
+
+(defun djot--html-attrs (attrs &optional class)
+  "Return unique HTML attributes for ATTRS with optional generated CLASS."
+  ;; The parser already combines identical names.  Most tags have no
+  ;; uppercase keys and can use the parsed alist directly.
+  (let ((case-fold-search nil)
+        (tail (and (or class (cdr attrs)) attrs)))
+    (while (and tail (not (string-match-p "[A-Z]" (caar tail))))
+      (setq tail (cdr tail)))
+    (cond
+     (tail (djot--html-fold-attrs
+            (if class (cons (cons "class" class) attrs) attrs)))
+     (class (djot--attrs-merge (list (cons "class" class)) attrs))
+     (t attrs))))
+
+(defun djot--push-attrs (attrs out &optional class)
+  "Push HTML attributes ATTRS onto reversed OUT with optional CLASS."
+  (dolist (attr (djot--html-attrs attrs class) out)
     (setq out (djot--push-attr attr out))))
 
 (defconst djot--heading-bare-open-tags
@@ -91,7 +137,7 @@ When rendering a live PARSER, also enqueue the note for the footer.
 Keep the first anchor's generated ID for backlinks.  A separate user
 ID goes on its superscript.  Later anchors need no generated ID."
   (let* ((label (cadr event))
-         (attrs (nth 2 event))
+         (attrs (djot--html-attrs (nth 2 event)))
          (seen (gethash label numbers))
          (num (or seen (1+ (hash-table-count numbers))))
          (target (format "fnref%d" num))
@@ -105,7 +151,7 @@ ID goes on its superscript.  Later anchors need no generated ID."
       (push "\"" out))
     (push (format " href=\"#fn%d\" role=\"doc-noteref\"" num) out)
     (dolist (attr attrs)
-      (pcase (downcase (car attr))
+      (pcase (djot--html-attr-key (car attr))
         ((or "href" "role") nil)
         ("id"
          (unless (or (equal (cdr attr) target)
@@ -170,10 +216,8 @@ Nested images contribute their description to the outer alt text."
       ((guard (eq kind 'task))
        (if attrs
            (setq out (cons ">\n"
-                           (djot--push-attrs
-                            (djot--attrs-merge
-                             (list (cons "class" "task-list")) attrs)
-                            (cons "<ul" out))))
+                           (djot--push-attrs attrs (cons "<ul" out)
+                                             "task-list")))
          (push "<ul class=\"task-list\">\n" out)))
       (_ (djot--push-open-tag out "<ul>\n" "<ul" attrs ">\n")))
     (cons tag out)))
@@ -347,12 +391,11 @@ one batch, so the openers needed here all belong to this batch."
     (_ "</dl>\n")))
 
 (defun djot--push-math-open (meta display-p out)
-  "Push a math opener for META onto OUT; DISPLAY-P selects display math."
+  "Push a math opener for META onto OUT, using display math if DISPLAY-P."
   (if meta
       (let* ((cls (if display-p "math display" "math inline"))
-             (delim (if display-p ">\\[" ">\\("))
-             (a (djot--attrs-merge (list (cons "class" cls)) meta)))
-        (cons delim (djot--push-attrs a (cons "<span" out))))
+             (delim (if display-p ">\\[" ">\\(")))
+        (cons delim (djot--push-attrs meta (cons "<span" out) cls)))
     (cons (if display-p
               "<span class=\"math display\">\\["
             "<span class=\"math inline\">\\(")
@@ -450,8 +493,9 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
                djot--html-leaf-strings)
      ,@cold))
 
-(defun djot--render-html-string (events)
-  "Render EVENTS (a list or Pull parser) into an HTML5 fragment string."
+(defun djot--render-html-string (events &optional titles)
+  "Render EVENTS (a list or Pull parser) into an HTML5 fragment string.
+Collect heading candidates in TITLES for automatic page titles."
   (let* ((case-fold-search nil)
          ;; Only openers that need data at close time push here.  Their
          ;; closers pop a heading level, list or cell tag, or footnote number.
@@ -499,6 +543,8 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
               ('section (setq out (djot--push-section-open meta out)))
               ('heading
                (let ((res (djot--push-heading-open meta out)))
+                 (when titles
+                   (djot--html-consider-title titles (car res) cursor))
                  (push (car res) close-stack)
                  (setq out (cdr res))))
               ('code-block (setq out (djot--push-code-block-open meta out)))
@@ -786,29 +832,17 @@ Plain text; escaped as an HTML attribute when non-nil and non-empty."
                  (string :tag "Raw HTML"))
   :group 'djot)
 
-(defun djot--events-first-heading-title (events)
-  "Return plain text of the first level-1 heading in EVENTS, or first heading.
-Return nil if EVENTS contains no non-empty heading."
-  (let ((cursor events)
-        first-any
-        best)
-    (while (and cursor (not best))
-      (let ((ev (pop cursor)))
-        (when (and (eq (car ev) 'start) (eq (cadr ev) 'heading))
-          (let ((level (plist-get (nth 2 ev) :level))
-                (inner nil))
-            (while (and cursor
-                        (not (and (eq (caar cursor) 'end)
-                                  (eq (cadar cursor) 'heading))))
-              (push (pop cursor) inner))
-            (when cursor (pop cursor))
-            (let ((title (string-trim
-                          (djot--events-plain-text (nreverse inner)))))
-              (unless (string-empty-p title)
-                (if (eq level 1)
-                    (setq best title)
-                  (unless first-any (setq first-any title)))))))))
-    (or best first-any)))
+(defun djot--html-consider-title (titles level cursor)
+  "Update TITLES (FIRST-H1 . FALLBACK) from a LEVEL heading at CURSOR.
+Each Pull batch contains a whole block, including the heading end.
+Read ahead locally without moving the renderer's cursor."
+  (when (and (not (car titles)) (or (= level 1) (not (cdr titles))))
+    (let (inner)
+      (while (and cursor (not (equal (car cursor) '(end heading))))
+        (push (pop cursor) inner))
+      (let ((text (string-trim (djot--events-plain-text (nreverse inner)))))
+        (unless (string-empty-p text)
+          (if (= level 1) (setcar titles text) (setcdr titles text)))))))
 
 (defun djot--export-append-raw (out raw)
   "Push RAW HTML onto reversed list OUT, adding a trailing newline if needed."
@@ -870,30 +904,15 @@ OPTIONS is an optional plist supporting:
              to `djot-export-preamble').
   :postamble Raw HTML inserted verbatim after the body HTML (defaults
              to `djot-export-postamble')."
-  (let* ((has-title (plist-member options :title))
-         (explicit-title (and has-title (or (plist-get options :title) "")))
-         (events (cond
-                  ((stringp source)
-                   (if has-title nil (djot-parse source)))
-                  ((djot-parser-p source)
-                   (if has-title nil
-                     (let (acc ev)
-                       (while (setq ev (djot-parser-next source))
-                         (push ev acc))
-                       (nreverse acc))))
-                  (t source)))
-         (title (if has-title
-                    explicit-title
-                  (or (djot--events-first-heading-title events)
-                      (plist-get options :default-title)
-                      "")))
-         (body (cond
-                ((and (stringp source) has-title)
-                 (djot-render-html source))
-                ((and (djot-parser-p source) has-title)
-                 (djot-events-to-html source))
-                (t
-                 (djot-events-to-html events)))))
+  ;; Detaching the remaining events would discard a partially consumed
+  ;; parser's open containers, image context and footnote numbering.
+  (let* ((events (if (stringp source) (djot-parser-create source) source))
+         (has-title (plist-member options :title))
+         (titles (unless has-title (cons nil nil)))
+         (body (djot--render-html-string events titles))
+         (title (if has-title (plist-get options :title)
+                  (or (car titles) (cdr titles)
+                      (plist-get options :default-title)))))
     (djot--wrap-html-page body title options)))
 
 ;;;###autoload

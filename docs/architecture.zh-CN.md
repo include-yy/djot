@@ -72,8 +72,13 @@ flowchart TD
 图片在开始事件处由 `djot--push-image` 输出，切换时若已进入图片描述，就跳过余下描述及其中嵌套的图片。
 跨批次的 section 和脚注区有固定的结束标签，不需要保留更早的批次。
 
-`djot--render-html-string` 接管解析器的队列后，用局部游标逐条消费事件，把片段收集到逆序字符串列表
-最后一次 `concat`（`djot--insert-html` 将渲染结果写入当前缓冲区）。`close-stack` 只存结束时还需要的数据：
+整页导出也直接消费原游标。需要自动标题时，`djot--html-consider-title` 从未读的标题开始事件
+在当前批内向前看，优先首个非空一级标题，保留首个非空标题作后备。标题查找不移动实际游标。
+同一标签上的属性名大小写冲突由 `djot--html-attrs` 在写出时处理，规则见
+[HTML-02](../spec/clarifications.zh-CN.md#html-02-html-派生属性与用户属性唯一性)。
+
+`djot--render-html-string` 接管解析器的队列后，用局部游标逐条消费事件，把片段收集到逆序字符串列表，
+分批拼接后返回完整片段。`close-stack` 只存结束时还需要的数据。
 标题和脚注项分别压入级别和编号，列表和单元格压入标签名。
 常规渲染与中途交接共用 `djot--html-list-tag` 和 `djot--html-cell-tag`。
 若新增需要回看开始事件的结束标签，应同时检查正常分派和 `djot--html-resume` 的压栈与出栈。

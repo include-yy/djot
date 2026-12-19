@@ -5412,12 +5412,10 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "[a][<https://b.com/]x>\n")
                  "<p><a>a</a>x&gt;</p>\n"))
   ;; `djot--events-plain-text' preserves paired quotes and symbols.
-  (should (equal (djot--events-first-heading-title
-                  (djot-parse "# [\"Hello\"][]\n"))
-                 "\u201cHello\u201d"))
-  (should (equal (djot--events-first-heading-title
-                  (djot-parse "# :smile:\n"))
-                 ":smile:"))
+  (should (string-search "<title>\u201cHello\u201d</title>"
+                         (djot-export-html (djot-parse "# [\"Hello\"][]\n"))))
+  (should (string-search "<title>:smile:</title>"
+                         (djot-export-html (djot-parse "# :smile:\n"))))
   ;; Observer and `djot-block-at-point' coverage for footnote attrs, empty `>',
   ;; and heading parent-before-child ordering.
   (let* ((log nil)
@@ -5750,6 +5748,87 @@ and complete source path, allowing for the shift of the suffix."
                          "<ul>\n<li>\n<blockquote>\n<ul>\n<li>\na\nb\n"
                          "</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n"
                          "</div>\n"))))
+
+(ert-deftest djot-test-html-attribute-case ()
+  "Fold HTML name collisions without rewriting Djot event attributes."
+  (let ((case-fold-search t)
+        (lower '(("class" . "a") ("id" . "b"))))
+    (should (eq (djot--html-attrs lower) lower)))
+  (let* ((text "x{.a CLASS=b .c}")
+         (events (djot-parse text))
+         (saved (copy-tree events t)))
+    (should (member '(start span (("class" . "a c") ("CLASS" . "b")))
+                    events))
+    (should (equal events (djot-parse "x{.a .c CLASS=b}")))
+    (should (equal (djot-events-to-html events)
+                   "<p><span class=\"a c b\">x</span></p>\n"))
+    (should (equal events saved)))
+  (dolist (pair
+           '(("x{Data-x=a DATA-X=b}" .
+              "<p><span Data-x=\"a\">x</span></p>\n")
+             ("x{Data-x=a data-x=b}" .
+              "<p><span data-x=\"b\">x</span></p>\n")
+             ("x{CLASS=b class=\"\"}" .
+              "<p><span class=\"b\">x</span></p>\n")
+             ("[x](u){HREF=v}" . "<p><a href=\"u\">x</a></p>\n")
+             ("[x](u){HREF=v href=w}" . "<p><a href=\"w\">x</a></p>\n")
+             ("![x](u){ALT=y SRC=v}" .
+              "<p><img alt=\"x\" src=\"u\"></p>\n")
+             ("{START=5}\n3. x" . "<ol start=\"3\">\n<li>\nx\n</li>\n</ol>\n")
+             ("$`x`{CLASS=b .c}" .
+              "<p><span class=\"math inline b c\">\\(x\\)</span></p>\n")))
+    (let* ((doc (car pair))
+           (events (djot-parse doc))
+           (saved (copy-tree events t)))
+      (should (equal (djot-render-html doc) (cdr pair)))
+      (should (equal (djot-events-to-html events) (cdr pair)))
+      (should (equal events saved))))
+  (should (string-prefix-p "<ul class=\"task-list b c\">\n"
+                           (djot-render-html "{CLASS=b .c}\n- [ ] x"))))
+
+(ert-deftest djot-test-html-attribute-case-anchors ()
+  "Keep generated targets, link aliases and footnote IDs intact."
+  (with-temp-buffer
+    ;; A local alphabet cannot change the HTML spelling of ID.
+    (let ((table (copy-case-table (standard-case-table))))
+      (set-case-syntax-pair ?I ?z table)
+      (set-case-table table)
+      (should (equal (djot-render-html "{#X ID=Y}\np")
+                     "<p id=\"X\">p</p>\n"))))
+  (should (equal (djot-render-html "> {ID=X}\n> # H\n\n[H][]")
+                 (concat "<blockquote>\n<h1 id=\"H\">H</h1>\n</blockquote>\n"
+                         "<p><a href=\"#H\">H</a></p>\n")))
+  (should (equal (djot-render-html "{ID=X}\n# H\n\n[H][]")
+                 (concat "<section id=\"H\">\n<h1 ID=\"X\">H</h1>\n"
+                         "<p><a href=\"#H\">H</a></p>\n</section>\n")))
+  (let ((doc (concat "[^n]{#x ID=y HREF=u ROLE=v .a CLASS=b} "
+                     "[^n]{ID=z #w}\n\n[^n]: note")))
+    (should (string-prefix-p
+             (concat "<p><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\""
+                     " class=\"a b\"><sup id=\"x\">1</sup></a> "
+                     "<a href=\"#fn1\" role=\"doc-noteref\" id=\"w\">"
+                     "<sup>1</sup></a></p>\n")
+             (djot-render-html doc)))))
+
+(ert-deftest djot-test-export-html-partial-pull ()
+  "Export the same unread body with and without an explicit page title."
+  (dolist (doc '("# X\n\n## Y\n\n# Z" "1. a\n   > b" "|a|\n|-|\n|x|"
+                 "![a *b* ![c](u)](v) after"
+                 "A[^a]\n\nB[^b]\n\n[^a]: x\n[^b]: y"))
+    (dotimes (n (1+ (length (djot-parse doc))))
+      (let* ((fragment (djot-test--render-rest doc n))
+             (body (concat "<body>\n" fragment "</body>\n")))
+        (dolist (opts '(nil (:title "given")))
+          (let ((parser (djot-parser-create doc)))
+            (dotimes (_ n) (djot-parser-next parser))
+            (ert-info ((format "%S after %d events %S" doc n opts))
+              (should (string-search body (djot-export-html parser opts)))
+              (should-not (djot-parser-next parser))
+              (should (equal (djot-events-to-html parser) ""))))))))
+  (let ((parser (djot-parser-create "# X\n\n## Y\n\n# Z & *W*")))
+    (dotimes (_ 2) (djot-parser-next parser))
+    (should (string-search "<title>Z &amp; W</title>"
+                           (djot-export-html parser)))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
