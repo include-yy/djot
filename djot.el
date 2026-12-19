@@ -3534,22 +3534,12 @@ TAIL-LENGTH bounds the final source fragment of a combined text event."
     ('em-dash "---")
     ('raw-inline (nth 2 event))))
 
-(defun djot--label-content (children &optional stop labels)
-  "Read reversed CHILDREN up to STOP, reusing nested text from LABELS.
-A cached end cell maps to (TEXT . REST), skipping the entire nested
-reference.  Consume only entries inside this label."
+(defun djot--label-content (children &optional stop)
+  "Collect literal text from reversed CHILDREN up to STOP."
   (let (parts)
     (while (not (eq children stop))
-      (let ((cached (and labels (gethash children labels))))
-        (if cached
-            (progn
-              ;; The parent will cache its own text for the next level.
-              ;; Siblings outside this slice still need their entries.
-              (remhash children labels)
-              (push (car cached) parts)
-              (setq children (cdr cached)))
-          (let ((piece (djot--label-piece (pop children))))
-            (when piece (push piece parts))))))
+      (when-let* ((piece (djot--label-piece (pop children))))
+        (push piece parts)))
     (if (cdr parts) (apply #'concat parts) (or (car parts) ""))))
 
 (defun djot--heading-id-text (text ctx)
@@ -3645,17 +3635,21 @@ Leave escapes, nested parentheses and ambiguous labels to the stack."
   (let ((hit (string-match-p "[\\`()<{\r\n[]" str start)))
     (and hit (< hit end) (= (aref str hit) ?\)) hit)))
 
-(defun djot--reference-start (ctx image label attrs)
-  "Resolve LABEL in CTX and return a link or IMAGE opener with ATTRS.
-LABEL can be nil for a link known to have no target."
-  (let* ((key (and label (djot--normalize-ref label)))
-         (entry (and key (not (string-empty-p key))
-                     (gethash key (djot--ctx-links ctx))))
-         (attrs (djot--attrs-merge (cdr entry) attrs))
+(defsubst djot--resolved-opener (image key entry attrs)
+  "Make a link or IMAGE opener from KEY, its lookup ENTRY and ATTRS."
+  (let* ((attrs (djot--attrs-merge (cdr entry) attrs))
          (meta (cond ((not image) (list :href (car entry) :attrs attrs))
                      (entry (list :src (car entry) :attrs attrs))
                      (t (list :src nil :reference key :attrs attrs)))))
     (list 'start (if image 'image 'link) meta)))
+
+(defun djot--reference-start (ctx image label attrs)
+  "Resolve LABEL in CTX and build a link or IMAGE opener with ATTRS.
+LABEL can be nil for a link known to have no target."
+  (let* ((key (and label (djot--normalize-ref label)))
+         (entry (and key (not (string-empty-p key))
+                     (gethash key (djot--ctx-links ctx)))))
+    (djot--resolved-opener image key entry attrs)))
 
 (defun djot--plain-label-suffix (str after end)
   "Read a simple link or reference AFTER a plain label in STR before END.
@@ -3709,24 +3703,105 @@ reference immediately.  Return nil to defer a formatted implicit label."
      (when (or target text)
        (djot--reference-start ctx image (or target text) attrs)))))
 
-(defun djot--finish-reference (pending events ctx labels nested)
-  "Resolve PENDING after pushing its closing event onto EVENTS.
-PENDING is (CELL . ATTRS).  CELL is the private list tail reserved
-for the opener.  Replace its car using CTX, leaving shared events
-intact.  When NESTED in another implicit reference, cache any label
-text already needed for lookup and return the updated LABELS."
-  (let* ((cell (car pending))
-         (image (eq (cadar events) 'image))
-         ;; Only unresolved images publish the key.  With no targets,
-         ;; an enclosing image can still read the original child events.
-         (text (when (or image (> (hash-table-count (djot--ctx-links ctx)) 0))
-                 (djot--label-content (cdr events) cell labels))))
-    (setcar cell (djot--reference-start ctx image text (cdr pending)))
-    (when nested
-      (when text
-        (unless labels (setq labels (make-hash-table :test #'eq)))
-        (puthash events (cons text (cdr cell)) labels))
-      labels)))
+(cl-defstruct (djot--label-span
+               (:type vector) (:copier nil)
+               (:constructor djot--make-label-span (close open)))
+  "Private closing and opening cells with offsets from the right."
+  close open left right)
+
+(defun djot--label-text (spans)
+  "Build one normalized string for SPANS, recording offsets from its end.
+Walk the reversed events once.  Defer each separating space until a
+nonempty piece to its left needs it.  That keeps empty labels empty."
+  (let ((cursor (djot--label-span-close (car spans)))
+        (stop (cdr (djot--label-span-open (car spans))))
+        (width 0) stack parts space)
+    (while (not (eq cursor stop))
+      (cond
+       ((and spans (eq cursor (djot--label-span-close (car spans))))
+        (push (pop spans) stack)
+        (setf (djot--label-span-right (car stack)) width))
+       ((and stack (eq cursor (djot--label-span-open (car stack))))
+        (setf (djot--label-span-left (car stack)) width)
+        (pop stack))
+       (t
+        (when-let* ((s (djot--label-piece (car cursor)))
+                    (_ (not (string-empty-p s))))
+          (let ((piece (djot--normalize-ref s)))
+            (if (string-empty-p piece)
+                (setq space t)
+              (when (and parts
+                         (or space (djot--ws-char-p (aref s (1- (length s))))))
+                (push " " parts)
+                (setq width (1+ width)))
+              (push piece parts)
+              (setq width (+ width (length piece))
+                    space (djot--ws-char-p (aref s 0))))))))
+      (setq cursor (cdr cursor)))
+    (apply #'concat parts)))
+
+(defun djot--resolve-labels (links spans)
+  "Resolve nested references in SPANS against the current LINKS.
+In reverse closing order, identical nonempty ranges are consecutive
+apart from empty siblings.  Reuse their lookup but merge each opener's
+own attributes."
+  (let* ((text (djot--label-text spans))
+         (size (length text))
+         (count (hash-table-count links))
+         (budget (+ size count))
+         lengths prev-beg prev-end key entry)
+    (dolist (span spans)
+      (let* ((cell (djot--label-span-open span))
+             (attrs (nth 2 (car cell)))
+             (image (eq (cadar cell) 'image))
+             (beg (- size (djot--label-span-left span)))
+             (end (- size (djot--label-span-right span))))
+        ;; A space inserted at a boundary belongs to the parent.
+        (when (and (< beg end) (eq (aref text (1- end)) ?\s))
+          (setq end (1- end)))
+        (if (= beg end)
+            (setcar cell (djot--resolved-opener image "" nil attrs))
+          (unless (and (eq beg prev-beg) (eq end prev-end))
+            (setq key nil entry nil prev-beg beg prev-end end)
+            (let ((len (- end beg)))
+              ;; Index lengths once copying would cost more than a scan.
+              (setq budget (- budget len))
+              (when (and (> count 0) (not lengths) (< budget 0))
+                (setq lengths (make-hash-table :test #'eql))
+                (maphash (lambda (s _) (puthash (length s) t lengths)) links))
+              (when (and (> count 0) (or (not lengths) (gethash len lengths)))
+                (setq key (if (= len size) text (substring text beg end))
+                      entry (gethash key links)))))
+          ;; Unresolved images publish their reference name.
+          (when (and image (not key))
+            (setq key (if (= (- end beg) size)
+                          text
+                        (substring text beg end))))
+          (setcar cell (djot--resolved-opener image key entry attrs)))))))
+
+(defun djot--finish-reference (pending events ctx labels depth)
+  "Resolve PENDING in CTX or collect its span with LABELS.
+EVENTS starts at the closer.  DEPTH counts enclosing implicit labels.
+With at most one ancestor, reading the child text again costs just one
+extra pass.  Deeper chains share a single normalized string."
+  (let* ((cell (car pending)) (attrs (cdr pending))
+         (image (eq (cadar events) 'image)) (links (djot--ctx-links ctx))
+         (needed (or image (> (hash-table-count links) 0))))
+    (cond
+     ((or labels (and (> depth 1) needed))
+      ;; Keep the tag and its attribute alist available to the inline
+      ;; reader.  Fill the final metadata before returning the events.
+      (setcar cell (cond (attrs (list 'start (cadar events) attrs))
+                         (image '(start image nil))
+                         (t '(start link nil))))
+      (push (djot--make-label-span events cell) labels)
+      (if (> depth 0) labels
+        (djot--resolve-labels links labels)
+        nil))
+     (t
+      (let ((text (and needed (djot--label-content (cdr events) cell))))
+        (setcar cell (djot--reference-start ctx image text attrs)))
+      nil))))
 
 ;;;; Inline Parser: Delimiter & Quote Pairing Index
 
@@ -4492,7 +4567,7 @@ Updates REF-DEPTH, LABELS, EVENTS, BEG, I, LEN, ACTIVE-GAPS, and LABEL-KIND."
        (when reference
          (setq ,ref-depth (1- ,ref-depth)
                ,labels (djot--finish-reference
-                        reference ,events ,ctx ,labels (> ,ref-depth 0))))
+                        reference ,events ,ctx ,labels ,ref-depth)))
        ;; A run stays on its frame until all inner pairs close.
        (while (and ,active-gaps (not (car ,active-gaps)))
          (push closer ,events)

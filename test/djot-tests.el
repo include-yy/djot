@@ -2572,15 +2572,12 @@
       (should (equal (djot-parse doc) (nreverse events))))))
 
 (ert-deftest djot-test-consume-nested-labels ()
-  "Consume a nested label once, leaving siblings outside the slice intact."
-  (let* ((stop (list '(start link nil)))
-         (child (cons '(end link) stop))
-         (labels (make-hash-table :test #'eq)))
-    (puthash child (cons "a  b" stop) labels)
-    (puthash stop (cons "other" nil) labels)
-    (should (equal (djot--label-content child stop labels) "a  b"))
-    (should-not (gethash child labels))
-    (should (equal (gethash stop labels) '("other"))))
+  "Keep siblings separate and preserve whitespace in visible text."
+  (let ((doc "[ [ [*x*][] ][] [{%c%}][] ][]\n\n[x]: /t"))
+    (should (equal (djot-render-html doc)
+                   (concat "<p><a href=\"/t\"> <a href=\"/t\"> "
+                           "<a href=\"/t\"><strong>x</strong></a> "
+                           "</a> <a></a> </a></p>\n"))))
   (let ((doc (concat "[left [*a*][] and ![_b_][]][]\n\n"
                      "[left a and b]: /all\n[a]: /a\n[b]: /b")))
     (should (equal (djot-render-html doc)
@@ -6052,6 +6049,28 @@ and complete source path, allowing for the shift of the suffix."
     (should (member '(str "中\ny") (djot-buffer-events)))
     (insert " ")
     (should (member '(str "中 \ny") (djot-buffer-events)))))
+
+(ert-deftest djot-test-nested-reference-scope ()
+  "Use only the heading aliases available at the current block."
+  (let* ((s "[a[[*x*][]][]][]")
+         (doc (concat s "\n\n# *ax*\n\n" s))
+         (links (cl-loop for e in (djot-parse doc)
+                         when (and (eq (car e) 'start)
+                                   (eq (cadr e) 'link))
+                         collect (plist-get (nth 2 e) :href))))
+    (should (equal links '(nil nil nil "#ax" nil nil))))
+  (let ((doc (concat "[left[[*x*][]{#id}][]{.mid}right][]{.a}\n\n"
+                     "{.ref}\n[x]: /inside\n[leftxright]: /outside")))
+    (should (equal (djot-render-html doc)
+                   (concat "<p><a href=\"/outside\" class=\"a\">left"
+                           "<a href=\"/inside\" class=\"ref mid\">"
+                           "<a href=\"/inside\" class=\"ref\" id=\"id\">"
+                           "<strong>x</strong></a></a>right</a></p>\n"))))
+  (let ((doc "![a [[ x *y* ][]][] z][]\n\n[x y]: /p"))
+    (should (equal (plist-get (nth 2 (nth 1 (djot-parse doc))) :reference)
+                   "a x y z"))
+    (should (equal (djot-render-html (concat doc "\n[a x y z]: /outer"))
+                   "<p><img alt=\"a  x y  z\" src=\"/outer\"></p>\n"))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

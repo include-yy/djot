@@ -1301,5 +1301,21 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
       (dolist (loser '("first" "inner" "later" "hidden"))
         (should-not (member (list 'str loser) events))))))
 
+(ert-deftest djot-invariants-nested-reference-work ()
+  "Normalizing a chain of growing labels should not rescan each prefix."
+  (let* ((n 64)
+         (s (concat "p " (apply #'concat (make-list n "[a  ")) "x"
+                    (apply #'concat (make-list n "][]")) "\n\n# H"))
+         (normalize (symbol-function 'djot--normalize-ref))
+         (chars 0))
+    (cl-letf (((symbol-function 'djot--normalize-ref)
+               (lambda (text)
+                 (cl-incf chars (length text))
+                 (funcall normalize text))))
+      (let ((events (djot-parse s)))
+        (should (= n (cl-count '(start link (:href nil :attrs nil))
+                               events :test #'equal)))
+        (should (<= chars (length s)))))))
+
 (provide 'djot-invariants)
 ;;; djot-invariants.el ends here
