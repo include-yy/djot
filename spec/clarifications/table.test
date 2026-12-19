@@ -1,0 +1,100 @@
+# Clarifications: Pipe Tables (TABLE)
+
+## TABLE-01
+
+```
+|a|
+|- |
+|b|
+.
+<table>
+<tr>
+<th>a</th>
+</tr>
+<tr>
+<td>b</td>
+</tr>
+</table>
+```
+
+```
+|a|
+| -|
+|b|
+.
+<table>
+<tr>
+<td>a</td>
+</tr>
+<tr>
+<td>-</td>
+</tr>
+<tr>
+<td>b</td>
+</tr>
+</table>
+```
+
+```
+|a|
+| :-: |
+|b|
+.
+<table>
+<tr>
+<td>a</td>
+</tr>
+<tr>
+<td>:-:</td>
+</tr>
+<tr>
+<td>b</td>
+</tr>
+</table>
+```
+
+## TABLE-02
+
+```
+|\\||
+.
+<table>
+<tr>
+<td>\</td>
+<td></td>
+</tr>
+</table>
+```
+
+```
+|\||
+.
+<table>
+<tr>
+<td>|</td>
+</tr>
+</table>
+```
+
+## TABLE-03
+
+```
+^ orphan caption
+.
+```
+
+```
+|a|
+|-|
+
+^ first
+
+^ second
+.
+<table>
+<caption>second</caption>
+<tr>
+<th>a</th>
+</tr>
+</table>
+```

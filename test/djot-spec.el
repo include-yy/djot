@@ -65,6 +65,60 @@
     (message "Checked %d upstream HTML examples" total)
     (should (= total (djot-spec--html-count dir)))))
 
+(defun djot-spec--check-pull (source)
+  "Check that pull parsing agrees with full parsing on SOURCE."
+  (let ((parser (djot-parser-create source))
+        events event)
+    (while (setq event (djot-parser-next parser))
+      (push event events))
+    (should (equal (nreverse events) (djot-parse source)))))
+
+(defun djot-spec--clarification-decode (flags source html file line)
+  "Apply clarification FLAGS to SOURCE and HTML at FILE:LINE."
+  (dolist (flag (split-string flags nil t))
+    (pcase flag
+      ("no-eol"
+       (unless (string-suffix-p "\n" source)
+         (error "Flag no-eol requires trailing newline in %s:%d" file line))
+       (setq source (substring source 0 -1)))
+      ("cr"
+       (setq source (string-replace "\\r" "\r" source))
+       (setq html (string-replace "\\r" "\r" html)))
+      (_ (error "Unknown clarification flag %S in %s:%d" flag file line))))
+  (cons source html))
+
+(defun djot-spec--clarification-file (file)
+  "Check Djot Clarified Profile examples in FILE and return their count."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8-unix) (count 0))
+      (insert-file-contents file)
+      (goto-char (point-min))
+      (while (re-search-forward "^\\(`\\{3,\\}\\)\\([^`\n]*\\)\n" nil t)
+        (let ((fence (match-string 1)) (flags (match-string 2))
+              (start (point)) (line (line-number-at-pos)))
+          (unless (re-search-forward (concat "^" fence "$") nil t)
+            (error "Unclosed example in %s at %d" file line))
+          (let* ((body (buffer-substring start (match-beginning 0)))
+                 (sep (string-match "^\\.\n" body)))
+            (unless sep (error "Missing separator in %s at %d" file line))
+            (let ((pair (djot-spec--clarification-decode
+                         flags (substring body 0 sep)
+                         (substring body (+ sep 2)) file line)))
+              (ert-info ((format "%s:%d" file line))
+                (djot-spec--check (car pair) (cdr pair))
+                (djot-spec--check-pull (car pair)))
+              (setq count (1+ count))))))
+      count)))
+
+(ert-deftest djot-spec-clarifications ()
+  "Exercise the self-maintained Djot Clarified Profile .test suite."
+  (let ((dir (djot-spec--file-name "spec/clarifications"))
+        (total 0))
+    (dolist (file (directory-files dir t "\\.test\\'"))
+      (setq total (+ total (djot-spec--clarification-file file))))
+    (message "Checked %d clarification HTML examples" total)
+    (should (> total 0))))
+
 (ert-deftest djot-spec-boundaries ()
   "Check saved djot.js HTML and agreement between pull and full parsing."
   (let ((cases (with-temp-buffer

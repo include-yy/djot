@@ -1,0 +1,43 @@
+# Clarifications: Document HTML Output (HTML)
+
+## HTML-01
+
+```
+.
+```
+
+```
+
+.
+```
+
+```
+[r]: /u
+.
+```
+
+```
+{.a}
+.
+```
+
+## HTML-02
+
+```
+{.a .b}
+{.c}
+p
+.
+<p class="a b c">p</p>
+```
+
+```
+{start=5 class="x"}
+3. item
+.
+<ol start="5" class="x">
+<li>
+item
+</li>
+</ol>
+```

@@ -121,7 +121,8 @@ def main():
         for pattern in ("*.el", "bench/*.el", "bench/*.py", "test/*.el", "test/*.cjs",
                         "test/fixtures/*.json", "test/corpus/*.py", "test/corpus/*.el",
                         "test/corpus/*.cjs", "test/corpus/*.rs", "test/corpus/*.html",
-                        "test/ci.py", "spec/*.py", ".github/workflows/ci.yml",
+                        "test/ci.py", "spec/*.py", "spec/*.md",
+                        "spec/clarifications/*.test", ".github/workflows/ci.yml",
                         "README.md", "LICENSE"):
             for path in ROOT.glob(pattern):
                 if b"\r" in path.read_bytes():

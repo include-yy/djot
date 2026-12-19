@@ -1,0 +1,57 @@
+# Clarifications: Definition Lists (DEF)
+
+## DEF-01
+
+```
+:
+
+ x
+.
+<dl>
+<dt></dt>
+<dd>
+<p>x</p>
+</dd>
+</dl>
+```
+
+```
+: term
+
+  body
+.
+<dl>
+<dt>term</dt>
+<dd>
+<p>body</p>
+</dd>
+</dl>
+```
+
+## DEF-02
+
+````
+: ```
+k
+.
+<dl>
+<dt></dt>
+<dd>
+<pre><code></code></pre>
+</dd>
+</dl>
+<p>k</p>
+````
+
+```
+: ~~~
+k
+.
+<dl>
+<dt></dt>
+<dd>
+<pre><code></code></pre>
+</dd>
+</dl>
+<p>k</p>
+```

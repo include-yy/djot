@@ -72,6 +72,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 
 ## 怎样解释结果
 
+- [自维护补漏规范（Djot Clarified Profile）](clarifications.zh-CN.md)按主题编号收口上游规范模糊区、多实现分歧与刻意保留项，由 [clarifications/](clarifications/) 下的可执行 `.test` 套件与 `spec/links.py` 机检锁死。
 - [整篇文档复核](../docs/history/origins/stage-one.zh-CN.md#整篇文档)另行比较七份快照原文和四份 Djot 输入，区分标题属性归属、多行属性值和非 ASCII ID。
 - [文件结束与实际换行](../docs/compatibility.zh-CN.md#文件结束与实际换行)说明末尾反斜杠、空格和制表符的处理。
 - [目标中的转义与标签](../docs/compatibility.zh-CN.md#目标中的转义与标签)说明哪些方括号可以留在链接与图片目标中，以及哪些内容参与隐式引用查找。

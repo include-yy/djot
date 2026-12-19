@@ -63,7 +63,7 @@
                         (number-sequence 0 (- n 2)) "")
              (djot-bench-depth--repeat (1- n) "  > ") "- > x"))
     ('list-code
-     (let ((pad (make-string n ?\s)))
+     (let ((pad (make-string (* 2 n) ?\s)))
        (concat (djot-bench-depth--repeat n "- ") "~~~\n"
                pad "x\n" pad "~~~")))
     ('div-code

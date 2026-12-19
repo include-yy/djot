@@ -1,0 +1,105 @@
+# Clarifications: Inline Syntax (INLINE)
+
+## INLINE-01
+
+```
+<a@>
+.
+<p>&lt;a@&gt;</p>
+```
+
+```
+<:@m>
+.
+<p>&lt;:@m&gt;</p>
+```
+
+```
+<a@b.com>
+.
+<p><a href="mailto:a@b.com">a@b.com</a></p>
+```
+
+## INLINE-02
+
+```
+[[x]][r]
+
+[r]: /u
+.
+<p><a href="/u">[x]</a></p>
+```
+
+```
+[x](a[^n])
+.
+<p><a href="a[^n]">x</a></p>
+```
+
+```
+[x](http://[::1]/)
+.
+<p>[x](http://[::1]/)</p>
+```
+
+```
+[x](http://\[::1\]/)
+.
+<p><a href="http://[::1]/">x</a></p>
+```
+
+## INLINE-03
+
+``` no-eol
+x\ 
+.
+<p>x&nbsp;</p>
+```
+
+```
+x\ 
+y
+.
+<p>x<br>
+y</p>
+```
+
+``` no-eol
+x\\ 
+.
+<p>x\</p>
+```
+
+``` no-eol
+x\\\ 
+.
+<p>x\&nbsp;</p>
+```
+
+``` no-eol
+x\
+.
+<p>x<br>
+</p>
+```
+
+``` no-eol
+x\	
+.
+<p>x<br>
+</p>
+```
+
+## INLINE-04
+
+``` no-eol cr
+a\r
+.
+<p>a\r</p>
+```
+
+``` cr
+a\rb
+.
+<p>a\rb</p>
+```

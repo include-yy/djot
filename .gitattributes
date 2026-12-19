@@ -1,3 +1,5 @@
 # Vendored bytes include intentional trailing spaces and blank lines.
 spec/djot/** -text -whitespace
 spec/djot.js/** -text -whitespace
+# Clarification test fixtures may include intentional trailing spaces.
+spec/clarifications/*.test text eol=lf -whitespace

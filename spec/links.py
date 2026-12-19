@@ -9,11 +9,14 @@ import sys
 SPEC = Path(__file__).resolve().parent
 INDEX = SPEC / "conformance.zh-CN.md"
 AUDIT = SPEC / "typescript-tests.zh-CN.md"
+CLARIFICATIONS = SPEC / "clarifications.zh-CN.md"
+CLARIFICATIONS_DIR = SPEC / "clarifications"
 SYNTAX = SPEC / "djot" / "doc" / "syntax.md"
 SOURCES = ("../djot.el", "../djot-html.el")
 TESTS = "../test/djot-tests.el"
 DEFINITION = re.compile(r"^\((?:defun|defsubst|defmacro|defconst|ert-deftest) (\S+)")
 LINK = re.compile(r"\[`([^`]+)`\]\(([^)#]+)#L\d+\)")
+CLARIFICATION_FLAGS = {"no-eol", "cr"}
 
 
 def sections():
@@ -68,8 +71,109 @@ def guide_link(items):
     return f"[{label}](djot/doc/syntax.html#L{line})"
 
 
+def check_clarifications():
+    """Verify two-way indexing between clarifications.zh-CN.md and *.test."""
+    text = CLARIFICATIONS.read_text(encoding="utf-8")
+    summary = re.findall(
+        r"^\| \[([A-Z]+-\d{2})\]\(#([^)]+)\) \| (?:\\.|[^|])+ \| (?:\\.|[^|])+ \| "
+        r"\[([^\]]+\.test)\]\(clarifications/([^)]+\.test)\) \|$",
+        text, re.M)
+    if not summary:
+        raise ValueError("No rule rows found in clarifications.zh-CN.md")
+    summary_ids = [rule_id for rule_id, _, _, _ in summary]
+    if len(summary_ids) != len(set(summary_ids)):
+        raise ValueError("Duplicate rule ID in clarifications.zh-CN.md table")
+    summary_map = {}
+    anchor_map = {}
+    for rule_id, anchor, label, filename in summary:
+        if label != filename:
+            raise ValueError(f"Mismatched test link label for {rule_id}")
+        summary_map[rule_id] = filename
+        anchor_map[rule_id] = anchor
+
+    headings = list(re.finditer(r"^### (([A-Z]+-\d{2}) .+)$", text, re.M))
+    body_ids = [m[2] for m in headings]
+    if body_ids != summary_ids:
+        raise ValueError("Rule table and section headings differ in clarifications.zh-CN.md")
+
+    for i, match in enumerate(headings):
+        full_heading = match[1]
+        rule_id = match[2]
+        expected_anchor = re.sub(r"[^\w -]", "", full_heading.lower()).replace(" ", "-")
+        if anchor_map[rule_id] != expected_anchor:
+            raise ValueError(
+                f"Anchor mismatch for {rule_id}: {anchor_map[rule_id]!r} != {expected_anchor!r}")
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(text)
+        section = text[match.end():end]
+        lock = re.search(
+            r"^- \*\*锁定测试\*\*：\[([^\]]+\.test)\]\(clarifications/([^)]+\.test)\)"
+            r"（`([A-Z]+-\d{2})`）。$",
+            section, re.M)
+        if not lock or lock[1] != lock[2] or lock[3] != rule_id:
+            raise ValueError(f"Check test backlink in section {rule_id}")
+        if lock[2] != summary_map[rule_id]:
+            raise ValueError(f"Section {rule_id} test file differs from summary table")
+
+    expected_by_file = {}
+    for rule_id, filename in summary_map.items():
+        expected_by_file.setdefault(filename, []).append(rule_id)
+
+    actual_files = sorted(p.name for p in CLARIFICATIONS_DIR.glob("*.test"))
+    if actual_files != sorted(expected_by_file):
+        raise ValueError("Clarification .test file set differs from clarifications.zh-CN.md")
+
+    total_examples = 0
+    for filename in actual_files:
+        path = CLARIFICATIONS_DIR / filename
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        seen_rules = []
+        counts = {}
+        current_rule = None
+        idx = 0
+        while idx < len(lines):
+            line = lines[idx]
+            if m := re.fullmatch(r"## ([A-Z]+-\d{2})\n?", line):
+                current_rule = m[1]
+                if current_rule in counts:
+                    raise ValueError(f"Duplicate rule {current_rule} in {filename}")
+                seen_rules.append(current_rule)
+                counts[current_rule] = 0
+                idx += 1
+                continue
+            if m := re.fullmatch(r"(`{3,})([^`\n]*)\n", line):
+                if current_rule is None:
+                    raise ValueError(f"Orphan example before rule heading in {filename}:{idx + 1}")
+                fence, raw_flags = m[1], m[2]
+                flags = set(raw_flags.split())
+                if not flags <= CLARIFICATION_FLAGS:
+                    raise ValueError(f"Unknown flags {raw_flags!r} in {filename}:{idx + 1}")
+                start = idx + 1
+                idx = start
+                while idx < len(lines) and lines[idx].rstrip("\n") != fence:
+                    idx += 1
+                if idx >= len(lines):
+                    raise ValueError(f"Unclosed fence in {filename}:{start}")
+                body = "".join(lines[start:idx])
+                if not re.search(r"^\.\n", body, re.M):
+                    raise ValueError(f"Missing separator in {filename}:{start}")
+                counts[current_rule] += 1
+                total_examples += 1
+                idx += 1
+                continue
+            idx += 1
+        if seen_rules != expected_by_file[filename]:
+            raise ValueError(
+                f"Rules in {filename} ({seen_rules}) differ from doc ({expected_by_file[filename]})")
+        empty = [r for r, n in counts.items() if n == 0]
+        if empty:
+            raise ValueError(f"Rules without examples in {filename}: {empty}")
+    print(f"Checked {len(summary_ids)} clarification rules across "
+          f"{len(actual_files)} files ({total_examples} examples)")
+
+
 def check(refresh):
     check_audit()
+    check_clarifications()
     original = INDEX.read_text(encoding="utf-8")
     files = {path: definitions(path) for path in (*SOURCES, TESTS)}
     headings = sections()

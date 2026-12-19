@@ -7,7 +7,7 @@
 
 | 对象 | 当前基准 | 本地内容 |
 |---|---|---|
-| djot.el | `0.1.0` | [核心实现](../djot.el) · [章节、实现与测试对应表](conformance.zh-CN.md) |
+| djot.el | `0.1.0` | [核心实现](../djot.el) · [章节、实现与测试对应表](conformance.zh-CN.md) · [自维护补漏规范（Clarified Profile）](clarifications.zh-CN.md) |
 | [jgm/djot](https://github.com/jgm/djot/tree/d77f8a0cbea6785c42b3e2b03463195b5ca6f7c7) | `d77f8a0` | [项目说明](djot/README.md) · [语法正文](djot/doc/syntax.md) · [带 HTML 输出的指南](djot/doc/syntax.html) · [变更记录](djot/changelog.md) · [速查表](djot/doc/cheatsheet.md) · [Markdown 用户入门](djot/doc/quickstart-for-markdown-users.md) |
 | [jgm/djot.js](https://github.com/jgm/djot.js/tree/f39060e169cb51c8c7e457504e9299583cdb543f) | `0.3.2`，`f39060e` | [项目说明](djot.js/README.md) · [变更记录](djot.js/CHANGELOG.md) · [全部 .test 文件](djot.js/test/) · [TypeScript 测试](djot.js/src/) · [JavaScript AST 的 JSON Schema](djot.js/djot-schema.json) |
 
@@ -36,12 +36,13 @@ Schema 描述 djot.js 的 AST，djot.el 对外提供[事件流](../README.md#pub
 python3 spec/snapshot.py
 python3 spec/links.py
 emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el \
-  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries))"
+  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-clarifications djot-spec-boundaries))"
 ```
 
 第一条命令核对包版本、仓库标识、提交格式、文件集合、SHA-256 和样例分类。
-第二条命令检查语法章节顺序、实现和测试符号、行号、指南示例范围和 TypeScript 清单。
-ERT 默认读取本地快照。复现基准时请清除指向其他目录的 `DJOT_TEST_DIR`。
+第二条命令检查语法章节顺序、实现和测试符号、行号、指南示例范围、TypeScript 清单，以及
+[自维护补漏规范](clarifications.zh-CN.md)与 `clarifications/*.test` 的双向索引。
+ERT 默认读取本地快照与自维护补漏套件。复现基准时请清除指向其他目录的 `DJOT_TEST_DIR`。
 上述步骤不需要 Node.js、网络或其他项目的检出。
 
 当前 26 个测试文件共有 320 个样例，按以下四类分别统计。

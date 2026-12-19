@@ -1,0 +1,144 @@
+# Clarifications: Attributes and Comments (ATTR)
+
+## ATTR-01
+
+```
+a{_=v} b{-=v}
+.
+<p>a{_=v} b{-=v}</p>
+```
+
+```
+[]{_=v} []{-=v}
+.
+<p>[]{_=v} []{-=v}</p>
+```
+
+```
+a{ _=v} b{ -=v}
+.
+<p><span _="v">a</span> <span -="v">b</span></p>
+```
+
+```
+{_k=v}
+p
+.
+<p _k="v">p</p>
+```
+
+## ATTR-02
+
+```
+{.}
+.
+<p>{.}</p>
+```
+
+```
+{#}
+.
+<p>{#}</p>
+```
+
+```
+[a]{.} [a]{#} [a]{}
+.
+<p>[a]{.} [a]{#} <span>a</span></p>
+```
+
+## ATTR-03
+
+```
+{.a}{.b}
+p
+.
+<p class="a b">p</p>
+```
+
+```
+{}{}
+.
+```
+
+## ATTR-04
+
+```
+> {.c}
+x
+.
+<blockquote>
+</blockquote>
+<p>x</p>
+```
+
+```
+: {.x}
+c
+.
+<dl>
+<dt></dt>
+<dd>
+</dd>
+</dl>
+<p>c</p>
+```
+
+## ATTR-05
+
+```
+[a]{*b*}
+.
+<p>[a]<strong>b</strong></p>
+```
+
+```
+!{*{.x}
+.
+<p><span class="x">!{*</span></p>
+```
+
+```
+_a {%:x_y:
+.
+<p>_a {%:x_y:</p>
+```
+
+## ATTR-06
+
+```
+{.中文 #标题 键=值}
+p
+.
+<p>{.中文 #标题 键=值}
+p</p>
+```
+
+```
+{#id_中文}
+p
+.
+<p>{#id_中文}
+p</p>
+```
+
+```
+{title="中文"}
+p
+.
+<p title="中文">p</p>
+```
+
+```
+foo привет{.ru} 中文{.cls}
+.
+<p>foo <span class="ru">привет</span> <span class="cls">中文</span></p>
+```
+
+```
+# 标题 测试
+.
+<section id="标题-测试">
+<h1>标题 测试</h1>
+</section>
+```

@@ -1,0 +1,80 @@
+# Clarifications: Footnotes (FOOTNOTE)
+
+## FOOTNOTE-01
+
+```
+a[^n]{#x} b[^n]{#y}
+
+[^n]: note
+.
+<p>a<a id="fnref1" href="#fn1" role="doc-noteref"><sup id="x">1</sup></a> b<a href="#fn1" role="doc-noteref" id="y"><sup>1</sup></a></p>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p>note<a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
+```
+a[^n]{.c}
+
+[^n]: note
+.
+<p>a<a id="fnref1" href="#fn1" role="doc-noteref" class="c"><sup>1</sup></a></p>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p>note<a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
+## FOOTNOTE-02
+
+```
+[^]
+
+[^n]: [^n]
+.
+<p><a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a></p>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p><a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
+## FOOTNOTE-03
+
+```
+x[^a[b]c]
+
+[^a[b]c]: note
+.
+<p>x[^a[b]c]</p>
+<p>[^a[b]c]: note</p>
+```
+
+```
+x[^a\[b]
+
+[^a\[b]: note
+.
+<p>x<a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a></p>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p>note<a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```

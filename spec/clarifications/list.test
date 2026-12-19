@@ -1,0 +1,96 @@
+# Clarifications: Lists (LIST)
+
+## LIST-01
+
+```
+0. item
+.
+<ol start="0">
+<li>
+item
+</li>
+</ol>
+```
+
+## LIST-02
+
+```
+{start=5}
+3. item
+.
+<ol start="5">
+<li>
+item
+</li>
+</ol>
+```
+
+```
+{start=5}
+v. item
+.
+<ol start="5" type="i">
+<li>
+item
+</li>
+</ol>
+```
+
+## LIST-03
+
+```
+- 
+- --
+.
+<ul>
+<li>
+</li>
+</ul>
+<hr>
+```
+
+```
+* 
+* **
+.
+<ul>
+<li>
+</li>
+</ul>
+<hr>
+```
+
+## LIST-04
+
+```
+-	item
+.
+<ul>
+<li>
+item
+</li>
+</ul>
+```
+
+```
+1.	item
+.
+<ol>
+<li>
+item
+</li>
+</ol>
+```
+
+```
+:	term
+
+  body
+.
+<dl>
+<dt>term</dt>
+<dd>
+<p>body</p>
+</dd>
+</dl>
+```

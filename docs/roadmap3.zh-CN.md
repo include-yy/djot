@@ -10,7 +10,7 @@
 `jotdown`）与正交组合矩阵系统定位规范模糊区与实现缺陷，把灰色地带沉淀为显式裁决文档与可执行 `.test`
 测试套件；随后继续推进承接自第二轮的渲染扩展性与实时预览。
 
-**当前下一项是 [S3 建立自维护补漏规范文档与可执行测试套件（Djot Clarified Profile）](#s-djot-标准补漏与多实现一致性体系)。**
+**当前下一项是 [S4 分主题系统化补漏与分支覆盖率收口](#s-djot-标准补漏与多实现一致性体系)。**
 
 ## 本轮原则
 
@@ -102,20 +102,33 @@
     - 4,124 份三方差分复核：`EQ` 2,400 → **2,655（+255）**，`B1_EL_ONLY` 279 → **24**（19 个最小反例，
       100% 落入上述 6 组已确认保留项，**真缺陷清零**）；`spec/snapshot.py`、`spec/links.py` 通过。
 
-- [ ] **S3 建立自维护补漏规范文档与可执行测试套件（Djot Clarified Profile）**
-  - **问题**：目前已有分歧散落在 [compatibility.zh-CN.md](compatibility.zh-CN.md)、
-    [triage.zh-CN.md](triage.zh-CN.md) 与零散 ERT 测试中，缺少按主题编号、可机检、能直接作为实现依据的
-    统一规范补漏文档。
-  - **任务**：
-    1. 在 [spec/](../spec/README.md) 下建立自维护补漏规范文档（如 `spec/clarifications.zh-CN.md`），按语法
-       主题编号（`LIST`、`DEF`、`ATTR`、`TABLE`、`FOOTNOTE`、`INLINE`、`HTML` 等），每条固定记录：
-       模糊点与最小反例、上游 `syntax.dj` / `djot.js` / `jotdown` 对照、本标准裁决与理由、锁定测试条目；
-    2. 建立配套可执行 `.test` 套件（如 `spec/clarifications/*.test`，沿用上游三反引号 + `.` 格式），接入
-       [djot-spec.el](../test/djot-spec.el) 与 `test/ci.py` 自动校验；
-    3. 迁入/收口现有已分诊差异与 S1 Bucket 2 第一批高频规范漏洞（属性回退、重复 ID、EOF 换行、空 `[^]`
-       标签、非 ASCII 属性标识符、围栏 div 语法边界、表格空白/反斜杠等）。
-  - **验收**：`spec/clarifications.zh-CN.md` 与 `spec/clarifications/*.test` 双向索引一致，`test/ci.py`
-    离线全套通过，规范文档与 [compatibility.zh-CN.md](compatibility.zh-CN.md) 分工清晰无冲突。
+- [x] **S3 建立自维护补漏规范文档与可执行测试套件（Djot Clarified Profile）**（2026-12-19 完成）
+  - **交付与实现**：
+    1. 新建自维护补漏规范文档 [clarifications.zh-CN.md](../spec/clarifications.zh-CN.md)，明确 Djot
+       Clarified Profile 的四项裁决原则、参考基准（`jgm/djot d77f8a0`、`djot.js e495774`、
+       `jotdown 13f17f6`）及与 [compatibility.zh-CN.md](compatibility.zh-CN.md) 的分工边界；首批按 8
+       大语法主题编号收口 **25 条规范规则**（`LIST-01..04`、`DEF-01..02`、`DIV-01`、`ATTR-01..06`、
+       `TABLE-01..03`、`FOOTNOTE-01..03`、`INLINE-01..04`、`HTML-01..02`），涵盖 S2 确认保留的 6 组
+       Bucket 1 差异、4A 裁决、`compatibility.zh-CN.md` 已分诊结论及 S1 第一批高频 Bucket 2 漏洞，
+       并在文末建立 8 项“待裁决追踪表（留待 S4）”；
+    2. 新建可执行测试套件 [spec/clarifications/](../spec/clarifications/)（`list.test`、`def.test`、
+       `div.test`、`attr.test`、`table.test`、`footnote.test`、`inline.test`、`html.test`，共 **67
+       条用例**），沿用上游三反引号 + `.` 格式，并支持 `no-eol` / `cr` 两个轻量测试标志以在纯 LF
+       文本文件中精确覆盖 EOF 与裸 `\r` 边界；
+    3. 在 [djot-spec.el](../test/djot-spec.el) 新增 `djot-spec-clarifications` ERT（逐例校验直接渲染、
+       事件列表渲染与 Pull 解析一致性）；在 [links.py](../spec/links.py) 新增 `check_clarifications()`
+       强制机检规范总览表、GFM 锚点、正文规则节与 `clarifications/*.test` 的双向索引一致性；在
+       [ci.py](../test/ci.py) 将 `spec/*.md` 与 `spec/clarifications/*.test` 纳入纯 LF 检查；
+    4. 同步更新 [compatibility.zh-CN.md](compatibility.zh-CN.md)、[spec/README.md](../spec/README.md)
+       与 [conformance.zh-CN.md](../spec/conformance.zh-CN.md)；顺带修复 [bench-depth.el](../bench/bench-depth.el)
+       中 `list-code` 仍按 S2 前每层 1 格缩进的问题（同步为 `(* 2 n)`，与 `scan-lists` 一致）。
+  - **验证**（本地 GNU Emacs 32.0.50；未跑远程 CI）：
+    - `python -B test/ci.py` 全套离线 CI 一次全绿（exit 0）：`snapshot.py`、`links.py`（25 条规范规则 /
+      8 文件 / 67 用例双向索引全过）、`release.py` 打包安装、29 项 Python 单元测试、历史基线与工作区
+      14,021/14,500（0 回退）、源码与字节码双轨 ERT **375/375**（含 `djot-spec-clarifications` 67 例与
+      `DJOT_GUIDE_STRICT=1` 74/74）、严格字节编译 0 警告、source paths、Font Lock、`depth`、`edits`、
+      纯 LF 检查全部通过；
+    - 4 个核心模块 `checkdoc` 0 警告，80 列与 `git diff --check` 通过。
 
 - [ ] **S4 分主题系统化补漏与分支覆盖率收口**
   - **任务**：
@@ -188,4 +201,4 @@
 - [公开 API 与测试命令](../README.md#running-tests)
 - [维护者架构指南](architecture.zh-CN.md) · [时间与空间复杂度](complexity.zh-CN.md)
 - [兼容策略](compatibility.zh-CN.md) · [差异分诊](triage.zh-CN.md)
-- [规范快照](../spec/README.md) · [章节对应表](../spec/conformance.zh-CN.md)
+- [规范快照](../spec/README.md) · [章节对应表](../spec/conformance.zh-CN.md) · [自维护补漏规范](../spec/clarifications.zh-CN.md)

@@ -1,0 +1,44 @@
+# Clarifications: Fenced Divs (DIV)
+
+## DIV-01
+
+```
+::: a
+::: b
+x
+:::
+y
+.
+<div class="a">
+<div class="b">
+<p>x</p>
+</div>
+<p>y</p>
+</div>
+```
+
+```
+:::
+:::x
+:::
+#
+.
+<div>
+<div class="x">
+</div>
+<h1 id="s-1"></h1>
+</div>
+```
+
+```
+::::
+:::
+::::
+b
+.
+<div>
+<div>
+</div>
+</div>
+<p>b</p>
+```
