@@ -4968,5 +4968,135 @@ and complete source path, allowing for the shift of the suffix."
           (should-not (directory-files dir nil "\\`\\.djot-")))
       (delete-directory dir t))))
 
+(ert-deftest djot-test-table-escapes-and-trailing-space-parity ()
+  "Preserve paired escapes and odd-backslash trailing spaces in table cells."
+  ;; Paired backslash escapes do not swallow pipes or backticks.
+  (should (equal (djot-render-html "|a\\\\|b|")
+                 "<table>\n<tr>\n<td>a\\</td>\n<td>b</td>\n</tr>\n</table>\n"))
+  (should (equal (djot-render-html "|a\\`b | c\\`d|")
+                 (concat "<table>\n<tr>\n<td>a`b</td>\n<td>c`d</td>\n"
+                         "</tr>\n</table>\n")))
+  (should (equal (djot-render-html "|a\\\\`b | c\\\\`d|")
+                 (concat "<table>\n<tr>\n<td>a\\<code>b | c\\\\</code>d</td>\n"
+                         "</tr>\n</table>\n")))
+  ;; Trailing space preservation respects backslash parity in both paths.
+  (dolist (pair '(("| a \\ |" . "<td>a &nbsp;</td>")
+                  ("| a \\| b \\ |" . "<td>a | b &nbsp;</td>")
+                  ("| a \\\\ |" . "<td>a \\</td>")
+                  ("| a \\| b \\\\ |" . "<td>a | b \\</td>")
+                  ("| a \\\\\\ |" . "<td>a \\&nbsp;</td>")))
+    (let* ((doc (car pair))
+           (plain (djot-parse doc))
+           (obs (djot--make-observer #'ignore #'ignore #'ignore #'ignore))
+           (parsed (djot--block-parse doc obs))
+           (ps (djot--make-pstate :ctx (cdr parsed)))
+           (mapped (nreverse
+                    (djot--emit-ir-range
+                     (car parsed) 0 (length (car parsed))
+                     (cdr parsed) nil ps))))
+      (should (equal plain mapped))
+      (should (string-search (cdr pair) (djot-events-to-html plain))))))
+
+(ert-deftest djot-test-fast-path-braced-attr-precedence ()
+  "Fast paths match slow paths when `{_k=v}' or `{-k=v}' precedes `_}'/`-}'."
+  (dolist (pair
+           (list
+            (cons "*a*{_x=y} b _}"
+                  "<p><strong>a</strong><em>x=y} b </em></p>\n")
+            (cons "*a*{-x=y} b -}"
+                  "<p><strong>a</strong><del>x=y} b </del></p>\n")
+            (cons "`x`{_k=v}_}"
+                  "<p><code>x</code><em>k=v}</em></p>\n")
+            (cons "`x`{-k=v}-}"
+                  "<p><code>x</code><del>k=v}</del></p>\n")
+            (cons "$`x`{_k=v}_}"
+                  (concat "<p><span class=\"math inline\">\\(x\\)</span>"
+                          "<em>k=v}</em></p>\n"))
+            (cons "*a*{_x=y}"
+                  "<p><strong _x=\"y\">a</strong></p>\n")
+            (cons "`x`{_k=v}"
+                  "<p><code _k=\"v\">x</code></p>\n")
+            (cons "$`x`{_k=v}"
+                  (concat "<p><span class=\"math inline\" _k=\"v\">"
+                          "\\(x\\)</span></p>\n"))))
+    (let ((doc (car pair))
+          (expected (cdr pair)))
+      (should (equal (djot-render-html doc) expected))
+      (should (equal (djot-render-html (concat "\"q\" " doc))
+                     (concat "<p>\u201cq\u201d " (substring expected 3)))))))
+
+(ert-deftest djot-test-div-close-list-tightness-and-link-cont ()
+  "Keep lists tight before indented div closers and allow link cont spaces."
+  ;; Indented div closer after blank line keeps inner list tight.
+  (should (equal (djot-render-html ":::\n- a\n\n  :::")
+                 "<div>\n<ul>\n<li>\na\n</li>\n</ul>\n</div>\n"))
+  ;; Link definition continuation lines may carry trailing horizontal space.
+  (should (equal (djot-render-html
+                  "[foo]:\n  https://example.com   \t\n\n[foo][]")
+                 "<p><a href=\"https://example.com\">foo</a></p>\n"))
+  ;; Definition list empty term + fenced code preserves extra leading spaces.
+  (should (equal (djot-render-html ": ```\n  ok\n  ```")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<pre><code>ok\n"
+                         "</code></pre>\n</dd>\n</dl>\n")))
+  (should (equal (djot-render-html ": ```\n   code\n  ```")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<pre><code> code\n"
+                         "</code></pre>\n</dd>\n</dl>\n")))
+  (should (equal (djot-render-html ":   ```\n     code\n    ```")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<pre><code> code\n"
+                         "</code></pre>\n</dd>\n</dl>\n"))))
+
+(ert-deftest djot-test-unclosed-bracket-brace-cache ()
+  "Avoid indexing when a long paragraph lacks closing `]' or `}'."
+  (let* ((calls 0)
+         (count (lambda (&rest _) (setq calls (1+ calls)))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--inline-pairs :before count)
+          (should (equal (djot-parse (make-string 512 ?\[))
+                         (list '(start paragraph nil)
+                               (list 'str (make-string 512 ?\[))
+                               '(end paragraph))))
+          (should (equal (djot-parse (make-string 512 ?\{))
+                         (list '(start paragraph nil)
+                               (list 'str (make-string 512 ?\{))
+                               '(end paragraph))))
+          (should (zerop calls)))
+      (advice-remove 'djot--inline-pairs count))))
+
+(ert-deftest djot-test-observer-consistency-edges ()
+  "Keep observer callbacks aligned for note defs, def-list notes and images."
+  ;; Footnote-local link definitions do not fire on-def.
+  (let* ((defs nil)
+         (obs (djot--make-observer
+               nil nil (lambda (tbl name _src _pos) (push (cons tbl name) defs))
+               nil))
+         (parsed (djot--block-parse "[^n]:\n  [x]: https://example.com\n\n[^n]"
+                                    obs)))
+    (should (= (length defs) 1))
+    (should (equal (cdar defs) "n"))
+    (should (eq (caar defs) (djot--ctx-footnotes (cdr parsed)))))
+  ;; Definition item opening with a footnote still emits `definition'.
+  (with-temp-buffer
+    (insert ": term\n\n  [^n]: body\n")
+    (djot-incremental-mode 1)
+    (goto-char 12)
+    (let ((types (mapcar (lambda (n) (plist-get n :type))
+                         (djot-source-path-at-point))))
+      (should (equal types '(list list-item definition footnote-definition)))))
+  ;; Footnote reference inside an image emits no inline footnote-ref callback
+  ;; and keeps link resolution on the enclosing image.
+  (let* ((inlines nil)
+         (obs (djot--make-observer
+               nil (lambda (kind &rest _) (push kind inlines)) nil nil))
+         (parsed (djot--block-parse "![[^n]](img.png)" obs)))
+    (djot--emit-ir-range (car parsed) 0 (length (car parsed))
+                         (cdr parsed) nil (djot--make-pstate :ctx (cdr parsed)))
+    (should (equal (nreverse inlines) '(image))))
+  (with-temp-buffer
+    (insert "![[^n]](img.png)\n\n[^n]: note\n")
+    (djot-incremental-mode 1)
+    (goto-char 4)
+    (should (equal (djot--link-at-point) "img.png"))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
