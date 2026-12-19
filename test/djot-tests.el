@@ -5241,5 +5241,192 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "<https://a.com/x\ry>\n")
                  "<p>&lt;https://a.com/x\ry&gt;</p>\n")))
 
+(ert-deftest djot-test-r3-block-and-attr-regressions ()
+  "Regression tests for block, list, table, heading, and attribute fixes."
+  ;; Loose alphabetic lists keep single Roman letters (c, d, i, l, m, v, x).
+  (should (equal (djot-render-html "a. one\n\nb. two\n\nc. three\n")
+                 (concat "<ol type=\"a\">\n"
+                         "<li>\n<p>one</p>\n</li>\n"
+                         "<li>\n<p>two</p>\n</li>\n"
+                         "<li>\n<p>three</p>\n</li>\n</ol>\n")))
+  ;; Single-letter Roman-to-alpha disambiguation across multiline/loose items.
+  (should (equal (djot-render-html "i. one\n   cont\nj. two\n")
+                 (concat "<ol start=\"9\" type=\"a\">\n"
+                         "<li>\none\ncont\n</li>\n"
+                         "<li>\ntwo\n</li>\n</ol>\n")))
+  (should (equal (djot-render-html "i. one\n\nj. two\n")
+                 (concat "<ol start=\"9\" type=\"a\">\n"
+                         "<li>\n<p>one</p>\n</li>\n"
+                         "<li>\n<p>two</p>\n</li>\n</ol>\n")))
+  (should (equal (djot-render-html "c. one\ne. two\n")
+                 (concat "<ol start=\"3\" type=\"a\">\n"
+                         "<li>\none\n</li>\n"
+                         "<li>\ntwo\n</li>\n</ol>\n")))
+  (should (equal (djot-render-html "I. a\nII. b\nE. d\n")
+                 (concat "<ol type=\"I\">\n<li>\na\n</li>\n"
+                         "<li>\nb\n</li>\n</ol>\n"
+                         "<ol start=\"5\" type=\"A\">\n<li>\nd\n</li>\n"
+                         "</ol>\n")))
+  ;; Non-list block after sublist clears `ended-with-sublist' tightness flag.
+  (should (equal (djot-render-html
+                  "- item 1\n\n  - sub 1\n  > quote\n\n- item 2\n")
+                 (concat "<ul>\n<li>\n<p>item 1</p>\n"
+                         "<ul>\n<li>\nsub 1\n</li>\n</ul>\n"
+                         "<blockquote>\n<p>quote</p>\n</blockquote>\n</li>\n"
+                         "<li>\n<p>item 2</p>\n</li>\n</ul>\n")))
+  ;; Same-line link-def and footnote-def use container `same-line-base'.
+  (should (equal (djot-render-html "- [foo]: http://a.com/\n  bar\n\n[foo][]\n")
+                 (concat "<ul>\n<li>\nbar\n</li>\n</ul>\n"
+                         "<p><a href=\"http://a.com/\">foo</a></p>\n")))
+  (should (equal (djot-render-html
+                  "- [foo]: http://a.com/\n   bar\n\n[foo][]\n")
+                 (concat "<ul>\n<li>\n</li>\n</ul>\n"
+                         "<p><a href=\"http://a.com/bar\">foo</a></p>\n")))
+  (let ((html (djot-render-html "[^a]: [^b]: foo\n\n  bar\n\n[^a] [^b]\n")))
+    (should (string-search "<li id=\"fn1\">\n<p>bar<a " html))
+    (should (string-search "<li id=\"fn2\">\n<p>foo<a " html)))
+  ;; Whitespace-only lines in code blocks inside list items keep extra spaces.
+  (should (equal (djot-render-html "- ```\n    \n  ```\n")
+                 "<ul>\n<li>\n<pre><code>  \n</code></pre>\n</li>\n</ul>\n"))
+  ;; Trailing empty cell in a table separator row is rejected.
+  (should (equal (djot--table-row "|---||") '(row "---" "")))
+  (should (equal (djot-render-html "| a | b |\n|---||\n| c | d |\n")
+                 (concat "<table>\n"
+                         "<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n"
+                         "<tr>\n<td>\u2014</td>\n<td></td>\n</tr>\n"
+                         "<tr>\n<td>c</td>\n<td>d</td>\n</tr>\n</table>\n")))
+  ;; Bare `=' info string is a code block, not an empty-format raw block.
+  (should (equal (djot-render-html "``` =\nfoo\n```\n")
+                 "<pre><code class=\"language-=\">foo\n</code></pre>\n"))
+  ;; Multiline block attributes: stacked, trailing `\ ', interrupting blocks.
+  (should (equal (djot-render-html "{.a}{.b\n .c}\nhi\n")
+                 "<p class=\"a b c\">hi</p>\n"))
+  (should (equal (djot-render-html "{.a\n .b}{.c\n .d}\nhi\n")
+                 "<p class=\"a b c d\">hi</p>\n"))
+  (should (equal (djot-render-html "{a=\"foo\\ \n  bar\"}\nhi\n")
+                 "<p a=\"foo\\ bar\">hi</p>\n"))
+  (should (equal (djot-render-html "# Heading\n{.a\n .b}\npara\n")
+                 (concat "<section id=\"Heading\">\n<h1>Heading</h1>\n"
+                         "<p class=\"a b\">para</p>\n</section>\n")))
+  (should (equal (djot-render-html "> quote\n{.a\n .b}\npara\n")
+                 (concat "<blockquote>\n<p>quote</p>\n</blockquote>\n"
+                         "<p class=\"a b\">para</p>\n")))
+  (let ((html (djot-render-html "t[^a]\n\n[^a]: text\n{.x\n .y}\npara\n")))
+    (should (string-search "<p class=\"x y\">para</p>\n" html))
+    (should (string-search "<li id=\"fn1\">\n<p>text<a " html)))
+  ;; Distinct attributes inside `{...}' require whitespace (or `%comment%').
+  (should (equal (djot-render-html "foo{a=\"1\"b=\"2\" }\n")
+                 "<p>foo{a=\u201c1\u201db=\u201c2\u201d }</p>\n"))
+  (should (equal (djot-render-html "foo{a=1.b} bar{.a.b} baz{#a.b}\n")
+                 "<p>foo{a=1.b} bar{.a.b} baz{#a.b}</p>\n"))
+  (should (equal (djot-render-html "foo{.a%c%.b} bar{%c%.a}\n")
+                 (concat "<p><span class=\"a b\">foo</span> "
+                         "<span class=\"a\">bar</span></p>\n")))
+  ;; Escaped `\]' inside footnote and link definition headers.
+  (let ((html (djot-render-html "[^a\\]b]\n\n[^a\\]b]: note\n")))
+    (should (string-search "<li id=\"fn1\">\n<p>note<a " html)))
+  (should (equal (djot-render-html "[x][a\\]b]\n\n[a\\]b]: /url\n")
+                 "<p><a href=\"/url\">x</a></p>\n"))
+  ;; Verbatim/escaped `[^1]' in headings stays in auto-ID; EOF `\ ' stays nbsp.
+  (should (equal (djot-render-html "# Foo `[^1]` bar\n")
+                 (concat "<section id=\"Foo-1-bar\">\n"
+                         "<h1>Foo <code>[^1]</code> bar</h1>\n</section>\n")))
+  (should (equal (djot-render-html "# Foo \\[^1] bar\n")
+                 (concat "<section id=\"Foo-1-bar\">\n"
+                         "<h1>Foo [^1] bar</h1>\n</section>\n")))
+  (should (equal (djot-render-html "# `[^1]`\n")
+                 (concat "<section id=\"1\">\n<h1><code>[^1]</code></h1>\n"
+                         "</section>\n")))
+  (should (equal (djot-render-html "# foo\\ ")
+                 "<section id=\"foo\">\n<h1>foo&nbsp;</h1>\n</section>\n"))
+  (should (equal (djot-render-html "# foo\\ \n")
+                 "<section id=\"foo\">\n<h1>foo<br>\n</h1>\n</section>\n")))
+
+(ert-deftest djot-test-r3-inline-and-observer-regressions ()
+  "Regression tests for inline pairing, hardbreak, plain text, and observers."
+  ;; Odd backslashes before `$$' still mark math in `djot--pair-code-end'.
+  (should (equal (djot-render-html "{- \\$$`x`{=a-}\n")
+                 (concat "<p><del> $<span class=\"math inline\">"
+                         "\\(x\\)</span>{=a</del></p>\n")))
+  (should (equal (djot-render-html "\\$$`x`{=html} =}\n")
+                 (concat "<p>$<span class=\"math inline\">"
+                         "\\(x\\)</span><mark>html} </mark></p>\n")))
+  ;; Interior slice and table cell ends do not trigger EOF hardbreaks.
+  (should (equal (djot-render-html "[a\\\t](u)\n")
+                 "<p><a href=\"u\">a\\\t</a></p>\n"))
+  (should (equal (djot-render-html "{_a\\\t_}\n")
+                 "<p><em>a\\\t</em></p>\n"))
+  (should (equal (djot-render-html "| a\\\t | b |\n")
+                 "<table>\n<tr>\n<td>a\\</td>\n<td>b</td>\n</tr>\n</table>\n"))
+  ;; Ambiguous `{_' / `{-' winning over attrs re-indexes interior markup.
+  (should (equal (djot-render-html "p {-a=\"*b*\" x=1} -}\n")
+                 (concat "<p>p <del>a=\u201c<strong>b</strong>\u201d "
+                         "x=1} </del></p>\n")))
+  (should (equal (djot-render-html "p {-a=\"x{.cls}\" y=1} -}\n")
+                 (concat "<p>p <del>a=\u201c<span class=\"cls\">x</span>"
+                         "\u201d y=1} </del></p>\n")))
+  (should (equal (djot-render-html "p {-a=b}{.cls} -}\n")
+                 "<p>p <del><span class=\"cls\">a=b}</span> </del></p>\n"))
+  (should (equal (djot-render-html "[p]{_a=\"*b*\" x=1} _}\n")
+                 (concat "<p>[p]<em>a=\u201c<strong>b</strong>\u201d "
+                         "x=1} </em></p>\n")))
+  ;; Stacked inline attributes followed by `{_k=v}' with and without `_}'.
+  (should (equal (djot-render-html "foo{.a}{_x=y} _}\n")
+                 "<p><span class=\"a\">foo</span><em>x=y} </em></p>\n"))
+  (should (equal (djot-render-html "_foo_{.a}{_x=y} _}\n")
+                 "<p><em class=\"a\">foo</em><em>x=y} </em></p>\n"))
+  (should (equal (djot-render-html "foo{.a}{_x=y}\n")
+                 "<p><span class=\"a\" _x=\"y\">foo</span></p>\n"))
+  (should (equal (djot-render-html "_foo_{.a}{_x=y}\n")
+                 "<p><em class=\"a\" _x=\"y\">foo</em></p>\n"))
+  (let ((html (djot-render-html "[^a]{.x}{_k=v}\n\n[^a]: note\n")))
+    (should (string-search "class=\"x\" _k=\"v\"" html)))
+  ;; Autolink lookahead checks later `]' and footnote/ref-key brackets.
+  (should (equal (djot-render-html "[<https://a.com/x]y](u)>\n")
+                 "<p><a href=\"u\">&lt;https://a.com/x]y</a>&gt;</p>\n"))
+  (let ((html (djot-render-html "[^a<https://b.com/]x>\n")))
+    (should (string-search "role=\"doc-noteref\"" html))
+    (should (string-search "</a>x&gt;</p>" html)))
+  (should (equal (djot-render-html "[a][<https://b.com/]x>\n")
+                 "<p><a>a</a>x&gt;</p>\n"))
+  ;; `djot--events-plain-text' preserves paired quotes and symbols.
+  (should (equal (djot--events-first-heading-title
+                  (djot-parse "# [\"Hello\"][]\n"))
+                 "\u201cHello\u201d"))
+  (should (equal (djot--events-first-heading-title
+                  (djot-parse "# :smile:\n"))
+                 ":smile:"))
+  ;; Observer and `djot-block-at-point' coverage for footnote attrs, empty `>',
+  ;; and heading parent-before-child ordering.
+  (let* ((log nil)
+         (obs (djot--make-observer
+               (lambda (kind beg end &rest _)
+                 (push (list 'block kind beg end) log))
+               (lambda (kind &rest _)
+                 (push (list 'inline kind) log))))
+         (doc "{.note}\n[^1]: hello\n\n> hello\n>\n\n# *Head*\n")
+         (parsed (djot--block-parse doc obs)))
+    (djot--emit-ir-range (car parsed) 0 (length (car parsed))
+                         (cdr parsed) nil (djot--make-pstate :ctx (cdr parsed)))
+    (setq log (nreverse log))
+    (should (equal (nth 0 log) '(block attributes 0 7)))
+    (should (equal (nth 1 log) '(block footnote-definition 8 19)))
+    (should (member '(block blockquote 21 30) log))
+    (let ((hpos (cl-position-if
+                 (lambda (e) (and (eq (car e) 'block) (eq (cadr e) 'heading)))
+                 log))
+          (spos (cl-position '(inline strong) log :test #'equal)))
+      (should (and hpos spos (< hpos spos)))))
+  (with-temp-buffer
+    (insert "{.note}\n[^1]: hello\n")
+    (djot-incremental-mode 1)
+    (goto-char 1)
+    (should (eq (plist-get (djot-block-at-point) :type) 'footnote-definition)))
+  (with-temp-buffer
+    (insert "> hello\n>\n")
+    (djot-incremental-mode 1)
+    (goto-char 9)
+    (should (eq (plist-get (djot-block-at-point) :type) 'blockquote))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
