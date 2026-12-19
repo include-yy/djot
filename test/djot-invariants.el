@@ -1231,5 +1231,40 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
     (when (> fails 0)
       (kill-emacs 1))))
 
+(ert-deftest djot-invariants-unclosed-label-search ()
+  "A missing closer must not cause a full search at every opener."
+  (let ((orig (symbol-function 'string-search))
+        (ctx (cdr (djot--block-parse ""))))
+    (dolist (case '(("[[" "{" "") ("![" "{a" "") ("[" "" "]") ("{" "" "}")))
+      (let* ((text (concat "p " (apply #'concat (make-list 64 (car case)))
+                           (cadr case)))
+             (str (concat text (nth 2 case)))
+             (calls 0))
+        (cl-letf (((symbol-function 'string-search)
+                   (lambda (needle haystack &optional start)
+                     (when (and (eq haystack str)
+                                (member needle '("{" "]" "}")))
+                       (setq calls (1+ calls)))
+                     (funcall orig needle haystack start))))
+          (should (equal (djot--parse-inlines str ctx 0 (length text))
+                         (list (list 'str text)))))
+        (should (<= calls 3))))))
+
+(ert-deftest djot-invariants-unused-label-text ()
+  "Without lookup keys, an unresolved link needs no temporary label."
+  (let* ((n 32)
+         (s (concat "p " (apply #'concat (make-list n "[a  ")) "x"
+                    (apply #'concat (make-list n "][]"))))
+         (extract (symbol-function 'djot--label-content))
+         (count 0))
+    (cl-letf (((symbol-function 'djot--label-content)
+               (lambda (&rest args)
+                 (setq count (1+ count))
+                 (apply extract args))))
+      (let ((events (djot-parse s)))
+        (should (= n (cl-count '(start link (:href nil :attrs nil))
+                               events :test #'equal)))
+        (should (zerop count))))))
+
 (provide 'djot-invariants)
 ;;; djot-invariants.el ends here

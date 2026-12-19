@@ -3652,9 +3652,10 @@ Leave escapes, nested parentheses and ambiguous labels to the stack."
     (and hit (< hit end) (= (aref str hit) ?\)) hit)))
 
 (defun djot--reference-start (ctx image label attrs)
-  "Resolve LABEL in CTX and return a link or IMAGE opener with ATTRS."
-  (let* ((key (djot--normalize-ref label))
-         (entry (and (not (string-empty-p key))
+  "Resolve LABEL in CTX and return a link or IMAGE opener with ATTRS.
+LABEL can be nil for a link known to have no target."
+  (let* ((key (and label (djot--normalize-ref label)))
+         (entry (and key (not (string-empty-p key))
                      (gethash key (djot--ctx-links ctx))))
          (attrs (djot--attrs-merge (cdr entry) attrs))
          (meta (cond ((not image) (list :href (car entry) :attrs attrs))
@@ -3718,15 +3719,19 @@ reference immediately.  Return nil to defer a formatted implicit label."
   "Resolve PENDING after pushing its closing event onto EVENTS.
 PENDING is (CELL . ATTRS).  CELL is the private list tail reserved
 for the opener.  Replace its car using CTX, leaving shared events
-intact.  When NESTED in another implicit reference, cache the raw
-text and return the updated LABELS."
+intact.  When NESTED in another implicit reference, cache any label
+text already needed for lookup and return the updated LABELS."
   (let* ((cell (car pending))
-         (text (djot--label-content (cdr events) cell labels))
-         (image (eq (cadar events) 'image)))
+         (image (eq (cadar events) 'image))
+         ;; Only unresolved images publish the key.  With no targets,
+         ;; an enclosing image can still read the original child events.
+         (text (when (or image (> (hash-table-count (djot--ctx-links ctx)) 0))
+                 (djot--label-content (cdr events) cell labels))))
     (setcar cell (djot--reference-start ctx image text (cdr pending)))
     (when nested
-      (unless labels (setq labels (make-hash-table :test #'eq)))
-      (puthash events (cons text (cdr cell)) labels)
+      (when text
+        (unless labels (setq labels (make-hash-table :test #'eq)))
+        (puthash events (cons text (cdr cell)) labels))
       labels)))
 
 ;;;; Inline Parser: Delimiter & Quote Pairing Index
@@ -4184,8 +4189,8 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
              ,events (djot--istate-events ,s)))))
 
 (defsubst djot--inline-unbraced-p (st str)
-  "Cache a successful brace check for STR in ST.
-On failure the caller builds the index, so neither path scans twice."
+  "Cache the absence of an opening brace in STR for ST.
+After a hit the caller builds the index or rules out further labels."
   (or (djot--istate-unbraced st)
       (setf (djot--istate-unbraced st) (not (string-search "{" str)))))
 
@@ -4263,7 +4268,10 @@ until a complex case."
          (image (eq c ?!))
          (open (if image (1+ i) i))
          (start (1+ open))
-         (simple (and (not (djot--istate-pairs st))
+         ;; Without a closing bracket, even a plain label cannot match.
+         ;; Skip the full-string brace check on subsequent openers.
+         (may-close (not (djot--istate-no-rbracket st)))
+         (simple (and may-close (not (djot--istate-pairs st))
                       (djot--inline-unbraced-p st str)
                       (djot--plain-close str start len ?\])))
          (leaf (and simple (djot--plain-label-suffix str (1+ simple) len)))
@@ -4272,9 +4280,9 @@ until a complex case."
          (close (cond
                  (leaf simple)
                  ((or (djot--istate-pairs st)
-                      (and (not (djot--istate-no-rbracket st))
+                      (and may-close
                            (let ((rb (string-search "]" str start)))
-                             (if rb (< rb len)
+                             (if (and rb (< rb len)) t
                                (setf (djot--istate-no-rbracket st) t)
                                nil))))
                   (djot--inline-pair-at st str open beg len))))
@@ -4348,7 +4356,7 @@ NESTED, LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry scanner state."
                              (memq marker '(?' ?\"))
                              (and (not (djot--istate-no-rbrace st))
                                   (let ((rb (string-search "}" str (1+ i))))
-                                    (if rb (< rb len)
+                                    (if (and rb (< rb len)) t
                                       (setf (djot--istate-no-rbrace st) t)
                                       nil))))
                          (djot--inline-pair-at st str i beg len))))

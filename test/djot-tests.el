@@ -5875,5 +5875,37 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "p {_k=v_}{.a}")
                  "<p>p <em class=\"a\">k=v</em></p>\n")))
 
+(ert-deftest djot-test-nested-label-offsets ()
+  "Restore the outer target after a nested image across CRLF and prefixes."
+  (with-temp-buffer
+    (insert "> [a *中*\r\n> ![\"b\"](p) `c`{%x%}][]\r\n\r\n[a 中 b c]: /t")
+    (djot-incremental-mode 1)
+    (should (member '(start link (:href "/t" :attrs nil))
+                    (djot-buffer-events)))
+    (goto-char 16)
+    (let ((path (djot-source-path-at-point)))
+      (should (member '(:type link :beg 3 :end 34
+                        :open (3 . 4) :close (31 . 34))
+                      path))
+      (should (equal (car (last path))
+                     '(:type image :beg 13 :end 22
+                       :open (13 . 15) :close (18 . 22)))))
+    (should (equal (djot--link-at-point) "p"))
+    (goto-char 24)
+    (should (equal (djot--link-at-point) 38))
+    (should (equal (car (last (djot-source-path-at-point)))
+                   '(:type code :beg 23 :end 31
+                     :open (23 . 24) :close (25 . 31)))))
+  ;; The unfinished strong opener inside emphasis cannot escape its frame.
+  (with-temp-buffer
+    (insert "- [α _b\n  *c_ d*](u)")
+    (goto-char 12)
+    (should (equal (car (last (djot-source-path-at-point)))
+                   '(:type emphasis :beg 6 :end 14
+                     :open (6 . 7) :close (13 . 14))))
+    (goto-char 14)
+    (should (eq (plist-get (car (last (djot-source-path-at-point))) :type)
+                'link))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
