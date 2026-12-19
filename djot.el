@@ -627,22 +627,21 @@ If PARTIAL (or single-line ITEM), keep an escaped trailing space."
           (setq stop (if item (1+ stop) end)))))
     stop))
 
-(defun djot--thematic-break-p (line &optional start end)
-  "Return non-nil if LINE[START..END) is a Djot thematic break (3+ `-' or `*')."
-  (let ((len (or end (length line)))
-        (i (or start 0))
-        (cnt 0)
-        (ok t))
-    (while (and ok (< i len))
+(defun djot--thematic-break-stop (line start end)
+  "Return nil for a thematic break in LINE[START..END).
+Otherwise return the first disallowed character's offset, or END
+when there are fewer than three markers."
+  (let ((i start) (count 0) stop)
+    (while (and (not stop) (< i end))
       (let ((c (aref line i)))
-        (cond
-         ((or (= c ?-) (= c ?*))
-          (setq cnt (1+ cnt) i (1+ i)))
-         ((djot--hspace-p c)
-          (setq i (1+ i)))
-         (t
-          (setq ok nil)))))
-    (and ok (>= cnt 3))))
+        (cond ((or (= c ?-) (= c ?*)) (setq count (1+ count)))
+              ((not (djot--hspace-p c)) (setq stop i))))
+      (setq i (1+ i)))
+    (or stop (and (< count 3) end))))
+
+(defun djot--thematic-break-p (line &optional start end)
+  "Return non-nil if LINE[START..END) is a Djot thematic break."
+  (not (djot--thematic-break-stop line (or start 0) (or end (length line)))))
 
 (defsubst djot--heading-or-term-end (str start end)
   "Trim STR from START to END while keeping an escaped final space."
@@ -1362,7 +1361,9 @@ div (e.g. `::::' closing an outer `::::' across an inner `:::')."
          ((eq fk 'div)
           (let ((w (djot--cframe-extra cf)))
             (when (and (<= w colons) (> w best-w))
-              (setq found k best-w w))))
+              (setq found k best-w w))
+            (when (= w colons)
+              (setq k 0))))
          ((memq fk '(blockquote footnote-def))
           (setq k 0))))
       (setq k (1- k)))
@@ -1407,7 +1408,7 @@ FPOS is the first nonblank offset.  Continuation must be one nonblank chunk."
 (defun djot--match-prefix-on-line (src line-beg line-end cstack cdepth)
   "Match CSTACK[1..CDEPTH) prefixes on SRC[LINE-BEG..LINE-END).
 Return resulting column offset, or nil if any physical container mismatches."
-  (let ((col line-beg) (ci 1) (ok t))
+  (let ((col line-beg) (ci 1) (ok t) fpos)
     (while (and ok (< ci cdepth))
       (let* ((cf (aref cstack ci))
              (k (djot--cframe-kind cf)))
@@ -1415,10 +1416,10 @@ Return resulting column offset, or nil if any physical container mismatches."
          ((or (eq k 'div) (eq k 'list)) nil)
          ((eq k 'blockquote)
           (let ((next (djot--quote-content-start src col line-end)))
-            (if next (setq col next) (setq ok nil))))
+            (if next (setq col next fpos nil) (setq ok nil))))
          (t
-          (let ((fpos (djot--scan-hspace src col line-end))
-                (need (djot--cframe-min-indent cf)))
+          (unless fpos (setq fpos (djot--scan-hspace src col line-end)))
+          (let ((need (djot--cframe-min-indent cf)))
             (if (and (< fpos line-end) (>= (- fpos col) need))
                 (setq col (+ col need))
               (setq ok nil))))))
@@ -2323,6 +2324,7 @@ Return the new body column offset."
 (defun djot--pass1-open-blocks (bs col line-end)
   "Open new containers and/or leaf blocks in BS starting at COL up to LINE-END."
   (let ((src (djot--bstate-src bs))
+        (rule-stop -1)
         (done nil))
     (while (and (not done) (null (djot--bstate-leaf bs)))
       (let ((fpos (djot--scan-hspace src col line-end)))
@@ -2390,7 +2392,12 @@ Return the new body column offset."
                  (setq col match opened t)))
               ('rule-or-list
                (cond
-                ((djot--thematic-break-p src col line-end)
+                ;; A rejected suffix stays invalid through its first
+                ;; disallowed character, even after stripping list markers.
+                ((and (> fpos rule-stop)
+                      (not (setq rule-stop
+                                 (djot--thematic-break-stop
+                                  src fpos line-end))))
                  (when in-def-term (djot--pass1-finish-empty-term cf fpos))
                  (djot--pass1-open-thematic-break cf fpos line-end)
                  (setq opened t done t))
@@ -2571,7 +2578,10 @@ sibling opened, `closed' if the list closed, or nil otherwise."
          (ci 1)
          (ok t)
          (has-div nil)
-         (item-cols nil))
+         (item-cols nil)
+         ;; List and footnote prefixes consume the same whitespace run.
+         ;; Only crossing a quote marker changes the first nonblank.
+         fpos)
     ;; Step 1: Match open containers from outermost to innermost.
     (while (and ok (< ci cdepth))
       (let* ((cf (aref cstack ci))
@@ -2586,11 +2596,11 @@ sibling opened, `closed' if the list closed, or nil otherwise."
             (if next
                 (progn
                   (djot--cframe-touch-end cf line-end)
-                  (setq col next has-div nil ci (1+ ci)))
+                  (setq col next fpos nil has-div nil ci (1+ ci)))
               (setq ok nil))))
          (t ;; list-item or footnote-def
-          (let ((fpos (djot--scan-hspace src col line-end))
-                (need (djot--cframe-min-indent cf)))
+          (unless fpos (setq fpos (djot--scan-hspace src col line-end)))
+          (let ((need (djot--cframe-min-indent cf)))
             (if (eq fpos line-end)
                 (setq col (min line-end (+ col need))
                       ci (1+ ci))
@@ -2602,9 +2612,9 @@ sibling opened, `closed' if the list closed, or nil otherwise."
                       (setq has-div nil))
                     (setq ci (1+ ci)))
                 (setq ok nil))))))))
+    (unless fpos (setq fpos (djot--scan-hspace src col line-end)))
     (let* ((all-matched (eq ci cdepth))
            (leaf (djot--bstate-leaf bs))
-           (fpos (djot--scan-hspace src col line-end))
            (blank-p (eq fpos line-end)))
       (cond
         ;; Case A: Inside an active code fence with all containers matched.

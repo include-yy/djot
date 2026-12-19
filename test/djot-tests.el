@@ -5732,5 +5732,24 @@ and complete source path, allowing for the shift of the suffix."
                                         (concat doc suffix)))))))
   (should (string-search "<dt>x\\</dt>" (djot-render-html ": x\\\\ "))))
 
+(ert-deftest djot-test-container-prefix-boundaries ()
+  "Restart prefix checks after a quote or a change of div width."
+  (should (equal (djot-render-html "- - > - - -\n")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n<blockquote>\n<hr>\n"
+                         "</blockquote>\n</li>\n</ul>\n</li>\n</ul>\n")))
+  (should (equal (djot-render-html "::::\n> :::\n> ::::\n\nz\n::::\n")
+                 (concat "<div>\n<blockquote>\n<div>\n</div>\n"
+                         "</blockquote>\n<p>z</p>\n</div>\n")))
+  (should (equal (djot-render-html ":::: x\n::: y\n::: z\n::::\nout\n")
+                 (concat "<div class=\"x\">\n<div class=\"y\">\n"
+                         "<div class=\"z\">\n</div>\n</div>\n</div>\n"
+                         "<p>out</p>\n")))
+  (should (equal (djot-render-html
+                  "::: a\n::: b\n:::\n- > - a\n  >   b\n:::\n")
+                 (concat "<div class=\"a\">\n<div class=\"b\">\n</div>\n"
+                         "<ul>\n<li>\n<blockquote>\n<ul>\n<li>\na\nb\n"
+                         "</li>\n</ul>\n</blockquote>\n</li>\n</ul>\n"
+                         "</div>\n"))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
