@@ -1,0 +1,34 @@
+fbf6d31 / Emacs 32.0.50 build 7
+ERT unexpected: 0
+FUNCTIONS: ERT 294/295 (99.7%), load only 1, missed 0
+  LOAD ONLY djot.el:128 [djot--make-char-table] (defun) djot--make-char-table
+BRANCHES: ERT 1258/1287 (97.7%), load only 0, missed 29
+  MISS djot.el:778 [djot--roman-to-int] (if-then) (null cur)
+  MISS djot.el:990 [djot--table-cell-with-map] (if-then) (>= ts te)
+  MISS djot.el:1024 [djot--split-table-cells] (cond) t
+  MISS djot.el:1024 [djot--split-table-cells] (cond) t
+  MISS djot.el:1503 [djot--block-line-kind] (if-else) next-pos
+  MISS djot.el:1503 [djot--block-line-kind] (when) res
+  MISS djot.el:1503 [djot--block-line-kind] (when) (< (cdr res) te)
+  MISS djot.el:1552 [djot--slices-text] (if-then) (eq (car s) (cdr s))
+  MISS djot.el:3420 [djot--opening-cell] (pcase) 'end
+  MISS djot.el:3453 [djot--attach-trailing-attrs] (if-then) (null attrs)
+  MISS djot.el:3453 [djot--attach-trailing-attrs] (if-else) (and (consp meta) (keywordp (car meta)))
+  MISS djot.el:3453 [djot--attach-trailing-attrs] (pcase) 'footnote-ref
+  MISS djot.el:3999 [djot--pair-delimiter] (when) (consp old)
+  MISS djot.el:4343 [djot--inline-read-brace] (if-else) (and run-start (< run-start i))
+  MISS djot.el:4538 [djot--push-inlines] (if-else) (and (eq beg 0) (eq len full-len))
+  MISS djot.el:4538 [djot--push-inlines] (if-else) (and (< (+ i 2) len) (eq (aref str ...) 46) (eq (aref str ...) 46))
+  MISS djot.el:4538 [djot--push-inlines] (unless) run-start
+  MISS djot.el:4538 [djot--push-inlines] (pcase) _
+  MISS djot.el:4538 [djot--push-inlines] (unless) run-start
+  MISS djot.el:4721 [djot--parser-ctx] (if-else) (djot-parser-p parser)
+  MISS djot-incremental.el:268 [djot--edit-read-lines] (when) (and (eq kind 'quote) (eq (char-after) 62) (< (1+ ...) end) ...)
+  MISS djot-incremental.el:328 [djot--edit-range] (if-else) (and (> open-end body-beg) (eq (char-before open-end) 10))
+  MISS djot-incremental.el:494 [djot--edit-definitions] (unless) (and (= ibeg (djot--buf-line-beg ibeg)) (eq (char-after ibeg) 58))
+  MISS djot-incremental.el:494 [djot--edit-definitions] (unless) (equal (car cur) '(start definition nil))
+  MISS djot-incremental.el:494 [djot--edit-definitions] (cond) t
+  MISS djot-incremental.el:563 [djot--edit-list-parts] (unless) (eq (djot--ir-kind iir) 'open-list-item)
+  MISS djot-incremental.el:563 [djot--edit-list-parts] (unless) (equal (cadr anchor) '(end list-item))
+  MISS djot-incremental.el:1012 [djot--edit-strip-container] (if-else) (and (< (1+ pos) len) (= (aref raw pos) 62) (= (aref raw ...) 32))
+  MISS djot-incremental.el:1012 [djot--edit-strip-container] (if-else) (djot--hspace-p (aref raw pos))

@@ -1,0 +1,164 @@
+id	file	line	before	after	result	failures	first_failure
+P01	djot.el	229	(and (<= ch #xfeff)	(and (< ch #xfeff)	survived	0	-
+P02	djot.el	231	(and (>= ch #x2000) (<= ch #x200a))	(and (> ch #x2000) (<= ch #x200a))	survived	0	-
+P03	djot.el	246	(if (>= s e)	(if (> s e)	survived	0	-
+P04	djot.el	274	(puthash collapsed (1+ n) used-ids)))	(puthash collapsed (+ 2 n) used-ids)))	killed	2	djot-spec-upstream
+P05	djot.el	379	(t (djot--collect-attrs (list a b)))))	(t (djot--collect-attrs (list b a)))))	killed	2	djot-spec-clarifications
+P06	djot.el	399	(when (= i end) (push "\n" pieces))	(when (/= i end) (push "\n" pieces))	killed	3	djot-test-multiline-attribute-state
+P07	djot.el	409	(when (or (= next ?\n) (djot--ascii-punct-p next))	(when (and (= next ?\n) (djot--ascii-punct-p next))	killed	2	djot-spec-upstream
+P08	djot.el	490	(when (> i (1+ stop))	(when (>= i (1+ stop))	killed	1	djot-spec-upstream
+P09	djot.el	520	(or block (not (djot--ambiguous-brace-attr-p str pos end)))	(or (not block) (not (djot--ambiguous-brace-attr-p str pos end)))	killed	2	djot-spec-boundaries
+P10	djot.el	789	(setq total (if (< cur prev) (- total cur) (+ total cur))	(setq total (if (<= cur prev) (- total cur) (+ total cur))	killed	1	djot-test-roman-numeral-lists
+P11	djot.el	882	(if (and (<= (+ pos 5) len)	(if (and (< (+ pos 5) len)	killed	1	djot-mode-test-toggle-checkbox
+P12	djot.el	944	(when (> pos end) (setq ok nil)))	(when (>= pos end) (setq ok nil)))	killed	4	djot-spec-clarifications
+P13	djot.el	947	(if (and next (<= next end))	(if (and next (< next end))	killed	1	djot-test-table-classification
+P14	djot.el	966	(if (and (> i beg) (= i stop))	(if (and (>= i beg) (= i stop))	killed	1	djot-test-roman-numeral-lists
+P15	djot.el	1014	(when (< cs ce)	(when (<= cs ce)	survived	0	-
+P16	djot.el	1063	((and (< (1+ hit) end) (= (aref line (1+ hit)) ?|))	((and (<= (1+ hit) end) (= (aref line (1+ hit)) ?|))	survived	0	-
+P17	djot.el	1160	(when (and close (> close (+ i 2))	(when (and close (>= close (+ i 2))	killed	1	djot-spec-clarifications
+P18	djot.el	1182	(when (>= (- i fstart) cnt)	(when (> (- i fstart) cnt)	killed	39	djot-guide-056
+P19	djot.el	1363	(when (and (<= w colons) (> w best-w))	(when (and (< w colons) (> w best-w))	killed	30	djot-guide-060
+P20	djot.el	1363	(when (and (<= w colons) (> w best-w))	(when (and (<= w colons) (>= w best-w))	survived	0	-
+P21	djot.el	1402	(when (and (< fpos end) (> (- fpos col) indent))	(when (and (< fpos end) (>= (- fpos col) indent))	killed	2	djot-spec-upstream
+P22	djot.el	1419	(if next (setq col next fpos nil) (setq ok nil))))	(if next (setq col next fpos fpos) (setq ok nil))))	survived	0	-
+P23	djot.el	1423	(if (and (< fpos line-end) (>= (- fpos col) need))	(if (and (< fpos line-end) (> (- fpos col) need))	survived	0	-
+P24	djot.el	1447	(when (and col (< col lend) (= (aref src col) ?\s))	(when (and col (< col lend) (= (aref src col) ?\t))	killed	11	djot-mode-test-fill-attributed-and-div
+P25	djot.el	1599	(setq lpos (1+ lend)	(setq lpos lend	killed	7	djot-invariants-fuzz
+P26	djot.el	1620	(if (<= pos (aref cur 1))	(if (< pos (aref cur 1))	killed	1	djot-test-table-escapes-and-trailing-space-parity
+P27	djot.el	1625	(if (<= pos (aref (aref smap mid) 1))	(if (< pos (aref (aref smap mid) 1))	killed	1	djot-test-s4-cold-branch-coverage
+P28	djot.el	1638	(if (<= (aref (aref smap mid) 0) pos)	(if (< (aref (aref smap mid) 0) pos)	killed	3	djot-invariants-fuzz
+P29	djot.el	1659	(and smap (> end 0) (1+ (djot--slice-map-pos smap (1- end)))))	(and smap (> end 0) (djot--slice-map-pos smap (1- end))))	killed	20	djot-invariants-fuzz
+P30	djot.el	1878	(partial (and slices (djot--bstate-no-lf bs)	(partial (and slices (not (djot--bstate-no-lf bs))	survived	0	-
+P31	djot.el	2002	(setf (djot--cframe-blank-seen parent) t))	(setf (djot--cframe-blank-seen parent) nil))	killed	4	djot-guide-055
+P32	djot.el	2087	(<= (djot--lm-indent lm) (djot--cframe-indent list-cf))	(< (djot--lm-indent lm) (djot--cframe-indent list-cf))	killed	23	djot-guide-046
+P33	djot.el	2397	((and (> fpos rule-stop)	((and (>= fpos rule-stop)	survived	0	-
+P34	djot.el	2460	(setf (djot--cframe-blank-seen top) t))))	(setf (djot--cframe-blank-seen top) nil))))	killed	14	djot-guide-048
+P35	djot.el	2471	(item (and (or (null max-idx) (< idx max-idx))	(item (and (or (null max-idx) (<= idx max-idx))	survived	0	-
+P36	djot.el	2508	((and hm (= (car hm) level)) (cdr hm))	((and hm (/= (car hm) level)) (cdr hm))	killed	8	djot-guide-044
+P37	djot.el	2566	(setf (djot--cframe-blank-seen lcf) nil	(setf (djot--cframe-blank-seen lcf) t	killed	1	djot-spec-documents
+P38	djot.el	2591	(setq has-div t ci (1+ ci)))	(setq has-div nil ci (1+ ci)))	killed	30	djot-guide-060
+P39	djot.el	2599	(setq col next fpos nil has-div nil ci (1+ ci)))	(setq col next fpos fpos has-div nil ci (1+ ci)))	killed	2	djot-test-block-resume-order
+P40	djot.el	2599	(setq col next fpos nil has-div nil ci (1+ ci)))	(setq col next fpos nil has-div has-div ci (1+ ci)))	survived	0	-
+P41	djot.el	2607	(if (>= (- fpos col) need)	(if (> (- fpos col) need)	killed	12	djot-guide-048
+P42	djot.el	2612	(setq has-div nil))	(setq has-div has-div))	survived	0	-
+P43	djot.el	3412	(and (> i (1+ pos)) (< i end) (eq (aref str i) ?:) i)))	(and (>= i (1+ pos)) (< i end) (eq (aref str i) ?:) i)))	survived	0	-
+P44	djot.el	3441	(while (and (> i limit)	(while (and (>= i limit)	killed	20	djot-guide-041
+P45	djot.el	3587	(or (eq (1+ hit) end) (not (eq (aref str (1+ hit)) ?\})))	(or (eq (1+ hit) (length str)) (not (eq (aref str (1+ hit)) ?\})))	survived	0	-
+P46	djot.el	3615	(when (or (djot--ascii-punct-p ch) (= ch ?\s)	(when (or (djot--ascii-punct-p ch) (= ch ?\t)	killed	1	djot-test-destination-escapes
+P47	djot.el	3694	(key (and (> close (1+ after))	(key (and (>= close (1+ after))	killed	17	djot-guide-069
+P48	djot.el	3778	(push (and (< gap close) (cons gap close)) gaps)	(push (and (<= gap close) (cons gap close)) gaps)	survived	0	-
+P49	djot.el	3930	(or (>= i (cdr replay)) (> pos (car replay))))	(or (> i (cdr replay)) (> pos (car replay))))	survived	0	-
+P50	djot.el	3975	(not (eq (aref str (1+ (car brackets))) ?^)))	(identity (eq (aref str (1+ (car brackets))) ?^)))	killed	6	djot-spec-boundaries
+P51	djot.el	4015	(< (djot--opener-pos open) (djot--pending-close pending))	(<= (djot--opener-pos open) (djot--pending-close pending))	survived	0	-
+P52	djot.el	4020	(> i (+ (djot--opener-pos open) (if explicit 2 1)))	(>= i (+ (djot--opener-pos open) (if explicit 2 1)))	killed	11	djot-guide-020
+P53	djot.el	4027	(when (consp old)	(when (and (consp old) (not explicit))	survived	0	-
+P54	djot.el	4036	(if (>= (djot--opener-pos open) (djot--opener-extra open))	(if (> (djot--opener-pos open) (djot--opener-extra open))	killed	6	djot-guide-021
+P55	djot.el	4045	(if (or quote-p (not (eq next c)))	(if (or quote-p (eq next c))	survived	0	-
+P56	djot.el	4113	(if (or plain-close (djot--label-suffix-p str scan end))	(if (or (not plain-close) (djot--label-suffix-p str scan end))	killed	1	djot-test-r3-inline-and-observer-regressions
+P57	djot.el	4215	(not (eq after ?\}))))	(identity (eq after ?\}))))	killed	73	djot-guide-001
+P58	djot.el	4284	(if rb (< rb len)	(if rb (<= rb len)	survived	0	-
+P59	djot.el	4306	(unless (eq label-kind 'image)	(unless (eq label-kind 'reference)	killed	9	djot-invariants-fuzz
+P60	djot.el	4334	(when (< start close) (push (list 'str text) events))	(when (<= start close) (push (list 'str text) events))	survived	0	-
+P61	djot.el	4359	(if rb (< rb len)	(if rb (<= rb len)	survived	0	-
+P62	djot.el	4370	((and trailing-attrs (eq marker ?%) (not in-gap) (not nested)	((and trailing-attrs (eq marker ?%) (not in-gap) nested	killed	2	djot-spec-upstream
+P63	djot.el	4404	(if (and run-start (< run-start i))	(if (and run-start (<= run-start i))	survived	0	-
+P64	djot.el	4436	(left (and (not braced) (not (eq match t)) (or match (eq c ?\")))))	(left (and braced (not (eq match t)) (or match (eq c ?\")))))	killed	22	djot-guide-027
+P65	djot.el	4505	reference ,events ,ctx ,labels (> ,ref-depth 0))))	reference ,events ,ctx ,labels (>= ,ref-depth 0))))	survived	0	-
+P66	djot.el	4512	(setq ,beg (car gap) ,i ,beg ,len (cdr gap) ,in-gap t))	(setq ,beg (car gap) ,i ,beg ,len (cdr gap) ,in-gap nil))	survived	0	-
+P67	djot.el	4518	,label-kind (djot--iframe-label-kind fr)	,label-kind nil	killed	1	djot-spec-boundaries
+P68	djot.el	4639	(if (and (< (+ i 2) len)	(if (and (<= (+ i 2) len)	survived	0	-
+P69	djot.el	4812	(setf (djot--pstate-batch-head pstate) queue))	(setf (djot--pstate-batch-head pstate) (cdr queue)))	killed	4	djot-test-export-html-partial-pull
+P70	djot.el	4816	(unless next (setf (djot--pstate-batch-head pstate) nil))	(when next (setf (djot--pstate-batch-head pstate) nil))	killed	8	djot-invariants-fuzz
+P71	djot.el	4476	(djot--istate-deferred ,s) nil	(djot--istate-deferred ,s) (djot--istate-deferred ,s)	timeout		-
+P72	djot.el	4483	((and deferred (not ,label-kind))	((and deferred ,label-kind)	killed	2	djot-test-image-string-content
+P73	djot.el	4796	(puthash label (1+ (hash-table-count seen)) seen)	(puthash label (hash-table-count seen) seen)	killed	14	djot-invariants-fuzz
+R01	djot-html.el	24	(setq str (string-replace "&" "&amp;" str)))	(setq str (string-replace "&" "&" str)))	killed	8	djot-test-dense-html-escapes
+R02	djot-html.el	28	(setq str (string-replace ">" "&gt;" str)))	(setq str (string-replace ">" ">" str)))	killed	12	djot-spec-boundaries
+R03	djot-html.el	38	(setq str (string-replace ">" "&gt;" str)))	(setq str (string-replace ">" ">" str)))	killed	1	djot-spec-boundaries
+R04	djot-html.el	40	(setq str (string-replace "\"" "&quot;" str)))	(setq str (string-replace "\"" "&apos;" str)))	killed	4	djot-spec-boundaries
+R05	djot-html.el	53	(when (<= ?A ch ?Z)	(when (< ?A ch ?Z)	killed	3	djot-spec-clarifications
+R06	djot-html.el	71	((equal key (car attr))	((not (equal key (car attr)))	killed	3	djot-spec-clarifications
+R07	djot-html.el	73	(when (and (equal key "class") (not (string-empty-p (cdr attr))))	(when (and (equal key "class") (stringp (cdr attr)))	killed	1	djot-test-html-attribute-case
+R08	djot-html.el	77	(setcar slot (cons (caar slot) (string-join (nreverse classes) " ")))))	(setcar slot (cons (caar slot) (string-join classes " ")))))	killed	3	djot-spec-clarifications
+R09	djot-html.el	85	(tail (and (or class (cdr attrs)) attrs)))	(tail (and (cdr attrs) attrs)))	survived	0	-
+R10	djot-html.el	142	(num (or seen (1+ (hash-table-count numbers))))	(num (or seen (hash-table-count numbers)))	killed	23	djot-guide-033
+R11	djot-html.el	155	((or "href" "role") nil)	("href" nil)	killed	2	djot-test-html-attribute-case-anchors
+R12	djot-html.el	158	(equal (cdr attr) (format "fn%d" num)))	(equal (cdr attr) (format "fnref%d" num)))	survived	0	-
+R13	djot-html.el	159	(if seen (setq out (djot--push-attr attr out))	(if (not seen) (setq out (djot--push-attr attr out))	killed	3	djot-spec-clarifications
+R14	djot-html.el	174	('start (when (eq (cadr event) 'image) (setq depth (1+ depth))))	('start (when (eq (cadr event) 'image) (setq depth depth)))	killed	2	djot-test-image-string-content
+R15	djot-html.el	181	(defaults (when (or src (equal (plist-get meta :reference) ""))	(defaults (when (or (and src (not (string-empty-p src))) (equal (plist-get meta :reference) ""))	killed	2	djot-spec-boundaries
+R16	djot-html.el	183	(cons "alt" (apply #'concat (nreverse pieces)))))	(cons "alt" (apply #'concat pieces))))	killed	6	djot-spec-boundaries
+R17	djot-html.el	211	(when (and start (not (eq start 1)))	(when (and start (> start 1))	killed	1	djot-spec-clarifications
+R18	djot-html.el	270	(while (and p (> need 0))	(while (and p (>= need 0))	survived	0	-
+R19	djot-html.el	274	(when (<= need 0)	(when (< need 0)	killed	1	djot-test-handoff-footnote-close-p
+R20	djot-html.el	278	(setq out (if (> len 5)	(setq out (if (> len 6)	survived	0	-
+R21	djot-html.el	292	(if (> n 0)	(if (> n 1)	killed	20	djot-guide-046
+R22	djot-html.el	295	(if (and (not found) second)	(if (and (null out) second)	survived	0	-
+R23	djot-html.el	316	('heading (push (plist-get meta :level) closers))	('heading (push (plist-get meta :num) closers))	killed	5	djot-invariants-fuzz
+R24	djot-html.el	317	('footnote-item (push (plist-get meta :num) closers))	('footnote-item (push (plist-get meta :level) closers))	killed	5	djot-invariants-fuzz
+R25	djot-html.el	318	('table-cell (push (djot--html-cell-tag meta) closers))	('table-cell (push 'td closers))	killed	2	djot-test-handoff-at-every-event
+R26	djot-html.el	321	(push (and (plist-get meta :tight) t) tight))	(push (not (plist-get meta :tight)) tight))	killed	2	djot-test-handoff-at-every-event
+R27	djot-html.el	322	((or 'blockquote 'div) (push nil tight))	('blockquote (push nil tight))	killed	1	djot-test-s4-cold-branch-coverage
+R28	djot-html.el	331	(while (and cursor (> images 0))	(while (and cursor (>= images 0))	killed	8	djot-test-flat-batches-skip-work-stack
+R29	djot-html.el	333	(`(start image ,_) (setq images (1+ images)))	(`(start image ,_) (setq images images))	survived	0	-
+R30	djot-html.el	349	(if (and (null attrs) (<= lvl 6))	(if (and (null attrs) (< lvl 6))	survived	0	-
+R31	djot-html.el	361	(if (<= lvl 6)	(if (< lvl 6)	survived	0	-
+R32	djot-html.el	561	(push nil tight-stack))	(push (car tight-stack) tight-stack))	killed	2	djot-spec-clarifications
+R33	djot-html.el	564	(push nil tight-stack))	(push (car tight-stack) tight-stack))	killed	2	djot-spec-clarifications
+R34	djot-html.el	588	(push (if (djot--html-ends-newline-p out flushed)	(push (if (djot--html-ends-newline-p out)	killed	1	djot-test-indented-list-prefixes
+R35	djot-html.el	622	(not (integerp (car close-stack)))))	(integerp (car close-stack))))	survived	0	-
+R36	djot-html.el	840	(when (and (not (car titles)) (or (= level 1) (not (cdr titles))))	(when (and (not (car titles)) (or (<= level 2) (not (cdr titles))))	survived	0	-
+R37	djot-html.el	845	(unless (string-empty-p text)	(unless (null text)	survived	0	-
+R38	djot-html.el	875	(concat "<html lang=\"" (djot--escape-attr-str lang) "\">\n")	(concat "<html lang=\"" (djot--escape-html-str lang) "\">\n")	killed	1	djot-test-export-html-wrapper
+R39	djot-html.el	879	(push (djot--escape-html-str (or title "")) out)	(push (identity (or title "")) out)	killed	2	djot-test-export-html-partial-pull
+R40	djot-html.el	911	(has-title (plist-member options :title))	(has-title (plist-get options :title))	survived	0	-
+R41	djot-html.el	326	((or 'heading 'footnote-item 'table-cell 'list) (pop closers))	((or 'heading 'footnote-item 'list) (pop closers))	survived	0	-
+R42	djot-html.el	327	((or 'list-item 'blockquote 'div) (pop tight))	((or 'list-item 'blockquote) (pop tight))	survived	0	-
+C01	djot-incremental.el	118	(+ (djot--damage-shift state) delta))))))	(- (djot--damage-shift state) delta))))))	killed	1	djot-test-source-pending-damage
+C02	djot-incremental.el	146	(< (point) beg))))))))	(<= (point) beg))))))))	survived	0	-
+C03	djot-incremental.el	182	(<= (djot--block-end (aref new first)) beg)	(< (djot--block-end (aref new first)) beg)	killed	1	djot-test-source-pending-damage
+C04	djot-incremental.el	188	(>= (djot--block-beg (aref new (1- j))) end)	(> (djot--block-beg (aref new (1- j))) end)	killed	1	djot-test-source-pending-damage
+C05	djot-incremental.el	260	(when (and (> eol (point)) (eq (char-before eol) ?\r))	(when (and (>= eol (point)) (eq (char-before eol) ?\r))	survived	0	-
+C06	djot-incremental.el	286	(let ((stop (if (and (< (point) end) (> (point) start)	(let ((stop (if (and (<= (point) end) (> (point) start)	killed	1	djot-test-edit-line-slices
+C07	djot-incremental.el	350	(when (<= open-end close-beg)	(when (< open-end close-beg)	killed	2	djot-test-deferred-edit-positions
+C08	djot-incremental.el	366	(or (= blk-beg (point-min))	(or (/= blk-beg (point-min))	killed	20	djot-mode-test-imenu-refresh
+C09	djot-incremental.el	369	(or (= blk-end (point-max)) (djot--buf-blank-at-p blk-end))	(or (/= blk-end (point-max)) (djot--buf-blank-at-p blk-end))	survived	0	-
+C10	djot-incremental.el	478	(unless (and last (> offset 0)	(unless (and last (>= offset 0)	survived	0	-
+C11	djot-incremental.el	579	(lm (and (= ibeg (line-beginning-position))	(lm (and (/= ibeg (line-beginning-position))	killed	4	djot-test-container-batch
+C12	djot-incremental.el	607	(or (>= next-line pend-after)	(or (> next-line pend-after)	survived	0	-
+C13	djot-incremental.el	613	(let ((single (and first-para (>= next-line pend-after)	(let ((single (and first-para (> next-line pend-after)	survived	0	-
+C14	djot-incremental.el	759	(if (<= key pivot)	(if (< key pivot)	killed	89	djot-invariants-edit-history
+C15	djot-incremental.el	764	offset (+ offset (djot--node-shift entry))))))	offset (- offset (djot--node-shift entry))))))	killed	27	djot-invariants-edit-history
+C16	djot-incremental.el	779	(djot--node-shift entry) (+ delta (djot--node-shift entry)))	(djot--node-shift entry) (- delta (djot--node-shift entry)))	killed	22	djot-invariants-edit-history
+C17	djot-incremental.el	789	(and (<= (+ (cdr hit) (djot--node-beg entry)) beg)	(and (< (+ (cdr hit) (djot--node-beg entry)) beg)	killed	13	djot-invariants-incremental-edits
+C18	djot-incremental.el	790	(<= end (+ (cdr hit) (djot--node-end entry)))	(< end (+ (cdr hit) (djot--node-end entry)))	killed	19	djot-invariants-incremental-edits
+C19	djot-incremental.el	825	(if (<= (+ (point) (djot--rule-extra rule)) beg)	(if (< (+ (point) (djot--rule-extra rule)) beg)	survived	0	-
+C20	djot-incremental.el	851	(_ (and (<= tail beg) (< tail end)))	(_ (and (< tail beg) (< tail end)))	killed	1	djot-test-paragraph-tail-steps
+C21	djot-incremental.el	871	(<= start beg end (+ limit delta)))	(< start beg end (+ limit delta)))	killed	3	djot-test-prose-same-count
+C22	djot-incremental.el	916	(<= (+ beg old-length)	(< (+ beg old-length)	killed	2	djot-test-contained-change
+C23	djot-incremental.el	950	(setf (djot--cache-result cache) nil)	nil	killed	46	djot-invariants-edit-history
+C24	djot-incremental.el	951	(unless (djot--range-dirty range)	(when (djot--range-dirty range)	killed	72	djot-invariants-edit-history
+C25	djot-incremental.el	962	(if (= end (point-max)) -1 0))))	(if (= end (point-max)) 0 -1))))	killed	5	djot-invariants-incremental-edits
+C26	djot-incremental.el	964	(remhash (if items (aref items item) key) paths))	(remhash key paths))	killed	13	djot-mode-test-definition-jit
+C27	djot-incremental.el	966	(djot--edit-shift items item delta)))	(djot--edit-shift items item (- delta))))	killed	13	djot-invariants-incremental-edits
+C28	djot-incremental.el	1009	(or (= link-count (hash-table-count (djot--ctx-links ctx)))	(or (/= link-count (hash-table-count (djot--ctx-links ctx)))	killed	3	djot-test-incremental-local-edits
+C29	djot-incremental.el	1074	(= (1+ para-idx) item-end)	(/= (1+ para-idx) item-end)	killed	1	djot-test-incremental-local-path-sentinels
+C30	djot-incremental.el	1140	(when (or (= beg end) (eq (char-before end) ?\n))	(when (or (/= beg end) (eq (char-before end) ?\n))	killed	2	djot-test-incremental-closing-fence-boundary
+C31	djot-incremental.el	1219	(after (>= i (+ slot count)))	(after (> i (+ slot count)))	killed	8	djot-invariants-edit-history
+C32	djot-incremental.el	1283	(or (not previous) (= cid (1+ previous))))	(or (not previous) (= cid previous)))	killed	13	djot-test-contained-change-batches
+C33	djot-incremental.el	1354	(setf (djot--node-shift entry) (djot--node-shift old))	(setf (djot--node-shift entry) 0)	killed	2	djot-test-prose-same-count
+C34	djot-incremental.el	1376	(limit (cond ((>= end (1- (point-max))) (point-max))	(limit (cond ((> end (1- (point-max))) (point-max))	survived	0	-
+C35	djot-incremental.el	1436	(or (and (> slot 0)	(or (and (>= slot 0)	killed	1	djot-test-incremental-drafts
+C36	djot-incremental.el	1467	(slot (if (< beg (+ (cdr first) (djot--range-beg left)))	(slot (if (<= beg (+ (cdr first) (djot--range-beg left)))	killed	2	djot-test-prose-document-edges
+C37	djot-incremental.el	1512	(< beg raw-end)	(<= beg raw-end)	killed	1	djot-test-paragraph-tail-steps
+C38	djot-incremental.el	1524	(setf (djot--range-dirty range) nil)))	(setf (djot--range-dirty range) t)))	killed	16	djot-invariants-incremental-edits
+C39	djot-incremental.el	1533	((not (eq (djot--cache-tick cache) (buffer-chars-modified-tick)))	((identity (eq (djot--cache-tick cache) (buffer-chars-modified-tick)))	killed	83	djot-invariants-edit-history
+C40	djot-incremental.el	1611	(when (<= beg pos)	(when (< beg pos)	killed	19	djot-mode-test-kill
+C41	djot-incremental.el	1662	(> (djot--srow-end a) (djot--srow-end b)))	(< (djot--srow-end a) (djot--srow-end b)))	killed	4	djot-invariants-fuzz
+C42	djot-incremental.el	1669	(while (and parent (>= (djot--srow-beg row)	(while (and parent (> (djot--srow-beg row)	survived	0	-
+C43	djot-incremental.el	1744	(if (<= (djot--srow-beg (aref index mid)) pos)	(if (< (djot--srow-beg (aref index mid)) pos)	killed	4	djot-test-inline-slice-boundaries
+C44	djot-incremental.el	1759	(when (< pos (djot--srow-end row))	(when (<= pos (djot--srow-end row))	killed	9	djot-test-contained-change-containers
+C45	djot-incremental.el	1787	(if (and beg (<= beg (point)))	(if (and beg (< beg (point)))	killed	6	djot-test-container-edit
+C46	djot-incremental.el	1971	((<= a local-pos))	((< a local-pos))	survived	0	-
+C47	djot-incremental.el	1973	((< local-pos z)))	((<= local-pos z)))	survived	0	-
+C48	djot-incremental.el	2001	(if (> (hash-table-count (djot--ctx-footnotes ctx)) 0)	(if (>= (hash-table-count (djot--ctx-footnotes ctx)) 0)	killed	1	djot-mode-test-link-fast-path
