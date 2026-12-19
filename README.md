@@ -21,7 +21,9 @@
 
 ## 安装
 
-需要 Emacs 30.1 或更新版本。核心解析器在 `djot.el`，HTML5 渲染器与预览/导出命令在 `djot-html.el`（只要 `djot.el` 在 `load-path` 中即自动按需加载）；缓冲区快照、块定位与源码路径在 `djot-incremental.el`；主模式在 `djot-mode.el`。所有模块须保持同一提交版本。当前开发树版本号仍标记为 `0.1.0`，请用 Git 提交号区分不同构建。
+四个模块（`djot.el`、`djot-html.el`、`djot-incremental.el`、`djot-mode.el`）须保持同一提交版本；加载 `djot` 后会在需要时自动加载 `djot-html`。当前开发树版本号仍标记为 `0.1.0`，请用 Git 提交号区分不同构建。由于 `package-vc` 默认会克隆完整仓库历史与文档，且在当前根目录布局下会递归编译 `test/`、`bench/` 等子目录，此处不推荐使用 `package-vc` 安装。
+
+> 提示：若 Emacs 开启了原生编译（`native-comp`），首次安装或加载时后台原生编译 `djot.el` 可能需要较长时间，完成前会先以字节码运行。
 
 ### 直接从源码检出加载
 
@@ -34,6 +36,12 @@
 (require 'djot-mode)
 ```
 
+直接加载源码时建议先在仓库根目录字节编译，以获得正常吞吐：
+
+```sh
+emacs -Q --batch -L . -f batch-byte-compile djot.el djot-html.el djot-incremental.el djot-mode.el
+```
+
 不改个人配置即可在仓库根目录快速试用（输出 `<p>Hello <strong>world</strong>!</p>`）：
 
 ```sh
@@ -42,15 +50,13 @@ emacs -Q --batch -L . -l ./djot.el --eval '(princ (djot-render-html "Hello *worl
 
 ### 通过 package.el 安装
 
-运行 `M-x package-install-file` 选择本地构建的 `djot-0.1.0.tar`（包含全部四个模块、包元数据与 MIT 许可）。激活后即可在 Djot 缓冲区执行 `M-x djot-render-buffer`。若之前安装过同版本号的旧构建，请先卸载并重启 Emacs，避免新旧代码混载。
-
-本地打包并校验安装包（需 Python 3 与 Emacs）：
+仓库的[打包脚本](test/release.py)可生成只包含四个核心模块、包元数据与 MIT 许可的干净 tar 包（不含文档、测试与基准；需要 Python 3 与 Emacs）：
 
 ```sh
 python3 -B test/release.py
 ```
 
-[打包脚本](test/release.py)会先核对[规范快照](spec/versions.json)，再在临时目录安装 tar 包，并启动两个干净 Emacs 进程执行[安装验证](test/djot-package.el)（分别测试直接调用解析接口与打开 `.dj` 文件自动激活主模式）。全部通过后才输出 SHA-256 并写入 `scratch/release/djot-0.1.0.tar`。可用 `--emacs` 指定可执行文件，`--output` 指定输出目录。
+脚本会核对[规范快照](spec/versions.json)并在干净 Emacs 环境中完成[安装验证](test/djot-package.el)，通过后写入 `scratch/release/djot-0.1.0.tar`（可用 `--emacs` 与 `--output` 指定路径）。随后在 Emacs 中运行 `M-x package-install-file` 选择该 tar 包即可，激活后会自动编译并关联 `.dj` / `.djot` 文件。若此前安装过同版本号的旧构建，请先卸载并重启 Emacs，避免新旧代码混载。
 
 ## 使用说明
 
