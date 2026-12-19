@@ -1799,10 +1799,13 @@ CLOSED-CODE-P marks a closed code fence spanning CLOSE-BEG..CLOSE-END."
            (aspans (djot--leaf-attr-spans leaf))
            (end (or close-end (djot--leaf-end leaf)))
            (attrs (djot--leaf-attrs leaf))
-           (raw-sl (djot--leaf-slices leaf))
-           (slices (if (cdr raw-sl) (nreverse raw-sl) raw-sl)))
-      (unless (eq kind 'term)
+           (slices (djot--leaf-slices leaf)))
+      (if (eq kind 'term)
+          ;; Only trim the last line.  Earlier spaces may be verbatim.
+          (let ((tail (car slices)))
+            (setcdr tail (djot--heading-or-term-end src (car tail) (cdr tail))))
         (djot--pass1-note-def-beg cf abeg))
+      (when (cdr slices) (setq slices (nreverse slices)))
       (pcase kind
         ('paragraph
          (let* ((single-p (djot--leaf-single-item-p leaf))
@@ -2420,11 +2423,10 @@ Return the new body column offset."
             (unless opened
               (let ((ap (djot--pass1-consume-attrs cf)))
                 (if in-def-term
-                    (let ((te (djot--heading-or-term-end src fpos line-end)))
-                      (setf (djot--bstate-leaf bs)
-                            (djot--bstate-alloc-leaf
-                             bs 'term fpos line-end nil nil
-                             (list (cons fpos te)))))
+                    (setf (djot--bstate-leaf bs)
+                          (djot--bstate-alloc-leaf
+                           bs 'term fpos line-end nil nil
+                           (list (cons fpos line-end))))
                   (let ((single-p (and (eq (djot--cframe-kind cf) 'list-item)
                                        (djot--cframe-same-line-col cf)
                                        (not (djot--list-plausible-p
@@ -2486,18 +2488,12 @@ Return non-nil if the line was consumed by the active leaf."
     (let ((src (djot--bstate-src bs))
           (cf (djot--cstack-top bs)))
       (pcase (djot--leaf-kind leaf)
-        ((or 'paragraph 'caption 'orphan-caption)
+        ((or 'paragraph 'caption 'orphan-caption 'term)
          (djot--leaf-append-slice leaf fpos line-end t)
          (setf (djot--leaf-end leaf) line-end
                (djot--leaf-single-item-p leaf) nil)
          (djot--cframe-touch-end cf line-end)
          t)
-        ('term
-         (let ((te (djot--heading-or-term-end src fpos line-end)))
-           (djot--leaf-append-slice leaf fpos te t)
-           (setf (djot--leaf-end leaf) line-end)
-           (djot--cframe-touch-end cf line-end)
-           t))
         ('heading
          (let* ((hl (djot--leaf-extra leaf))
                 (level (djot--heading-leaf-level hl))
@@ -2658,7 +2654,7 @@ sibling opened, `closed' if the list closed, or nil otherwise."
                    (djot--bstate-next-pos bs) cstack ci)
                   'paragraph))
          (let ((k (djot--leaf-kind leaf)))
-           (push (cons fpos (if (memq k '(heading term))
+           (push (cons fpos (if (eq k 'heading)
                                 (djot--heading-or-term-end src fpos line-end)
                               line-end))
                  (djot--leaf-slices leaf))

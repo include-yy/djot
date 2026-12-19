@@ -6033,5 +6033,25 @@ and complete source path, allowing for the shift of the suffix."
     (should (eq (plist-get (car (last (djot-source-path-at-point))) :type)
                 'link))))
 
+(ert-deftest djot-test-multiline-term-spaces ()
+  "Keep whitespace before internal breaks, even in a lazy continuation."
+  (dolist (prefix '(": " "- : "))
+    (let ((doc (concat prefix "`x \ny`")))
+      (should (member '(str "x \ny") (djot-parse doc)))
+      (should (string-search "<code>x \ny</code>" (djot-render-html doc)))))
+  (should (equal (djot-render-html ": a \n  b\t\n  c  ")
+                 "<dl>\n<dt>a \nb\t\nc</dt>\n<dd>\n</dd>\n</dl>\n"))
+  (with-temp-buffer
+    (insert ": `中 \r\n  y`  ")
+    (djot-incremental-mode 1)
+    (goto-char 5)
+    (should (member '(:type code :beg 3 :end 12
+                      :open (3 . 4) :close (11 . 12))
+                    (djot-source-path-at-point)))
+    (delete-char 1)
+    (should (member '(str "中\ny") (djot-buffer-events)))
+    (insert " ")
+    (should (member '(str "中 \ny") (djot-buffer-events)))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
