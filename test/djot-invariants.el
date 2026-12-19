@@ -16,6 +16,10 @@
 ;;   6. Metamorphic invariants (LF/CRLF, leading blanks, EOF newline,
 ;;      propertized input, determinism).
 ;;   7. Deep-nesting stack safety and pair-index call-count bounds.
+;;   8. Randomized incremental edit equivalence (`djot-buffer-events',
+;;      `djot-block-at-point', `djot-source-path-at-point', `djot--headings',
+;;      `djot--link-at-point', snapshot immutability, undo, batching, and
+;;      narrowing).
 
 ;;; Code:
 
@@ -758,6 +762,311 @@ Return nil on success or `(INVARIANT-NAME . DETAIL)'."
             (ert-info ((format "%s: calls=%d max=%d" name calls max-calls))
               (should (consp (djot-inv--check-events ev)))
               (should (<= calls max-calls)))))))))
+
+(defconst djot-inv--inc-seeds
+  (list
+   (concat "# Title\n\nFirst *para* with [ref][r] and [^n].\n\n"
+           "{.note\n #p2}\nSecond para.\n\n"
+           "[r]: https://example.com\n\n[^n]: Footnote body.\n")
+   (concat "- {.cls}\n  tight item\n-\ttab item\n- [ ]\ttask item\n\n"
+           "1.\tfirst\n2.\tsecond\n")
+   (concat ": term one\n\n  def para\n\n: - nested item\n: # Head\n"
+           ": ```\n  code\n  ```\n")
+   (concat "> quote line 1\n> quote line 2\n>\n> > nested\n\n"
+           "::: warn\ninside div\n:::\n")
+   (concat "| a | b |\n|---|---:|\n| 1 | 2 |\n^ table cap\n\n"
+           "``` elisp\n(list 1 2)\n```\n\n~~~ py\nx = 1\n~~~\n")
+   (concat "Alpha\n\nBeta\n\nGamma\n\nDelta\n")
+   (concat "\u4e2d\u6587\u6bb5\u843d *emph* `code`\n\n"
+           "- \u9879\u76ee\u4e00\n- \u9879\u76ee\u4e8c\n")
+   (concat "[^a] and [^b]\n\n[^b]: second\n\n[^a]: first\n")
+   (concat "# One\n\nP1 [u](https://ex.org) [h](#Two)\n\n"
+           "- a\n- b\n\n> q1\n> q2\n\n## Two\n\n"
+           "| x | y |\n|---|---|\n| 1 | 2 |\n\n"
+           "``` elisp\n(+ 1 2)\n```\n\n: t\n\n  d\n\n"
+           "P2 <https://a.b> [^n]\n\n[^n]: note\n")
+   "")
+  "Hand-crafted seed documents exercising all incremental cache rules.")
+
+(defun djot-inv--fresh-queries (str points focus &optional check-nav)
+  "Return fresh incremental results for POINTS and plain results at FOCUS.
+Returns `(INC-LIST PLAIN-BLK PLAIN-PATH HEADS HEADS-END PLAIN-LINK)' for STR.
+HEADS, HEADS-END, and PLAIN-LINK are populated when CHECK-NAV is non-nil."
+  (let ((inc nil)
+        (plain-blk nil)
+        (plain-path nil)
+        (heads nil)
+        (heads-end nil)
+        (plain-link nil))
+    (with-temp-buffer
+      (insert str)
+      (djot-incremental-mode 1)
+      (dolist (pt points)
+        (goto-char pt)
+        (push (cons (djot-block-at-point) (djot-source-path-at-point)) inc))
+      (djot-incremental-mode -1)
+      (goto-char focus)
+      (setq plain-blk (djot-block-at-point)
+            plain-path (djot-source-path-at-point))
+      (when check-nav
+        (setq heads (djot--headings nil)
+              heads-end (djot--headings t)
+              plain-link (djot--link-at-point))))
+    (list (nreverse inc) plain-blk plain-path heads heads-end plain-link)))
+
+(defun djot-inv--sample-points (focus pmax)
+  "Return sorted unique buffer positions around FOCUS within 1..PMAX."
+  (let ((raw (list 1
+                   (max 1 (min pmax (1- focus)))
+                   (max 1 (min pmax focus))
+                   (max 1 (min pmax (1+ focus)))
+                   (max 1 (min pmax (/ (1+ pmax) 2)))
+                   pmax)))
+    (delete-dups (sort raw #'<))))
+
+(defun djot-inv--check-inc-edit-session (doc steps seed)
+  "Apply STEPS deterministic random edits from SEED to DOC.
+Verify `djot-buffer-events', snapshot immutability, `djot-block-at-point',
+`djot-source-path-at-point', and `djot--edit-take-damage' after each step.
+Return `(ok . LOCAL-HITS)' on success or an error string."
+  (let* ((state (logand seed #x7fffffff))
+         (next-int (lambda (bound)
+                     (setq state (logand (+ (* state 1103515245) 12345)
+                                         #x7fffffff))
+                     (% state bound)))
+         (pick (lambda (vec) (aref vec (funcall next-int (length vec)))))
+         (inline-ins
+          ["a" "x" " " "\u4e2d" "word" " *e*" " _i_" " `c`" " [a][r]"
+           " [^n]" " {.k}" "\\" "{" "}" "|" "\t"])
+         (struct-ins
+          ["\n" "\n\n" "\n- " "\n-\t" "\n1. " "\n: " "\n: - " "\n> "
+           "\n# H\n" "\n:::\n" "\n```\n" "\n~~~\n" "\n| a | b |\n|---|---|\n"
+           "\n^ cap\n" "\n{.cls\n #id}\n" "\n[r]: /u\n" "\n[^n]: fn\n"
+           "- {.cls}\n  "])
+         (rebuilds 0)
+         (target-buf nil)
+         (orig-rebuild (symbol-function 'djot--edit-rebuild))
+         (err nil))
+    (cl-letf (((symbol-function 'djot--edit-rebuild)
+               (lambda ()
+                 (when (eq (current-buffer) target-buf)
+                   (setq rebuilds (1+ rebuilds)))
+                 (funcall orig-rebuild))))
+      (with-temp-buffer
+        (setq target-buf (current-buffer))
+        (insert doc)
+        (setq buffer-undo-list nil)
+        (undo-boundary)
+        (djot-incremental-mode 1)
+        (let* ((prev-ev (djot-buffer-events))
+               (prev-copy (copy-tree prev-ev))
+               (step 0))
+          (unless (equal prev-ev (djot-parse (buffer-string)))
+            (setq err "initial djot-buffer-events != djot-parse"))
+          (while (and (not err) (< step steps))
+            (setq step (1+ step))
+            (let* ((op (funcall next-int 10))
+                   (pmax (point-max))
+                   (pos (1+ (funcall next-int pmax)))
+                   (op-name nil))
+              (condition-case exc
+                  (progn
+                    (cond
+                     ;; 0-2: local inline edit (most likely local reparse).
+                     ((< op 3)
+                      (setq op-name 'insert-inline)
+                      (goto-char pos)
+                      (insert (funcall pick inline-ins)))
+                     ;; 3-4: structural insertion.
+                     ((< op 5)
+                      (setq op-name 'insert-struct)
+                      (goto-char pos)
+                      (insert (funcall pick struct-ins)))
+                     ;; 5: delete range.
+                     ((= op 5)
+                      (setq op-name 'delete)
+                      (when (> pmax 1)
+                        (let* ((beg (1+ (funcall next-int (1- pmax))))
+                               (span (1+ (funcall next-int
+                                                  (min 16 (- pmax beg))))))
+                          (delete-region beg (+ beg span))
+                          (setq pos beg))))
+                     ;; 6: replace range.
+                     ((= op 6)
+                      (setq op-name 'replace)
+                      (let* ((beg (1+ (funcall next-int pmax)))
+                             (rem (- pmax beg))
+                             (span (if (> rem 0)
+                                       (1+ (funcall next-int (min 12 rem)))
+                                     0)))
+                        (when (> span 0)
+                          (delete-region beg (+ beg span)))
+                        (goto-char beg)
+                        (insert (funcall pick (if (= (funcall next-int 2) 0)
+                                                  inline-ins
+                                                struct-ins)))
+                        (setq pos beg)))
+                     ;; 7: multi-edit batch before querying cache.
+                     ((= op 7)
+                      (setq op-name 'batch)
+                      (dotimes (_ (+ 2 (funcall next-int 3)))
+                        (let* ((cur-max (point-max))
+                               (p (1+ (funcall next-int cur-max))))
+                          (if (and (> cur-max 1) (= (funcall next-int 3) 0))
+                              (let* ((b (1+ (funcall next-int (1- cur-max))))
+                                     (d (1+ (funcall next-int
+                                                     (min 8 (- cur-max b))))))
+                                (delete-region b (+ b d))
+                                (setq pos b))
+                            (goto-char p)
+                            (insert (funcall pick inline-ins))
+                            (setq pos p)))))
+                     ;; 8: undo previous boundary if available.
+                     ((= op 8)
+                      (setq op-name 'undo)
+                      (when (consp buffer-undo-list)
+                        (let ((undo-in-progress t))
+                          (ignore-errors (primitive-undo 1 buffer-undo-list)))
+                        (setq pos (point))))
+                     ;; 9: narrowed query/edit then widen.
+                     (t
+                      (setq op-name 'narrow)
+                      (if (< pmax 4)
+                          (progn
+                            (goto-char pos)
+                            (insert (funcall pick inline-ins)))
+                        (let* ((a (1+ (funcall next-int (1- pmax))))
+                               (b (+ a 1 (funcall next-int (- pmax a)))))
+                          (save-restriction
+                            (narrow-to-region a b)
+                            (let ((sub (buffer-substring-no-properties
+                                        (point-min) (point-max))))
+                              (unless (equal (djot-buffer-events)
+                                             (djot-parse sub))
+                                (setq err
+                                      (format "step %d narrow events mismatch"
+                                              step))))
+                            (goto-char (point-min))
+                            (insert (funcall pick inline-ins))
+                            (setq pos (point)))))))
+                    (undo-boundary)
+                    (unless err
+                      (let* ((cur (buffer-string))
+                             (cur-max (point-max))
+                             (focus (max 1 (min cur-max pos)))
+                             (wake (% step 4))
+                             (dmg nil))
+                        ;; Interleave which reader wakes the cache first.
+                        (pcase wake
+                          (0 (setq dmg (djot--edit-take-damage)))
+                          (1 (goto-char focus) (djot-block-at-point))
+                          (2 (goto-char focus) (djot-source-path-at-point))
+                          (_ (djot--headings t)))
+                        (unless (= wake 0)
+                          (setq dmg (djot--edit-take-damage)))
+                        (when (and dmg
+                                   (not (and (consp dmg)
+                                             (integerp (car dmg))
+                                             (integerp (cdr dmg))
+                                             (<= 1 (car dmg))
+                                             (<= (car dmg) (cdr dmg))
+                                             (<= (cdr dmg) cur-max))))
+                          (setq err (format "step %d (%S) bad damage %S"
+                                            step op-name dmg)))
+                        (unless err
+                          (let ((ev (djot-buffer-events))
+                                (exp (djot-parse cur)))
+                            (cond
+                             ((not (equal prev-ev prev-copy))
+                              (setq err
+                                    (format "step %d (%S) mutated old snapshot"
+                                            step op-name)))
+                             ((not (equal ev exp))
+                              (setq err
+                                    (format "step %d (%S) events mismatch\n%S"
+                                            step op-name cur)))
+                             (t
+                              (setq prev-ev ev
+                                    prev-copy (copy-tree ev))
+                              (let* ((check-nav (= (% step 5) 0))
+                                     (pts (djot-inv--sample-points
+                                           focus cur-max))
+                                     (fresh (djot-inv--fresh-queries
+                                             cur pts focus check-nav))
+                                     (inc-refs (nth 0 fresh))
+                                     (plain-blk (nth 1 fresh))
+                                     (plain-path (nth 2 fresh)))
+                                (when check-nav
+                                  (goto-char focus)
+                                  (let ((h0 (djot--headings nil))
+                                        (h1 (djot--headings t))
+                                        (lk (djot--link-at-point)))
+                                    (cond
+                                     ((not (equal h0 (nth 3 fresh)))
+                                      (setq err
+                                            (format
+                                             "step %d (%S) headings(nil)!=plain"
+                                             step op-name)))
+                                     ((not (equal h1 (nth 4 fresh)))
+                                      (setq err
+                                            (format
+                                             "step %d (%S) headings(t)!=plain"
+                                             step op-name)))
+                                     ((not (equal lk (nth 5 fresh)))
+                                      (setq err
+                                            (format
+                                             "step %d (%S) pt=%d link!=plain"
+                                             step op-name focus))))))
+                                (cl-mapc
+                                 (lambda (pt ref)
+                                   (unless err
+                                     (goto-char pt)
+                                     (let ((b (djot-block-at-point))
+                                           (p (djot-source-path-at-point)))
+                                       (cond
+                                        ((not (equal b (car ref)))
+                                         (setq err
+                                               (format
+                                                "step %d (%S) pt=%d blk!=inc"
+                                                step op-name pt)))
+                                        ((not (equal p (cdr ref)))
+                                         (setq err
+                                               (format
+                                                "step %d (%S) pt=%d path!=inc"
+                                                step op-name pt)))
+                                        ((and (= pt focus)
+                                              (not (equal b plain-blk)))
+                                         (setq err
+                                               (format
+                                                "step %d (%S) pt=%d blk!=plain"
+                                                step op-name pt)))
+                                        ((and (= pt focus)
+                                              (not (equal p plain-path)))
+                                         (setq err
+                                               (format
+                                                "step %d (%S) pt=%d path!=plain"
+                                                step op-name pt)))))))
+                                 pts inc-refs)))))))))
+                (error
+                 (setq err (format "step %d (%S) signaled: %s"
+                                   step op-name
+                                   (error-message-string exc))))))))))
+    (or err (cons 'ok (max 0 (- (1+ steps) rebuilds))))))
+
+(ert-deftest djot-invariants-incremental-edits ()
+  "Randomized incremental edits match full parse and fresh source paths."
+  (let* ((docs (append djot-inv--inc-seeds
+                       (djot-inv--generate-fuzz 8 20261220)))
+         (idx 0)
+         (local-hits 0))
+    (dolist (doc docs)
+      (setq idx (1+ idx))
+      (let ((res (djot-inv--check-inc-edit-session
+                  doc 25 (+ 9000 (* idx 131)))))
+        (ert-info ((format "inc-doc #%d: %S" idx res))
+          (should (consp res)))
+        (setq local-hits (+ local-hits (cdr res)))))
+    (should (> local-hits 0))))
 
 (defun djot-invariants-check-json ()
   "Batch entry point to verify a JSON array of Djot documents.
