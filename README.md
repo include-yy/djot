@@ -1,4 +1,4 @@
-# djot.el
+# djot --- djot pull parser and djot major mode for Emacs
 
 纯 Emacs Lisp、零外部依赖的拉取式（Pull）[Djot](https://djot.net/) 解析器、HTML5 渲染器与编辑主模式，架构受 [hellux/jotdown](https://github.com/hellux/jotdown) 启发。
 
@@ -12,7 +12,7 @@
 - **拉取式事件流**：首遍扫描建立块级 IR、引用定义与标题 ID，随后可用 `djot-parser-create` / `djot-parser-next` 按块按需消费事件，或用 `djot-parse` 一次性收集只读事件列表。
 - **HTML5 片段渲染与整页导出**：支持纯函数渲染（`djot-render-html`、`djot-events-to-html`）、独立 HTML5 页面导出（`djot-export-html`）及交互式预览/文件导出命令（`djot-render-buffer`、`djot-render-region`、`djot-render-file`、`djot-export`、`djot-export-file`）。
 - **可选增量缓存（`djot-incremental.el`）**：提供无标记（无 overlay/marker）的延迟偏移位置索引，常规段落、围栏代码块、表格及简单容器内编辑可局部重解析并复用未变动块事件；支持块级查询与嵌套源码路径定位。
-- **可选编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供 Imenu 章节导航、Outline 折叠、解析器驱动的 Font Lock（含按语言委派原生 major mode 的围栏代码块着色）、`C-c C-o` / `xref` 链接与脚注跳转、`djot-lint` 引用检查、标题升降级、任务列表复选框切换、列表项智能续写、`{% ... %}` 注释与结构感知折行。
+- **可选编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供 Imenu 章节导航、Outline 折叠、解析器驱动的 Font Lock（含按语言委派原生 major mode 的围栏代码块着色）、`C-c C-o` / `xref` 链接与脚注定义跳转、`djot-lint` 引用检查、标题升降级、任务列表复选框切换、列表项智能续写、`{% ... %}` 注释与结构感知折行。
 - **完整 Djot 语法与自维护补漏规范**：支持去重标题自动 ID 与隐式前向引用、通用属性（`{#id .cls k=v}`）、围栏容器（`:::`）、代码与原始块、无序/有序（数字、字母、罗马数字）/任务/定义列表、管道表格与题注、嵌套脚注、数学公式、智能引号与标点、大括号定界符（`{*strong*}`、`{_em_}`、`{=mark=}`、`{+ins+}`、`{-del-}`）、行内跨度、符号与注释。仓库自带固定的[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)及 34 条[自维护补漏规范](spec/clarifications.zh-CN.md)（107 个可执行示例）。
 
 各入口的复杂度与边界行为见[复杂度说明](docs/complexity.zh-CN.md)。Pull 游标在初始化阶段会执行一次全文扫描；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次时间或空间开销。
@@ -150,7 +150,7 @@ python3 -B test/release.py
 
 ### 链接跳转与 xref
 
-光标位于链接标签或目标上时按 `C-c C-o`（或在 `djot-mode` 中使用标准 `xref` 键位 `M-.` 跳定义、`M-?` 查引用、`M-,` 返回）：
+光标位于链接标签或目标上时按 `C-c C-o`（或在 `djot-mode` 中使用标准 `xref` 键位 `M-.` 跳转定义与标识符补全、`M-,` 返回）：
 
 - `[read *this*][guide]`、`[guide][]` 与 `[^note]` 支持在引用与有效定义间双向跳转。
 - 标题引用与页内锚点（如 `[intro](#Introduction)`）会跳转到目标标题的 `#` 处，必要时自动展开折叠或解除缩窄。
@@ -364,6 +364,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 
 当前进度与下一项任务维护在[第三轮开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md)（前两轮已归档于 [roadmap.zh-CN.md](docs/roadmap.zh-CN.md) 与 [roadmap2.zh-CN.md](docs/roadmap2.zh-CN.md)）。核心解析器、增量缓存、自维护补漏规范与三轮质量专项均已收尾，接下来的主线为：
 
+- **W 阶段（当前首要任务）**：分支、worktree、本地临时产物、`docs/` 与 `test/` 测试资产的集中梳理与规范化。
 - **E1**：渲染器扩展接口与公共事件消费抽象。
 - **E2～E4**：实时 HTML 预览体系（内置预览、`eww` / 外部浏览器同步与体验打磨）。
 

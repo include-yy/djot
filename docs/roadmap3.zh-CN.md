@@ -5,12 +5,9 @@
 独立 HTML5 渲染与页面导出、`djot-mode` 写作辅助与 `xref` 后端，以及无 Oracle 不变量测试套件
 （`test/djot-invariants.el`）。
 
-本轮将**给 Djot 标准补漏并建立自维护的高信噪比一致性规范（Djot Clarified Profile）**列为首要主线：
-以 Djot 上游规范为基底，不主动与上游拉扯提交，而是通过多实现差分（`djot.el` + 最新 `djot.js` +
-`jotdown`）与正交组合矩阵系统定位规范模糊区与实现缺陷，把灰色地带沉淀为显式裁决文档与可执行 `.test`
-测试套件；随后继续推进承接自第二轮的渲染扩展性与实时预览。
+本轮已完成**Djot 标准补漏与自维护一致性规范（Djot Clarified Profile）**（S1～S4）及三轮独立质量审查与热点研究（含 J7 表格单遍优化）。在推进上层渲染扩展性与实时预览之前，现将**文档、测试资产与工作区产物整理（W 阶段）**列为当前首要任务，先把分支、worktree、`docs/`（319 个文件）、`test/` 与本地 `scratch/` 临时产物理清收口，随后再进入 E 阶段。
 
-**当前下一项是 [E1 渲染器扩展接口与公共事件消费抽象](#e-渲染扩展性与实时预览承接自-roadmap-2)。**
+**当前下一项是 [W1 分支、worktree 与本地临时产物清理](#w-文档测试资产与工作区产物整理当前首要任务)。**
 
 ## 本轮原则
 
@@ -165,6 +162,36 @@
   - 本地 Emacs 30.1 离线 CI 通过，含 34 项 Python 测试、严格编译、双轨 ERT 各 376 项、
     14,500 份历史语料零回退。未运行远程 CI。
 
+## W. 文档、测试资产与工作区产物整理（当前首要任务）
+
+经过两轮功能开发、标准补漏与三轮独立质量专项后，仓库已沉淀 300 余份历史记录、`test/corpus/` 50 余个脚本与样本，以及本地多个专项分支、worktree 和上百个 `scratch/` 实验目录。在进入 E 阶段前，先集中做一次减负与规整，降低后续维护与检索成本。
+
+- [ ] **W1 分支、worktree 与本地临时产物清理**
+  - **现状**：本地挂有 4 个额外 worktree/分支（`codex/event-vector` 及三轮质量专项 `codex/quality-audit`、`quality-audit-2`、`quality-audit-3`），`scratch/` 下堆积 100+ 历史实验目录与零散脚本，`%LOCALAPPDATA%/Temp/` 亦有大量 `djot-*` 临时目录。
+  - **任务**：
+    1. 保留 `codex/event-vector` 及其 worktree（按 `AGENTS.md` 约定用于对照）；对已合入归档的三轮专项分支逐一确认保留策略（移除不再使用的 worktree，确认仅保留轻量 tag / 本地分支或清理）。
+    2. 分类盘点 `scratch/` 与临时目录，保留仍需复用的本机 Emacs 构建与语料缓存（如 `matklad.git`），清理已归档的一次性实验目录、旧 CI 日志与零散脚本。
+  - **验收**：`git worktree list` 与 `git branch -a` 清爽无冗余；清理不破坏 `test/ci.py` 与本机 Emacs 定位。
+
+- [ ] **W2 `docs/` 内部梳理与文档链接机检**
+  - **现状**：`docs/` 含 7 份顶层文档与 `docs/history/` 下 312 个历史文件；三轮专项与 J7 之后 [architecture.zh-CN.md](architecture.zh-CN.md) 需核对最新实现；全仓扫描已发现历史文档存在旧锚点失效（如 `docs/history/editing/shared-reads.zh-CN.md:110`）。
+  - **任务**：
+    1. 核对并同步 [architecture.zh-CN.md](architecture.zh-CN.md) 与 [complexity.zh-CN.md](complexity.zh-CN.md) 中关于脚注一次性合并、深层隐式引用区间规范化、表格单遍扫描及 `djot-mode` 新能力的描述与行号。
+    2. 梳理 `docs/history/` 目录层次与各总览索引（`README.md`、`chronicle.zh-CN.md`、`provenance.zh-CN.md`、`commit-history.zh-CN.md`）的分工边界，修复现存断链与失效锚点，统一中文文档风格。
+    3. 将全仓 Markdown 相对路径与标题锚点校验固化为可重复运行的检查脚本（并评估是否接入 `test/ci.py`）。
+  - **验收**：全仓 Markdown 相对路径与 `#anchor` 校验 0 断链；`architecture.zh-CN.md` 关键符号与实现一致；纯文档核查通过 `git diff --check`。
+
+- [ ] **W3 `test/` 与 `test/corpus/` 职责分层与文档对齐**
+  - **现状**：`test/corpus/` 混杂 CI 必需验证工具（`check.py`、`report.py`、`compare_rev.py`、`tri_diff.py` 等）、7 个 Python 单测、固定压缩语料，以及早期一次性研究原型（如 `query-*.el`、`origins.py` 等）。
+  - **任务**：
+    1. 按「CI 核心验证」「按需差分/压测工具」「历史研究原型」给 `test/`、`test/corpus/`、`test/replay/` 与 `bench/` 分类建账。
+    2. 更新 `test/corpus/README.md` 与 `test/corpus/tri_diff.md`，消除过期路径、重复说明或未登记文件；评估可归档、合并或移除的冗余脚本（不破坏历史复现与 CI 依赖）。
+  - **验收**：`python -B test/ci.py` 全部通过（含 34+ 项 Python 测试与全部 ERT），`test/corpus/README.md` 与目录实际文件一一对应。
+
+- [ ] **W4 顶层入口收口与全仓库体检**
+  - **任务**：统一复核 [AGENTS.md](../AGENTS.md)、[README.md](../README.md)、[CHANGELOG.md](../CHANGELOG.md)、[spec/README.md](../spec/README.md) 的目录约定与跳转入口；确认 `.gitignore`、纯 LF 行尾、核心模块 `checkdoc` 与 80 列规范全绿。
+  - **验收**：离线 CI、规范快照与索引、全仓文档链接检查全部通过，随后恢复推进 E1。
+
 ## E. 渲染扩展性与实时预览（承接自 Roadmap 2）
 
 标准补漏地基收口后，为渲染器补出清晰扩展边界，并承接第一、二轮遗留的实时预览主线。
@@ -174,9 +201,9 @@
     （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
     链接改写或接入其他输出后端。
   - **任务**：提供向后兼容的可选渲染扩展机制（如可选 options plist：`symbol-handler`、
-    `code-highlighter`、`raw-handler` 等，未传时保持原快速路径）；把图片 alt 收集、脚注编号、
-    tight list 深度等公共消费逻辑从 HTML 写入中解耦出来，供 HTML 与 Emacs 预览共用。
-  - **验收**：默认入口输出与性能不变；新增自定义 `:symbol:`、代码高亮回调与 raw 处理测试。
+    `math-handler`、`code-highlighter`、`raw-handler` 等，未传时保持原快速路径）；把图片 alt
+    收集、脚注编号、tight list 深度等公共消费逻辑从 HTML 写入中解耦出来，供 HTML 与 Emacs 预览共用。
+  - **验收**：默认入口输出与性能不变；新增自定义 `:symbol:`、数学公式、代码高亮回调与 raw 处理测试。
 
 - [ ] **E2 实时预览：排版对照**（承接第一轮 4.7a）
   - 对同一份 Djot 输入在 GUI Emacs 下比较三种渲染路径：(a) 内置 `shr` 渲染 HTML 片段、
@@ -201,6 +228,16 @@
 
 不自动启动，按实际需求决定是否排入执行。
 
+- [ ] **纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）**：依托 E1 的 `math-handler` 扩展点，
+  以独立可选模块提供零外部依赖的离线公式渲染，使静态 HTML 导出无需依赖 MathJax / KaTeX。
+  - **范围与实现**：词法器 + 递归下降解析器 + MathML Core 序列化器 + 脚本生成的符号与 Unicode
+    数学字母样式表（严格面向 MathML Core，不使用已废弃的 `<mfenced>` 与多数 `mathvariant` 属性）；
+    覆盖常见公式语法（分式、根式、上下标与 `\limits`/`\nolimits`、重音、`\left`/`\right`、`\text`
+    及可选 `\over`/`\choose`）与常用环境（`matrix`/`pmatrix`/`bmatrix`/`vmatrix`/`cases`/
+    `aligned`/`gathered` 统一落到 `<mtable>`），对未知命令与未闭合结构做确定性降级；预留可选文档级
+    上下文以支持两趟 `\tag`/`\label`/`\ref`/`\eqref` 编号与简单宏表。
+  - **边界与验证**：不追求完整 TeX 宏引擎或自绘 SVG/字体度量；借助 `math-core` / `Temml` 的测试样本
+    做差分回归，并保持核心 `djot.el` 与默认 HTML 快速路径零额外开销。
 - [ ] **Eldoc 提示**（承接第一轮 4.5）：复用定位能力，在光标停留在链接、引用和脚注处时展示
   目标或定义摘要。
 - [ ] **Flymake 实时诊断**（承接第一轮 4.6）：复用 `djot-lint` 的全文引用与锚点检查，接入
