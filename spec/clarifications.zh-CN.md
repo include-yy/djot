@@ -50,6 +50,7 @@
 | [ATTR-06](#attr-06-非-ascii-属性标识符与属性值边界) | 属性 | 键名、类名、ID 与无引号值仅接受 ASCII 标识符，非 ASCII 须加引号 | [attr.test](clarifications/attr.test) |
 | [ATTR-07](#attr-07-未缩进多行引号块属性回退为行内属性) | 属性 | 未缩进的多行引号属性退出块属性，在段落内作为行内属性消费 | [attr.test](clarifications/attr.test) |
 | [ATTR-08](#attr-08-块级显式-id-全局参与标题自动-id-去重) | 属性 | 块级 `#id`（含前向与后向）参与标题自动 ID 去重；行内 `#id` 不预扫描 | [attr.test](clarifications/attr.test) |
+| [HEADING-01](#heading-01-标题换行在自动-id-和纯文本引用名中按空格处理) | 标题 | 软换行与硬换行在自动 ID 和纯文本引用名中均分隔文字 | [heading.test](clarifications/heading.test) |
 | [TABLE-01](#table-01-管道表格分隔行拒绝前导空白并接受尾部空白) | 表格 | 分隔行单元格允许尾部空白，拒绝前导空白 | [table.test](clarifications/table.test) |
 | [TABLE-02](#table-02-管道表格单元格反斜杠奇偶性) | 表格 | 偶数反斜杠不转义紧随其后的管道分隔符 | [table.test](clarifications/table.test) |
 | [TABLE-03](#table-03-孤立表格题注与多份题注取最后一份) | 表格 | 无前置表格的 `^ caption` 不产出 HTML；多份题注取最后一份 | [table.test](clarifications/table.test) |
@@ -265,6 +266,24 @@
   - `jotdown 13f17f6`：块级与行内显式 `#id` 均不参与标题自动 ID 去重，三例全部产出重复 `id="Foo-bar"`。
 - **本标准裁决与理由**：所有块级显式 `#id`（无论位于标题之前或之后，也无论位于正文或脚注定义内，包括未被引用的脚注）在 Pass 1 块扫描阶段统一进入已占用 ID 集合，标题自动 ID 避让为 `Foo-bar-1`；段落、题注续行行首的 `{...}` 与其他行内显式 `#id` 不在块扫描阶段预收集。对未引用脚注中的块属性 ID 同样预留，是为了保持锚点稳定性和增量局部性——避免仅仅在正文增删一次脚注引用，就导致远处标题的自动 ID 在 `H` 与 `H-1` 之间跳变。
 - **锁定测试**：[attr.test](clarifications/attr.test)（`ATTR-08`）。
+
+---
+
+## HEADING：标题
+
+### HEADING-01 标题换行在自动 ID 和纯文本引用名中按空格处理
+
+- **模糊点与最小反例**　`# a` 后接反斜杠，换行续写 `b`，再用 `[a b][]` 或 `[ab][]` 引用。
+  上游规定[标题正文按行内语法解析](djot/doc/syntax.md#heading)，
+  [自动 ID 取自标题纯文本](djot/doc/syntax.md#links-to-headings)，未明确硬换行是否分隔两侧文字。
+- **三方对照**　`djot.js e495774` 生成 `a-b`，后文 `[a b][]` 命中。
+  `jotdown 13f17f6` 与修复前的 `djot.el 43d71a4` 生成 `ab`，后文 `[ab][]` 命中。
+- **本标准裁决与理由**　先按行内语法识别换行，再提取标题纯文本。
+  软换行与硬换行各贡献一个空格，避免相邻单词粘连。构成硬换行的反斜杠及其后的可选空格或
+  TAB 不另计入文字。标题正文仍区分两种换行，行内逐字文本保留内部空白。
+  自动 ID 沿用分隔符折叠和去重规则，显式 ID 保持原值。
+  原文引用名仍在第一遍登记，纯文本别名在输出标题时补入，不能覆盖显式定义或已有引用名。
+- **锁定测试**：[heading.test](clarifications/heading.test)（`HEADING-01`）。
 
 ---
 

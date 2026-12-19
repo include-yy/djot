@@ -649,7 +649,7 @@ when there are fewer than three markers."
 
 (defun djot--heading-bounds (str start end)
   "Match a Djot heading in STR[START..END) without allocating text.
-Return (LEVEL TEXT-BEG . TEXT-END) or nil."
+Return (LEVEL TEXT-BEG . END) or nil.  Keep any trailing whitespace."
   (let ((i (djot--scan-hspace str start end)))
     (when (and (< i end) (eq (aref str i) ?#))
       (let ((hstart i))
@@ -658,13 +658,14 @@ Return (LEVEL TEXT-BEG . TEXT-END) or nil."
         (let ((level (- i hstart)))
           (when (or (eq i end) (djot--hspace-p (aref str i)))
             (setq i (djot--scan-hspace str i end))
-            (cons level (cons i (djot--heading-or-term-end str i end)))))))))
+            (cons level (cons i end))))))))
 
 (defun djot--heading-match (line &optional start end)
   "Match a Djot heading on LINE[START..END).  Return (LEVEL . TEXT) or nil."
   (when-let* ((b (djot--heading-bounds line (or start 0)
                                        (or end (length line)))))
-    (let ((tb (cadr b)) (te (cddr b)))
+    (let* ((tb (cadr b))
+           (te (djot--heading-or-term-end line tb (cddr b))))
       (cons (car b) (if (= tb te) "" (substring line tb te))))))
 
 (defun djot--code-fence-match (line &optional start end)
@@ -1800,12 +1801,12 @@ CLOSED-CODE-P marks a closed code fence spanning CLOSE-BEG..CLOSE-END."
            (end (or close-end (djot--leaf-end leaf)))
            (attrs (djot--leaf-attrs leaf))
            (slices (djot--leaf-slices leaf)))
-      (if (eq kind 'term)
-          ;; Only trim the last line.  Earlier spaces may be verbatim.
-          (let ((tail (car slices)))
-            (setcdr tail (djot--heading-or-term-end src (car tail) (cdr tail))))
-        (djot--pass1-note-def-beg cf abeg))
+      ;; Only trim the last content line.  Earlier spaces may be verbatim.
+      (when (and slices (memq kind '(heading term)))
+        (let ((tail (car slices)))
+          (setcdr tail (djot--heading-or-term-end src (car tail) (cdr tail)))))
       (when (cdr slices) (setq slices (nreverse slices)))
+      (unless (eq kind 'term) (djot--pass1-note-def-beg cf abeg))
       (pcase kind
         ('paragraph
          (let* ((single-p (djot--leaf-single-item-p leaf))
@@ -2508,7 +2509,7 @@ Return non-nil if the line was consumed by the active leaf."
                              (djot--bstate-cstack bs)
                              (djot--bstate-cdepth bs))
                             'paragraph))
-                   (cons fpos (djot--heading-or-term-end src fpos line-end))))))
+                   (cons fpos line-end)))))
            (if slice
                (progn
                  (when (< (car slice) (cdr slice))
@@ -2653,10 +2654,7 @@ sibling opened, `closed' if the list closed, or nil otherwise."
                    (djot--bstate-next-pos bs) cstack ci)
                   'paragraph))
          (let ((k (djot--leaf-kind leaf)))
-           (push (cons fpos (if (eq k 'heading)
-                                (djot--heading-or-term-end src fpos line-end)
-                              line-end))
-                 (djot--leaf-slices leaf))
+           (push (cons fpos line-end) (djot--leaf-slices leaf))
            (when (eq k 'heading)
              (setf (djot--heading-leaf-multiline (djot--leaf-extra leaf)) t))
            (setf (djot--leaf-end leaf) line-end
@@ -2699,13 +2697,13 @@ sibling opened, `closed' if the list closed, or nil otherwise."
     (when (djot--bstate-same-line-frames bs)
       (djot--pass1-clear-same-line bs))))
 
-(defun djot--heading-plain-text (text multiline ctx)
+(defun djot--heading-plain-text (text ctx)
   "Extract plain text from heading TEXT using CTX for auto-ID and links.
-When MULTILINE is non-nil, join line breaks with spaces first."
-  (let ((joined (if multiline (string-replace "\n" " " text) text)))
-    (if (string-match-p "[[*_`{}~^<\\'\":$]" joined)
-        (djot--heading-id-text joined ctx)
-      joined)))
+Keep line breaks for inline parsing.  Both slug and label normalization
+treat the resulting soft and hard breaks as whitespace."
+  (if (string-match-p "[[*_`{}~^<\\'\":$]" text)
+      (djot--heading-id-text text ctx)
+    text))
 
 (defun djot--resolve-pass1-headings (headings ctx)
   "Resolve reversed HEADINGS in CTX after Pass 1 reserves IDs and links."
@@ -2719,7 +2717,7 @@ When MULTILINE is non-nil, join line breaks with spaces first."
              (raw (djot--heading-without-notes joined))
              (explicit-id (djot--heading-meta-explicit-id hm))
              (title (unless explicit-id
-                      (djot--heading-plain-text htext ml ctx)))
+                      (djot--heading-plain-text htext ctx)))
              (sec-id (or explicit-id (djot--slugify title used-ids)))
              (norm (djot--normalize-ref raw)))
         (setf (djot--heading-meta-id hm) sec-id)
@@ -2931,9 +2929,7 @@ Return (BLOCKS-VECTOR . CTX)."
          (known-id (and (not explicit-id) (djot--heading-meta-id hm)))
          (registered (and known-id (not (djot--heading-meta-multiline hm))
                           (not (string-match-p "[[*_`{}~^<\\'\":$]" text))))
-         (plain (unless registered
-                  (djot--heading-plain-text
-                   text (djot--heading-meta-multiline hm) ctx)))
+         (plain (unless registered (djot--heading-plain-text text ctx)))
          (id (or explicit-id known-id
                  (djot--slugify plain (djot--ctx-used-ids ctx))))
          (heading-attrs

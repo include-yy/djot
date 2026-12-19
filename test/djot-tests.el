@@ -6072,5 +6072,60 @@ and complete source path, allowing for the shift of the suffix."
     (should (equal (djot-render-html (concat doc "\n[a x y z]: /outer"))
                    "<p><img alt=\"a  x y  z\" src=\"/outer\"></p>\n"))))
 
+(ert-deftest djot-test-heading-breaks ()
+  "Recognize hard breaks before extracting a heading's ID and label."
+  (dolist (gap '("" " " "\t" " \t "))
+    (let* ((doc (concat "# a\\" gap "\r\n# b\n\n[a b][]"))
+           (page (djot-export-html doc)))
+      (should (string-search "<title>a b</title>" page))
+      (should (string-search "<section id=\"a-b\">" page))
+      (should (string-search "<h1>a<br>\nb</h1>" page))
+      (should (string-search "<a href=\"#a-b\">a b</a>" page))))
+  ;; A literal backslash followed by a soft break stays in the label.
+  (should (equal (djot-render-html "# a\\\\\nb\n\n[a b][] [x][a\\ b]")
+                 (concat "<section id=\"a-b\">\n<h1>a\\\nb</h1>\n"
+                         "<p><a>a b</a> <a href=\"#a-b\">x</a></p>\n"
+                         "</section>\n"))))
+
+(ert-deftest djot-test-multiline-heading-spaces ()
+  "Keep whitespace before an internal break, including in verbatim text."
+  (dolist (prefix '("# " "> # "))
+    (let ((doc (concat prefix "`x \ny`")))
+      (should (member '(str "x \ny") (djot-parse doc)))
+      (should (string-search "<code>x \ny</code>" (djot-render-html doc)))))
+  (should (equal (djot-render-html "# a  \r\n# b\t\r\n# c   ")
+                 (concat "<section id=\"a-b-c\">\n"
+                         "<h1>a  \nb\t\nc</h1>\n</section>\n")))
+  (with-temp-buffer
+    (insert "# `中 \r\n# y`  ")
+    (djot-incremental-mode 1)
+    (goto-char 5)
+    (should (member '(:type code :beg 3 :end 12
+                      :open (3 . 4) :close (11 . 12))
+                    (djot-source-path-at-point)))
+    (delete-char 1)
+    (should (member '(str "中\ny") (djot-buffer-events)))
+    (insert " ")
+    (should (member '(str "中 \ny") (djot-buffer-events)))))
+
+(ert-deftest djot-test-heading-break-edit ()
+  "Keep the raw forward reference distinct from the later plain alias."
+  (with-temp-buffer
+    (insert "[a b][]\n\n# a\nb\n\n[a b][]")
+    (djot-incremental-mode 1)
+    (dolist (op '(initial hard soft))
+      (goto-char (point-min))
+      (search-forward "# a")
+      (let ((heading (line-beginning-position)))
+        (pcase op
+          ('hard (insert "\\"))
+          ('soft (delete-char 1)))
+        (djot-test--check-buffer-events)
+        (goto-char (point-min))
+        (should (equal (djot--link-at-point)
+                       (unless (eq op 'hard) heading)))
+        (goto-char (point-max))
+        (should (equal (djot--link-at-point) heading))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

@@ -206,6 +206,11 @@ surrounding indentation fold to a single space.
 
 Generated section IDs now use the djot.js punctuation separators. For
 example, `# A/B` creates `A-B`, and `# That's all!` creates `That's-all`.
+Soft and hard breaks both count as spaces in generated IDs and plain-text
+heading names. A hard break between `a` and `b` now gives `a-b` instead of
+`ab`. The heading still renders with `<br>`. A later `[a b][]` can use the
+plain-text name. Forward references still use the original heading markup.
+
 Existing links to generated IDs may need updating. An explicit `{#id}`
 on the line above a heading keeps a published anchor stable.
 

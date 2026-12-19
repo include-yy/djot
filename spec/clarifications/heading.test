@@ -1,0 +1,86 @@
+# Clarifications: Headings (HEADING)
+
+## HEADING-01
+
+```
+# a
+b
+
+[a b][] [ab][]
+.
+<section id="a-b">
+<h1>a
+b</h1>
+<p><a href="#a-b">a b</a> <a>ab</a></p>
+</section>
+```
+
+```
+[a b][] [x][a\ b]
+
+# a\
+b
+
+[a b][] [ab][] [a\
+b][]
+.
+<p><a>a b</a> <a href="#a-b">x</a></p>
+<section id="a-b">
+<h1>a<br>
+b</h1>
+<p><a href="#a-b">a b</a> <a>ab</a> <a href="#a-b">a<br>
+b</a></p>
+</section>
+```
+
+```
+{#manual}
+# a\
+# b
+
+[a b][]
+.
+<section id="manual">
+<h1>a<br>
+b</h1>
+<p><a href="#manual">a b</a></p>
+</section>
+```
+
+```
+# a\
+b
+
+[a b][]
+
+[a b]: /u
+.
+<section id="a-b">
+<h1>a<br>
+b</h1>
+<p><a href="/u">a b</a></p>
+</section>
+```
+
+```
+# a\
+b
+
+[a b][]
+
+# ab
+
+# a b
+.
+<section id="a-b">
+<h1>a<br>
+b</h1>
+<p><a href="#a-b-1">a b</a></p>
+</section>
+<section id="ab">
+<h1>ab</h1>
+</section>
+<section id="a-b-1">
+<h1>a b</h1>
+</section>
+```
