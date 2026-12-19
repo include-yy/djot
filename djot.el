@@ -4021,15 +4021,8 @@ Return the updated scan position AFTER."
            (or explicit (not (djot--ws-char-p prev))))
       (let ((stack (djot--pop-through heads (djot--pidx-stack st) open)))
         (if (null (djot--opener-extra open))
-            (let* ((opos (djot--opener-pos open))
-                   (old (and explicit (gethash opos pairs))))
-              (puthash opos i pairs)
-              (when (consp old)
-                ;; Re-index the skipped attribute group now that the
-                ;; explicit delimiter pair won over it.
-                (maphash (lambda (k v) (puthash k v pairs))
-                         (djot--inline-pairs str (+ opos 2)
-                                             (min (cdr old) i))))
+            (progn
+              (puthash (djot--opener-pos open) i pairs)
               (when quote-p (puthash i t pairs))
               (setf (djot--pidx-stack st) stack))
           (setq after (djot--pair-run str i end open pairs))
@@ -4160,10 +4153,10 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
 (cl-defstruct (djot--iframe
                (:type vector) (:copier nil)
                (:constructor djot--make-iframe
-                             (closer resume beg len in-gap
+                             (closer resume beg len
                                      label-kind deferred active-gaps)))
   "Saved enclosing inline slice frame on `djot--push-inlines' stack."
-  closer resume beg len in-gap label-kind deferred active-gaps)
+  closer resume beg len label-kind deferred active-gaps)
 
 (defsubst djot--inline-set-child (st start end closer resume)
   "Record a pending nested inline child slice [START..END) in ST."
@@ -4341,10 +4334,9 @@ until a complex case."
     (djot--inline-save-state st i run-start chunks events)))
 
 (defun djot--inline-read-brace
-    (st in-gap nested label-kind i run-start chunks events)
+    (st nested label-kind i run-start chunks events)
   "Handle braced delimiter, comment, or trailing attributes at I in ST.
-IN-GAP, NESTED, LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry inline
-scanner state."
+NESTED, LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry scanner state."
   (let* ((str (djot--istate-str st))
          (beg (djot--istate-beg st))
          (len (djot--istate-len st))
@@ -4367,7 +4359,7 @@ scanner state."
     (cond
      ;; A whole multiline comment without block indentation remains literal
      ;; only at top level, not inside nested inline slices.
-     ((and trailing-attrs (eq marker ?%) (not in-gap) (not nested)
+     ((and trailing-attrs (eq marker ?%) (not nested)
            (eq i beg) (eq (cdr entry) len)
            (let ((nl (string-search "\n" str i)))
              (and nl (< nl len))))
@@ -4398,12 +4390,9 @@ scanner state."
       (setq i (+ i 2)))
      (trailing-attrs
       (djot--obs-inline in-fn smap 'attributes str i (cdr entry))
-      ;; Escapes and comments can join several fragments in one str event.
-      ;; Only the last can own attributes.
-      (let ((tail (when chunks
-                    (if (and run-start (< run-start i))
-                        (- i run-start)
-                      (length (car chunks))))))
+      ;; Escapes leave a nonempty run.  A comment consumes adjacent
+      ;; groups, so CHUNKS can reach new attributes only with a new run.
+      (let ((tail (and chunks (- i run-start))))
         (djot--flush-text run-start i str chunks events)
         (setq events (djot--attach-trailing-attrs
                       events (car trailing-attrs) tail)
@@ -4461,9 +4450,9 @@ scanner state."
     (djot--inline-save-state st i run-start chunks events)))
 
 (defmacro djot--inline-enter-child
-    (st frames ref-depth label-kind beg i len active-gaps in-gap)
+    (st frames ref-depth label-kind beg i len active-gaps)
   "Push a pending child slice from ST onto FRAMES and enter it.
-Updates REF-DEPTH, LABEL-KIND, BEG, I, LEN, ACTIVE-GAPS, and IN-GAP."
+Updates REF-DEPTH, LABEL-KIND, BEG, I, LEN, and ACTIVE-GAPS."
   (let ((s (gensym "st-")))
     `(let ((,s ,st))
        (when-let* ((closer (and ,s (djot--istate-child-closer ,s))))
@@ -4475,7 +4464,7 @@ Updates REF-DEPTH, LABEL-KIND, BEG, I, LEN, ACTIVE-GAPS, and IN-GAP."
            (setf (djot--istate-child-closer ,s) nil
                  (djot--istate-deferred ,s) nil
                  (djot--istate-run-gaps ,s) nil)
-           (push (djot--make-iframe closer cresume ,beg ,len ,in-gap
+           (push (djot--make-iframe closer cresume ,beg ,len
                                     ,label-kind deferred ,active-gaps)
                  ,frames)
            (when deferred (setq ,ref-depth (1+ ,ref-depth)))
@@ -4483,16 +4472,15 @@ Updates REF-DEPTH, LABEL-KIND, BEG, I, LEN, ACTIVE-GAPS, and IN-GAP."
                  ((and deferred (not ,label-kind))
                   (setq ,label-kind 'reference)))
            (setq ,beg cstart ,i cstart ,len cend
-                 ,active-gaps run-gaps ,in-gap nil)
+                 ,active-gaps run-gaps)
            (setf (djot--istate-beg ,s) ,beg
                  (djot--istate-len ,s) ,len))))))
 
 (defmacro djot--inline-exit-frame
     (st frames ctx ref-depth labels events beg i len
-        active-gaps in-gap label-kind)
+        active-gaps label-kind)
   "Close top frame of FRAMES in ST/CTX, advancing run-gaps or resuming parent.
-Updates REF-DEPTH, LABELS, EVENTS, BEG, I, LEN, ACTIVE-GAPS, IN-GAP,
-and LABEL-KIND."
+Updates REF-DEPTH, LABELS, EVENTS, BEG, I, LEN, ACTIVE-GAPS, and LABEL-KIND."
   (let ((s (gensym "st-")))
     `(let* ((,s ,st)
             (fr (car ,frames))
@@ -4509,12 +4497,11 @@ and LABEL-KIND."
          (pop ,active-gaps))
        (if ,active-gaps
            (let ((gap (pop ,active-gaps)))
-             (setq ,beg (car gap) ,i ,beg ,len (cdr gap) ,in-gap t))
+             (setq ,beg (car gap) ,i ,beg ,len (cdr gap)))
          (pop ,frames)
          (setq ,i (djot--iframe-resume fr)
                ,beg (djot--iframe-beg fr)
                ,len (djot--iframe-len fr)
-               ,in-gap (djot--iframe-in-gap fr)
                ,label-kind (djot--iframe-label-kind fr)
                ,active-gaps (djot--iframe-active-gaps fr)))
        (when ,s
@@ -4565,7 +4552,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
              (ref-fn (and obs (djot--observer--on-ref obs)))
              (st nil)
              ;; Only the current slice owns these gaps between closers.
-             in-gap active-gaps
+             active-gaps
              ;; Shared across slices.  REF-DEPTH counts only unresolved
              ;; implicit labels, not all links or images.
              frames (ref-depth 0) labels)
@@ -4621,7 +4608,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
               (?\{
                (djot--inline-call-reader
                 st (djot--make-istate str ctx beg len in-fn ref-fn smap)
-                djot--inline-read-brace in-gap (and frames t) label-kind
+                djot--inline-read-brace (and frames t) label-kind
                 i run-start chunks events))
               ((or ?' ?\")
                (djot--inline-call-reader
@@ -4676,7 +4663,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
                (setq i (1+ i)))))
           ;; Push nested child frame when a delimiter or label opened one.
           (djot--inline-enter-child
-           st frames ref-depth label-kind beg i len active-gaps in-gap)
+           st frames ref-depth label-kind beg i len active-gaps)
           ;; Skip plain text, finishing as many enclosing slices as end here.
           (while (progn
                    (when (< i len)
@@ -4688,7 +4675,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
             (djot--flush-text run-start len str chunks events)
             (djot--inline-exit-frame
              st frames ctx ref-depth labels events beg i len
-             active-gaps in-gap label-kind)))
+             active-gaps label-kind)))
         (cond
          (chunks
           (setq events (djot--flush-chunks run-start len str chunks events)))

@@ -5867,5 +5867,13 @@ and complete source path, allowing for the shift of the suffix."
     (should (equal (car (last (djot-source-path-at-point)))
                    '(:type table-cell :beg 3 :end 4)))))
 
+(ert-deftest djot-test-attribute-groups-in-gaps ()
+  "Join groups after a run without attaching them to previous fragments."
+  (should (equal (djot-render-html "**x*y{}z{%c%}{.a}*")
+                 (concat "<p><strong><strong>x</strong>y"
+                         "<span class=\"a\">z</span></strong></p>\n")))
+  (should (equal (djot-render-html "p {_k=v_}{.a}")
+                 "<p>p <em class=\"a\">k=v</em></p>\n")))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
