@@ -14,7 +14,7 @@
 上游的语法变更记录包含尚未发布的修改。`0.3.2` 是参考实现的包版本。
 判定语法行为时先查同一快照的正文和变更记录，再看对应的测试与实现。
 遇到表述不清或上游实现相互冲突时，在对应表记录输入、输出和选择理由。
-Schema 描述 djot.js 的 AST，djot.el 对外提供[事件流](../README.md#public-api)。
+Schema 描述 djot.js 的 AST，djot.el 对外提供[事件流](../README.md#公开接口)。
 
 两份上游材料均保留原始 MIT 许可及版权声明，见 [djot/LICENSE](djot/LICENSE)
 和 [djot.js/LICENSE](djot.js/LICENSE)。原件沿用上游相对路径，以 Git 对象为准。
@@ -127,7 +127,7 @@ DJOT_TEST_DIR=../djot-candidate/djot.js/test \
 
 按文件和用例位置排查失败，分别记录新增规则、既有回退和仍有争议的预期。
 对每项行为变化补一个最小 ERT 用例，保留原场景。需要参考实现的实时输出时，
-按[测试说明](../README.md#running-tests)设置 `DJOT_JS`。
+按[测试说明](../README.md#运行测试与基准)设置 `DJOT_JS`。
 
 ### 4. 合入并记录对应关系
 

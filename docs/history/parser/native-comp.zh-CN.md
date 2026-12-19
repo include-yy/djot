@@ -99,7 +99,7 @@ foreach ($ext in 'elc','eln') {
 }
 ```
 
-ERT 的实时对照需要[指定 djot.js](../../../README.md#running-tests)。重复末条基准时交替编译方式，
+ERT 的实时对照需要[指定 djot.js](../../../README.md#运行测试与基准)。重复末条基准时交替编译方式，
 按[基准说明](guide-recovery.zh-CN.md#复现与回退)分别读取无 GC 时间和默认 GC 整组时间。
 
 交替实验复用 [guide_history.py](../../../bench/guide_history.py) 的 `interleaved`。

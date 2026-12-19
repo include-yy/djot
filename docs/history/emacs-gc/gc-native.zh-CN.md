@@ -115,6 +115,6 @@ python -B bench/gc_native.py --classic /path/to/classic/src/emacs.exe --mps /pat
 ```
 
 `--ert` 可省略，加 `--smoke` 可缩短到一轮 40 步，仍需编译。运行完整测试时
-按[测试说明](../../../README.md#running-tests)设置 `DJOT_JS` 和 `DJOT_GUIDE_STRICT`。
+按[测试说明](../../../README.md#运行测试与基准)设置 `DJOT_JS` 和 `DJOT_GUIDE_STRICT`。
 本次在本地实验目录分步调用同一套编译、核验和计时逻辑，另用全新临时目录运行
 `--smoke`，事件序列和 HTML 摘要与正式回放一致。计时与消息诊断分开，未改变用户配置。

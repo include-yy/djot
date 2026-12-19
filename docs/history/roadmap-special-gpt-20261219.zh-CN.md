@@ -56,7 +56,7 @@
 ## 审查顺序与验收
 
 - [x] **G0　建立基线**
-  - 核对 [公开契约](../../README.md#public-api)、[架构](../architecture.zh-CN.md)、
+  - 核对 [公开契约](../../README.md#公开接口)、[架构](../architecture.zh-CN.md)、
     [补漏规范](../../spec/clarifications.zh-CN.md)与现有测试入口。
   - 运行 `python -B test/ci.py`，按[复现指南](../../test/corpus/tri_diff.md)
     独立重跑三方差分和覆盖率。外部参考实现需另行准备，新工作区不共享 `scratch/`。
@@ -157,7 +157,7 @@
 
 - [x] **G4　HTML 与 Pull 中途接管**
   - 检查文本和属性转义、原始 HTML、图片替代文本、紧列表、脚注回链与分批输出。
-    按[接管契约](../../README.md#switching-from-pull-to-html)检查块边界及块内断点。
+    按[接管契约](../../README.md#从-pull-游标切换至-html-渲染)检查块边界及块内断点。
   - **验收**　核对完整事件、从头 Pull 和中途接管的各自预期。区分片段与整页，
     单列允许透传或允许出现不配对结束标签的情况。
   - **2026-12-19，以 `4d434a7` 为对照。** 按维护者裁决补充

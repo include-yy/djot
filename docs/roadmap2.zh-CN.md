@@ -376,7 +376,7 @@
   - **实现与验证**：
     - 在 [djot-html.el](../djot-html.el#L693-L962) 抽出通用原子写盘函数 `djot--write-file-atomically`（与 `djot-render-file` 共用临时目录、权限保留、同文件/硬链接覆盖保护及 Windows 备份回滚恢复）；新增定制选项 `djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble` 与公开入口 `djot-export-html`、`djot-export`、`djot-export-file`；
     - 完整 HTML5 骨架包含 `<!DOCTYPE html>`、`<meta charset="utf-8">` 与 `<title>`；纯文本标题（优先 `:title` > 首个一级/任意级标题纯文本 > 文件名基名/缓冲名 > 空串）与 `:lang` 属性严格 HTML 转义，`:head` / `:preamble` / `:postamble` 原样插入原始 HTML；`<body>` 正文与 `djot-render-html` / `djot-events-to-html` 逐字节一致；
-    - `djot-export` 支持未保存编辑与只读缓冲区，未缩窄开启 `djot-incremental-mode` 时复用 `djot-buffer-events`，缩窄时作为独立文档导出；在 [djot.el](../djot.el#L4677-L4684) 补充 autoload 桥接并在 [djot-mode.el](../djot-mode.el#L53) 绑定 `C-c C-e`；同步更新 [README.md](../README.md#public-api) 与 [architecture.zh-CN.md](architecture.zh-CN.md)；
+    - `djot-export` 支持未保存编辑与只读缓冲区，未缩窄开启 `djot-incremental-mode` 时复用 `djot-buffer-events`，缩窄时作为独立文档导出；在 [djot.el](../djot.el#L4677-L4684) 补充 autoload 桥接并在 [djot-mode.el](../djot-mode.el#L53) 绑定 `C-c C-e`；同步更新 [README.md](../README.md#公开接口) 与 [architecture.zh-CN.md](architecture.zh-CN.md)；
     - 在 [djot-tests.el](../test/djot-tests.el#L4809-L4972) 新增 3 组 ERT（`djot-test-export-html-wrapper`、`djot-test-export-buffer-unsaved-and-narrowed`、`djot-test-export-file-and-protection`），同步补充 [djot-mode-tests.el](../test/djot-mode-tests.el#L55) 与 [djot-package.el](../test/djot-package.el#L71) 校验；
     - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码全量 ERT **359/359**（1 skipped `djot-spec-differential`）全绿、`test/release.py` ELPA 打包安装与 autoload 验证通过、`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
 
@@ -438,6 +438,6 @@
 ## 常用入口
 
 - [第一轮开发清单（已归档）](roadmap.zh-CN.md)
-- [公开 API 与测试命令](../README.md#running-tests)
+- [公开 API 与测试命令](../README.md#运行测试与基准)
 - [维护者架构指南](architecture.zh-CN.md) · [时间与空间复杂度](complexity.zh-CN.md)
 - [规范快照](../spec/README.md) · [章节对应表](../spec/conformance.zh-CN.md)

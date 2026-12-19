@@ -1,454 +1,258 @@
 # djot.el
 
-A pure Emacs Lisp, zero-dependency, pull-style [Djot](https://djot.net/) parser and HTML5 renderer, inspired by [hellux/jotdown](https://github.com/hellux/jotdown).
+纯 Emacs Lisp、零外部依赖的拉取式（Pull）[Djot](https://djot.net/) 解析器、HTML5 渲染器与编辑主模式，架构受 [hellux/jotdown](https://github.com/hellux/jotdown) 启发。
 
-Requires **Emacs 30.1 or later**. Native compilation is optional.
+需要 **Emacs 30.1 及以上版本**；原生编译（`native-comp`）可选，开启后常见文档解析吞吐可达 40～75 MiB/s。
 
-[Installation](#installation) · [Release notes](CHANGELOG.md) · [Public API](#public-api) · [Pinned specification](spec/README.md) · [章节与测试对应表](spec/conformance.zh-CN.md) · [维护者架构指南（中文）](docs/architecture.zh-CN.md) · [Development history and performance chart](docs/history/README.md) · [逐提交改进记录（中文）](docs/history/commit-history.zh-CN.md)
+[安装](#安装) · [更新日志](CHANGELOG.md) · [公开接口](#公开接口) · [运行测试与基准](#运行测试与基准) · [规范快照](spec/README.md) · [补漏规范](spec/clarifications.zh-CN.md) · [章节与测试对应表](spec/conformance.zh-CN.md) · [维护者架构指南](docs/architecture.zh-CN.md) · [开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md) · [演进历史与性能研究](docs/history/README.md)
 
-## Features
+## 特性概览
 
-- **Pure Emacs Lisp** — zero external dependencies (uses only built-in `cl-lib`, `subr-x`, and Emacs 29+ `oclosure`), clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
-- **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
-- **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, `M-x djot-render-file`, `M-x djot-export`, and `M-x djot-export-file`.
-- **Optional [Djot major mode](#editing-djot-files)** — jump to sections with Imenu, fold them with Outline, highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
-- **Djot syntax support** — headings with deduplicated section IDs & implicit forward references, generic attributes (`{#id .cls k=v}`), fenced divs (`:::`), code & raw blocks, bullet / ordered (decimal, alpha, Roman) / task / definition lists, pipe tables with alignment & captions, footnotes with nested references, math, smart punctuation, braced delimiters (`{*strong*}`, `{_em_}`, `{=mark=}`, `{+ins+}`, `{-del-}`), spans, symbols, and inline comments.
-- **Pinned syntax and tests** — The [syntax reference](spec/djot/doc/syntax.md), [djot.js fixtures](spec/djot.js/test/) and their licenses ship with the repository. [versions.json](spec/versions.json) ties the package version to the two upstream commits. Passing the HTML examples covers a subset of the language. See the [compatibility notes](spec/conformance.zh-CN.md#怎样解释结果).
+- **纯 Emacs Lisp，零运行时依赖**：仅使用内置 `cl-lib`、`subr-x` 与 `oclosure`，严格编译（`byte-compile-warnings t`）与 `checkdoc` 零警告。
+- **拉取式事件流**：首遍扫描建立块级 IR、引用定义与标题 ID，随后可用 `djot-parser-create` / `djot-parser-next` 按块按需消费事件，或用 `djot-parse` 一次性收集只读事件列表。
+- **HTML5 片段渲染与整页导出**：支持纯函数渲染（`djot-render-html`、`djot-events-to-html`）、独立 HTML5 页面导出（`djot-export-html`）及交互式预览/文件导出命令（`djot-render-buffer`、`djot-render-region`、`djot-render-file`、`djot-export`、`djot-export-file`）。
+- **可选增量缓存（`djot-incremental.el`）**：提供无标记（无 overlay/marker）的延迟偏移位置索引，常规段落、围栏代码块、表格及简单容器内编辑可局部重解析并复用未变动块事件；支持块级查询与嵌套源码路径定位。
+- **可选编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供 Imenu 章节导航、Outline 折叠、解析器驱动的 Font Lock（含按语言委派原生 major mode 的围栏代码块着色）、`C-c C-o` / `xref` 链接与脚注跳转、`djot-lint` 引用检查、标题升降级、任务列表复选框切换、列表项智能续写、`{% ... %}` 注释与结构感知折行。
+- **完整 Djot 语法与自维护补漏规范**：支持去重标题自动 ID 与隐式前向引用、通用属性（`{#id .cls k=v}`）、围栏容器（`:::`）、代码与原始块、无序/有序（数字、字母、罗马数字）/任务/定义列表、管道表格与题注、嵌套脚注、数学公式、智能引号与标点、大括号定界符（`{*strong*}`、`{_em_}`、`{=mark=}`、`{+ins+}`、`{-del-}`）、行内跨度、符号与注释。仓库自带固定的[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)及 34 条[自维护补漏规范](spec/clarifications.zh-CN.md)（107 个可执行示例）。
 
-The [complexity guide (中文)](docs/complexity.zh-CN.md) explains the cost
-of each entry point. Pull reads whole blocks after a document-wide scan.
-Deep containers and nested references can require quadratic work or space.
+各入口的复杂度与边界行为见[复杂度说明](docs/complexity.zh-CN.md)。Pull 游标在初始化阶段会执行一次全文扫描；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次时间或空间开销。
 
-## Installation
+## 安装
 
-Use Emacs 30.1 or later. The core parser lives in `djot.el`, and the HTML5
-renderer and interactive preview/file commands live in `djot-html.el`
-(autoloaded automatically when `djot.el` is on `load-path`). Install
-`djot-incremental.el` from the same revision for buffer snapshots,
-block lookup and source paths. The optional `djot-mode.el` uses these
-libraries. The current development tree still reports `0.1.0`, so
-use the Git commit to distinguish builds of that version.
+需要 Emacs 30.1 或更新版本。核心解析器在 `djot.el`，HTML5 渲染器与预览/导出命令在 `djot-html.el`（只要 `djot.el` 在 `load-path` 中即自动按需加载）；缓冲区快照、块定位与源码路径在 `djot-incremental.el`；主模式在 `djot-mode.el`。所有模块须保持同一提交版本。当前开发树版本号仍标记为 `0.1.0`，请用 Git 提交号区分不同构建。
 
-### From a checkout
+### 直接从源码检出加载
 
-Clone the repository and put its root on `load-path`. For example, if
-you keep the checkout in `~/.emacs.d/site-lisp/djot/`, add this to your
-init file, adjusting the directory as needed.
+将仓库根目录加入 `load-path`（例如检出在 `~/.emacs.d/site-lisp/djot/`）：
 
 ```elisp
 (add-to-list 'load-path (expand-file-name "~/.emacs.d/site-lisp/djot/"))
 (require 'djot)
-;; Optional major mode, including the buffer cache
+;; 可选：主模式（会自动启用缓冲区增量缓存）
 (require 'djot-mode)
 ```
 
-To try the parser without changing your init file, run this from the
-repository root. It prints `<p>Hello <strong>world</strong>!</p>`.
+不改个人配置即可在仓库根目录快速试用（输出 `<p>Hello <strong>world</strong>!</p>`）：
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el --eval '(princ (djot-render-html "Hello *world*!"))'
 ```
 
-### With package.el
+### 通过 package.el 安装
 
-Use `M-x package-install-file` and select the built `djot-0.1.0.tar`.
-It contains all four modules, package metadata and the MIT license. After
-package activation, try `M-x djot-render-buffer` in a buffer containing
-Djot text. If you installed a previous build with the same version,
-remove that copy first and restart Emacs to avoid mixing loaded code.
+运行 `M-x package-install-file` 选择本地构建的 `djot-0.1.0.tar`（包含全部四个模块、包元数据与 MIT 许可）。激活后即可在 Djot 缓冲区执行 `M-x djot-render-buffer`。若之前安装过同版本号的旧构建，请先卸载并重启 Emacs，避免新旧代码混载。
 
-To build and test the tar locally, run this from a clean checkout with
-Python 3 and Emacs available.
+本地打包并校验安装包（需 Python 3 与 Emacs）：
 
 ```sh
 python3 -B test/release.py
 ```
 
-The [build script](test/release.py) checks the [snapshot](spec/versions.json),
-installs the tar in a temporary package directory and starts two fresh
-Emacs processes to [check the installed package](test/djot-package.el).
-One exercises the parser and buffer APIs. The other opens a Djot file
-before calling any parser function. The script prints a
-SHA-256 digest and writes `scratch/release/djot-0.1.0.tar` only after those
-checks pass. Use `--emacs` to select an executable or `--output` to select
-a different directory. Existing archives are left intact.
+[打包脚本](test/release.py)会先核对[规范快照](spec/versions.json)，再在临时目录安装 tar 包，并启动两个干净 Emacs 进程执行[安装验证](test/djot-package.el)（分别测试直接调用解析接口与打开 `.dj` 文件自动激活主模式）。全部通过后才输出 SHA-256 并写入 `scratch/release/djot-0.1.0.tar`。可用 `--emacs` 指定可执行文件，`--output` 指定输出目录。
 
-## Usage
+## 使用说明
 
 ```elisp
 (require 'djot)
 
-;; Render an HTML fragment
+;; 直接渲染为 HTML5 片段
 (djot-render-html "# Hello *Djot*\n\nA [span]{.note} and $`e^{i\\pi}+1=0`.\n")
 
-;; Pull events one by one
+;; 拉取式逐个消费事件
 (let ((parser (djot-parser-create "Hello _world_!"))
       ev)
   (while (setq ev (djot-parser-next parser))
     (message "%S" ev)))
 
-;; Or collect all events and render later
+;; 一次性收集事件，稍后再渲染
 (djot-events-to-html (djot-parse "Hello *world*!"))
+
+;; 导出为完整独立的 UTF-8 HTML5 页面
+(djot-export-html "# 标题\n\n正文。\n" '(:lang "zh-CN"))
 ```
 
-### Reading events
+### 事件流约定
 
-`djot-parse` returns events in document order. For example,
-`(djot-parse "One *word*.")` returns
+`djot-parse` 按文档顺序返回事件列表。例如 `(djot-parse "One *word*.")` 返回：
 
 ```elisp
 ((start paragraph nil) (str "One ") (start strong nil) (str "word")
  (end strong) (str ".") (end paragraph))
 ```
 
-Container events use `(start KIND META)` and `(end KIND)`. Metadata depends
-on the element. For example, a link stores its destination under `:href`,
-and its HTML attributes under `:attrs`. Leaf events include `(str TEXT)`,
-`(softbreak)` and `(footnote-ref LABEL)`. Referenced footnote bodies follow
-the main document in first-reference order. Input with no visible events,
-including a document containing only definitions, yields `nil`.
+- 容器事件为 `(start KIND META)` 与 `(end KIND)`，`META` 随元素类型而定（例如链接包含 `:href` 与 `:attrs`）。
+- 叶子事件包括 `(str TEXT)`、`(softbreak)`、`(hardbreak)`、`(footnote-ref LABEL)` 等。被引用的脚注正文按首次引用顺序附在主文档之后。不含可见内容的输入（包括只有定义的文档）返回 `nil`。
+- **只读约定**：返回的列表、事件单元及嵌套元数据均视为不可变对象。不同解析结果与缓冲区快照可能共享事件结构；同一列表可反复渲染，如需重排请先拷贝。
 
-Treat the list, its events and all nested data as read-only. Events may be
-shared between parses and buffer snapshots. You can render the same list
-repeatedly. If you need a different order, copy the list before rearranging it.
+### 从 Pull 游标切换至 HTML 渲染
 
-### Switching from Pull to HTML
-
-Each parser is an independent, one-way cursor. It can read the original
-source string on demand. Keep the string unchanged until the parser is
-exhausted, or pass `(copy-sequence source)` if you plan to modify it.
-Pass the parser to `djot-events-to-html` to consume the rest.
-This example skips the first paragraph of a two-paragraph document.
+每个 `djot-parser` 都是独立、单向的游标，按需读取原始字符串。在游标消费完毕前不要原地修改源字符串（如需修改请传入 `(copy-sequence source)`）。可将尚未消费完的游标直接交给 `djot-events-to-html` 渲染剩余部分：
 
 ```elisp
 (let ((parser (djot-parser-create "One\n\nTwo")))
-  (dotimes (_ 3) (djot-parser-next parser))  ; Start, text, end.
+  (dotimes (_ 3) (djot-parser-next parser)) ; 跳过第一段：start、str、end
   (list (djot-events-to-html parser)
         (djot-parser-next parser)
         (djot-events-to-html parser)))
 ;; => ("<p>Two</p>\n" nil "")
 ```
 
-The renderer does not repeat consumed events. A handoff inside a container
-can therefore produce unmatched closing tags. For example, after the
-opening event for a paragraph, its closing `</p>` is still pending.
-An image is emitted at its opening event. Switching inside its description
-skips the remaining alt text. References already pulled still determine
-footnote numbering and which notes appear at the end. If a footnote's
-last paragraph has already closed, the renderer puts the backlink in
-its own paragraph. The result need not be a byte-for-byte suffix of
-the full document's HTML.
+- 渲染器不会重复已消费的事件；若在容器内部交接，会照常补发待闭合的结束标签（如 `</p>`）。
+- 图片在起始事件即输出；若在图片说明内部交接，会跳过剩余 alt 文本。
+- 已拉取过的脚注引用仍决定脚注编号和文末输出集合；若某脚注的最后一段已闭合，回链会落在独立段落中。因此中途交接的输出未必是整篇 HTML 的逐字节后缀。
+- 需要完整片段时，请传入全新游标或完整事件列表（截断的事件列表尾部不含解析器上下文）。
+- 将部分消费的游标传入 `djot-export-html` 会保留相同上下文；自动页面标题仅统计尚未读取起始事件的标题，可用 `:title` 显式指定。
 
-For a complete fragment, render a fresh parser or the full event list.
-A detached tail of a list lacks the parser's context.
+### 脚注与图片标签
 
-Passing a partially consumed parser to `djot-export-html` preserves the same
-context. Automatic page titles consider only headings whose opening event
-is still unread. Use `:title` to supply the page title explicitly.
+- 带属性的脚注引用会附带可选第三元素，例如 `[^n]{.small}` 产出 `(footnote-ref "n" (("class" . "small")))`。HTML 渲染器保留 `href`、`role` 与首个锚点的回链 ID；不冲突的用户 `id` 会落在首次引用的 `<sup>` 或后续引用的 `<a>` 上，与当前脚注 `fnN`/`fnrefN` 同名的 `id` 在 HTML 中忽略（原始事件仍保留）。
+- 引用定义缺失的完整图片语法仍产出图片节点：例如 `![alt][missing]` 的起始事件带 `:src nil` 与 `:reference "missing"`，渲染为 `<img>` 并保留显式属性；而空行内目标 `![alt]()` 拥有空字符串目标，渲染为 `<img alt="alt" src="">`。
+- 图片 `alt` 与隐式引用名取自标签纯文本内容（如 `![a *word*...](url)` 的 `alt` 为 `a word...`）。此类标签内的成对引号事件可能携带第二元素 `paired`，供调用方区分引号定界符与撇号。
+- 脚注内段落支持懒续行：空行后缩进超过定义标记即可开启新段落，该段后续行可省略缩进；空行后接无缩进文本则返回主文档。
+- 段尾反斜杠接水平空白与换行产出硬换行；文件末尾反斜杠转义空格产出不换行空格；文件末尾裸反斜杠保留 djot.js 的硬换行行为。
 
-### Footnotes and image labels
+### 嵌套行内与块级结构
 
-A footnote reference with attributes has an optional third element.
-For example, `[^n]{.small}` emits `(footnote-ref "n" (("class" . "small")))`.
-Attributes belong to that occurrence. The HTML renderer reserves `href` and
-`role` and keeps the first anchor's generated backlink ID. A distinct user
-ID appears on the first reference's `<sup>` or on a subsequent reference's
-anchor. A supplied ID matching that note's `fnN` or `fnrefN` is omitted
-from the HTML. The original attributes remain in the event.
+- 行内解析使用显式栈处理强调、跨度、链接与图片，不依赖递归深度（无需调高 `max-lisp-eval-depth`）。例如 `*[a *b*](u)*` 的内层 `*` 归属链接标签，而 `_[bar_](url)` 的 `_` 闭合外层强调、方括号与圆括号退化为字面文本；未闭合后缀如 `[x_y](x_` 仍会隔离标签与目标的定界符。
+- 隐式引用（如 `[a *word*][]`）先完成标签内部解析再查表；深层嵌套延迟引用按外层组一次性规范化，避免重复拼接。
+- 块级扫描同样采用显式栈，支持同行连续嵌套列表标记与缩进续行段落，且一次性合并嵌套脚注定义表。
 
-A complete image reference with a missing definition still produces an
-image. For example, `![alt][missing]` carries `:src nil` and
-`:reference "missing"` on its opening event and renders as `<img>`.
-Explicit attributes on the image are preserved. An empty inline destination
-in `![alt]()` is a string and renders as `<img alt="alt" src="">`.
-Image descriptions and implicit reference names use the label's text content.
-For example, `![a *word*...](url)` has the alt text `a word...`.
-Inside these labels, paired quote events may carry a second element,
-`paired`, so consumers can distinguish quotation delimiters from apostrophes.
+### 自动 ID、属性与链接规则
 
-Footnote paragraphs allow lazy continuation. After a blank line, start
-a new paragraph inside the note by indenting beyond the definition marker.
-Further lines of that paragraph may omit the indentation. A blank line
-followed by unindented text returns to the main document.
+- 同一引用标签若多次显式定义，以最后一条为准（含其附带属性）。
+- 标题携带显式 ID 时，整组属性提升到外层 `<section>`；使用自动 ID 时，其余属性留在 `<hN>` 上。带引号属性值内的未转义换行及周边缩进折叠为单个空格。
+- 自动标题 ID 按 djot.js 标点规则生成（如 `# A/B` → `A-B`，`# That's all!` → `That's-all`）。标题内的软换行与硬换行在自动 ID 与纯文本隐式引用名中均计为空格（例如 `# a\` 换行 `b` 生成 `a-b`，正文仍渲染 `<br>`，后文 `[a b][]` 命中，前向引用仍按标题原始文本匹配）。需要固定公开锚点时，可在标题上方放置显式 `{#id}`。
+- 同一 HTML 标签内的属性名按 ASCII 大小写无关去重：`class` 按事件顺序拼接，其余键优先保留精确小写拼写，缺少小写时取首个出现项（例如 `[x](u){HREF=v}` 保留生成的 `href="u"`）。公开事件列表及 Djot 显式 ID 自身的大小写敏感规则保持不变。
+- 链接或图片目标中的未转义 `[` 可启动新标签（`[x](a[^n])` 目标为 `a[^n]` 且不创建脚注；`[x](a[b](u))` 内层链接胜出）。URL 中的字面方括号请转义，如 `[local](http://\[::1\]/)`。
+- 更多歧义边界裁决见[自维护补漏规范（34 条规则）](spec/clarifications.zh-CN.md)。
 
-At the end of a paragraph, a backslash followed by spaces or tabs and
-a physical newline produces a hard break. A backslash escaping a space
-at the end of the file produces a nonbreaking space. A bare final
-backslash keeps the hard-break behavior of djot.js.
+### 使用 djot-mode 编辑文档
 
-### Nested inline markup
+激活安装包或加载 `djot-mode.el` 后，打开 `.dj` / `.djot` 文件即自动进入 `djot-mode`，也可手动运行 `M-x djot-mode`。该主模式派生自 `text-mode`（继承 `RET` 与 `TAB`），局部启用 `djot-incremental-mode`，让 Imenu、Outline、Font Lock、`xref` 与块命令共享同一份缓存；切换主模式或关闭缓冲区时自动释放。
 
-The inline reader uses an explicit stack for emphasis, spans, links and
-images. For example, in `*[a *b*](u)*` the inner pair belongs to the link
-label. In `_[bar_](url)` the underscore closes the earlier emphasis, leaving
-the brackets and parentheses as text. Both cases are covered by tests.
-
-For an implicit reference such as `[a *word*][]`, the reader finishes the
-label before resolving the target. An enclosing reference can reuse the
-inner label's text. Nested inline markup does not require raising
-`max-lisp-eval-depth`. A stray `]` can be part of formatted text, as in
-`*a]b*`. An unfinished suffix such as `[x_y](x_` still separates the
-label's delimiters from the destination.
-
-The block reader can also process a chain of nested list markers on one
-line with indented continuation paragraphs. It removes their shared
-indentation once. Definition scanning and block emission each use an
-explicit stack for nested lists, quotes and footnote bodies. Deep inputs
-can still take substantial time and memory to strip and scan.
-
-### Generated IDs and links
-
-The last explicit definition of a reference replaces earlier definitions,
-including their attributes. An explicit heading ID moves its whole attribute
-group to the enclosing section. With an automatic ID, other attributes stay
-on the heading. Unescaped line breaks in quoted attribute values and their
-surrounding indentation fold to a single space.
-
-Generated section IDs now use the djot.js punctuation separators. For
-example, `# A/B` creates `A-B`, and `# That's all!` creates `That's-all`.
-Soft and hard breaks both count as spaces in generated IDs and plain-text
-heading names. A hard break between `a` and `b` now gives `a-b` instead of
-`ab`. The heading still renders with `<br>`. A later `[a b][]` can use the
-plain-text name. Forward references still use the original heading markup.
-
-Existing links to generated IDs may need updating. An explicit `{#id}`
-on the line above a heading keeps a published anchor stable.
-
-HTML attribute names on a single tag are compared without regard to ASCII
-case. Class values are joined in event order. Other collisions favor an
-exact lowercase name, then the first spelling. For example, `[x](u){HREF=v}`
-keeps the generated `href="u"`. This leaves the event list and Djot's
-case-sensitive handling of explicit IDs unchanged.
-
-An unescaped `[` can start another label in a link or image destination.
-In `[x](a[^n])` the destination is `a[^n]`. It creates no footnote.
-In `[x](a[b](u))` the inner link wins and the rest stays literal.
-Escape literal brackets in URLs, for example `[local](http://\[::1\]/)`.
-
-### Editing Djot files
-
-After package activation or loading `djot-mode.el`, open a `.dj` or
-`.djot` file, or run `M-x djot-mode` in an existing buffer. The mode
-derives from `text-mode` and inherits its `RET` and `TAB` bindings.
-It enables `djot-incremental-mode` locally. Imenu, highlighting and block queries
-share the cache. Switching modes or killing the buffer releases it.
-
-| Key | Command | Action |
+| 快捷键 | 命令 | 功能 |
 |---|---|---|
-| `C-c C-SPC` or `C-c C-@` | `djot-mark-block` | Select the outermost block at point, including attached attributes and any final newline. |
-| `C-c C-n` | `djot-narrow-to-block` | Restrict the buffer to that block. Use `C-x n w` to widen. |
-| `C-c C-o` | `djot-follow-link` | Follow the innermost link, image or footnote at point. Use `M-,` to return from a jump. |
-| `C-c <` | `djot-promote-heading` | Raise the heading one level. With `C-u`, include its subsections. |
-| `C-c >` | `djot-demote-heading` | Lower the heading one level. With `C-u`, include its subsections. |
-| `C-c C-p` | `djot-render-buffer` | Preview the accessible text as an HTML fragment. |
-| `C-c C-e` | `djot-export` | Export the accessible text (including unsaved edits) as a standalone UTF-8 HTML5 page. |
+| `C-c C-SPC` / `C-c C-@` | `djot-mark-block` | 选中光标所在的顶层块（含前置属性与末尾换行）。 |
+| `C-c C-n` | `djot-narrow-to-block` | 缩窄至当前顶层块（用 `C-x n w` 恢复）。 |
+| `C-c C-o` | `djot-follow-link` | 跟随光标处最内层的链接、图片或脚注；`M-,` 返回。 |
+| `C-c C-c` | `djot-toggle-checkbox` | 切换当前最内层任务列表项的 `[ ]` / `[x]`（清除 `[X]` 为 `[ ]`）。 |
+| `M-RET` | `djot-insert-item` | 在当前行后续写同类列表项（任务项续为 `[ ]`，数字与单字母有序项自动递增）。 |
+| `C-c <` | `djot-promote-heading` | 当前标题升一级；带 `C-u` 连同子树一起升级。 |
+| `C-c >` | `djot-demote-heading` | 当前标题降一级；带 `C-u` 连同子树一起降级。 |
+| `C-c C-p` | `djot-render-buffer` | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。 |
+| `C-c C-e` | `djot-export` | 将当前可见区域（含未保存编辑）导出为独立 UTF-8 HTML5 页面。 |
+| `M-x djot-lint` | `djot-lint` | 检查全文缺失引用、脚注与本地锚点，生成 `*Djot Lint*` 报告。 |
 
-For example, inside a list item, marking selects the whole list.
-On a separator, both block commands signal a user error. At the end of
-a file without a final newline, they use the last character. A narrowed
-preview treats the visible text as a separate document, so definitions
-outside the restriction are unavailable.
+常用内置编辑集成：
+- **注释（`M-;`）**：`comment-dwim` 原生使用 Djot 注释语法 `{% ... %}`。
+- **结构感知折行（`M-q`）**：`fill-paragraph` 感知块与容器边界，保护代码块、表格与列表/引用前缀。
+- **块边界细节**：在列表项内选中块会选中整个列表；在分隔空行上执行块命令会提示用户错误；缩窄状态下预览与导出仅视可见文本为独立文档。
 
-### Following links
+### 链接跳转与 xref
 
-Put point on a label or its destination and press `C-c C-o`. For example,
-in `[read *this*][guide]`, pressing it on `this` jumps to the effective
-`[guide]:` definition. Implicit references such as `[guide][]` and
-footnotes such as `[^note]` work in either direction in the document.
+光标位于链接标签或目标上时按 `C-c C-o`（或在 `djot-mode` 中使用标准 `xref` 键位 `M-.` 跳定义、`M-?` 查引用、`M-,` 返回）：
 
-- Heading references and inline fragments such as `[intro](#Introduction)`
-  jump to the heading marker. A jump can reveal folded text or widen the
-  buffer if the target is outside the restriction.
-- HTTP, HTTPS and mail links use Emacs's `browse-url`. Local paths visit
-  existing files. A path such as `notes.dj#Introduction` can also select
-  a heading in another Djot file.
-- Press `M-,` (`xref-go-back`) repeatedly to retrace jumps in Emacs.
-  Returning restores the position. It does not restore earlier folds
-  or narrowing. Browser launches do not add an Emacs jump.
+- `[read *this*][guide]`、`[guide][]` 与 `[^note]` 支持在引用与有效定义间双向跳转。
+- 标题引用与页内锚点（如 `[intro](#Introduction)`）会跳转到目标标题的 `#` 处，必要时自动展开折叠或解除缩窄。
+- `http`/`https`/`mailto` 链接交由 Emacs `browse-url` 打开；本地路径打开对应文件，支持 `notes.dj#Introduction` 跨文件定位到目标标题。
+- `M-,`（`xref-go-back`）可逐级退回位置（不恢复先前的折叠或缩窄；外部浏览器跳转不计入 Emacs 跳转栈）。
+- 缺失定义、未知标题 ID 以及围栏代码中的字面示例不会移动光标。
 
-Navigation reads the whole document on demand. Missing definitions,
-unknown heading IDs and literal examples inside fences leave point in place.
+### 引用完整性检查
 
-### Checking references
+在 Djot 缓冲区运行 `M-x djot-lint` 会检查整篇文档（包括未保存修改与缩窄区之外的内容），在只读 `*Djot Lint*` 报告中按源码顺序列出缺失的链接/图片/脚注定义与未解析本地锚点（行列号从 1 开始）：
 
-Run `M-x djot-lint` in a Djot buffer to check the entire document,
-including unsaved changes and text outside a narrowing. The read-only
-`*Djot Lint*` report lists missing link, image and footnote definitions
-and unresolved local anchors such as `[jump](#missing)` in source order.
-Line and character numbers start at one.
-
-| Key | Action |
+| 快捷键 | 功能 |
 |---|---|
-| `TAB` / `S-TAB` | Move between findings. |
-| `RET` | Visit the reference in the source buffer. Use `M-,` to return. |
-| `g` | Recheck the source and replace the report. |
-| `q` | Quit the report window. |
+| `TAB` / `S-TAB` | 在各条问题间移动。 |
+| `RET` | 跳到源缓冲区对应位置（`M-,` 返回）。 |
+| `g` | 重新检查并刷新报告。 |
+| `q` | 关闭报告窗口。 |
 
-After editing the source, refresh with `g` before visiting a finding.
-Each source buffer has its own report. The check runs only on request.
-It accepts empty inline destinations, skips literal code and checks
-references inside unused footnotes. It checks IDs supplied by Djot,
-including generated heading IDs. It does not inspect raw HTML, visit
-files or contact external sites.
+编辑源文档后建议先按 `g` 刷新再跳转。该检查仅在手动调用时运行：接受空行内目标，跳过代码字面量，也会检查未被引用的脚注内部，核对所有 Djot 显式及自动生成的 ID，不解析原始 HTML，也不访问外部文件或网络。
 
-### Heading navigation
+### 章节导航与 Imenu
 
-Use `M-x imenu` to jump to a section. A heading with subsections opens a
-submenu. Choose `..` there to jump to the parent heading itself. A jump
-lands on the first `#`, even when attributes precede the heading. Editing
-the buffer clears the menu so the next lookup uses current positions.
+使用 `M-x imenu` 跳转到章节标题：含子章节的标题展开为子菜单，选择其中的 `..` 可跳到父标题本身；跳转落点始终在首个 `#`（即使标题上方有属性）。编辑缓冲区后会清空旧菜单以保证位置实时准确。
 
-Imenu follows Djot sections. A level-three heading directly under a
-level-one heading appears one submenu deeper. Headings inside quotes,
-lists, divs and footnotes do not open sections. Fenced examples are
-ignored. Multiline titles appear on one line with inline markup intact.
-Repeated names in the same menu get suffixes such as `(2)` and `(3)`.
+Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部的标题不构成顶层章节，代码块中的 `#` 示例会被忽略；多行标题合并为单行显示并保留行内标记，同级重名标题自动追加 `(2)`、`(3)` 后缀。
 
-### Changing heading levels
+### 标题升降级
 
-Place point on any line of a section title. For example, `C-c <` changes
-`### Methods` to `## Methods`. Use `C-u C-c <` to raise the entire subtree
-by one level, preserving gaps between levels. The change stops before
-the next heading of the original level or higher. A single undo restores
-the whole edit.
+将光标置于章节标题任意一行：例如 `C-c <` 把 `### Methods` 升为 `## Methods`，`C-u C-c <` 将整个子树统一升一级并保持相对层级差，作用范围止于下一个同级或更高级标题；一次撤销（undo）即可完整还原。
 
-Both commands update repeated prefixes in multiline titles and leave
-plain continuation lines and attached attributes intact. If adjacent
-headings would merge into a multiline title, the command inserts a blank
-line between them. The commands reject edits outside the accessible
-text, promotion above level one, and attempts to edit a body line,
-fenced example or heading inside a container.
+命令会同步调整多行标题的重复前缀，保留普通续行与附带属性；若相邻标题调整后会粘连成多行标题，会自动插入空行分隔。拒绝越过缩窄范围、升至一级以上、或在正文/代码块/容器内标题上执行。
 
-### Folding sections
+### 章节折叠
 
-Run `M-x outline-minor-mode` in a Djot buffer. To enable folding commands
-automatically, add this to your init file.
+在 Djot 缓冲区启用 `M-x outline-minor-mode` 即可折叠章节，也可写入配置自动开启：
 
 ```elisp
 (add-hook 'djot-mode-hook #'outline-minor-mode)
 ```
 
-| Default key | Action |
+| 默认快捷键 | 功能 |
 |---|---|
-| `C-c @ C-d` / `C-c @ C-s` | Hide / show the current section and its subsections. |
-| `C-c @ C-t` / `C-c @ C-a` | Hide all bodies / show the entire buffer. |
-| `C-c @ C-n` / `C-c @ C-p` | Move to the next / previous visible heading. |
+| `C-c @ C-d` / `C-c @ C-s` | 折叠 / 展开当前章节及子章节。 |
+| `C-c @ C-t` / `C-c @ C-a` | 折叠全部正文 / 展开整篇缓冲区。 |
+| `C-c @ C-n` / `C-c @ C-p` | 跳至下一个 / 上一个可见标题。 |
 
-Outline uses the same section headings as Imenu. The first line with
-the heading's `#` marker stays visible when you fold a section. Title
-continuations fold with the body. Attribute lines before the next heading
-can fold with the preceding section. Within a narrowed buffer, navigation
-stays inside the restriction and uses the surrounding document to
-recognize code fences and nested containers.
+Outline 与 Imenu 共用同一套章节判定：折叠时保留标题首行 `#`，多行标题续行随正文折叠，下一标题前的属性行可随前节折叠；缩窄状态下导航限于可见区域，但仍借助上下文识别围栏代码与嵌套容器。
 
-### Syntax highlighting
+### 语法高亮与代码块着色
 
-With Font Lock enabled, `djot-mode` highlights headings, inline formatting,
-links, image descriptions, footnotes, math and code. The markup stays
-visible. Nested styles combine, so a strong word in a link label keeps
-the link style. A `#` or `*` inside a code fence stays literal. Code
-bodies use a single face regardless of the language tag.
+启用 Font Lock 后，`djot-mode` 基于解析器源码范围高亮标题、行内格式、链接、图片说明、脚注、数学与代码，保留原始标记可见并支持嵌套样式叠加（例如链接内的粗体同时保留链接样式）；围栏代码中的 `#` 或 `*` 不会被误判为 Djot 语法。
 
-Use `M-x customize-group RET djot RET` to adjust the faces. They inherit
-from your theme. The first request builds the top-level index, then
-reads nested ranges for the blocks being displayed. After an edit,
-highlighting can extend beyond the current line, for example when
-removing a closing fence turns later headings into code.
+**围栏代码块按语言原生着色**：当代码块带有语言标签时，`djot-mode` 默认在临时缓冲区调用对应语言的 major mode 提取高亮面并映射回正文，可通过 `M-x customize-group RET djot RET` 调整：
 
-### Repeated parsing in an editing buffer
+- `djot-fontify-code-blocks`（默认 `t`）：设为 `nil` 时所有代码块统一使用 `djot-code` 面。
+- `djot-fontify-code-block-max-size`（默认 `8192` 字符）：超过该长度的代码块自动回退为单一 `djot-code` 面，避免大块代码拖慢编辑；设为 `nil` 表示不限。
+- `djot-code-block-mode-alist`：语言标签（大小写无关）到 major mode 的映射表，内置 `elisp`/`python`/`sh`/`js`/`json`/`c`/`cpp`/`html`/`css`/`sql`/`diff`/`tex`/`org` 等常见语言；未列入的标签会自动尝试 `<lang>-mode`。
 
-To use the buffer cache independently of the major mode, load it and
-enable it in the Djot source buffer.
+全部 face 均继承自当前主题。编辑影响后续块结构（例如删掉围栏闭合行导致后文标题变成代码）时，重着色区域会自动向后延伸。
+
+### 缓冲区增量解析
+
+如不加载主模式，也可单独启用增量缓存：
 
 ```elisp
 (require 'djot-incremental)
 (djot-incremental-mode 1)
-(djot-buffer-events)  ; Build the first snapshot.
-;; Edit the buffer, then request the updated events or preview.
+(djot-buffer-events) ; 首次构建快照与索引
+;; 编辑缓冲区后再次查询或预览
 (djot-buffer-events)
 (djot-render-buffer)
 ```
 
-The first whole-buffer query builds the editable ranges and top-level block
-index together, even when the query is an HTML preview. Nested source ranges
-are computed only for blocks requested by a path lookup or highlighting.
-Edits are collected until the next query. Eligible edits reparse only the
-affected paragraphs, pipe table or closed fenced code body.
-Unchanged blocks share events with the previous snapshot. Returning the
-full list after an edit still takes time proportional to the number of
-events. Repeated queries between edits return the cached list directly.
+- 首次整篇查询（包括 HTML 预览）会一并构建可编辑区间与顶层块索引；嵌套源码路径按块惰性计算。
+- 两个索引均存储整型字符偏移（延迟累加偏移，不在缓冲区挂载大量 marker），详见[整型偏移索引测量](docs/history/editing/integer-offsets.zh-CN.md)。
+- 编辑变动会累积到下次查询时一次性处理：独立的普通段落（含附带属性与多段连续替换）、结构稳定的管道表格、闭合围栏代码块正文，以及简单顶层列表/显式引用块内的单行文本编辑，均可局部重解析并复用未变块的事件。
+- 修改对齐行、题注、围栏边界、引用/脚注定义、标题、首次脚注引用顺序，或涉及列表缩进/标记/空行等结构变化时，自动回退全量重建。
+- 缩窄缓冲区的查询按独立文档处理；`M-x djot-render-buffer` 在开启缓存时会直接复用缓存事件。
 
-Both indexes store integer character positions. Local edits defer shifts
-of later entries until lookup, without attaching markers to the buffer.
-See the [index rebuild measurements (中文)](docs/history/editing/integer-offsets.zh-CN.md).
+### 定位顶层块
 
-Paragraphs qualify when blank lines or document edges isolate them and their
-lines can be recognized as ordinary prose. Adding blank lines at the end of
-such a paragraph can update its bounds locally. Typing the first word of
-a new paragraph can then reuse the surrounding events. A replacement can
-span several consecutive ordinary paragraphs. When the paragraph count
-stays the same, only the affected index entries and deferred offsets need
-updating. A change in count still resizes both position indexes.
-Top-level paragraphs and closed fences can have attached attributes.
-Editing the body retains those attributes and any fence language tag.
-Editing a header or data cell
-can reparse the entire table locally when row count, indentation and cell
-counts stay stable. Changes to alignment rows, captions, fence boundaries,
-definitions, headings or the order of first footnote references in the
-edited range rebuild the index. Repeating an existing footnote reference
-can reuse the queued notes when that order stays the same.
-In a simple top-level list or explicitly marked blockquote, editing text
-within a line can refresh just the paragraph's events and highlighting.
-This includes bullet, ordered, task and definition lists. Block commands
-and the outermost source range still refer to the entire container.
-Changing indentation, markers or blank lines can require a full rebuild.
-Edits to terms, indentation, line breaks or nested blocks, and edits in
-other list types, use the full parser. Ambiguous cases also fall back
-to a full parse.
-Queries in a narrowed buffer parse its accessible text as a standalone
-document. `M-x djot-render-buffer` uses the cache when enabled and renders
-the complete HTML preview on request.
+`djot-block-at-point` 返回光标所在的**最外层**顶层块（例如位于列表项内时返回整个列表），范围 `[BEG, END)` 为绝对字符位置（`END` 排他），包含附带属性行与末尾换行；位于分隔空行或 `point-max` 时返回 `nil`。
 
-### Locating a block
-
-`djot-block-at-point` reports the outermost block, so a point inside a list
-item returns the whole list. Its range includes attached attribute lines
-and the final newline when present. Separators and `point-max` return
-`nil`. The range `[BEG, END)` uses absolute Emacs character positions,
-even when the buffer is narrowed.
-
-The possible block types are `paragraph`, `heading`, `list`, `blockquote`,
-`div`, `code-block`, `raw-block`, `table`, `thematic-break`, `link-definition`,
-`footnote-definition` and `caption`.
-
-A block starting with `^ ` or a caret followed by a tab is a table
-caption. When attached, it belongs to the table's range. Without a
-preceding table, it produces no events or HTML, but `djot-block-at-point`
-still reports its source range as `caption`. Use `\^ caption` to display
-a literal caret at the start of a paragraph.
+可能的块类型：`paragraph`、`heading`、`list`、`blockquote`、`div`、`code-block`、`raw-block`、`table`、`thematic-break`、`link-definition`、`footnote-definition`、`caption`。其中以 `^ ` 或 `^\t` 开头的题注块在附着表格时并入表格范围，孤立存在时不产出 HTML，但仍按 `caption` 报告（需要字面 `^` 请写 `\^`）。
 
 ```elisp
 (with-temp-buffer
   (insert "# A\n\nBody\n")
   (goto-char 6)
-  (djot-block-at-point))  ; => (:type paragraph :beg 6 :end 11)
+  (djot-block-at-point)) ; => (:type paragraph :beg 6 :end 11)
 ```
 
-Enable `djot-incremental-mode` for repeated queries. Block lookups use
-binary search after refreshing any edits. A lookup after a preview reuses
-the same index. Without the mode, or while narrowed, each lookup
-parses the accessible text independently.
+开启 `djot-incremental-mode` 后，块查找在刷新编辑后使用二分查找；未开启或处于缩窄状态时独立解析可见文本。
 
-### Locating nested markup
+### 定位嵌套标记路径
 
-In a Djot buffer, try `M-: (djot-source-path-at-point)` inside a link.
-The path starts with the outermost block. It follows nested containers
-and markup down to the innermost element containing point.
+在 Djot 缓冲区执行 `M-: (djot-source-path-at-point)`，可获得从最外层块一路向下到光标所在最内层元素的路径列表：
 
 ```elisp
 (with-temp-buffer
   (insert "> - [a *b*](url)\n")
-  (goto-char 9)  ; The letter b.
+  (goto-char 9) ; 字母 b
   (let ((path (djot-source-path-at-point)))
     (list (mapcar (lambda (item) (plist-get item :type)) path)
           (car (last path)))))
@@ -456,237 +260,113 @@ and markup down to the innermost element containing point.
 ;;     (:type strong :beg 8 :end 11 :open (8 . 9) :close (10 . 11)))
 ```
 
-All positions are absolute character positions with exclusive ends.
-Optional `:open` and `:close` pairs bound the opening marker and closing
-suffix. For this link, `:close` covers `](url)`. An unclosed code span
-has no `:close`. Block markers describe the first line and any closing
-fence. A multiline range includes intervening line breaks, indentation
-and continuation prefixes in the original buffer.
+所有位置均为绝对字符位置（排他结束）；可选 `:open` / `:close` 标出起始标记与闭合后缀（例如链接的 `:close` 覆盖 `](url)`，未闭合代码跨度无 `:close`）。多行范围包含中间换行、缩进与续行前缀。路径描述源码标记结构；生成的章节和解析后的链接目标请通过事件接口获取。首次查询某块时局部重读该块，开启缓存后后续查询可在前文平移后继续复用块内相对位置。
 
-The path describes source markup. Plain text and line breaks belong to
-their enclosing elements. Generated sections and resolved link targets
-are available through the event API. The first path query in a block
-rereads that block. With the cache enabled, later queries can reuse
-the block's relative positions even after preceding text moves.
-
-## Public API
+## 公开接口
 
 ```mermaid
 flowchart LR
-    S["Djot string"] -->|djot-parse| E["Event list"]
-    B["Editing buffer"] -->|djot-buffer-events| E
-    S -->|djot-parser-create| P["Pull parser"]
-    P -->|djot-parser-next| N["One event or nil"]
-    E -->|djot-events-to-html| H["HTML fragment string"]
+    S["Djot 字符串"] -->|djot-parse| E["只读事件列表"]
+    B["编辑缓冲区"] -->|djot-buffer-events| E
+    S -->|djot-parser-create| P["Pull 游标"]
+    P -->|djot-parser-next| N["单条事件或 nil"]
+    E -->|djot-events-to-html| H["HTML5 片段字符串"]
     P -->|djot-events-to-html| H
     S -->|djot-render-html| H
+    S -->|djot-export-html| D["完整 HTML5 页面"]
+    E -->|djot-export-html| D
+    P -->|djot-export-html| D
 ```
 
-Load the core entry points with `(require 'djot)`. Rendering a document
-produces an HTML fragment without a page wrapper. Raw HTML passes through.
-Sanitize untrusted output before embedding it in a page.
+通过 `(require 'djot)` 加载核心入口。默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
 
-| Call | Result |
+| 调用 | 说明 |
 |---|---|
-| `(djot-render-html str)` | Returns the HTML fragment as a string. |
-| `(djot-parse str)` | Returns the complete, read-only event list in document order. |
-| `(djot-parser-create str)` | Returns a fresh callable `djot-parser` (`oclosure`). It runs Pass 1 to build block IR, definitions and heading IDs up front, then expands blocks on demand. |
-| `(djot-parser-p obj)` | Returns non-nil when `obj` is a `djot-parser` cursor created by `djot-parser-create`. |
-| `(djot-parser-next parser)` / `(funcall parser)` | Consumes one read-only event. Repeated calls at EOF return `nil`. |
-| `(djot-events-to-html events)` | Renders a reusable event list or [consumes a parser from its current position](#switching-from-pull-to-html). Returns `""` for `nil` or an exhausted parser. |
-| `(djot-render-region beg end)` | Parses `[beg, end)` as a separate document. Displays the fragment in `*djot-html*` and returns that buffer. |
-| `(djot-render-buffer)` | Displays the accessible part of the current buffer in `*djot-html*` and returns that preview buffer. Narrowing excludes definitions outside the restriction. |
-| `(djot-render-file input-file &optional output-file)` | Reads UTF-8, writes a UTF-8 fragment with LF endings and returns the output file name. Relative names stay relative. By default, replaces the last extension with `.html` or appends it if absent. |
-| `(djot-export-html source &optional options)` | Wraps a Djot string, event list or Pull parser in a standalone UTF-8 HTML5 page. Supports `:title` (escaped plain text), `:default-title` (fallback when `:title` and document headings are absent), `:lang` (escaped attribute) and verbatim raw HTML `:head`, `:preamble` and `:postamble`. |
-| `(djot-export &optional output-file options)` | Exports the accessible text of the current buffer (including unsaved edits; narrowed text as a standalone document) as a UTF-8 HTML5 page using atomic replacement. |
-| `(djot-export-file input-file &optional output-file options)` | Reads UTF-8 `input-file` and writes a standalone UTF-8 HTML5 page with the same default naming and overwrite protection as `djot-render-file`. |
+| `(djot-render-html str)` | 返回 HTML5 片段字符串。 |
+| `(djot-parse str)` | 按文档顺序返回完整只读事件列表。 |
+| `(djot-parser-create str)` | 返回可调用的 `djot-parser`（`oclosure`）：先运行 Pass 1 建立块 IR、定义与标题 ID，再按块惰性吐出事件。 |
+| `(djot-parser-p obj)` | 判断 `obj` 是否为 `djot-parser-create` 创建的游标。 |
+| `(djot-parser-next parser)` / `(funcall parser)` | 消费一条只读事件；到达末尾后持续返回 `nil`。 |
+| `(djot-events-to-html events)` | 渲染可复用的事件列表，或[从当前位置继续消费 Pull 游标](#从-pull-游标切换至-html-渲染)；`nil` 或耗尽游标返回 `""`。 |
+| `(djot-render-region beg end)` | 将 `[beg, end)` 作为独立文档渲染并展示于 `*djot-html*`，返回预览缓冲区。 |
+| `(djot-render-buffer)` | 渲染当前缓冲区可见区域至 `*djot-html*` 并返回该缓冲区（缩窄时不含区外定义）。 |
+| `(djot-render-file input-file &optional output-file)` | 按 UTF-8 读取并写出 LF 换行的 UTF-8 HTML 片段，返回输出路径；默认将末尾扩展名替换为 `.html`（无扩展名则追加）。 |
+| `(djot-export-html source &optional options)` | 将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。`options` plist 支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang`（转义属性），以及原样插入的 `:head`、`:preamble`、`:postamble`。 |
+| `(djot-export &optional output-file options)` | 将当前缓冲区可见区域（含未保存修改；缩窄时视作独立文档）原子写出为独立 UTF-8 HTML5 页面。 |
+| `(djot-export-file input-file &optional output-file options)` | 读取 UTF-8 `input-file` 并写出独立 UTF-8 HTML5 页面，沿用 `djot-render-file` 的默认命名与防覆盖规则。 |
 
-Default export options can be configured via `defcustom` in the `djot`
-customization group: `djot-export-language`, `djot-export-head`,
-`djot-export-preamble`, and `djot-export-postamble`. Explicit plist entries in
-`options` override the corresponding customization variables (pass `nil` to
-clear a configured default for a single export).
+导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。在 `options` plist 中显式传入键会覆盖对应定制项（传入 `nil` 可单次清空默认值）。
 
-The preview commands accept read-only source buffers and respect narrowing.
-They reuse `*djot-html*` and refuse to replace it if it is read-only,
-visits a file, is indirect, or shares its text with the source. An error
-or quit during rendering or display restores the previous preview text,
-point and restriction. Side effects of mode hooks and window changes can
-persist.
+**预览与写文件安全保证**：
+- 预览命令支持只读源缓冲区与缩窄；复用 `*djot-html*` 但拒绝覆盖只读、关联文件、间接或与源缓冲区共享文本的目标；渲染中断或报错时自动恢复原有预览内容、光标与缩窄状态。
+- `djot-render-file` 与 `djot-export-file` 拒绝输出路径与输入文件相同（如输入 `page.html` 时需另指定输出名），会在目标目录暂存完整文件后原子重命名替换（遵循目标符号链接）。在 Windows 上会临时移开旧文件，安装失败时尝试还原，若还原亦失败则在错误中给出保留原文件的路径。
 
-`djot-render-file` signals `user-error` if the output names the input.
-For instance, pass a distinct output name when rendering `page.html`.
-A different, existing output is still replaced. The command needs write
-access to the destination directory to stage the complete HTML before
-renaming it into place. It follows destination symlinks. Other hard links
-to the previous output keep their old contents.
+通过 `(require 'djot-incremental)` 加载编辑缓存入口：
 
-On Windows, replacement temporarily moves the old file aside. If installation
-fails, the command tries to restore it. If that also fails, the error gives
-the path to the preserved original. The destination can be briefly absent
-during replacement.
-
-Load the editing entry points with `(require 'djot-incremental)`.
-
-| Call | Effect or result |
+| 调用 | 说明 |
 |---|---|
-| `(djot-incremental-mode &optional arg)` | Enables the buffer-local cache with `1`, disables it with `-1`. The first whole-buffer query builds the cache. Disabling the mode preserves snapshots already returned. |
-| `(djot-buffer-events)` | Returns a read-only event snapshot of the accessible text. A whole buffer with the mode enabled can reuse unchanged blocks. |
-| `(djot-block-at-point)` | Returns `(:type TYPE :beg BEG :end END)` for the top-level block at point, or `nil`. END is exclusive. |
-| `(djot-source-path-at-point)` | Returns a fresh [source path](#locating-nested-markup), outermost first. Returns `nil` on top-level separators and at `point-max`. |
+| `(djot-incremental-mode &optional arg)` | 传入 `1` 启用缓冲区局部缓存，`-1` 关闭；关闭时保留此前已返回的快照。 |
+| `(djot-buffer-events)` | 返回可见区域的只读事件快照；未缩窄且开启模式时复用未变块。 |
+| `(djot-block-at-point)` | 返回光标处顶层块的 `(:type TYPE :beg BEG :end END)`，无块返回 `nil`（`END` 排他）。 |
+| `(djot-source-path-at-point)` | 返回从外到内的[源码路径](#定位嵌套标记路径)；顶层空行或 `point-max` 返回 `nil`。 |
 
-Block and path results describe the text at the time of the call.
-After an edit, query again for current positions. For a section list,
-use [Imenu](#heading-navigation) in `djot-mode`. Load the mode with
-`(require 'djot-mode)` to use its [block commands](#editing-djot-files).
+个人配置请优先使用以上公开接口；`djot--` 前缀为内部实现，随版本演进可能调整。`test/corpus/` 下的结构查询原型仅用于仓库研究，包内不提供独立查询语言或 Tree-sitter 兼容层。
 
-For personal configuration, prefer these documented entry points.
-Names starting with `djot--` are private and can change between revisions.
-The structural query experiments in `test/corpus/` stay in the checkout.
-The package provides no query language or Tree-sitter compatibility layer.
+## 运行测试与基准
 
-## Running Tests
-
-Run a single [CI job](.github/workflows/ci.yml) offline with Python 3.10+,
-Emacs and a Git checkout containing `1fab2fd` and `86b0e07`. The matrix
-runs the same [driver](test/ci.py) on Emacs 30.1 and 30.2. Use `--emacs`
-to select an executable and `--expect-version 30.1` to check its version.
+在带有完整提交历史（含 `1fab2fd` 与 `86b0e07`）的仓库根目录，只需 Python 3.10+ 与 Emacs 即可离线运行与 [GitHub Actions CI](.github/workflows/ci.yml)（矩阵覆盖 Emacs 30.1 / 30.2）完全一致的整套检查：
 
 ```sh
 python3 -B test/ci.py
 ```
 
-The driver prints a new directory under `scratch/`. It records commands
-and output in `ci.log` and writes the [per-case comparison](test/corpus/README.md#持续集成)
-to `report/`. Each GitHub job uploads these files for 14 days, including
-on test failure. The offline job ignores `DJOT_JS` and `DJOT_TEST_DIR`,
-uses strict guide comparisons, and runs ERT on both source and bytecode.
-It also tests a temporary package installation. To keep a tar, use the
-[standalone build command](#with-packageel).
+可用 `--emacs` 指定可执行文件，用 `--expect-version 30.1` 校验版本。驱动会在 `scratch/` 下新建目录，保存 `ci.log` 与[逐例差分报告](test/corpus/README.md#持续集成)。离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`，执行规范快照/索引校验、临时包安装、34 项 Python 单元测试、14,500 份历史与当前语料零回退核对、严格字节编译、源码与字节码双轨全部 ERT（含核心、主模式、上游规范、严格指南、补漏规范与无 Oracle 不变量测试，共 417 项）、源码路径与 Font Lock 编辑回放以及深度/编辑压测。
 
-For a quick source-only check of the core and editing tests, run
+### 常用分项命令
+
+**快速源码 ERT（含核心、主模式与不变量测试）**：
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./djot-mode.el -l ./test/djot-tests.el -l ./test/djot-mode-tests.el \
-  -f ert-run-tests-batch-and-exit
+  -l ./test/djot-invariants.el -f ert-run-tests-batch-and-exit
 ```
 
-Run the pinned upstream HTML examples, local clarifications and boundary cases
-from the repository root. The two Python checks use the standard library.
+**规范快照、章节索引与离线规范套件（311 条上游 HTML 例 + 107 条补漏例 + 边界例 + 文档摘要）**：
 
 ```sh
-python3 spec/snapshot.py
-python3 spec/links.py
+python3 -B spec/snapshot.py
+python3 -B spec/links.py
 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-spec.el \
   --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-clarifications djot-spec-boundaries djot-spec-documents))"
 ```
 
-The current snapshot has 311 unflagged HTML examples. CI also runs the
-[saved boundary cases](test/fixtures/inline-boundaries.json) without Node.js.
-AST, source-position and Lua filter examples are preserved separately from
-the HTML count. The [upgrade guide](spec/README.md#升级流程) explains how
-to test a candidate with `DJOT_TEST_DIR`. To also run live differential
-tests, set `DJOT_JS` to a local CommonJS build of djot.js.
+如需对照本地编译的 `djot.js` 运行实时差分，可设置 `DJOT_JS=../djot.js/dist/djot.js` 后运行 `test/djot-spec.el`；升级上游快照请见[升级流程](spec/README.md#升级流程)。
+
+**语法指南套件（74 例，设 `DJOT_GUIDE_STRICT=1` 启用严格比对）**：
 
 ```sh
-DJOT_JS=../djot.js/dist/djot.js \
-  emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f ert-run-tests-batch-and-exit
 ```
 
-The [stage-one review](docs/history/origins/stage-one.zh-CN.md) covers seven
-independently numbered stress sets and 11 complete inputs. The offline
-`djot-spec-documents` test compares seven repository documents with pinned
-djot.js output digests and checks the pull and full event streams.
+### 语料库、三方差分与覆盖率
 
-The [rendered guide suite](spec/README.md#语法指南示例) adds 74 individually
-selectable examples. All 74 match the published HTML, including the
-standalone caption in example 66. Set `DJOT_GUIDE_STRICT=1` to compare
-directly against the guide. The [13 TypeScript suites](spec/typescript-tests.zh-CN.md)
-are included for review and porting. They do not run in the Elisp test job.
+- **14,500 例固定语料**：`python3 -B test/corpus/check.py` 检查当前工作区（加 `--baseline` 仅校验历史基线 `1fab2fd`）；`python3 -B test/corpus/report.py --previous HEAD --output scratch/reports/review` 生成[逐例差分 HTML 报告](test/corpus/README.md#逐例差分报告)。
+- **三方差分与版本逐字节对照**：`python3 -B test/corpus/compare_rev.py <rev>` 对照 11,573 份输入事件流与 HTML；对照最新版 `djot.js` 与 Rust `jotdown` 的三方差分和分支覆盖率方法见[三方差分指南](test/corpus/tri_diff.md)，纯 Emacs 分支覆盖率可运行 `emacs -Q --batch -L . -l ./test/coverage.el -f djot-cov-run`。
+- **真实文档与专项回放**：包括 [matklad 211 篇真实博客校验](test/corpus/README.md#matklad-真实文档)（`python3 -B test/corpus/matklad.py`）、[自动缩减回放](test/corpus/README.md#自动缩减失败样本)（`reduce.py --replay`）、[差异归因与兼容性裁决](docs/compatibility.zh-CN.md)（`triage.py`、`compat.py`）、[块结构差分](test/corpus/README.md#块结构差分)与[残缺输入回放](test/corpus/README.md#残缺输入与编辑回放)。
 
-```sh
-emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el -f ert-run-tests-batch-and-exit
-```
+### 性能与复杂度基准
 
-Run `python3 test/corpus/check.py --baseline` to verify the historical
-14,500-case comparison offline. Omit `--baseline` to measure the current
-`djot.el` against the same djot.js snapshot. See the
-[corpus guide (中文)](test/corpus/README.md) for prerequisites and regeneration.
+- **文档吞吐与缩放曲线**：`emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-documents` 与 `-f djot-bench-scaling`（支持 `djot-bench-events` 对照默认 GC 与局部 64 MiB 阈值，另见[块扫描基准](docs/history/parser/block-scans.zh-CN.md)与[事件分配与 GC 测量](docs/history/parser/event-gc.zh-CN.md)）。
+- **原生编译与多构建实测**：见[第三轮专项 J7 热点与七组合矩阵报告](docs/history/quality-audit-3/profiling.zh-CN.md)（Emacs 30.1 / 32.0.50 Classic GC / MPS × 字节码 / 原生编译）及早期[原生编译研究](docs/history/parser/native-comp.zh-CN.md)。解析器不修改调用者的编译与 GC 设置。
 
-The [three-way comparison and coverage guide (中文)](test/corpus/tri_diff.md)
-explains how to compare the working tree with pinned builds of djot.js and
-jotdown. To inspect parser and cache branches using Emacs alone, run
-`emacs -Q --batch -L . -l ./test/coverage.el -f djot-cov-run`.
+## 后续计划
 
-To compare your working tree with a trusted revision, run
-`python3 test/corpus/report.py --previous HEAD --output scratch/reports/review`
-and open `index.html` in the new directory. The [per-case report](test/corpus/README.md#逐例差分报告)
-keeps the source and all three HTML strings, with separate JSONL files for
-regressions, new matches and persistent differences.
+当前进度与下一项任务维护在[第三轮开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md)（前两轮已归档于 [roadmap.zh-CN.md](docs/roadmap.zh-CN.md) 与 [roadmap2.zh-CN.md](docs/roadmap2.zh-CN.md)）。核心解析器、增量缓存、自维护补漏规范与三轮质量专项均已收尾，接下来的主线为：
 
-For an optional [real-document check](test/corpus/README.md#matklad-真实文档),
-run `python3 -B test/corpus/matklad.py --fetch` once to fetch a pinned
-blog revision. Omit `--fetch` for offline runs. The check covers 207 posts
-and four other pages, including HTML, source ranges, partial highlighting
-and edits. Add `--bench` to measure allocations and time for two edits.
-Only the revision and digests are stored in this repository.
+- **E1**：渲染器扩展接口与公共事件消费抽象。
+- **E2～E4**：实时 HTML 预览体系（内置预览、`eww` / 外部浏览器同步与体验打磨）。
 
-Run `python3 test/corpus/reduce.py --replay --output scratch/reports/minima`
-to inspect the [saved reductions](test/corpus/README.md#自动缩减失败样本)
-offline. Toggle between the original input and the shorter reproducer in
-`index.html`. A live reduction also requires Node.js and the pinned djot.js build.
+## 许可
 
-The [triage analysis (中文)](docs/triage.zh-CN.md) groups discrepancies
-by the behavior of controlled input edits. Run
-`python3 test/corpus/triage.py --output scratch/reports/triage` to inspect
-the evidence, unresolved cases and shared reproductions offline.
-
-See the [compatibility decisions (中文)](docs/compatibility.zh-CN.md) for
-the rules behind each group. Run `python3 test/corpus/compat.py --case 92`
-to compare the original and reduced HTML from djot.el, djot.js and jotdown
-[offline](test/corpus/README.md#三方兼容性对照).
-
-The [block comparison](test/corpus/README.md#块结构差分) checks 3,500 mixed
-documents and can also verify the pinned jotdown HTML examples.
-
-The [draft comparison](test/corpus/README.md#残缺输入与编辑回放) checks
-truncated input, single-character deletions and line endings. It replays
-edits against full parsing and verifies that old snapshots stay unchanged.
-
-Run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-documents`
-from the repository root to measure parsing and full rendering on the
-three guide sources. See the [comparison procedure](test/corpus/README.md#第一阶段复核).
-
-To check scaling, run `emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling`.
-The benchmark includes nested spans, explicit delimiters and incomplete
-destinations. The `mixed-spans` case alternates strong and emphasis inside
-spans. Each step doubles the number of pairs. Compare elapsed time and
-allocations across steps to detect repeated scans.
-
-The [block scan benchmarks (中文)](docs/history/parser/block-scans.zh-CN.md)
-measure parser creation and Pull separately, including equal-size inputs
-with and without definitions or code fences. The same guide covers scaled
-versions of all 20 upstream pathological inputs.
-
-Run `djot-bench-events` from the same benchmark file to compare full
-parsing, Pull and direct HTML with the caller's GC settings and a local
-64 MiB threshold. See [event allocation and GC measurements (中文)](docs/history/parser/event-gc.zh-CN.md).
-
-For native builds, see the [bytecode comparison (中文)](docs/history/parser/native-comp.zh-CN.md)
-and [compiler settings study (中文)](docs/history/parser/native-study.zh-CN.md).
-The parser leaves native compilation settings at the caller's defaults.
-
-## Remaining work
-
-The [development checklist (中文)](docs/roadmap.zh-CN.md) tracks the work in order and lists verification steps for each item.
-
-- Explore diagnostics for unresolved references after checking the whole
-  document for definitions.
-
-## License
-
-djot.el and the optional editing modules are distributed under the
-[MIT license](LICENSE). The repository also includes the original license
-notices for the [Djot specification](spec/djot/LICENSE) and
-[djot.js](spec/djot.js/LICENSE).
+`djot.el` 及其可选模块采用 [MIT 许可](LICENSE)发布。仓库同时完整保留了 [Djot 规范](spec/djot/LICENSE) 与 [djot.js](spec/djot.js/LICENSE) 的原始许可声明。

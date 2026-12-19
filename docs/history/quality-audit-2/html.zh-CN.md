@@ -14,7 +14,7 @@
 
 中途接管时，已消费的文本和结束标签不能回写。`djot--html-resume` 恢复未关闭的容器，
 `djot--push-note-end` 只改尚未交付的输出。若已消费最后的段落结束，单独生成回链段落
-符合 [Pull 约定](../../../README.md#switching-from-pull-to-html)。列表项结束时只问
+符合 [Pull 约定](../../../README.md#从-pull-游标切换至-html-渲染)。列表项结束时只问
 前一个非空片段是否有换行，此时 `out` 确实可能为空或仅含空串，需要回看 `flushed`。
 
 ### 可复核的输入与观察

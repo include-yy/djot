@@ -20,7 +20,7 @@
 
 核心解析器见 [djot.el](../djot.el)，HTML 渲染与交互命令见 [djot-html.el](../djot-html.el)，
 编辑缓存见 [djot-incremental.el](../djot-incremental.el)，主模式见 [djot-mode.el](../djot-mode.el)。
-在 Emacs 中用 `M-x imenu` 跳转到符号。公开调用约定见 [README](../README.md#public-api)。
+在 Emacs 中用 `M-x imenu` 跳转到符号。公开调用约定见 [README](../README.md#公开接口)。
 
 ## 一份输入的三条读取路径
 
@@ -348,7 +348,7 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 | 按需检查引用 | 主模式的 `djot-lint` 在一次独立解析中收集引用和锚点 | 报告保存原文版本和整数坐标，正文修改后须重新检查 |
 | 按窗口着色 | 缓存内部的 `djot--map-source-blocks`，主模式的 `djot--font-lock-block` | 回调期间只读借用定位单元，不能保存私有向量 |
 
-[公开约定](../README.md#public-api)涵盖事件、块和路径。配置可以试用 `djot--` 函数，但需要自行适配版本变化。
+[公开约定](../README.md#公开接口)涵盖事件、块和路径。配置可以试用 `djot--` 函数，但需要自行适配版本变化。
 节点身份、父序号、向量布局和内部回调签名均不承诺兼容。仓库中的[节点](history/query/query-nodes.zh-CN.md)、
 [路径语法](history/query/query-semantics.zh-CN.md)和[捕获执行器](history/query/query-execution.zh-CN.md)
 仅供离线对照。安装包不提供 `djot-query` 模块或 Tree-sitter 查询兼容承诺。
@@ -400,7 +400,7 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 
 路径表示原文中的连续区间。跨行元素的起止点之间可以有续行的引用前缀和缩进。
 普通文字和换行没有单独的路径节点。解析时合成的章节、链接解析结果与脚注编号请查完整事件。
-见[调用示例](../README.md#locating-nested-markup)和[批量验证](../test/corpus/README.md#持续集成)。
+见[调用示例](../README.md#定位嵌套标记路径)和[批量验证](../test/corpus/README.md#持续集成)。
 
 ### 整数位置和延迟偏移
 
@@ -608,7 +608,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 `djot-mark-block` 和 `djot-narrow-to-block` 调用 `djot-block-at-point`，共用顶层块的半开区间。
 光标在无末尾换行的文末时，命令向前取一个字符查询，底层接口在 `point-max` 仍返回 `nil`。
-缩窄后预览只解析可访问的正文。快捷键见 [README](../README.md#editing-djot-files)。
+缩窄后预览只解析可访问的正文。快捷键见 [README](../README.md#使用-djot-mode-编辑文档)。
 
 切换主模式和关闭缓冲区共用 `djot--mode-cleanup`，移除本地钩子并关闭增量缓存。
 [主模式测试](../test/djot-mode-tests.el) 用普通缓冲区验证关闭时的状态，
@@ -616,7 +616,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 ### 链接与脚注导航
 
-[跟随链接](../README.md#following-links)需要知道引用选中了哪条定义。两个定义可以指向同一个地址，
+[跟随链接](../README.md#链接跳转与-xref)需要知道引用选中了哪条定义。两个定义可以指向同一个地址，
 链接事件只保留目标及属性，块内源码路径又缺少全文的定义上下文。因此仅在用户执行命令时，
 [定位函数](../djot-incremental.el#L2023)先通过 `djot--link-at-point-local` 做单块快速判定
 （内联外部链接直接返回，不扫描全文）；仅在涉及引用、片段或脚注时临时放宽限制，对当前文本做一次
@@ -669,7 +669,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 ### Outline 章节折叠
 
 `djot-mode` 设置缓冲区局部的 `outline-search-function` 和 `outline-level`。
-按需启用 [Outline minor mode](../README.md#folding-sections)，由 Emacs 管理折叠范围、可见性和键位。
+按需启用 [Outline minor mode](../README.md#章节折叠)，由 Emacs 管理折叠范围、可见性和键位。
 进入主模式仅加载内置 `outline` 以继承 `outline-1`～`outline-6` 标题配色，不自动启用 `outline-minor-mode`，也不主动改变 `TAB`。折叠保留标题的第一个物理行，续行随正文折叠。
 属性行不作为标题起点，相邻章节之间的属性行可能随前一节隐藏。
 
@@ -684,7 +684,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 ### 调整标题级别
 
-[升降级命令](../README.md#changing-heading-levels)沿用 Imenu 和 Outline 的章节判定。
+[升降级命令](../README.md#标题升降级)沿用 Imenu 和 Outline 的章节判定。
 `(djot--headings t)` 在每条记录末尾附上块的排他终点。规划时临时放宽限制，
 从第一个 `#` 所在行到块尾都可以发起修改，属性行除外。指定前缀参数时按修改前的级别划定子树，
 保留内部的级别差。任何待改标题不完整可见时拒绝整次操作。
@@ -721,7 +721,7 @@ Font Lock 默认先放宽限制，因此缩窄到围栏内部时仍然能识别�
    首次请求只建立跟踪状态，按需着色。发生修改后，将请求扩展到同时包含编辑影响范围的连续区间。
    Font Lock 清除这个区间里的旧 face，再应用新的样式。
 
-见[着色回放](../test/corpus/README.md#font-lock-着色回放)和[主题配置](../README.md#syntax-highlighting)。
+见[着色回放](../test/corpus/README.md#font-lock-着色回放)和[主题配置](../README.md#语法高亮与代码块着色)。
 
 ## 验证修改
 
@@ -757,7 +757,7 @@ emacs -Q --batch -L . -l ./djot.elc -l ./bench/bench-scaling.elc -f djot-bench-s
 [固定边界样本](../test/fixtures/inline-boundaries.json) 同时检查 HTML 和逐事件读取的一致性。
 其中包括早期的 11 个回退，以及另一批 13 个回退的原文与短例。
 上游规范和实时差分的运行方法见
-[测试说明](../README.md#running-tests)。新增语义用例时先核对参考输出，再把最短复现
+[测试说明](../README.md#运行测试与基准)。新增语义用例时先核对参考输出，再把最短复现
 加入 [ERT](../test/djot-tests.el)，保留能触发不同上下文的完整样本。
 
 纯重构时，可用[第一阶段复核](../test/corpus/README.md#第一阶段复核)各组的 `cases.jsonl`

@@ -29,7 +29,7 @@
 ## 执行清单
 
 - [x] **H0　冻结基线与核对工具**
-  - 阅读[公开契约](../../README.md#public-api)、[架构与验证方法](../architecture.zh-CN.md#验证修改)
+  - 阅读[公开契约](../../README.md#公开接口)、[架构与验证方法](../architecture.zh-CN.md#验证修改)
     和[补漏规范](../../spec/clarifications.zh-CN.md)。核对工作区与起点的运行时代码一致。
   - 从仓库根目录运行下列命令。按[本机配置](../../test/corpus/README.md#选择-emacs)选择 Emacs，
     记录版本、构建、GC、Python、输入与输出摘要。新工作区不共享旧 `scratch/`。
@@ -96,7 +96,7 @@
     在相同 Pull 切点与禁用刷新的实验副本逐字节对照，另用手写期望核对
     `djot--push-note-end` 的回链位置和 `djot--html-ends-newline-p` 的换行判断。
   - `djot--parser-refill` 会完成顶层块或脚注项。验证批次相邻的图片及嵌套图片内部交接，
-    覆盖符号、硬换行、智能引号和 raw-inline。按 [Pull 契约](../../README.md#switching-from-pull-to-html)检查 alt、
+    覆盖符号、硬换行、智能引号和 raw-inline。按 [Pull 契约](../../README.md#从-pull-游标切换至-html-渲染)检查 alt、
     脚注编号、已消费末段与自动标题，不能要求部分渲染恰好等于完整 HTML 的后缀。
   - 分别检查 URL、属性值、标题、`lang` 中的引号、`&<>`、控制字符及空值。区分文本转义、
     属性转义和有意透传的 raw HTML。保留 HTML-02 的事件、锚点与属性合并约定。

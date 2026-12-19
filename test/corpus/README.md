@@ -68,7 +68,7 @@ python3 -B test/ci.py --expect-version 30.1
 它忽略 `DJOT_TEST_DIR` 和 `DJOT_JS`，从 [versions.json](../../spec/versions.json)
 读取锁定的语法和 djot.js 测试版本。上游 HTML 数量和指南示例数量跟随清单，
 指南启用严格比较。本地边界样本有独立的数量检查，新增样本时同步更新
-`djot-spec-boundaries`。需要 Node.js 的实时差分另按[测试说明](../../README.md#running-tests)运行。
+`djot-spec-boundaries`。需要 Node.js 的实时差分另按[测试说明](../../README.md#运行测试与基准)运行。
 
 - `installed package` 在临时目录运行[打包脚本](../release.py)。安装后在两个新进程中
   [验证加载顺序](../djot-package.el)。激活包时三个模块均未加载。第一条路径检查 13 个自动加载入口

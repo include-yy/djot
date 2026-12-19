@@ -223,7 +223,7 @@
 ## 常用入口
 
 - [第一轮开发清单（已归档）](roadmap.zh-CN.md) · [第二轮开发清单（已归档）](roadmap2.zh-CN.md)
-- [公开 API 与测试命令](../README.md#running-tests)
+- [公开 API 与测试命令](../README.md#运行测试与基准)
 - [维护者架构指南](architecture.zh-CN.md) · [时间与空间复杂度](complexity.zh-CN.md)
 - [兼容策略](compatibility.zh-CN.md) · [差异分诊](triage.zh-CN.md)
 - [规范快照](../spec/README.md) · [章节对应表](../spec/conformance.zh-CN.md) · [自维护补漏规范](../spec/clarifications.zh-CN.md)

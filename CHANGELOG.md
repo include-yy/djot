@@ -1,86 +1,42 @@
-# Changelog
+# 更新日志
 
-## Unreleased
+## 未发布（开发主线）
 
-This draft covers changes since the initial `0.1.0` implementation.
-The package header still reads `0.1.0`.
-Identify a checkout with `git rev-parse HEAD` and a locally built tar by
-its SHA-256 digest.
+本草稿汇总自初版 `0.1.0` 至今的主线演进。当前包头版本号仍保持 `0.1.0`，请用 `git rev-parse HEAD` 区分源码检出，用 SHA-256 摘要区分本地构建的 tar 安装包。
 
-### Release notes
+### 主要变更
 
-djot.el parses Djot in pure Emacs Lisp and renders HTML5 fragments.
-Use `M-x djot-render-buffer` to preview the accessible text, or
-`M-x djot-render-region` to preview a selection. `M-x djot-render-file`
-writes a UTF-8 fragment with LF line endings.
+- **核心解析器与 Pull 事件流**：
+  - 首遍开放容器栈扫描建立块级 IR、引用定义与文档序标题自动 ID；Pull 游标（`oclosure`）按块惰性吐出只读事件，并支持消费中途无缝交接给 `djot-events-to-html` 或 `djot-export-html`（保留待闭合标签与脚注编号上下文）。
+  - 行内与块级嵌套全部改用显式栈，消除深层递归限制；修复定界符竞争、嵌套链接/图片、属性归属、同行嵌套列表基线、列表紧密度渲染栈、fenced div 跨宽闭合、表格分隔行与多行定义词条内部空白等大量边界问题。
+  - **性能与复杂度改进**：嵌套脚注作用域改为 Pass 1 末尾按开启顺序一次性合并（消除二次转移）；非空引用表下的深层嵌套隐式引用按外层组一次性规范化（消除重复拼接）；表格行校验与拆格合并为单遍 C 级扫描（宽表提速 19%～27%，分配 +0）。
+- **HTML5 渲染与整页导出（`djot-html.el`）**：
+  - 新增独立 HTML5 页面导出接口与命令：`djot-export-html`、`djot-export`、`djot-export-file` 及定制项 `djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。
+  - 同一 HTML 标签内的属性名按 ASCII 大小写无关去重（`class` 按序拼接，其余键优先精确小写），不改动公开事件列表与 Djot 显式 ID 语义。
+  - 预览命令失败或中断时恢复旧预览内容、光标与缩窄状态；文件写出拒绝覆盖输入文件，采用目录内暂存后原子替换。
+- **增量解析与源码索引（`djot-incremental.el`）**：
+  - 提供基于延迟整型偏移的无 marker 区间索引与不可变分片事件快照；段落（含多段替换与孤立属性防护）、结构稳定表格、闭合围栏代码块及简单列表/引用内单行编辑可局部重解析并复用未变块事件。
+  - 提供 `djot-block-at-point` 与惰性按块计算的 `djot-source-path-at-point`（含 `:open` / `:close` 标记边界）。
+- **编辑主模式（[`djot-mode.el`](README.md#使用-djot-mode-编辑文档)）**：
+  - 打开 `.dj` / `.djot` 文件自动激活，共享增量缓存，提供块选中（`C-c C-SPC`）、缩窄（`C-c C-n`）、HTML 片段预览（`C-c C-p`）与整页导出（`C-c C-e`）。
+  - [语法高亮与代码块着色](README.md#语法高亮与代码块着色)：解析器驱动的 Font Lock，支持围栏代码块按语言标签委派原生 major mode 着色（可配置 `djot-fontify-code-blocks`、`djot-fontify-code-block-max-size` 与 `djot-code-block-mode-alist`）。
+  - 写作辅助：任务列表复选框切换（`C-c C-c`）、列表项智能续写（`M-RET`）、原生 `{% ... %}` 注释（`M-;`）、块结构感知折行（`M-q`）。
+  - 导航与诊断：[Imenu](README.md#章节导航与-imenu)、[Outline 折叠](README.md#章节折叠)、[标题升降级](README.md#标题升降级)（`C-c <` / `C-c >`，支持 `C-u` 子树）、[链接与脚注跳转及 `xref` 后端](README.md#链接跳转与-xref)（`C-c C-o` / `M-.` / `M-?` / `M-,`）、[按需引用检查](README.md#引用完整性检查)（`M-x djot-lint`）。
+- **标准补漏与质量保障**：
+  - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.zh-CN.md)，沉淀 34 条显式边界裁决与 107 个可执行 `.test` 示例（含标题换行 `HEADING-01`、块属性预留 `ATTR-08` 等）。
+  - 新增无 Oracle 不变量测试套件（`test/djot-invariants.el`）与三方差分工作台（对照最新 `djot.js` 与 Rust `jotdown`）；完成三轮独立质量审查与 7 组合多构建字节码/原生编译基准（ERT 增至 417 项）。
 
-- Pull readers now fetch whole blocks on demand after a document-wide
-  scan for definitions and IDs. You can switch to HTML partway through
-  a parser. The renderer keeps pending closing tags and footnote numbers.
-- Nested inline markup and block containers use explicit stacks. Parsing
-  fixes cover competing delimiters, nested links and images, attribute
-  ownership, list continuations, table captions and footnotes.
-- The optional `djot-incremental` module provides read-only event snapshots
-  and top-level block lookup. Eligible edits reparse a paragraph, table
-  or fenced code body. Structural edits can rebuild the whole document.
-- Ordinary edits in eligible definition list bodies now refresh paragraph
-  events and item-local highlighting while retaining the outer list range.
-- The new [Djot major mode](README.md#editing-djot-files) opens `.dj`
-  and `.djot` files, enables the local cache and provides commands to
-  select or narrow to the current block. [Font Lock](README.md#syntax-highlighting)
-  uses the parser's source ranges to highlight nested markup and code.
-- [Imenu](README.md#heading-navigation) lists sections by heading level,
-  distinguishes repeated names and refreshes jump positions after edits.
-- [Outline minor mode](README.md#folding-sections) can fold and navigate
-  Djot sections. Heading examples in code fences stay part of the body.
-- [Follow links](README.md#following-links) with `C-c C-o`. Jump to reference
-  definitions, headings and footnotes, visit local files or open web links.
-  Use `M-,` to retrace jumps.
-- [Promote or demote a heading](README.md#changing-heading-levels) with
-  `C-c <` or `C-c >`. Add `C-u` to shift the entire subtree by one level.
-- [Check references](README.md#checking-references) with `M-x djot-lint`.
-  Jump from a read-only report to unresolved references in the source.
-- [`djot-source-path-at-point`](README.md#locating-nested-markup) reports
-  nested block and inline ranges, including opening and closing markers.
-  The editing cache builds a source index only for requested blocks.
-- Failed or interrupted previews restore the previous text, point and
-  restriction. File rendering rejects an output that names the input
-  and stages a complete file before replacing an existing destination.
+### 升级注意事项
 
-### Upgrading
+- **最低版本提升至 Emacs 30.1**（原为 29.1），原生编译可选，详见[安装说明](README.md#安装)。
+- 返回的事件列表及嵌套元数据均视为**只读**；Pull 游标为单向消耗，需要重复渲染完整片段时请使用新游标或完整事件列表。
+- 标题自动 ID 现遵循 djot.js 标点规则，且软/硬换行在自动 ID 与纯文本隐式引用名中统一计为空格（例如 `# A/B` → `A-B`，`# a\` 换行 `b` → `a-b`）。需要固定外部锚点时请在标题上方添加显式 `{#stable-id}`。
+- `djot-render-file` 与 `djot-export-file` 需要目标目录写权限；在 Windows 上替换旧文件时目标名可能短暂消失，若还原失败会在报错中提示原文件保留路径。
 
-- **Emacs 30.1 or newer is required**, up from 29.1. Native compilation
-  is optional. See [installation](README.md#installation) for checkout
-  and local package instructions.
-- Treat events and nested metadata as read-only. A parser is consumed
-  as you read it. Use a fresh parser or the complete event list when
-  you need the entire HTML fragment again.
-- Check published links to generated heading IDs. For example, `# A/B`
-  now generates `A-B`. Put `{#stable-id}` above a heading to pin its ID.
-- File rendering needs a writable destination directory. On Windows
-  the old name can disappear briefly during replacement. If restoration
-  fails, the error reports where to recover the original file.
+### 兼容性与已知限制
 
-### Compatibility and limitations
-
-The [pinned inputs](spec/versions.json) are the Djot syntax reference
-at `d77f8a0` and djot.js 0.3.2 at `f39060e`. The offline suite checks
-311 upstream HTML examples, 74 guide examples and 194 local boundary
-cases. The [fixed comparison](test/corpus/README.md#持续集成) still has
-479 differences from djot.js among 14,500 stress inputs. These include
-incomplete markup and do not measure compatibility on typical documents.
-
-- The [public API](README.md#public-api) exposes events and HTML fragments.
-  Raw HTML passes through. Sanitize untrusted output before embedding it.
-- Handing off a partially read parser can produce unmatched closing tags.
-  A footnote backlink can occupy a separate paragraph.
-- Pull still reads the entire source during setup. Deep containers and
-  nested references can require [quadratic work or space](docs/complexity.zh-CN.md).
-- Live preview is still planned. Use `C-c C-p` in Djot mode to refresh
-  the HTML preview on demand.
-
-## 0.1.0 — initial implementation
-
-[Initial commit](https://github.com/include-yy/djot/commit/f73ec0ee17233c5bbf27396648a6242bb5618a16)
-introduced the parser, event list and Pull interfaces, and HTML5 fragment
-rendering for Emacs 29.1 or later.
+- 固定上游基线见 [spec/versions.json](spec/versions.json)（Djot 语法指南 `d77f8a0`、djot.js `0.3.2` / `f39060e`）。离线套件校验 311 条上游 HTML 用例、74 条严格指南例、107 条补漏规范例与 194 条边界用例；[14,500 例固定压力语料](test/corpus/README.md#持续集成)当前保持 14,021 份匹配、479 份差异（主要为残缺输入与已裁决的旧版 djot.js 差异，不代表常见文档兼容率）。
+- [公开接口](README.md#公开接口)会原样透传原始 HTML；嵌入不可信内容前请自行做安全清洗。
+- 在容器内部交接 Pull 游标可能产出未配对的闭合标签或独立段落中的脚注回链。
+- Pull 游标初始化仍需扫描全文；极端深层容器与多链全命中嵌套引用仍存在[超线性边界](docs/complexity.zh-CN.md)。
+- 实时 HTML 预览仍在规划中（[Roadmap 3 E2～E4](docs/roadmap3.zh-CN.md)），目前在 `djot-mode` 中按 `C-c C-p` 可按需刷新预览。
