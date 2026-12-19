@@ -504,13 +504,6 @@ Return (ATTRS . END-POS) on success or nil on failure."
             (setcdr replay (max (cdr replay) scanned)))
           nil)))))
 
-(defsubst djot--explicit-group-p (str pos group)
-  "Does attribute candidate GROUP at POS in STR form an explicit pair?
-A key may start with _ or -, but {_a=b_} and {-a=b-} are markup."
-  (let ((first (aref str (1+ pos))))
-    (and (memq first '(?_ ?-))
-         (= first (aref str (- (cdr group) 2))))))
-
 (defsubst djot--ambiguous-brace-attr-p (str pos end)
   "Return non-nil when STR at POS begins `{_' or `{-' before END."
   (and (< (1+ pos) end)
@@ -519,26 +512,27 @@ A key may start with _ or -, but {_a=b_} and {-a=b-} are markup."
 
 (defun djot--more-attrs (str first end &optional block)
   "Extend FIRST with adjacent attributes in STR up to END.
-Only a BLOCK can take an explicit delimiter pair as attributes."
+Only a BLOCK can take `{_' or `{-' as an attribute key opener."
   (let ((groups (list (car first)))
         (pos (cdr first))
         next)
     (while (and (< pos end) (= (aref str pos) ?\{)
                 (or block (not (djot--ambiguous-brace-attr-p str pos end)))
-                (setq next (djot--parse-attrs-at str pos end))
-                (or block (not (djot--explicit-group-p str pos next))))
+                (setq next (djot--parse-attrs-at str pos end)))
       (push (car next) groups)
       (setq pos (cdr next)))
     (cons (djot--finish-attrs groups) pos)))
 
 (defsubst djot--parse-consecutive-attrs (str pos &optional lim replay)
-  "Parse adjacent groups at POS in STR up to LIM.
-Pass REPLAY to the first attempt.  A later invalid group is tried
-separately after the valid prefix has been consumed."
+  "Parse adjacent inline attribute groups at POS in STR up to LIM.
+Pass REPLAY to the first attempt.  Braced delimiter openers (`{_' and
+`{-') are never parsed as inline attributes.  A later invalid group is
+tried separately after the valid prefix has been consumed."
   (let ((end (or lim (length str))))
-    (when (and (< pos end) (= (aref str pos) ?\{))
+    (when (and (< pos end) (= (aref str pos) ?\{)
+               (not (djot--ambiguous-brace-attr-p str pos end)))
       (let ((first (djot--parse-attrs-at str pos end nil replay)))
-        (when (and first (not (djot--explicit-group-p str pos first)))
+        (when first
           (if (and (< (cdr first) end) (= (aref str (cdr first)) ?\{))
               (djot--more-attrs str first end)
             first))))))
@@ -960,10 +954,11 @@ Begin scanning at START."
   (let ((i start) aligns (ok t))
     (while (and ok (< i end))
       (let* ((bar (string-search "|" line i))
-             (left (= (aref line i) ?:))
-             (right (and (> bar i) (= (aref line (1- bar)) ?:)))
+             (cend (djot--trim-end-hspace line i bar))
+             (left (and (< i cend) (= (aref line i) ?:)))
+             (right (and (> cend i) (= (aref line (1- cend)) ?:)))
              (beg (if left (1+ i) i))
-             (stop (if right (1- bar) bar)))
+             (stop (if right (1- cend) cend)))
         (setq i beg)
         (while (and (< i stop) (= (aref line i) ?-))
           (setq i (1+ i)))
@@ -1344,15 +1339,30 @@ and ATTR-SPANS."
   "Return the innermost open container frame in BS."
   (aref (djot--bstate-cstack bs) (1- (djot--bstate-cdepth bs))))
 
-(defsubst djot--cstack-active-div (cstack depth)
-  "Return innermost `div' index in CSTACK[1..DEPTH) within current scope.
-Does not cross `blockquote' or `footnote-def'.  Return -1 when none."
+(defsubst djot--div-closer-colons (str pos end)
+  "Return closing div fence colon count at STR[POS..END), or nil."
+  (when (and (< pos end) (eq (aref str pos) ?:))
+    (let ((fence (djot--div-fence-match str pos end)))
+      (and fence (string-empty-p (cadr fence)) (car fence)))))
+
+(defun djot--cstack-matching-div (cstack depth colons)
+  "Return `div' index in CSTACK[1..DEPTH) closed by COLONS, or -1.
+Does not cross `blockquote' or `footnote-def'.  Closes one innermost div
+per same-width fence, while a wider fence upgrades to an enclosing wider
+div (e.g. `::::' closing an outer `::::' across an inner `:::')."
   (let ((k (1- depth))
-        (found -1))
-    (while (and (> k 0) (< found 0))
-      (let ((fk (djot--cframe-kind (aref cstack k))))
-        (cond ((eq fk 'div) (setq found k))
-              ((memq fk '(blockquote footnote-def)) (setq k 0))))
+        (found -1)
+        (best-w 0))
+    (while (> k 0)
+      (let* ((cf (aref cstack k))
+             (fk (djot--cframe-kind cf)))
+        (cond
+         ((eq fk 'div)
+          (let ((w (djot--cframe-extra cf)))
+            (when (and (<= w colons) (> w best-w))
+              (setq found k best-w w))))
+         ((memq fk '(blockquote footnote-def))
+          (setq k 0))))
       (setq k (1- k)))
     found))
 
@@ -1366,12 +1376,6 @@ Does not cross `blockquote' or `footnote-def'.  Return -1 when none."
   "Return the stripped base column for same-line content in CF, or nil."
   (when-let* ((sc (djot--cframe-same-line-col cf)))
     (+ sc (djot--cframe-min-indent cf))))
-
-(defsubst djot--div-closer-p (str pos end width)
-  "Can STR[POS..END) close a containing div of WIDTH colons?"
-  (and width (< pos end) (= (aref str pos) ?:)
-       (let ((fence (djot--div-fence-match str pos end)))
-         (and fence (string-empty-p (cadr fence)) (>= (car fence) width)))))
 
 (defun djot--heading-without-notes (text)
   "Remove complete nonempty footnote labels from heading TEXT.
@@ -1436,16 +1440,16 @@ Return resulting column offset, or nil if any physical container mismatches."
                (cstack (car sp))
                (cdepth (cdr sp))
                (col (djot--match-prefix-on-line
-                     src pos lend cstack cdepth))
-               (div-idx (djot--cstack-active-div cstack cdepth))
-               (div-width (and (>= div-idx 0)
-                               (djot--cframe-extra (aref cstack div-idx)))))
+                     src pos lend cstack cdepth)))
           (when (and col (< col lend) (= (aref src col) ?\s))
-            (let ((fpos (djot--scan-hspace src col lend)))
+            (let* ((fpos (djot--scan-hspace src col lend))
+                   (dcol (and (< fpos lend)
+                              (djot--div-closer-colons src fpos lend))))
               (when (and (< fpos lend)
-                         (not (and div-width
-                                   (djot--div-closer-p
-                                    src fpos lend div-width))))
+                         (not (and dcol
+                                   (>= (djot--cstack-matching-div
+                                        cstack cdepth dcol)
+                                       0))))
                 (let ((line (substring src col lend)))
                   (setf (djot--attr-src-next-pos source) after
                         (djot--attr-src-current-line source)
@@ -1841,19 +1845,9 @@ CLOSED-CODE-P marks a closed code fence spanning CLOSE-BEG..CLOSE-END."
                                    :attrs attrs :attr-beg abeg
                                    :attr-spans aspans :meta hmeta)))
            (djot--ir-push out ir)
-           (unless (djot--pass1-in-note-p bs)
-             ;; Match historical scoping: top-level and div headings resolve
-             ;; IDs and implicit forward links in Pass 1; blockquote/list
-             ;; headings resolve in Pass 2 unless nested under a definition.
-             (let ((in-doc-or-div t)
-                   (cs (djot--bstate-cstack bs))
-                   (k (1- (djot--bstate-cdepth bs))))
-               (while (and in-doc-or-div (> k 0))
-                 (unless (eq (djot--cframe-kind (aref cs k)) 'div)
-                   (setq in-doc-or-div nil))
-                 (setq k (1- k)))
-               (when in-doc-or-div
-                 (push ir (djot--bstate-headings bs)))))
+           ;; Resolve IDs and implicit links in document order for all
+           ;; headings (including those inside containers and footnotes).
+           (push ir (djot--bstate-headings bs))
            (djot--cframe-touch-end cf end)))
         ('code
          (let* ((cl (djot--leaf-extra leaf))
@@ -2127,8 +2121,9 @@ When single-letter Roman/alpha disambiguation triggers, update LIST-CF."
 Return the new column offset after the item marker."
   (let* ((ap (djot--pass1-consume-attrs cf))
          (out (djot--cframe-out cf))
-         ;; Same-line list inside a footnote-def uses the note's stripped base.
-         (eff-col (or (and (eq (djot--cframe-kind cf) 'footnote-def)
+         ;; Same-line nested list uses the enclosing item/note stripped base.
+         (eff-col (or (and (memq (djot--cframe-kind cf)
+                                 '(list-item footnote-def))
                            (djot--cframe-same-line-base cf))
                       col))
          (eff-indent (- fpos eff-col))
@@ -2456,13 +2451,8 @@ Return the new body column offset."
             (djot--ir-push (djot--cframe-out top)
                            (djot--make-ir :kind 'term :beg pos :end pos
                                           :meta nil))
-            (djot--pass1-start-def-body top pos)))))
-    (let ((i 1))
-      (while (< i cdepth)
-        (let ((cf (aref cstack i)))
-          (when (eq (djot--cframe-kind cf) 'list-item)
-            (setf (djot--cframe-blank-seen cf) t)))
-        (setq i (1+ i))))))
+            (djot--pass1-start-def-body top pos))))
+      (setf (djot--cframe-blank-seen top) t))))
 
 (defun djot--pass1-note-item-blanks (bs item-cols line-end &optional max-idx)
   "Update tightness in BS for `list-item' frames that saw a prior blank.
@@ -2590,7 +2580,7 @@ sibling opened, `closed' if the list closed, or nil otherwise."
          (col line-beg)
          (ci 1)
          (ok t)
-         (active-div -1)
+         (has-div nil)
          (item-cols nil))
     ;; Step 1: Match open containers from outermost to innermost.
     (while (and ok (< ci cdepth))
@@ -2598,7 +2588,7 @@ sibling opened, `closed' if the list closed, or nil otherwise."
              (k (djot--cframe-kind cf)))
         (cond
          ((eq k 'div)
-          (setq active-div ci ci (1+ ci)))
+          (setq has-div t ci (1+ ci)))
          ((eq k 'list)
           (setq ci (1+ ci)))
          ((eq k 'blockquote)
@@ -2606,7 +2596,7 @@ sibling opened, `closed' if the list closed, or nil otherwise."
             (if next
                 (progn
                   (djot--cframe-touch-end cf line-end)
-                  (setq col next active-div -1 ci (1+ ci)))
+                  (setq col next has-div nil ci (1+ ci)))
               (setq ok nil))))
          (t ;; list-item or footnote-def
           (let ((fpos (djot--scan-hspace src col line-end))
@@ -2619,7 +2609,7 @@ sibling opened, `closed' if the list closed, or nil otherwise."
                     (setq col (+ col need))
                     (if (eq k 'list-item)
                         (push (cons ci col) item-cols)
-                      (setq active-div -1))
+                      (setq has-div nil))
                     (setq ci (1+ ci)))
                 (setq ok nil))))))))
     (let* ((all-matched (eq ci cdepth))
@@ -2659,10 +2649,10 @@ sibling opened, `closed' if the list closed, or nil otherwise."
               leaf
               (memq (djot--leaf-kind leaf)
                     '(paragraph heading caption orphan-caption term))
-              (not (and (>= active-div 0)
-                        (djot--div-closer-p
-                         src fpos line-end
-                         (djot--cframe-extra (aref cstack active-div)))))
+              (not (and has-div
+                        (when-let* ((dcol (djot--div-closer-colons
+                                           src fpos line-end)))
+                          (>= (djot--cstack-matching-div cstack ci dcol) 0))))
               (eq (djot--block-line-kind
                    src fpos line-end
                    (djot--bstate-next-pos bs) cstack ci)
@@ -2692,16 +2682,14 @@ sibling opened, `closed' if the list closed, or nil otherwise."
                  (when item-cols
                    (djot--pass1-note-item-blanks bs item-cols line-end))
                  (djot--pass1-open-blocks bs res line-end))
-             ;; Reuse active-div from Step 1 unless a list frame just closed.
-             (let ((top-div (if (eq res 'closed)
-                                (djot--cstack-active-div
-                                 cstack (djot--bstate-cdepth bs))
-                              active-div)))
-               (if (and (>= top-div 0)
-                        (eq (aref src fpos) ?:)
-                        (djot--div-closer-p
-                         src fpos line-end
-                         (djot--cframe-extra (aref cstack top-div))))
+             ;; Match outermost open div closed by this fence (if any).
+             (let* ((dcol (and has-div
+                               (djot--div-closer-colons src fpos line-end)))
+                    (top-div (if dcol
+                                 (djot--cstack-matching-div
+                                  cstack (djot--bstate-cdepth bs) dcol)
+                               -1)))
+               (if (>= top-div 0)
                    (progn
                      ;; Lists inside the closing div end here; keep them tight.
                      (when item-cols
@@ -3282,12 +3270,11 @@ Return index of closing run or nil."
       (and (> i (+ pos 2)) (< i limit) (= (aref str i) ?\}) (1+ i)))))
 
 (defsubst djot--read-verbatim (str open limit events pairs
-                                   &optional in-fn smap beg)
+                                   &optional in-fn smap)
   "Read backticks at OPEN in STR using PAIRS and return (EVENTS . NEXT).
 Only a closed run can carry a raw format or attributes.  An unmatched
 opener consumes the remainder of the slice up to LIMIT.
-When PAIRS is nil and an ambiguous `{_' or `{-' attribute builds a pair
-index, NEXT is returned as (POS . NEW-PAIRS)."
+Optional IN-FN and SMAP notify the inline observer."
   (let ((body (1+ open)))
     (while (and (< body limit) (= (aref str body) ?`))
       (setq body (1+ body)))
@@ -3301,18 +3288,12 @@ index, NEXT is returned as (POS . NEW-PAIRS)."
                       (setq stop (1- stop))))
                   (djot--slice-verbatim str body stop)))
            (next (if close (+ close width) limit))
-           (format-end (djot--raw-format-end str next limit))
-           (new-pairs nil))
+           (format-end (djot--raw-format-end str next limit)))
       (if format-end
           (let ((name (substring str (+ next 2) (1- format-end))))
             (push (list 'raw-inline name raw) events)
             (setq next format-end))
-        (let* ((attr-pairs
-                (or pairs
-                    (when (djot--ambiguous-brace-attr-p str next limit)
-                      (setq new-pairs
-                            (djot--inline-pairs str (or beg 0) limit)))))
-               (group (djot--inline-attrs str next limit attr-pairs)))
+        (let ((group (djot--inline-attrs str next limit pairs)))
           (push (if (car group) (list 'start 'code (car group))
                   '(start code nil))
                 events)
@@ -3321,7 +3302,7 @@ index, NEXT is returned as (POS . NEW-PAIRS)."
           (setq next (or (cdr group) next))))
       (djot--obs-inline in-fn smap (if format-end 'raw-inline 'code)
                         str open next body close)
-      (cons events (if new-pairs (cons next new-pairs) next)))))
+      (cons events next))))
 
 (defsubst djot--push-math (text display attrs events)
   "Push math TEXT and its delimiters onto reversed EVENTS.
@@ -3333,32 +3314,32 @@ DISPLAY selects display math.  Attach ATTRS to its opener."
     (push (list 'str text) events)
     (cons (if display '(end display-math) '(end inline-math)) events)))
 
-(defun djot--read-math (str pos end pairs &optional in-fn smap beg)
+(defun djot--read-math (str pos end pairs &optional in-fn smap)
   "Read math at POS in STR before END, consulting PAIRS for attributes.
-Return [text display attrs next new-pairs].
-An unmatched run leaves the dollar sign literal and the backticks free
-to start a separate verbatim span."
+Return [text display attrs next].  An unmatched backtick run consumes
+the remainder of the slice up to END, matching verbatim spans.
+Optional IN-FN and SMAP notify the inline observer."
   (let* ((next (1+ pos))
          (display (and (< next end) (= (aref str next) ?$)))
          (open (if display (1+ next) next))
          (body open))
     (while (and (< body end) (= (aref str body) ?`))
       (setq body (1+ body)))
-    (let* ((width (- body open))
-           (close (and (> width 0)
-                       (djot--find-matching-backticks str body width end))))
-      (when close
-        (let* ((after (+ close width))
-               (new-pairs
-                (and (not pairs)
-                     (djot--ambiguous-brace-attr-p str after end)
-                     (djot--inline-pairs str (or beg 0) end)))
-               (group (djot--inline-attrs str after end
-                                          (or pairs new-pairs))))
+    (let ((width (- body open)))
+      (when (> width 0)
+        (let* ((close (djot--find-matching-backticks str body width end))
+               (stop (or close end))
+               (raw (progn
+                      (unless close
+                        (while (and (> stop body)
+                                    (= (aref str (1- stop)) ?\s))
+                          (setq stop (1- stop))))
+                      (djot--slice-verbatim str body stop)))
+               (after (if close (+ close width) end))
+               (group (and close (djot--inline-attrs str after end pairs))))
           (djot--obs-inline in-fn smap (if display 'display-math 'inline-math)
                             str pos (or (cdr group) after) body close)
-          (vector (djot--slice-verbatim str body close) display
-                  (car group) (or (cdr group) after) new-pairs))))))
+          (vector raw display (car group) (or (cdr group) after)))))))
 
 (defconst djot--autolink-re
   (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\r\n<>]+"
@@ -3982,14 +3963,6 @@ Return the updated scan position AFTER."
         (when-let* ((group (djot--index-inline-attrs
                             str after end pairs replay)))
           (puthash pos i pairs)
-          ;; Keep `{_' / `{-' eligible for a later `_}' / `-}' closer.
-          (when (djot--ambiguous-brace-attr-p str after end)
-            (let* ((m (aref str (1+ after)))
-                   (key (1+ (aref djot--head-slots m)))
-                   (frame (djot--make-opener key after (aref heads key)
-                                             (djot--pidx-stack st))))
-              (setf (djot--pidx-stack st) frame)
-              (aset heads key frame)))
           (setq after (cdr group))))))
      ;; [a[b]c](u) keeps its inner brackets as text, whereas
      ;; [a]b](u) can still acquire the later suffix.
@@ -4004,12 +3977,12 @@ Return the updated scan position AFTER."
 (defun djot--pair-open-brace (st str i end next after)
   "Handle opening `{' at I in STR up to END for state ST.
 Return the updated scan position AFTER."
-  ;; _ and - can also begin keys, as in a{_lang=en}.  Keep
-  ;; the marker pending, but skip the complete group once.
+  ;; Inline `{' followed by a delimiter or quote opens a braced marker,
+  ;; never an inline attribute group.
   (let* ((heads (djot--pidx-heads st))
          (marker (or (djot--delimiter-event-pair next)
                      (memq next '(?' ?\"))))
-         (group (and (or (not marker) (memq next '(?_ ?-)))
+         (group (and (not marker)
                      (djot--index-inline-attrs
                       str i end (djot--pidx-pairs st) (djot--pidx-replay st)))))
     (when marker
@@ -4257,10 +4230,7 @@ until a complex case."
               (setq i (1+ i)))))
       (djot--flush-text run-start i str chunks events)
       (let* ((end-pos (1+ close))
-             (pairs (or (djot--istate-pairs st)
-                        (when (djot--ambiguous-brace-attr-p str end-pos len)
-                          (setf (djot--istate-pairs st)
-                                (djot--inline-pairs str beg len)))))
+             (pairs (djot--istate-pairs st))
              (group (djot--inline-attrs str end-pos len pairs))
              (resume (or (cdr group) end-pos))
              (pair (djot--delimiter-event-pair c))
@@ -4632,20 +4602,12 @@ Nested slices share one delimiter index and an explicit stack of frames."
                      (setq i (1+ i))))))
               (?`
                (djot--flush-text run-start i str chunks events)
-               (let* ((result (djot--read-verbatim
-                               str i len events
-                               (and st (djot--istate-pairs st))
-                               in-fn smap beg))
-                      (tail (cdr result)))
-                 (setq events (car result))
-                 (if (consp tail)
-                     (progn
-                       (unless st
-                         (setq st (djot--make-istate
-                                   str ctx beg len in-fn ref-fn smap)))
-                       (setf (djot--istate-pairs st) (cdr tail))
-                       (setq i (car tail)))
-                   (setq i tail))))
+               (let ((result (djot--read-verbatim
+                              str i len events
+                              (and st (djot--istate-pairs st))
+                              in-fn smap)))
+                 (setq events (car result)
+                       i (cdr result))))
               ((or ?_ ?* ?^ ?~)
                (djot--inline-call-reader
                 st (djot--make-istate str ctx beg len in-fn ref-fn smap)
@@ -4695,15 +4657,9 @@ Nested slices share one delimiter index and an explicit stack of frames."
               (?$
                (let ((math (djot--read-math
                             str i len (and st (djot--istate-pairs st))
-                            in-fn smap beg)))
+                            in-fn smap)))
                  (if math
-                     (pcase-let ((`[,text ,display ,attrs ,resume ,new-pairs]
-                                  math))
-                       (when new-pairs
-                         (unless st
-                           (setq st (djot--make-istate
-                                     str ctx beg len in-fn ref-fn smap)))
-                         (setf (djot--istate-pairs st) new-pairs))
+                     (pcase-let ((`[,text ,display ,attrs ,resume] math))
                        (djot--flush-text run-start i str chunks events)
                        (setq events (djot--push-math text display attrs events)
                              i resume))

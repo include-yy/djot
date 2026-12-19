@@ -562,8 +562,13 @@
                  (concat "<ul>\n<li>\n<ul>\n<li>\n<ol start=\"2\">\n<li>\n"
                          "end&nbsp;\n</li>\n"
                          "</ol>\n</li>\n</ul>\n</li>\n</ul>\n")))
-  ;; Keep siblings at the depth determined by the indentation rules.
+  ;; Keep siblings at the depth determined by the indentation rules:
+  ;; 2 spaces align with the second list marker; 4 spaces align with the third.
   (should (equal (djot-render-html "- - - a\n  - next")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\na\n</li>\n"
+                         "</ul>\n</li>\n<li>\nnext\n"
+                         "</li>\n</ul>\n</li>\n</ul>\n")))
+  (should (equal (djot-render-html "- - - a\n    - next")
                  (concat "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\na\n</li>\n"
                          "<li>\nnext\n"
                          "</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"))))
@@ -581,10 +586,14 @@
         (should (equal (djot-render-html doc) (concat open body close)))
         (should (equal (djot-events-to-html (djot-parse doc))
                        (concat open body close))))))
-  ;; The final paragraph belongs to the second item, outside the third.
+  ;; 2 spaces belong to the first item; 3 spaces reach the second item.
   (should (equal (djot-render-html "- - - a\n\n  b")
                  (concat "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\na\n"
-                         "</li>\n</ul>\n<p>b</p>\n</li>\n</ul>\n</li>\n"
+                         "</li>\n</ul>\n</li>\n</ul>\nb\n</li>\n"
+                         "</ul>\n")))
+  (should (equal (djot-render-html "- - - a\n\n   b")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n<ul>\n<li>\na\n"
+                         "</li>\n</ul>\nb\n</li>\n</ul>\n</li>\n"
                          "</ul>\n"))))
 
 (ert-deftest djot-test-deep-list-prefixes ()
@@ -825,8 +834,8 @@
                    (start display-math nil) (str "x") (end display-math)
                    (end paragraph))))
   (should (equal (djot-parse "$3 $$x $`open")
-                 '((start paragraph nil) (str "$3 $$x $")
-                   (start code nil) (str "open") (end code)
+                 '((start paragraph nil) (str "$3 $$x ")
+                   (start inline-math nil) (str "open") (end inline-math)
                    (end paragraph)))))
 
 (ert-deftest djot-test-braced-delimiter-attributes ()
@@ -838,9 +847,12 @@
                          " <mark>four</mark></p>\n")))
   ;; A complete pair overrides an apparent attribute key.
   (should (equal (djot-render-html "a{_k=v}z_}") "<p>a<em>k=v}z</em></p>\n"))
-  ;; Without a matching closer, _ may begin an attribute name.
-  (should (equal (djot-render-html "a{_k=v} b{_k=w}")
-                 "<p><span _k=\"v\">a</span> <span _k=\"w\">b</span></p>\n")))
+  ;; Inline `{_' / `{-' always start braced delimiters, not attributes;
+  ;; leading whitespace allows `_'-prefixed keys explicitly.
+  (should (equal (djot-render-html "a{_k=v} b{-k=w}")
+                 "<p>a{_k=v} b{-k=w}</p>\n"))
+  (should (equal (djot-render-html "a{ _k=v} b{ -k=w}")
+                 "<p><span _k=\"v\">a</span> <span -k=\"w\">b</span></p>\n")))
 
 (ert-deftest djot-test-crossing-quote-boundaries ()
   "An outer quote wins over an unfinished pair, even across a literal ]."
@@ -2282,7 +2294,7 @@
   (let* ((max-lisp-eval-depth 400)
          (n 160)
          (prefix (apply #'concat (make-list n "- ")))
-         (pad (make-string n ?\s))
+         (pad (make-string (* 2 n) ?\s))
          (doc (concat "[r][]\n\n" prefix "~~~\n" pad "x\n" pad "~~~\n\n"
                       pad "[r]: /deep"))
          (events (djot-parse doc))
@@ -2583,7 +2595,7 @@
   "Peel only markers whose item contains the full continuation."
   (let* ((n 64)
          (prefix (apply #'concat (make-list n "- ")))
-         (pad (make-string n ?\s))
+         (pad (make-string (* 2 n) ?\s))
          (text (concat prefix "a\n\n" pad "[r]: /u\n\n[x][r]"))
          (events (djot-parse text))
          (parser (djot-parser-create text))
@@ -2591,7 +2603,10 @@
     (dolist (event events)
       (when (and (eq (cadr event) 'list) (eq (car event) 'start))
         (setq lists (1+ lists))
-        (should-not (plist-get (nth 2 event) :tight)))
+        ;; Only the innermost list directly contains the blank line.
+        (if (= lists n)
+            (should-not (plist-get (nth 2 event) :tight))
+          (should (plist-get (nth 2 event) :tight))))
       (should (equal (djot-parser-next parser) event)))
     (should (= lists n))
     (should-not (djot-parser-next parser))
@@ -5032,10 +5047,17 @@ and complete source path, allowing for the shift of the suffix."
             (cons "[a]{_x=y} b _}"
                   "<p>[a]<em>x=y} b </em></p>\n")
             (cons "*a*{_x=y}"
-                  "<p><strong _x=\"y\">a</strong></p>\n")
+                  "<p><strong>a</strong>{_x=y}</p>\n")
             (cons "`x`{_k=v}"
-                  "<p><code _k=\"v\">x</code></p>\n")
+                  "<p><code>x</code>{_k=v}</p>\n")
             (cons "$`x`{_k=v}"
+                  (concat "<p><span class=\"math inline\">"
+                          "\\(x\\)</span>{_k=v}</p>\n"))
+            (cons "*a*{ _x=y}"
+                  "<p><strong _x=\"y\">a</strong></p>\n")
+            (cons "`x`{ _k=v}"
+                  "<p><code _k=\"v\">x</code></p>\n")
+            (cons "$`x`{ _k=v}"
                   (concat "<p><span class=\"math inline\" _k=\"v\">"
                           "\\(x\\)</span></p>\n"))))
     (let ((doc (car pair))
@@ -5043,7 +5065,7 @@ and complete source path, allowing for the shift of the suffix."
       (should (equal (djot-render-html doc) expected))
       (should (equal (djot-render-html (concat "\"q\" " doc))
                      (concat "<p>\u201cq\u201d " (substring expected 3))))))
-  ;; Repeated ambiguous attributes after code/math reuse one pairs index.
+  ;; Repeated `{_a=1}' after code/math stays linear with at most one pairs pass.
   (let* ((calls 0)
          (count (lambda (&rest _) (setq calls (1+ calls)))))
     (unwind-protect
@@ -5053,7 +5075,7 @@ and complete source path, allowing for the shift of the suffix."
             (setq calls 0)
             (djot-render-html (mapconcat (lambda (_) item)
                                          (number-sequence 1 20) " "))
-            (should (= calls 1))))
+            (should (<= calls 1))))
       (advice-remove 'djot--inline-pairs count))))
 
 (ert-deftest djot-test-div-close-list-tightness-and-link-cont ()
@@ -5376,10 +5398,10 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "_foo_{.a}{_x=y} _}\n")
                  "<p><em class=\"a\">foo</em><em>x=y} </em></p>\n"))
   (should (equal (djot-render-html "foo{.a}{_x=y}\n")
-                 "<p><span class=\"a\" _x=\"y\">foo</span></p>\n"))
+                 "<p><span class=\"a\">foo</span>{_x=y}</p>\n"))
   (should (equal (djot-render-html "_foo_{.a}{_x=y}\n")
-                 "<p><em class=\"a\" _x=\"y\">foo</em></p>\n"))
-  (let ((html (djot-render-html "[^a]{.x}{_k=v}\n\n[^a]: note\n")))
+                 "<p><em class=\"a\">foo</em>{_x=y}</p>\n"))
+  (let ((html (djot-render-html "[^a]{.x}{ _k=v}\n\n[^a]: note\n")))
     (should (string-search "class=\"x\" _k=\"v\"" html)))
   ;; Autolink lookahead checks later `]' and footnote/ref-key brackets.
   (should (equal (djot-render-html "[<https://a.com/x]y](u)>\n")
@@ -5478,6 +5500,69 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "~~~a`b\n") "<p>~~~a<code>b</code></p>\n"))
   (should (equal (djot-render-html "~~~a~b\n")
                  "<pre><code class=\"language-a~b\"></code></pre>\n")))
+
+(ert-deftest djot-test-s2-tri-diff-regressions ()
+  "Regression tests for Bucket 1 fixes found by 3-way differential testing."
+  ;; Same-line nested list indentation baseline and inner code fence dedent.
+  (should (equal (djot-render-html "- *\n  *\n")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n</li>\n"
+                         "<li>\n</li>\n</ul>\n</li>\n</ul>\n")))
+  (should (equal (djot-render-html "1. 2.\n  2.\n")
+                 (concat "<ol>\n<li>\n<ol start=\"2\">\n<li>\n</li>\n"
+                         "<li>\n</li>\n</ol>\n</li>\n</ol>\n")))
+  (should (equal (djot-render-html ": :\n  :\n")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<dl>\n<dt></dt>\n<dd>\n</dd>\n"
+                         "<dt></dt>\n<dd>\n</dd>\n</dl>\n</dd>\n</dl>\n")))
+  (should (equal (djot-render-html "- : ```\n    k\n")
+                 (concat "<ul>\n<li>\n<dl>\n<dt></dt>\n<dd>\n"
+                         "<pre><code>k\n</code></pre>\n</dd>\n</dl>\n"
+                         "</li>\n</ul>\n")))
+  ;; Tight outer list with loose inner list (HTML tight-stack) and blank lines
+  ;; inside empty nested lists/footnotes not loosening the enclosing list.
+  (should (equal (djot-render-html "- - \n\n   b\n")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n<p>b</p>\n</li>\n"
+                         "</ul>\n</li>\n</ul>\n")))
+  (should (equal (djot-render-html "- -\n\n b\n")
+                 (concat "<ul>\n<li>\n<ul>\n<li>\n</li>\n</ul>\n"
+                         "b\n</li>\n</ul>\n")))
+  (should (equal (djot-render-html "- [^m]:\n\n x\n")
+                 "<ul>\n<li>\nx\n</li>\n</ul>\n"))
+  ;; Document-order heading auto-IDs and forward implicit links in containers.
+  (should (equal (djot-render-html "> # H\n# H\n")
+                 (concat "<blockquote>\n<h1 id=\"H\">H</h1>\n</blockquote>\n"
+                         "<section id=\"H-1\">\n<h1>H</h1>\n</section>\n")))
+  (should (equal (djot-render-html "[Introduction][]\n\n> # Introduction\n")
+                 (concat "<p><a href=\"#Introduction\">Introduction</a></p>\n"
+                         "<blockquote>\n"
+                         "<h1 id=\"Introduction\">Introduction</h1>\n"
+                         "</blockquote>\n")))
+  (should (equal (djot-render-html "[Introduction][]\n\n- # Introduction\n")
+                 (concat "<p><a href=\"#Introduction\">Introduction</a></p>\n"
+                         "<ul>\n<li>\n"
+                         "<h1 id=\"Introduction\">Introduction</h1>\n"
+                         "</li>\n</ul>\n")))
+  (should (equal (djot-render-html
+                  "[Introduction][]\n\n[^n]: # Introduction\n")
+                 "<p><a href=\"#Introduction\">Introduction</a></p>\n"))
+  ;; Wider div closer upgrades across narrower inner div; equal closes one.
+  (should (equal (djot-render-html "::::\n:::\n::::\nb\n")
+                 "<div>\n<div>\n</div>\n</div>\n<p>b</p>\n"))
+  ;; Table separator cell trailing horizontal whitespace.
+  (should (equal (djot-render-html "|a|\n|- |\n")
+                 "<table>\n<tr>\n<th>a</th>\n</tr>\n</table>\n"))
+  (should (equal (djot-render-html "|- |\n")
+                 "<table>\n</table>\n"))
+  ;; Unclosed inline and display math spans extend to end of inline slice.
+  (should (equal (djot-render-html "$`\n")
+                 "<p><span class=\"math inline\">\\(\\)</span></p>\n"))
+  (should (equal (djot-render-html "$$`x\n")
+                 "<p><span class=\"math display\">\\[x\\]</span></p>\n"))
+  ;; Inline `{_k=v}' / `{-k=v}' stay literal (space `{ _k=v}' attaches attrs);
+  ;; block attributes still accept `_'-prefixed keys.
+  (should (equal (djot-render-html "{_k=v}\nhi\n")
+                 "<p _k=\"v\">hi</p>\n"))
+  (should (equal (djot-render-html "a{_=v} `c`{-=v} a{ _=v}\n")
+                 "<p>a{_=v} <code>c</code>{-=v} <span _=\"v\">a</span></p>\n")))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

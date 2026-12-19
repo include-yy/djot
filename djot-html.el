@@ -261,9 +261,9 @@ Nested images contribute their description to the outer alt text."
 
 (defun djot--html-resume (batch cursor)
   "Recover HTML state for the unread tail CURSOR of Pull BATCH.
-Return [cursor close-stack tight-item-depth].  Whole blocks fit in
+Return [cursor close-stack tight-stack].  Whole blocks fit in
 one batch, so the openers needed here all belong to this batch."
-  (let ((tight 0) (images 0) closers)
+  (let ((tight nil) (images 0) closers)
     (while (and batch (not (eq batch cursor)))
       (let* ((ev (pop batch)) (kind (cadr ev)) (meta (nth 2 ev)))
         (pcase (car ev)
@@ -274,12 +274,12 @@ one batch, so the openers needed here all belong to this batch."
              ('table-cell (push (djot--html-cell-tag meta) closers))
              ('list (push (djot--html-list-tag (plist-get meta :kind)) closers))
              ('list-item
-              (when (plist-get meta :tight) (setq tight (1+ tight))))
+              (push (and (plist-get meta :tight) t) tight))
              ('image (setq images (1+ images)))))
           ('end
            (pcase kind
              ((or 'heading 'footnote-item 'table-cell 'list) (pop closers))
-             ('list-item (when (> tight 0) (setq tight (1- tight))))
+             ('list-item (pop tight))
              ('image (setq images (1- images))))))))
     ;; An image is emitted at its opener.  Its description contributes
     ;; only to alt text, including any nested images.
@@ -458,7 +458,7 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
          ;; closers pop a heading level, list or cell tag, or footnote number.
          ;; Keep both directions in sync with `djot--html-resume'.
          (close-stack nil)
-         (tight-item-depth 0)
+         (tight-stack nil)
          (parser (and (djot-parser-p events) (djot-parser--state events)))
          (need-escape
           (or (null parser)
@@ -483,7 +483,7 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
         (setf (djot--pstate-batch-head parser) nil)
         (setq cursor (djot--resume-cursor state)
               close-stack (djot--resume-closers state)
-              tight-item-depth (djot--resume-tight state))))
+              tight-stack (djot--resume-tight state))))
     (while (setq ev (djot--next-html-event cursor parser))
       (djot--html-pcase-event (car ev) out
         (('str (push (if need-escape
@@ -494,7 +494,7 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
           (let ((meta (car (cddr ev))))
             (djot--html-pcase-start (cadr ev) out meta
               ('paragraph
-               (unless (> tight-item-depth 0)
+               (unless (car tight-stack)
                  (djot--push-open-tag out "<p>" "<p" meta)))
               ('link (setq out (djot--push-link-open meta out)))
               ('section (setq out (djot--push-section-open meta out)))
@@ -509,8 +509,7 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
                  (setq out (cdr res))))
               ('list-item
                (push (djot--list-item-open-string (plist-get meta :task)) out)
-               (when (plist-get meta :tight)
-                 (setq tight-item-depth (1+ tight-item-depth))))
+               (push (and (plist-get meta :tight) t) tight-stack))
               ('table-cell
                (let ((tag (djot--html-cell-tag meta)))
                  (push (djot--cell-open-string tag (plist-get meta :align)) out)
@@ -527,14 +526,13 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
          ('end
           (djot--html-pcase-end (cadr ev) out
             ('paragraph
-             (push (if (> tight-item-depth 0) "\n" "</p>\n") out))
+             (push (if (car tight-stack) "\n" "</p>\n") out))
             ('heading
              (push (djot--heading-close-string (pop close-stack)) out))
             ('list
              (push (djot--list-close-string (pop close-stack)) out))
             ('list-item
-             (when (> tight-item-depth 0)
-               (setq tight-item-depth (1- tight-item-depth)))
+             (pop tight-stack)
              (push (if (djot--html-ends-newline-p out flushed)
                        "</li>\n" "\n</li>\n")
                    out))

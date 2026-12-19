@@ -101,7 +101,7 @@ Pull 和渲染器共用。已交付的段落结尾无法回写，若此时遇到
 - **段落与懒延续**：`djot--pass1-try-leaf-cont` 在所有外层容器匹配时继续活动叶子；
   若内层容器失配，Case D 借助 `djot--block-line-kind` 判定是否允许懒延续（`paragraph`、
   `heading`、`caption`、`orphan-caption`、`term`），且优先尊重外层 `div` 闭合围栏
-  （`djot--div-closer-p`）。段落内看起来像定义、标题或围栏的行不会登记为独立块。
+  （`djot--div-closer-colons` / `djot--cstack-matching-div`）。段落内看起来像定义、标题或围栏的行不会登记为独立块。
 - **列表与定义列表**：`djot--list-plausible-p` 快速过滤非列表行，再由 `djot--list-marker-match`
   提取标记与缩进。命中外层 `div` 闭合符时，`djot--pass1-note-item-blanks` 只对 `div` 之外的祖先
   列表项生效，避免将 `div` 内正常结束的列表误标为 loose。定义列表标记后同一行直接跟

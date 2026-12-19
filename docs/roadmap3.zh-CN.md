@@ -10,7 +10,7 @@
 `jotdown`）与正交组合矩阵系统定位规范模糊区与实现缺陷，把灰色地带沉淀为显式裁决文档与可执行 `.test`
 测试套件；随后继续推进承接自第二轮的渲染扩展性与实时预览。
 
-**当前下一项是 [S1 搭建三方差分与正交组合工作台](#s-djot-标准补漏与多实现一致性体系)。**
+**当前下一项是 [S3 建立自维护补漏规范文档与可执行测试套件（Djot Clarified Profile）](#s-djot-标准补漏与多实现一致性体系)。**
 
 ## 本轮原则
 
@@ -26,28 +26,81 @@
 
 把“系统高效地发现 bug”和“给 Djot 标准补漏”合为同一条流水线，沉淀长期可复用的自维护规范与测试资产。
 
-- [ ] **S1 搭建三方差分与正交组合工作台**
+- [x] **S1 搭建三方差分与正交组合工作台**（2026-12-19 完成）
   - **问题**：当前差分仅对照 `djot.js 0.3.2` 单一旧版，随机 fuzz 输出中约 83% 为该版本自身缺陷或已锁定
     版本差异，人工淘真 bug 信噪比低；且随机拼接难以系统覆盖块容器与行内语法的正交组合。
-  - **任务**：
-    1. 在本地工作台（`scratch/` 或独立可复现脚本）接入最新 `djot.js`、Rust `jotdown` 与 `djot.el`
-       三方对照运行器；
-    2. 编写确定性**正交组合矩阵生成器**，系统覆盖块容器嵌套（`>`、`-`、`1.`、`:`、`:::`、`[^n]:`、`{.a}`
-       的同行嵌套、缩进/Tab 对齐、懒延续、空行打断）、属性块与行内属性回退、表格转义/空白/题注、
-       脚注作用域与标题 ID 去重、行内定界符/链接目标边界；
-    3. 复用自动最小化缩减器（`test/corpus/reduce.py`），将差异自动分流并导出为两份清晰清单：
-       - **Bucket 1（`djot.js == jotdown != djot.el`）**：高置信度 `djot.el` 缺陷候选；
-       - **Bucket 2（`djot.js != jotdown`）**：上游 Djot 规范模糊区与分歧候选。
-  - **验收**：一键可复现三方对照与自动分流报告；记录所用 `djot.js` 与 `jotdown` 版本号、输入规模及两桶
-    去重最小反例数量。
+  - **实现与复现**：
+    - 在 gitignored `scratch/ref/` 搭建最新参考实现：`djot.js HEAD`（`e495774`，Node 流式 worker）与
+      Rust `jotdown 0.10.0`（`13f17f6`，启用 `html,deterministic`，零外部依赖编译为 `jotdown-batch.exe`）；
+    - 在 `scratch/tri_diff/` 构建 `runner.py`、`matrix.py`（M1～M8 确定性正交组合矩阵，2,358 份去重输入）
+      与 `run_tri_diff.py`（支持并行批处理最小化缩减器，一键复现命令：
+      `python -B scratch/tri_diff/run_tri_diff.py --with-spec`）；
+    - 冒烟核对 313 条上游 `spec/djot.js/test/*.test` HTML 用例：三家直接逐字节兼容（280 全一致、
+      **0 条 Bucket 1**、33 条 Bucket 2 均为 `djot.el == djot.js != jotdown`），无需粗糙 HTML 归一化。
+  - **首轮扫描结果**（`djot.el` `ee22bab` / `djot.js` `e495774` / `jotdown` `13f17f6`，0 崩溃）：
+    - **正交矩阵 + 上游 Spec（2,664 份，18.74s）**：`EQ=1,684`、`Bucket 1 (js==jd!=el)=251`（缩减为
+      **152 个去重最小反例**）、`Bucket 2 (js!=jd)=729`（`2a=502`、`2b=169`、`2c=58`，抽样 400 例缩减为
+      **100 个去重最小反例**）；
+    - **补充随机语料（+1,500 份共 4,124 份，19.16s）**：`EQ=2,400`、`Bucket 1=279`（174 个去重最小反例，
+      相对正交矩阵仅新增 1 个根因 `{}{}`）、`Bucket 2=1,445`。
+  - **Bucket 1 根因清单（供 S2 逐项清算，共 11 组）**：
+    1. **同行嵌套列表缩进基线**（`- *\n  *`、`1. 2.\n  2.`、`: :\n  :`、`- : \`\`\`\n    `）；
+    2. **空子块（空子列表/空脚注定义）后空行误标外层为 loose**（`- -\n\n b`、`1. 2.\n\n b`、`- [^m]:\n\n x`）；
+    3. **容器内标题与顶层标题自动 ID 去重顺序反转**（`> # H\n# H`）；
+    4. **容器内标题缺失前向隐式引用**（`[Introduction][]\n\n> # Introduction`、`- # ...`、`[^n]: # ...`）；
+    5. **fenced div 闭合围栏冒号数 >= 外层时连带关闭内层 div**（`::::\n:::\n::::\nb`、`:::\n:::x\n:::\n#`）；
+    6. **表格分隔行单元格尾部空白**（`|- |`）；
+    7. **有序列表 `0.` 的 `start` 属性**（`0.` 两家输出 `<ol>` 无 `start="0"`，待核规范）；
+    8. **显式 `{start=5}\n3.` 属性去重**（两家输出非法重复 `<ol start="3" start="5">`，`djot.el` 合法去重为
+       `<ol start="5">`——候选转入 S3 补漏规范保留）；
+    9. **未闭合单反引号行内数学**（`` $` `` 两家输出空 inline math）；
+    10. **行内裸 `_`/`-` 键名与连续空属性 `{}{}`**（`a{_=v}`/`a{-=v}` 两家按定界符回退；`{}{}` 两家输出 `<p></p>`）；
+    11. **行尾孤立 `\r` 剥离与极简邮箱自动链接 `<a@>`**（`a\r` → `<p>a</p>`；`<a@>` → `mailto:a@`）。
+  - **Bucket 2 规范漏洞主题清单（供 S3/S4 逐批裁决，初步归为 11 类）**：
+    空文档/纯定义尾换行、tight list 内引用/div 段落 `<p>` 抑制、定义列表空行后首块归 `<dt>` 或 `<dd>`、
+    定义列表内未缩进围栏代码续行、空属性 `{.}`/`{#}` 与多行引号属性与引用内孤立属性泄漏（`> {.c}\nx`）、
+    列表内分隔线优先级（`* **`/`- --`）、表格分隔行前导空格（`| -|`）与反斜杠奇偶性（`|\\||`）、
+    div 类名含冒号（`:::m:`）、Tab 列表标记（`-\t`）、脚注自引用与 `[^]{#x}` 重复 `id` 属性、
+    行内裸 `\r` 与 EOF 尾部 `\\ `。
 
-- [ ] **S2 清算高置信度实现缺陷（Bucket 1）**
-  - **问题**：此前长尾扫描已初步识别出若干候选实现缺陷（如同行嵌套列表缩进基线、表格分隔符单元格内空白、
-    标题含行内 `{#H}` 时的 ID 去重、容器嵌套标题的前向隐式引用等），S1 三方投票后将产出完整高置信度清单。
-  - **任务**：按 S1 的 Bucket 1 清单逐项核对 `syntax.dj`、现有 ERT 与 `djot.el` 实现，修复所有确认的真实
-    缺陷（按块层/行内/HTML/增量分批独立验证），并补充针对性 ERT 回归用例。
-  - **验收**：Bucket 1 清零（或极少数刻意保留差异转入 S3 显式裁决）；严格字节编译零警告，源码/字节码
-    全量 ERT、规范/指南测试、`djot-invariants`、增量编辑回放与 `test/corpus/report.py` 全部通过且无意外回退。
+- [x] **S2 清算高置信度实现缺陷（Bucket 1）**（2026-12-19 完成）
+  - **实现与修复**：
+    1. **同行嵌套列表缩进基线**（[djot.el](../djot.el) `djot--pass1-open-list`）：同行嵌套列表纳入
+       `list-item` 的 `same-line-base` 计算，修复 `- *\n  *`、`1. 2.\n  2.`、`: :\n  :` 及
+       `- : \`\`\`\n    k` 等相对缩进偏移；同步修正 4 处依赖旧每层 1 格缩进假设的 ERT 用例；
+    2. **列表紧密度与嵌套 HTML 渲染栈**（[djot.el](../djot.el) `djot--pass1-handle-blank` +
+       [djot-html.el](../djot-html.el) `djot--render-html-string` / `djot--html-resume`）：空行仅标记
+       当前栈顶 `list-item` 的 `blank-seen`（不再误标祖先列表项，修复 `- -\n\n b` / `- [^m]:\n\n x`）；
+       HTML 渲染器以布尔栈 `tight-stack` 取代整数计数 `tight-item-depth`，修复外层 tight 列表包裹
+       内层 loose 列表（`- - \n\n   b`）时误吞 `<p>` 及错减外层计数的问题；
+    3. **文档序标题自动 ID 与容器内标题前向隐式引用**（[djot.el](../djot.el) `djot--pass1-close-leaf`）：
+       所有标题（含 `blockquote`/`list`/`footnote-def` 内）统一进入 Pass 1 `headings` 列表按出现顺序
+       分配自动 ID 与前向隐式链接，修复 `> # H\n# H` 及 `[Introduction][]\n\n> # Introduction`；
+    4. **fenced div 更宽围栏向上闭合**（[djot.el](../djot.el) `djot--div-closer-colons` /
+       `djot--cstack-matching-div`）：保留同宽度每次仅闭合最内层 div 的合理语义（保持
+       `djot-test-retained-boundaries` 与 `djot-test-deep-divs`），同时允许更宽闭合围栏向上闭合更宽外层
+       div（修复 `::::\n:::\n::::\nb`）；
+    5. **表格分隔行单元格尾部空白**（[djot.el](../djot.el) `djot--table-separator-alignments`）：分隔行每个
+       单元格在判 `:---:` 前剥离尾部水平空白，修复 `|- |` / `|-: |`；
+    6. **未闭合反引号数学**（[djot.el](../djot.el) `djot--read-math`）：与普通 verbatim 对称，未闭合的
+       `` $` `` / `` $$`x `` 延伸至当前行内切片末尾并产出数学节点；
+    7. **行内 `{_` / `{-` 裁决对齐两家（4A）**（[djot.el](../djot.el) `djot--parse-consecutive-attrs` /
+       `djot--pair-open-brace` / `djot--pair-close-bracket`）：行内 `{_` / `{-` 一律视作大括号定界符、
+       不再回退为行内属性（需要 `_`/`-` 前缀键名时用 `{ _k=v}`，块级 `{_k=v}` 不受影响），同时消除
+       `djot--explicit-group-p` 与 `read-verbatim`/`read-math`/`read-delimiter` 中多余的 `new-pairs` 回传；
+    8. **新增回归测试**：在 [djot-tests.el](../test/djot-tests.el) 新增 `djot-test-s2-tri-diff-regressions`
+       锁定全部修复，并同步更新 [architecture.zh-CN.md](architecture.zh-CN.md) 与
+       [conformance.zh-CN.md](../spec/conformance.zh-CN.md)。
+  - **明确保留转入 S3 补漏规范的 6 组 Bucket 1 差异**（全部确认非缺陷）：
+    `0.` 输出合法 `<ol start="0">`（两家踩 JS falsy 坑）；`{start=5}\n3.` 合法去重 `<ol start="5">`（两家吐
+    非法重复属性）；`<a@>` 拒绝无域名邮箱自动链接；`:::\n:::x\n:::\n#` 同宽度单层闭合；孤立 `\r` 字面保留；
+    同一行堆叠块属性 `{}{}` / `{.a}{.b}`。
+  - **验证**（本地 GNU Emacs 32.0.50；未跑远程 CI）：
+    - 严格字节编译 9 文件（0 警告），4 个核心模块 `checkdoc` 全部 0 警告，80 列/LF/`git diff --check` 通过；
+    - 源码与字节码双轨 ERT（`DJOT_GUIDE_STRICT=1`，含 `djot-invariants`）：**374/374 通过**（1 skipped）；
+    - `python -B test/corpus/report.py --previous 86b0e07 --fail-on-regression`：**14,021/14,500、0 回退**；
+    - 4,124 份三方差分复核：`EQ` 2,400 → **2,655（+255）**，`B1_EL_ONLY` 279 → **24**（19 个最小反例，
+      100% 落入上述 6 组已确认保留项，**真缺陷清零**）；`spec/snapshot.py`、`spec/links.py` 通过。
 
 - [ ] **S3 建立自维护补漏规范文档与可执行测试套件（Djot Clarified Profile）**
   - **问题**：目前已有分歧散落在 [compatibility.zh-CN.md](compatibility.zh-CN.md)、

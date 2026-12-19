@@ -211,17 +211,17 @@ Full `defsubst' interception applies when `djot.el' is interpreted."
                          (djot--inline-pairs s beg len))
                    st)))
               ((symbol-function 'djot--read-verbatim)
-               (lambda (s open limit events pairs &optional in-fn smap beg)
+               (lambda (s open limit events pairs &optional in-fn smap)
                  (funcall orig-read-verbatim
                           s open limit events
-                          (or pairs (djot--inline-pairs s (or beg 0) limit))
-                          in-fn smap beg)))
+                          (or pairs (djot--inline-pairs s 0 limit))
+                          in-fn smap)))
               ((symbol-function 'djot--read-math)
-               (lambda (s pos end pairs &optional in-fn smap beg)
+               (lambda (s pos end pairs &optional in-fn smap)
                  (funcall orig-read-math
                           s pos end
-                          (or pairs (djot--inline-pairs s (or beg 0) end))
-                          in-fn smap beg))))
+                          (or pairs (djot--inline-pairs s 0 end))
+                          in-fn smap))))
       (djot-parse str))))
 
 (defun djot-inv--block-parse-slow (src)
