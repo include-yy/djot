@@ -4,6 +4,9 @@
 基线最初使用 CPython 3.14.8 和 Emacs 32.0.50。请使用包含 `1fab2fd` 的完整检出。
 浅克隆缺少该提交时，可以先执行 `git fetch --unshallow`。
 
+另见[三方差分与源码覆盖率复现](tri_diff.md)，用于重跑第三轮的组合矩阵、
+S1 补充语料和 S4 插桩扫描。下文的历史语料与快照保持原有顺序和重复项。
+
 ```sh
 python3 test/corpus/check.py --baseline
 ```

@@ -597,6 +597,11 @@ Run `python3 test/corpus/check.py --baseline` to verify the historical
 `djot.el` against the same djot.js snapshot. See the
 [corpus guide (中文)](test/corpus/README.md) for prerequisites and regeneration.
 
+The [three-way comparison and coverage guide (中文)](test/corpus/tri_diff.md)
+explains how to compare the working tree with pinned builds of djot.js and
+jotdown. To inspect parser and cache branches using Emacs alone, run
+`emacs -Q --batch -L . -l ./test/coverage.el -f djot-cov-run`.
+
 To compare your working tree with a trusted revision, run
 `python3 test/corpus/report.py --previous HEAD --output scratch/reports/review`
 and open `index.html` in the new directory. The [per-case report](test/corpus/README.md#逐例差分报告)

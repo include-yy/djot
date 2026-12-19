@@ -93,7 +93,8 @@ def main():
 
         ert("el")
         files = [name + ".el" for name in SUITES]
-        files.extend(["test/djot-package.el", "test/corpus/render.el",
+        files.extend(["test/djot-package.el", "test/coverage.el",
+                      "test/corpus/render.el", "test/corpus/tri-render.el",
                       "test/corpus/matklad.el"])
         files += sorted(str(f.relative_to(ROOT)) for f in (ROOT / "bench").glob("*.el"))
         if run("strict compilation", [*emacs, "--eval",

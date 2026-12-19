@@ -30,13 +30,11 @@
   - **问题**：当前差分仅对照 `djot.js 0.3.2` 单一旧版，随机 fuzz 输出中约 83% 为该版本自身缺陷或已锁定
     版本差异，人工淘真 bug 信噪比低；且随机拼接难以系统覆盖块容器与行内语法的正交组合。
   - **实现与复现**：
-    - 在 gitignored `scratch/ref/` 搭建最新参考实现：`djot.js HEAD`（`e495774`，Node 流式 worker）与
-      Rust `jotdown 0.10.0`（`13f17f6`，启用 `html,deterministic`，零外部依赖编译为 `jotdown-batch.exe`）；
-    - 在 `scratch/tri_diff/` 构建 `runner.py`、`matrix.py`（M1～M8 确定性正交组合矩阵，2,358 份去重输入）
-      与 `run_tri_diff.py`（支持并行批处理最小化缩减器，一键复现命令：
-      `python -B scratch/tri_diff/run_tri_diff.py --with-spec`）；
-    - 冒烟核对 313 条上游 `spec/djot.js/test/*.test` HTML 用例：三家直接逐字节兼容（280 全一致、
-      **0 条 Bucket 1**、33 条 Bucket 2 均为 `djot.el == djot.js != jotdown`），无需粗糙 HTML 归一化。
+    - 参考实现固定为 `djot.js e495774` 和 Rust `jotdown 0.10.0`（`13f17f6`，启用 `html,deterministic`）。
+      [复现说明](../test/corpus/tri_diff.md)涵盖构建、M1～M8 确定性组合矩阵（2,358 份去重输入）和批量缩减。
+    - 用 `python -B test/corpus/tri_diff.py --with-spec --legacy-filters --max-shrink-b2 400`
+      复现首轮输入。历史冒烟扫描包含 311 条 HTML 用例和 2 条按普通文本读取的 Lua 过滤器用例。
+      其中 280 条全一致，**0 条 Bucket 1**，33 条 Bucket 2 均为 `djot.el == djot.js != jotdown`。
   - **首轮扫描结果**（`djot.el` `ee22bab` / `djot.js` `e495774` / `jotdown` `13f17f6`，0 崩溃）：
     - **正交矩阵 + 上游 Spec（2,664 份，18.74s）**：`EQ=1,684`、`Bucket 1 (js==jd!=el)=251`（缩减为
       **152 个去重最小反例**）、`Bucket 2 (js!=jd)=729`（`2a=502`、`2b=169`、`2c=58`，抽样 400 例缩减为
@@ -140,13 +138,13 @@
        与 [spec/clarifications/](../spec/clarifications/) 新增 `LIST-05`、`LIST-06`、`DEF-03`、`DIV-02`、
        `ATTR-07`、`ATTR-08`、`FOOTNOTE-04`、`INLINE-05` 共 8 条规则（累计 **33 条规则 / 96 条可执行用例**，
        待裁决追踪表清零），同步关闭 [compatibility.zh-CN.md](compatibility.zh-CN.md) 761 号待定项；
-    3. **冷分支覆盖率扫描与边界收口**：使用离线插桩脚本扫描 [djot.el](../djot.el) 与
-       [djot-incremental.el](../djot-incremental.el)，确认 **294/294 个函数 100.0% 命中（0 死函数）**，
+    3. **冷分支覆盖率扫描与边界收口**：使用[离线插桩脚本](../test/coverage.el)扫描 [djot.el](../djot.el) 与
+       [djot-incremental.el](../djot-incremental.el)，加载与 ERT 合计命中 **294/294 个函数**。
        在 [djot-tests.el](../test/djot-tests.el) 新增 `djot-test-s4-cold-branch-coverage`（覆盖
        `djot--slice-map-pos` `n > 8` 二分查找、`djot--cstack-matching-div` 跨 `blockquote`/`footnote-def`
        边界、`djot--events-plain-text` 整页 `<title>` 提取、大写罗马/字母消歧、空词条定义项直开块、
        `djot--html-resume` 紧列表+引用/div 恢复、自动链接与块内脚注导航回退、空代码块/CRLF 列表/嵌套定义列表
-       增量编辑等），将分支覆盖率从 **94.4%（72 未命中）** 提升至 **97.0%（残余 38 条全部为结构防御与兜底分支）**；
+       增量编辑等），插桩分支命中率从 **94.4%（72 未命中）** 提升至 **97.0%（39 未命中）**。
     4. 同步更新 [architecture.zh-CN.md](architecture.zh-CN.md) 与 [conformance.zh-CN.md](../spec/conformance.zh-CN.md)。
   - **验证**（本地 GNU Emacs 32.0.50；未跑远程 CI）：
     - `python -B test/ci.py` 全套离线 CI 全绿（exit 0）：`snapshot.py`、`links.py`（33 条规范规则 /
@@ -155,6 +153,17 @@
       `depth`、`edits`、纯 LF 全部通过；
     - 4 个核心模块 `checkdoc` 0 警告，80 列与 `git diff --check` 通过；2,664 份正交矩阵+上游 Spec 三方差分
       复核 `B2C` 58 → **25**，`B1` 保持 0 真缺陷。
+
+- [x] **S4 复现工具入库**（2026-12-19，基于 `51f9408`）
+  - [三方差分与覆盖率复现](../test/corpus/tri_diff.md)记录依赖、命令和统计范围。
+    仅含仓库文件和新工具的目录中，Emacs 30.1 源码与字节码对 2,662 份输入的分类、
+    原始差异和缩减结果一致。历史 2,664 份输入复现 S4 各组计数，另复测 S1 补充组共 4,124 份。
+    用 `ee22bab` 重放首轮扫描，分组计数和 252 条缩减结果（含三方输出）与原报告逐项一致。
+  - Emacs 30.1、32.0.50 插桩运行各通过 376 项 ERT，命中 293 个函数，
+    另有 `djot--make-char-table` 只在加载期命中。两个版本均命中 1,248/1,287 个分支，
+    39 个未命中项与原脚本逐项一致，修正原记载的 38 项。未逐项判定可达性。
+  - 本地 Emacs 30.1 离线 CI 通过，含 34 项 Python 测试、严格编译、双轨 ERT 各 376 项、
+    14,500 份历史语料零回退。未运行远程 CI。
 
 ## E. 渲染扩展性与实时预览（承接自 Roadmap 2）
 
