@@ -142,10 +142,13 @@ Pull 和渲染器共用。已交付的段落结尾无法回写，若此时遇到
 围栏关闭后的正文不会被当成续行。[指南第 71 例](../spec/djot/doc/syntax.html#L1700)覆盖前两段惰性续行。
 
 脚注正文中的 `[^b]: text` 若仍在未闭合段落内，按行内引用和文字处理；空行后缩进则开启子脚注。
-关闭 `footnote-def` 时（`djot--pass1-close-frame`）：
-- 直接定义写入父作用域 `direct` 表（同层后写覆盖前写）；
-- 子脚注由 `djot--pass1-bubble-notes` / `djot--pass1-merge-notes` 冒泡到父作用域 `nested` 桶，
-  最终合入顶层 `footnotes` 时**只补缺失键、不覆盖直接定义**；
+定义作用域按下列规则合并。
+
+- `djot--pass1-close-frame` 关闭脚注时将定义写入所属作用域的 `direct` 表，同表内后写覆盖前写。
+- 首次开启子定义时，`djot--pass1-register-note-table` 为所属脚注创建 `direct` 表，
+  同时将这张表记入文档作用域的 `nested` 列表。每张表只有所属作用域负责写入。
+  所有容器关闭后，`djot--pass1-merge-notes` 按作用域开始的顺序遍历各表，只补顶层缺失的键。
+  因此同名嵌套定义以先开始的作用域为准，父作用域先于后代，顶层直接定义始终优先。
 - 脚注内部的 `link-def` 仅发射源码 IR 节点用于编辑器定位，不写入文档 `links` 表也不触发 `on-def`。
 
 输出编号由 `djot--record-footnote-ref` 按首次可见引用分配。图片描述中的引用既不入队也不触发
@@ -934,7 +937,7 @@ flowchart TD
 | 列表紧/松（`tight`） | `djot--pass1-note-item-blanks` 与 `djot--pass1-try-list-sibling` 仅在项间或项内非围栏、非紧接子列表且非结束于闭合 `div` 的空行处将 `tight` 置 `nil`。 | `lists.test`、`djot-test-div-close-list-tightness-and-link-cont` |
 | 单字母罗马/字母消歧 | `djot--pass1-list-compatible-p` 在单字母罗马首项后紧接相邻字母同缩进项时原地改写 `djot--list-meta` 的 `style` 与 `start`。 | `djot-test-roman-numeral-lists` |
 | 定义列表（`: term`） | `djot--pass1-open-blocks` 在标记同行直跟任意非属性块级标记时自动发出空 `term` 并在 `definition` 内打开该块；否则首空行前为 `term`、其后为 `definition`。 | `definition_lists.test`、`djot-test-div-close-list-tightness-and-link-cont`、`djot-test-differential-fuzz-regressions` |
-| 脚注作用域与合并 | `djot--pass1-close-frame` 与 `djot--pass1-bubble-notes` / `djot--pass1-merge-notes` 保证同层后写覆盖、嵌套只补缺不覆盖直接定义；脚注内 `link-def` 不写入文档 `links`。 | `djot-test-nested-footnote-order`、`djot-test-observer-consistency-edges` |
+| 脚注作用域与合并 | `djot--pass1-close-frame` 与 `djot--pass1-merge-notes` 保证同作用域后写覆盖、嵌套只补缺不覆盖直接定义；脚注内 `link-def` 不写入文档 `links`。 | `djot-test-nested-footnote-order`、`djot-test-observer-consistency-edges` |
 | 顶层与嵌套标题 | `djot--resolve-pass1-headings` 与 `djot--emit-heading-ir` 仅对顶层标题开关 `section`，有显式 `id` 时属性组上移 `section`，自动 `id` 时属性留在标题；嵌套标题直接带 `id`。 | `djot-test-heading-attribute-owner` |
 | 孤立题注与多题注 | `djot--pass1-open-caption` 区分 `caption` 与 `orphan-caption`；空行隔开多份题注时后者覆盖 `djot--table-meta-caption`。 | `djot-test-caption-block-edits`、指南第 66 例 |
 | 单行列表项与段尾空白 | `djot--paragraph-slices-text` 与 `djot--paragraph-last-end` 结合 `single-item-p` 和 `partial` 处理末行转义空格。 | [兼容策略](compatibility.zh-CN.md#文件结束与实际换行) |

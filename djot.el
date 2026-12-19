@@ -1923,23 +1923,16 @@ CLOSED-CODE-P marks a closed code fence spanning CLOSE-BEG..CLOSE-END."
 
 ;;;; Pass 1 State Machine: Closing & Unwinding Containers
 
-(defun djot--pass1-merge-notes (src-table dst-table &optional overwrite obs)
-  "Merge footnote entries from SRC-TABLE into DST-TABLE, notifying OBS.
-When OVERWRITE is nil, only fill missing keys."
-  (when src-table
-    (maphash (lambda (key val)
-               (when (or overwrite (not (gethash key dst-table)))
-                 (djot--obs-def obs dst-table key src-table nil)
-                 (puthash key val dst-table)))
-             src-table)))
-
-(defun djot--pass1-bubble-notes (oscope table obs)
-  "Bubble nested footnote TABLE into OSCOPE's nested bucket in O(1) if empty."
-  (when table
-    (let ((nested (djot--fn-scope-nested oscope)))
-      (if (or (null nested) (zerop (hash-table-count nested)))
-          (setf (djot--fn-scope-nested oscope) table)
-        (djot--pass1-merge-notes table nested nil obs)))))
+(defun djot--pass1-merge-notes (tables notes obs)
+  "Complete NOTES from reversed TABLES in scope opening order.
+Report transfers to OBS.  Direct definitions already in NOTES win,
+then the earliest enclosing scope that defines a given label."
+  (dolist (table (nreverse tables))
+    (maphash (lambda (key body)
+               (unless (gethash key notes)
+                 (djot--obs-def obs notes key table nil)
+                 (puthash key body notes)))
+             table)))
 
 (defun djot--pass1-close-frame (bs &optional div-close-beg div-close-end)
   "Pop and finalize the innermost open container frame in BS.
@@ -2012,17 +2005,11 @@ DIV-CLOSE-BEG and DIV-CLOSE-END record the closing fence for a div."
               (cscope (djot--cframe-extra cf))
               (body (vconcat (nreverse (cdr out))))
               (label (djot--fn-scope-label cscope))
-              (direct (or (djot--fn-scope-direct oscope)
-                          (setf (djot--fn-scope-direct oscope)
-                                (make-hash-table :test #'equal :size 4))))
+              (direct (djot--fn-scope-direct oscope))
               (obs (djot--bstate-observer bs)))
          (djot--obs-def obs direct label (djot--bstate-src bs)
                         (djot--fn-scope-pos cscope))
          (puthash label body direct)
-         (djot--pass1-bubble-notes
-          oscope (djot--fn-scope-direct cscope) obs)
-         (djot--pass1-bubble-notes
-          oscope (djot--fn-scope-nested cscope) obs)
          ;; Emit a source-only footnote-def marker in parent's output stream.
          (let ((pout (djot--cframe-out parent))
                (nbeg (djot--fn-scope-pos cscope))
@@ -2186,6 +2173,16 @@ Return the new body column if a list opened, or nil."
                                  findent)
            nil (cadr ap) (cddr ap)))))
 
+(defun djot--pass1-register-note-table (bs)
+  "Register the enclosing note's definitions on its first child in BS.
+The document collects the tables in reverse scope opening order."
+  (let ((scope (djot--cframe-extra (djot--pass1-note-owner bs))))
+    (unless (djot--fn-scope-direct scope)
+      (let ((table (make-hash-table :test #'equal :size 4))
+            (doc (djot--cframe-extra (aref (djot--bstate-cstack bs) 0))))
+        (setf (djot--fn-scope-direct scope) table)
+        (push table (djot--fn-scope-nested doc))))))
+
 (defun djot--pass1-open-footnote (bs cf match fpos col line-end)
   "Open a `footnote-def' in BS/CF for MATCH at FPOS (COL..LINE-END).
 Return the new body column offset."
@@ -2203,6 +2200,8 @@ Return the new body column offset."
               :kind 'footnote-def :indent indent :min-indent (1+ indent)
               :same-line-col sbase :same-line-body body
               :out (cons 0 nil) :last-end line-end :extra scope)))
+    (when (djot--pass1-in-note-p bs)
+      (djot--pass1-register-note-table bs))
     (djot--pass1-note-def-beg cf abeg)
     (setf (djot--cframe-prev-table cf) nil)
     (djot--cstack-push bs nf)
@@ -2803,8 +2802,7 @@ Return (BLOCKS-VECTOR . CTX)."
     (djot--pass1-unwind-to bs 1)
     ;; Merge nested footnote definitions without overriding direct ones.
     (when-let* ((nested (djot--fn-scope-nested doc-scope)))
-      (when (> (hash-table-count nested) 0)
-        (djot--pass1-merge-notes nested notes nil observer)))
+      (djot--pass1-merge-notes nested notes observer))
     (let* ((ctx (djot--make-ctx :links links :footnotes notes
                                 :used-ids used-ids :src src
                                 :no-final-lf no-lf :observer observer))

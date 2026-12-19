@@ -255,8 +255,7 @@ Full `defsubst' interception applies when `djot.el' is interpreted."
         (setf (djot--bstate-line-no bs) (1+ (djot--bstate-line-no bs)))))
     (djot--pass1-unwind-to bs 1)
     (when-let* ((nested (djot--fn-scope-nested doc-scope)))
-      (when (> (hash-table-count nested) 0)
-        (djot--pass1-merge-notes nested notes nil nil)))
+      (djot--pass1-merge-notes nested notes nil))
     (let* ((ctx (djot--make-ctx :links links :footnotes notes
                                 :used-ids used-ids :src src
                                 :no-final-lf no-lf :observer nil))
@@ -1265,6 +1264,42 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
         (should (= n (cl-count '(start link (:href nil :attrs nil))
                                events :test #'equal)))
         (should (zerop count))))))
+
+(ert-deftest djot-invariants-nested-note-transfers ()
+  "Do not recopy every descendant at each enclosing footnote."
+  (let* ((n 32)
+         (doc (concat "[^32]\n\n"
+                      (mapconcat (lambda (i) (format "[^%d]: " i))
+                                 (number-sequence 1 n) "")
+                      "last"))
+         (moves 0)
+         (observer (djot--make-observer
+                    nil nil (lambda (_table _key source _pos)
+                              (when (hash-table-p source)
+                                (cl-incf moves)))))
+         (ctx (cdr (djot--block-parse doc observer))))
+    (should (= (hash-table-count (djot--ctx-footnotes ctx)) n))
+    (should (member '(str "last") (djot-parse doc)))
+    (should (<= moves n))))
+
+(ert-deftest djot-invariants-note-winners ()
+  "Preserve definition priority and locations when flattening nested notes."
+  (with-temp-buffer
+    (insert "[^d] [^s] [^n]\n\n"
+            "[^a]:\n  [^n]: first\n\n  [^deep]:\n    [^n]: inner\n\n"
+            "    [^s]: early\n\n  [^n]: last\n\n"
+            "[^b]:\n  [^s]: later\n\n  [^d]: hidden\n\n[^d]: root")
+    ;; Direct definitions win.  Within one scope the last definition
+    ;; wins, but distinct nested scopes are tried in opening order.
+    (let ((defs (djot--xref-definitions-table))
+          (events (djot-buffer-events)))
+      (dolist (entry '(("[^d]" . "root") ("[^s]" . "early") ("[^n]" . "last")))
+        (goto-char (gethash (car entry) defs))
+        (should (equal (buffer-substring (point) (line-end-position))
+                       (concat (car entry) ": " (cdr entry))))
+        (should (member (list 'str (cdr entry)) events)))
+      (dolist (loser '("first" "inner" "later" "hidden"))
+        (should-not (member (list 'str loser) events))))))
 
 (provide 'djot-invariants)
 ;;; djot-invariants.el ends here
