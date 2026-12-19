@@ -3,7 +3,7 @@
 ## 接手时
 
 1. 先看 `git status --short --branch` 和 `git log -3 --oneline`，区分已有改动和本次工作。保留用户未提交的文件。
-2. 读[当前开发清单](docs/roadmap2.zh-CN.md)的“下一项”和对应验收条件（第一轮清单已归档于[roadmap.zh-CN.md](docs/roadmap.zh-CN.md)）。用户说“继续”时，按清单一次推进一项。用户另有指定时按当次要求做。
+2. 读[当前开发清单](docs/roadmap3.zh-CN.md)的“下一项”和对应验收条件（第一、二轮清单已分别归档于[roadmap.zh-CN.md](docs/roadmap.zh-CN.md)和[roadmap2.zh-CN.md](docs/roadmap2.zh-CN.md)）。用户说“继续”时，按清单一次推进一项。用户另有指定时按当次要求做。
 3. 改接口前看 [README](README.md)，改解析器或编辑缓存前看[维护者架构指南](docs/architecture.zh-CN.md)相关章节。若本地有 `scratch/HANDOFF.md`，它是早期实验记录，当前行为以源码和测试为准。
 
 追查代码由来时，先看[提交索引](docs/history/provenance.zh-CN.md)和[复核原则](docs/roadmap.zh-CN.md#复核原则)。区分当时的说明、今天复现的行为和对原始动机的推断。
@@ -55,6 +55,6 @@ if (-not $emacs) { throw '请设置 EMACS 或配置本地 djot.emacs' }
 
 ## 收尾与交接
 
-- 只在[当前开发清单](docs/roadmap2.zh-CN.md)维护进度。通过验收后勾选，写下日期、验证结果或提交号，并同步更新“下一项”。未完成时记录阻塞原因和可复现步骤。不要把后续任务需要的证据只留在聊天或临时目录里。
+- 只在[当前开发清单](docs/roadmap3.zh-CN.md)维护进度。通过验收后勾选，写下日期、验证结果或提交号，并同步更新“下一项”。未完成时记录阻塞原因和可复现步骤。不要把后续任务需要的证据只留在聊天或临时目录里。
 - 向用户说明改动、验证范围、回退和未验证项，区分本地测试与远程 CI。按用户要求提交或推送，提交与推送分开处理。
 - 暂存时逐项核对路径。`scratch/HANDOFF.md`、`scratch/`、本地研究或预览 HTML 和编译产物不随常规改动提交。保留 `codex/event-vector` 实验分支及其关联工作区用于对照。
