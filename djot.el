@@ -1501,7 +1501,7 @@ Return (ATTRS FINAL-NEXT-POS . FINAL-END) or nil."
                     (cons final-next final-end)))))))))
 
 (defun djot--block-line-kind (str pos end &optional next-pos cstack cdepth)
-  "Classify nonblank STR[POS..END) for lazy continuation and heading checks.
+  "Classify nonblank STR[POS..END) for lazy or heading continuation.
 When NEXT-POS, CSTACK and CDEPTH are given, recognize multiline block
 attributes.  Return `paragraph', `caption', `container', a code fence
 match, or nil."

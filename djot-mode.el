@@ -548,7 +548,7 @@ or (TEXT LINE-MAP BODY-BEG BODY-END)."
                       body-beg body-end))))))))))
 
 (defun djot--code-block-fontify-runs (mode text line-map body-beg)
-  "Fontify TEXT in MODE and return buffer-relative runs or `fallback'.
+  "Fontify TEXT in MODE and return face intervals or `fallback'.
 Each run is `(BEG END . FACE)' in the source buffer's coordinates."
   (let ((buf (djot--fontify-buffer-for-mode mode))
         (djot--fontifying-code-block t))
@@ -604,8 +604,8 @@ Each run is `(BEG END . FACE)' in the source buffer's coordinates."
         (error 'fallback)))))
 
 (defun djot--code-block-cached-runs (mode beg from end close)
-  "Return cached `(RUNS LINE-MAP BODY-BEG BODY-END)' or `fallback'.
-Fontifies fence BEG..END (opener BEG..FROM, closer CLOSE) in MODE."
+  "Return highlighting in MODE for BEG..END (opener to FROM, closer CLOSE).
+Cache `(RUNS LINE-MAP BODY-BEG BODY-END)' or `fallback' per buffer tick."
   (let* ((tick (buffer-chars-modified-tick))
          (table (if (eq tick (car djot--code-fontify-cache))
                     (cdr djot--code-fontify-cache)
@@ -767,7 +767,7 @@ The closing suffix includes the destination of a link or image."
 (defvar font-lock-end)
 
 (defun djot--font-lock-extend ()
-  "Extend a Font Lock request to cover pending source changes.
+  "Extend the Font Lock region to include text awaiting repaint.
 On the first request there are no old faces to repair.  Read nested
 positions only for the requested portion of the buffer."
   (let* ((tick (buffer-chars-modified-tick))
@@ -902,7 +902,7 @@ return after a jump.  Widen if the destination is outside narrowing."
      (t (djot--follow-file target)))))
 
 (defun djot--xref-backend ()
-  "Return the Djot xref backend when the buffer uses `djot-mode'."
+  "Return the Djot xref backend in `djot-mode' and derived modes."
   (and (derived-mode-p 'djot-mode) 'djot))
 
 (defun djot--xref-summary (buffer pos)

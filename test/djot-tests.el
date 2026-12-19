@@ -5738,6 +5738,10 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "::::\n> :::\n> ::::\n\nz\n::::\n")
                  (concat "<div>\n<blockquote>\n<div>\n</div>\n"
                          "</blockquote>\n<p>z</p>\n</div>\n")))
+  ;; A wider fence with no exact match closes the nearest of two ties.
+  (should (equal (djot-render-html "::: a\n::: b\n::::\nx")
+                 (concat "<div class=\"a\">\n<div class=\"b\">\n</div>\n"
+                         "<p>x</p>\n</div>\n")))
   (should (equal (djot-render-html ":::: x\n::: y\n::: z\n::::\nout\n")
                  (concat "<div class=\"x\">\n<div class=\"y\">\n"
                          "<div class=\"z\">\n</div>\n</div>\n</div>\n"
@@ -5783,6 +5787,8 @@ and complete source path, allowing for the shift of the suffix."
       (should (equal (djot-render-html doc) (cdr pair)))
       (should (equal (djot-events-to-html events) (cdr pair)))
       (should (equal events saved))))
+  (should (string-prefix-p "<ul class=\"task-list b\">\n"
+                           (djot-render-html "{CLASS=b}\n- [ ] x")))
   (should (string-prefix-p "<ul class=\"task-list b c\">\n"
                            (djot-render-html "{CLASS=b .c}\n- [ ] x"))))
 
@@ -5801,6 +5807,9 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "{ID=X}\n# H\n\n[H][]")
                  (concat "<section id=\"H\">\n<h1 ID=\"X\">H</h1>\n"
                          "<p><a href=\"#H\">H</a></p>\n</section>\n")))
+  (let ((html (djot-render-html "[^n]{#fn1}\n\n[^n]: note")))
+    (should (string-search "<li id=\"fn1\">" html))
+    (should-not (string-search "<sup id=\"fn1\">" html)))
   (let ((doc (concat "[^n]{#x ID=y HREF=u ROLE=v .a CLASS=b} "
                      "[^n]{ID=z #w}\n\n[^n]: note")))
     (should (string-prefix-p
@@ -5849,6 +5858,8 @@ and complete source path, allowing for the shift of the suffix."
   "Require the container prefix on attribute continuation lines."
   (should (member '(start paragraph (("class" . "x b")))
                   (djot-parse "- {.x\n  .b}\n  ab\n")))
+  (should (member '(start paragraph (("class" . "a b")))
+                  (djot-parse "- > - {.a\n  >    .b}\n  >   text")))
   (should (equal (djot-render-html "> {.x\n .b}\n> ab\n")
                  "<blockquote>\n<p>\nab</p>\n</blockquote>\n")))
 
@@ -5859,13 +5870,39 @@ and complete source path, allowing for the shift of the suffix."
                    "<dl>\n<dt></dt>\n<dd>\n</dd>\n</dl>\n"))))
 
 (ert-deftest djot-test-inline-slice-boundaries ()
-  "Respect a closing delimiter and a cell containing just an escaped pipe."
+  "Keep markers inside their slice, including cells with escaped pipes."
+  (let ((ctx (cdr (djot--block-parse ""))))
+    (should (equal (djot--parse-inlines "plain!" ctx 1 4) '((str "lai"))))
+    (should (equal (djot--parse-inlines "..." ctx 0 2) '((str "..")))))
   (should (equal (djot-render-html "{---}") "<p><del>-</del></p>\n"))
   (with-temp-buffer
     (insert "|\\||\n")
     (goto-char 3)
     (should (equal (car (last (djot-source-path-at-point)))
                    '(:type table-cell :beg 3 :end 4)))))
+
+(ert-deftest djot-test-heading-separator-limits ()
+  "Treat both ends of the Unicode ranges as ID separators."
+  (let ((doc "# A\u2000B\u200aC\ufeffD"))
+    (should (equal (car (djot-parse doc))
+                   '(start section (("id" . "A-B-C-D")))))))
+
+(ert-deftest djot-test-caption-escaped-space ()
+  "The multibyte caption cache retains an escaped space only at EOF."
+  (let ((doc "|a|\n^ 中\\ "))
+    (should (string-search "<caption>中&nbsp;</caption>"
+                           (djot-render-html doc)))
+    (should (string-search "<caption>中<br>\n</caption>"
+                           (djot-render-html (concat doc "\n"))))))
+
+(ert-deftest djot-test-link-label-edges ()
+  "Empty labels and failed attribute scans preserve event boundaries."
+  (should (equal (djot-parse "[]()")
+                 '((start paragraph nil) (start link (:href "" :attrs nil))
+                   (end link) (end paragraph))))
+  ;; The closing bracket immediately follows the end of the comment.
+  (should (equal (djot-render-html "[a{%b%](u)")
+                 "<p><a href=\"u\">a{%b%</a></p>\n")))
 
 (ert-deftest djot-test-attribute-groups-in-gaps ()
   "Join groups after a run without attaching them to previous fragments."
@@ -5874,6 +5911,95 @@ and complete source path, allowing for the shift of the suffix."
                          "<span class=\"a\">z</span></strong></p>\n")))
   (should (equal (djot-render-html "p {_k=v_}{.a}")
                  "<p>p <em class=\"a\">k=v</em></p>\n")))
+
+(ert-deftest djot-test-html-flush-boundaries ()
+  "Preserve a note's last paragraph and a list item's final newline."
+  ;; Event 1024 ends a paragraph just before its backlink is inserted.
+  (let ((html (djot-render-html
+               (concat "A[^n]\n\n[^n]: " (make-string (* 3 1016) ?.) "\n"))))
+    (should (string-suffix-p
+             (concat "…<a href=\"#fnref1\" role=\"doc-backlink\">"
+                     "\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")
+             html)))
+  ;; Here the item opener was flushed and only an empty raw block follows.
+  (should (string-suffix-p
+           "<ul>\n<li>\n</li>\n</ul>\n"
+           (djot-render-html
+            (concat (make-string (* 3 1020) ?.) "\n\n- ~~~ =html\n  ~~~"))))
+  (should (string-search
+           "\nx<a href=\"#fnref1\" role=\"doc-backlink\">"
+           (djot-render-html "A[^n]\n\n[^n]: ~~~ =html\n  x</p>\n  ~~~"))))
+
+(ert-deftest djot-test-html-handoff-siblings ()
+  "Resume at the right nesting level before rendering a sibling."
+  (should (equal (djot-test--render-rest "1. |a|\n   |-|" 7)
+                 "</tr>\n</table>\n</li>\n</ol>\n"))
+  (should (equal (djot-test--render-rest "- ::: x\n  a\n  :::\n  b" 7)
+                 "b\n</li>\n</ul>\n"))
+  (let ((doc "![a ![b](u)\nc\\\n:smile:\"d\"`<q>`{=html}](v) z"))
+    (should (equal (djot-render-html doc)
+                   "<p><img alt=\"a b\nc\nd&lt;q&gt;\" src=\"v\"> z</p>\n"))
+    (should (equal (djot-test--render-rest doc 2) " z</p>\n"))))
+
+(ert-deftest djot-test-export-title-fallback ()
+  "Prefer the first nonempty H1 and otherwise the first nonempty heading."
+  (should (string-search "<title>B</title>"
+                         (djot-export-html "## B\n\n## C")))
+  (should (string-search "<title>Z</title>"
+                         (djot-export-html "#\n\n# Z")))
+  (should (string-search "<title></title>"
+                         (djot-export-html "# Z" '(:title nil)))))
+
+(ert-deftest djot-test-list-item-escaped-eof-edit ()
+  "A local item edit keeps just one escaped space at EOF."
+  (with-temp-buffer
+    (insert "- a x\\   ")
+    (djot-incremental-mode 1)
+    (djot-buffer-events)
+    (let ((ctx (djot-t--ctx)))
+      (goto-char 5)
+      (insert "Y")
+      (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+      (should (eq ctx (djot-t--ctx))))))
+
+(ert-deftest djot-test-prose-span-final-lf ()
+  "A replacement reaching EOF may consume the last paragraph's LF."
+  (with-temp-buffer
+    (insert "a\n\nb\n")
+    (djot-incremental-mode 1)
+    (djot-buffer-events)
+    (let ((ctx (djot-t--ctx)))
+      (combine-change-calls 1 (point-max)
+        (erase-buffer)
+        (insert "a\n\nba"))
+      (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+      (should (eq ctx (djot-t--ctx))))))
+
+(ert-deftest djot-test-prose-heading-damage ()
+  "Inserting a heading marker can affect a link in a later paragraph."
+  (with-temp-buffer
+    (insert "H\n\n[H][]")
+    (djot-incremental-mode 1)
+    (djot--edit-take-damage)
+    (goto-char 1)
+    (insert "# ")
+    (should-not (djot--edit-provisional-damage 1 3))
+    (should (member '(start link (:href "#H" :attrs nil))
+                    (djot-buffer-events)))))
+
+(ert-deftest djot-test-adjacent-link-ranges ()
+  "Half-open siblings do not form an ancestor chain at their shared edge."
+  (with-temp-buffer
+    (insert "[a](u)[b](v)!")
+    (djot-incremental-mode 1)
+    (let ((rows (cdr (djot--source-index 1 (point-max) 'paragraph))))
+      (should-not (djot--srow-parent (aref rows 1))))
+    (goto-char 1)
+    (should (equal (djot--link-at-point) "u"))
+    (goto-char 7)
+    (should (equal (djot--link-at-point) "v"))
+    (goto-char 13)
+    (should-not (djot--link-at-point))))
 
 (ert-deftest djot-test-nested-label-offsets ()
   "Restore the outer target after a nested image across CRLF and prefixes."

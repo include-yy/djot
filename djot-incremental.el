@@ -244,7 +244,7 @@ Check both ends against the old index before discarding it."
       (and (eq (char-after) ?\r) (= (1+ (point)) (line-end-position)))))
 
 (defun djot--buf-all-indented-p (beg end)
-  "Return non-nil when every line in BEG..END starts with horizontal space."
+  "Return non-nil if all lines in BEG..END begin with horizontal space."
   (goto-char beg)
   (let ((ok t))
     (while (and ok (< (point) end))
@@ -254,7 +254,7 @@ Check both ends against the old index before discarding it."
     ok))
 
 (defun djot--buf-quote-lines-p (beg end)
-  "Return non-nil when every line in BEG..END starts with `>' or `> '."
+  "Return non-nil if all lines in BEG..END start with `> ' or equal `>'."
   (goto-char beg)
   (let ((ok t))
     (while (and ok (< (point) end))
