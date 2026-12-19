@@ -749,10 +749,6 @@ Write a temporary file beside the destination before replacing it."
 
 ;;;; Standalone HTML5 Page Export
 
-(defgroup djot nil
-  "Editing and exporting Djot documents."
-  :group 'text)
-
 (defcustom djot-export-language nil
   "Default language tag for the `<html lang=\"...\">' attribute in exports.
 Plain text; escaped as an HTML attribute when non-nil and non-empty."

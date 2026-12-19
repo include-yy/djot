@@ -108,10 +108,6 @@ Work backwards so children are complete when their parent is visited."
 
 ;;;; Parser-driven Font Lock
 
-(defgroup djot nil
-  "Editing Djot documents."
-  :group 'text)
-
 (defcustom djot-fontify-code-blocks t
   "When non-nil, fontify fenced code blocks using their language's major mode.
 Set to nil to render all fenced code blocks uniformly with `djot-code'."

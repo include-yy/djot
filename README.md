@@ -8,7 +8,7 @@ Requires **Emacs 30.1 or later**. Native compilation is optional.
 
 ## Features
 
-- **Pure Emacs Lisp** — zero external dependencies (uses only built-in `cl-lib` and `oclosure`), clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
+- **Pure Emacs Lisp** — zero external dependencies (uses only built-in `cl-lib`, `subr-x`, and Emacs 29+ `oclosure`), clean byte-compilation (`byte-compile-warnings t` with 0 warnings).
 - **Pull-style event stream** — after a document-wide scan, read events one block at a time with `djot-parser-create` and `djot-parser-next`, or collect all events with `djot-parse`.
 - **Interactive Emacs commands** — `M-x djot-render-buffer`, `M-x djot-render-region`, `M-x djot-render-file`, `M-x djot-export`, and `M-x djot-export-file`.
 - **Optional [Djot major mode](#editing-djot-files)** — jump to sections with Imenu, fold them with Outline, highlight markup with Font Lock, select or narrow to a top-level block and preview the accessible text.
@@ -473,15 +473,22 @@ Sanitize untrusted output before embedding it in a page.
 |---|---|
 | `(djot-render-html str)` | Returns the HTML fragment as a string. |
 | `(djot-parse str)` | Returns the complete, read-only event list in document order. |
-| `(djot-parser-create str)` | Returns a fresh pull parser. It scans for document-wide definitions and heading IDs up front, then reads blocks on demand. |
-| `(djot-parser-next parser)` | Consumes one read-only event. Repeated calls at EOF return `nil`. |
+| `(djot-parser-create str)` | Returns a fresh callable `djot-parser` (`oclosure`). It runs Pass 1 to build block IR, definitions and heading IDs up front, then expands blocks on demand. |
+| `(djot-parser-p obj)` | Returns non-nil when `obj` is a `djot-parser` cursor created by `djot-parser-create`. |
+| `(djot-parser-next parser)` / `(funcall parser)` | Consumes one read-only event. Repeated calls at EOF return `nil`. |
 | `(djot-events-to-html events)` | Renders a reusable event list or [consumes a parser from its current position](#switching-from-pull-to-html). Returns `""` for `nil` or an exhausted parser. |
 | `(djot-render-region beg end)` | Parses `[beg, end)` as a separate document. Displays the fragment in `*djot-html*` and returns that buffer. |
 | `(djot-render-buffer)` | Displays the accessible part of the current buffer in `*djot-html*` and returns that preview buffer. Narrowing excludes definitions outside the restriction. |
 | `(djot-render-file input-file &optional output-file)` | Reads UTF-8, writes a UTF-8 fragment with LF endings and returns the output file name. Relative names stay relative. By default, replaces the last extension with `.html` or appends it if absent. |
-| `(djot-export-html source &optional options)` | Wraps a Djot string, event list or Pull parser in a standalone UTF-8 HTML5 page. Supports `:title` (escaped plain text, defaulting to the first heading), `:lang` (escaped attribute) and verbatim raw HTML `:head`, `:preamble` and `:postamble`. |
+| `(djot-export-html source &optional options)` | Wraps a Djot string, event list or Pull parser in a standalone UTF-8 HTML5 page. Supports `:title` (escaped plain text), `:default-title` (fallback when `:title` and document headings are absent), `:lang` (escaped attribute) and verbatim raw HTML `:head`, `:preamble` and `:postamble`. |
 | `(djot-export &optional output-file options)` | Exports the accessible text of the current buffer (including unsaved edits; narrowed text as a standalone document) as a UTF-8 HTML5 page using atomic replacement. |
 | `(djot-export-file input-file &optional output-file options)` | Reads UTF-8 `input-file` and writes a standalone UTF-8 HTML5 page with the same default naming and overwrite protection as `djot-render-file`. |
+
+Default export options can be configured via `defcustom` in the `djot`
+customization group: `djot-export-language`, `djot-export-head`,
+`djot-export-preamble`, and `djot-export-postamble`. Explicit plist entries in
+`options` override the corresponding customization variables (pass `nil` to
+clear a configured default for a single export).
 
 The preview commands accept read-only source buffers and respect narrowing.
 They reuse `*djot-html*` and refuse to replace it if it is read-only,

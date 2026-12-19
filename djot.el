@@ -52,6 +52,10 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(defgroup djot nil
+  "Djot markup parsing, export, and editing."
+  :group 'text)
+
 ;;;; Observer Hooks
 
 ;; Optional explicit parse observer passed via `djot--ctx' instead of
@@ -105,7 +109,9 @@ or `ref', with direct typed slot accessors for fast nil checks."
        (funcall ,fn ,type ,text ,smap ,beg ,end ,from ,to))))
 
 (defmacro djot--obs-ref (ref-fn smap text beg end cell)
-  "Report reference in TEXT[BEG..END) with SMAP and event CELL to REF-FN."
+  "Report reference in TEXT[BEG..END) with SMAP and event CELL to REF-FN.
+For deferred implicit references, (car CELL) starts nil and is filled
+once the enclosing label finishes."
   (let ((fn (gensym "fn-")))
     `(when-let* ((,fn ,ref-fn))
        (funcall ,fn ,text ,smap ,beg ,end ,cell))))
@@ -1062,17 +1068,18 @@ When WITH-MAPS is non-nil, each cell is (TEXT . SMAP) offset by BASE."
       (let* ((start (1+ first))
              (end (djot--table-final-pipe line start lim)))
         (when end
-          (let* ((sep (and (memq (aref line start) '(?- ?:))
-                           (djot--table-separator-alignments line start end)))
-                 (escaped (djot--find-char line ?\\ start (1+ end))))
-            (cond
-             (sep (cons 'sep sep))
-             ;; Validation skips every escaped character.  Cell splitting
-             ;; unescapes only pipes, so backslashes need a separate check.
-             ((or (not escaped) (djot--table-end-visible-p line start end))
-              (let ((cells (djot--split-table-cells
-                            line start end escaped with-maps base)))
-                (and cells (cons 'row cells)))))))))))
+          (let ((sep (and (memq (aref line start) '(?- ?:))
+                          (djot--table-separator-alignments line start end))))
+            (if sep
+                (cons 'sep sep)
+              ;; Validation skips every escaped character.  Cell splitting
+              ;; unescapes only pipes, so backslashes need a separate check.
+              (let ((escaped (djot--find-char line ?\\ start (1+ end))))
+                (when (or (not escaped)
+                          (djot--table-end-visible-p line start end))
+                  (let ((cells (djot--split-table-cells
+                                line start end escaped with-maps base)))
+                    (and cells (cons 'row cells))))))))))))
 
 (defun djot--link-def-match (line &optional start end)
   "Match a Djot link reference definition `[label]: url' in LINE[START..END).
@@ -2547,7 +2554,7 @@ closed, or nil if the stack top is not a `list'."
            (djot--pass1-close-frame bs))
          (djot--pass1-handle-blank bs))
 
-        ;; Case D: Mismatched container on a nonblank line — check lazy cont.
+        ;; Case D: Mismatched container on a nonblank line -- check lazy cont.
         ((and (not all-matched)
               leaf
               (memq (djot--leaf-kind leaf)
@@ -3395,9 +3402,9 @@ TAIL-LENGTH bounds the final source fragment of a combined text event."
          (_ "")))
      events "")))
 
-;; Body HTML renders "hi" as “hi”.  For !["hi"](u), `djot--push-image'
+;; Body HTML renders "hi" as curly quotes.  For !["hi"](u), `djot--push-image'
 ;; uses hi as the alt text.  For ["hi"][], `djot--reference-start' looks
-;; up hi while the link still displays “hi”.  Both derive their plain
+;; up hi while the link still displays curly quotes.  Both derive their plain
 ;; text with `djot--label-piece'.  Only lookup normalizes whitespace.
 (defsubst djot--label-piece (event)
   "Return EVENT's literal contribution to label text, or nil to omit it."
@@ -3744,7 +3751,7 @@ Keep any unclosed prefix on OPEN for later, staggered closers."
   pairs heads stack brackets pending replay)
 
 (defun djot--pair-close-paren (st str i after)
-  "Handle closing `)' at I in STR for delimiter index state ST."
+  "Handle closing `)' at I in STR (next pos AFTER) for delimiter index ST."
   (let ((heads (djot--pidx-heads st))
         (pending (djot--pidx-pending st)))
     (cond
@@ -4142,6 +4149,8 @@ until a complex case."
          (ref-fn (djot--istate-ref-fn st))
          (smap (djot--istate-smap st)))
     (cond
+     ;; For `![^a](u)', skip this branch so `!' stays literal and `[^a]'
+     ;; parses as a footnote reference on the next iteration.
      ((and note (not image))
       (djot--flush-text run-start i str chunks events)
       (let ((group (djot--inline-attrs str after len pairs)))
@@ -4301,56 +4310,60 @@ until a complex case."
 (defmacro djot--inline-enter-child
     (st frames ref-depth label-kind beg i len active-gaps in-gap)
   "Push a pending child slice from ST onto FRAMES and enter it."
-  `(when-let* ((closer (and ,st (djot--istate-child-closer ,st))))
-     (let ((cstart (djot--istate-child-start ,st))
-           (cend (djot--istate-child-end ,st))
-           (cresume (djot--istate-child-resume ,st))
-           (deferred (djot--istate-deferred ,st))
-           (run-gaps (djot--istate-run-gaps ,st)))
-       (setf (djot--istate-child-closer ,st) nil
-             (djot--istate-deferred ,st) nil
-             (djot--istate-run-gaps ,st) nil)
-       (push (djot--make-iframe closer cresume ,beg ,len ,in-gap
-                                ,label-kind deferred ,active-gaps)
-             ,frames)
-       (when deferred (setq ,ref-depth (1+ ,ref-depth)))
-       (cond ((eq (cadr closer) 'image) (setq ,label-kind 'image))
-             ((and deferred (not ,label-kind))
-              (setq ,label-kind 'reference)))
-       (setq ,beg cstart ,i cstart ,len cend
-             ,active-gaps run-gaps ,in-gap nil)
-       (setf (djot--istate-beg ,st) ,beg
-             (djot--istate-len ,st) ,len))))
+  (let ((s (gensym "st-")))
+    `(let ((,s ,st))
+       (when-let* ((closer (and ,s (djot--istate-child-closer ,s))))
+         (let ((cstart (djot--istate-child-start ,s))
+               (cend (djot--istate-child-end ,s))
+               (cresume (djot--istate-child-resume ,s))
+               (deferred (djot--istate-deferred ,s))
+               (run-gaps (djot--istate-run-gaps ,s)))
+           (setf (djot--istate-child-closer ,s) nil
+                 (djot--istate-deferred ,s) nil
+                 (djot--istate-run-gaps ,s) nil)
+           (push (djot--make-iframe closer cresume ,beg ,len ,in-gap
+                                    ,label-kind deferred ,active-gaps)
+                 ,frames)
+           (when deferred (setq ,ref-depth (1+ ,ref-depth)))
+           (cond ((eq (cadr closer) 'image) (setq ,label-kind 'image))
+                 ((and deferred (not ,label-kind))
+                  (setq ,label-kind 'reference)))
+           (setq ,beg cstart ,i cstart ,len cend
+                 ,active-gaps run-gaps ,in-gap nil)
+           (setf (djot--istate-beg ,s) ,beg
+                 (djot--istate-len ,s) ,len))))))
 
 (defmacro djot--inline-exit-frame
     (st frames ctx ref-depth labels events beg i len
         active-gaps in-gap label-kind)
   "Close the top frame of FRAMES, advancing to the next run-gap or resuming."
-  `(let* ((fr (car ,frames))
-          (closer (djot--iframe-closer fr))
-          (reference (djot--iframe-deferred fr)))
-     (push closer ,events)
-     (when reference
-       (setq ,ref-depth (1- ,ref-depth)
-             ,labels (djot--finish-reference
-                      reference ,events ,ctx ,labels (> ,ref-depth 0))))
-     ;; A run stays on its frame until all inner pairs close.
-     (while (and ,active-gaps (not (car ,active-gaps)))
+  (let ((s (gensym "st-")))
+    `(let* ((,s ,st)
+            (fr (car ,frames))
+            (closer (djot--iframe-closer fr))
+            (reference (djot--iframe-deferred fr)))
        (push closer ,events)
-       (pop ,active-gaps))
-     (if ,active-gaps
-         (let ((gap (pop ,active-gaps)))
-           (setq ,beg (car gap) ,i ,beg ,len (cdr gap) ,in-gap t))
-       (pop ,frames)
-       (setq ,i (djot--iframe-resume fr)
-             ,beg (djot--iframe-beg fr)
-             ,len (djot--iframe-len fr)
-             ,in-gap (djot--iframe-in-gap fr)
-             ,label-kind (djot--iframe-label-kind fr)
-             ,active-gaps (djot--iframe-active-gaps fr)))
-     (when ,st
-       (setf (djot--istate-beg ,st) ,beg
-             (djot--istate-len ,st) ,len))))
+       (when reference
+         (setq ,ref-depth (1- ,ref-depth)
+               ,labels (djot--finish-reference
+                        reference ,events ,ctx ,labels (> ,ref-depth 0))))
+       ;; A run stays on its frame until all inner pairs close.
+       (while (and ,active-gaps (not (car ,active-gaps)))
+         (push closer ,events)
+         (pop ,active-gaps))
+       (if ,active-gaps
+           (let ((gap (pop ,active-gaps)))
+             (setq ,beg (car gap) ,i ,beg ,len (cdr gap) ,in-gap t))
+         (pop ,frames)
+         (setq ,i (djot--iframe-resume fr)
+               ,beg (djot--iframe-beg fr)
+               ,len (djot--iframe-len fr)
+               ,in-gap (djot--iframe-in-gap fr)
+               ,label-kind (djot--iframe-label-kind fr)
+               ,active-gaps (djot--iframe-active-gaps fr)))
+       (when ,s
+         (setf (djot--istate-beg ,s) ,beg
+               (djot--istate-len ,s) ,len)))))
 
 (defmacro djot--inline-call-reader (st init-form fn &rest args)
   "Ensure ST via INIT-FORM, invoke reader FN with ARGS, and sync cursor.
@@ -4537,7 +4550,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
 (oclosure-define (djot-parser (:predicate djot-parser-p))
   "Pull parser cursor for a Djot document.
 Consume events with `djot-parser-next', `funcall', or `djot-events-to-html'."
-  src ctx blocks state)
+  ctx blocks state)
 
 (defsubst djot--plain-string (str)
   "Return STR without text properties, avoiding a copy when already plain."
@@ -4657,8 +4670,7 @@ Optional OBSERVER is a `djot--observer' oclosure passed when parsing."
                  :blocks blocks :cursor 0 :events nil
                  :ctx ctx :sections nil :phase 'blocks
                  :footnotes nil :batch-head nil)))
-    (oclosure-lambda (djot-parser (src src) (ctx ctx) (blocks blocks)
-                                  (state state))
+    (oclosure-lambda (djot-parser (ctx ctx) (blocks blocks) (state state))
         ()
       (djot--pstate-next state))))
 
