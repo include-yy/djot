@@ -22,6 +22,7 @@
 (require 'djot)
 
 (declare-function djot-bench-depth-input "bench-depth" (family n))
+(declare-function djot--pstate-events "djot" (state))
 
 (defconst djot-bench--families
   '((literal-tags    160 djot--push-inlines)
@@ -61,23 +62,23 @@
     (delimiter-run    40 djot--inline-pairs)
     (paired-run      500 djot--inline-pairs)
     (staggered-run   500 djot--inline-pairs)
-    (braced-markup   100 djot--inline-pairs)
-    (heading-notes   160 djot--heading-match)
+    (braced-markup   100 djot--inline-read-brace)
+    (heading-notes   160 djot--heading-bounds)
     (nested-divs      20 djot--div-fence-match)
     (flat-divs        20 djot--div-fence-match)
-    (nested-quotes    20 djot--read-blocks)
-    (deep-quote-lines 20 djot--read-blocks)
-    (nested-lists     20 djot--read-blocks)
-    (list-lazy        20 djot--read-blocks)
-    (list-indented   250 djot--read-blocks)
-    (list-paragraphs 250 djot--read-blocks)
-    (mixed-prefixes   20 djot--read-blocks)
-    (caption-rows    100 djot--parse-table)
-    (list-fences     100 djot--read-blocks)
-    (lazy-notes      100 djot--indented-end)
-    (nested-notes     20 djot--scan-definitions)
-    (nested-note-tail 20 djot--scan-definitions)
-    (indented-notes   20 djot--scan-definitions)
+    (nested-quotes    20 djot--pass1-open-blockquote)
+    (deep-quote-lines 20 djot--quote-content-start)
+    (nested-lists     20 djot--pass1-open-list)
+    (list-lazy        20 djot--pass1-open-list)
+    (list-indented   250 djot--pass1-open-list)
+    (list-paragraphs 250 djot--pass1-open-list)
+    (mixed-prefixes   20 djot--pass1-close-frame)
+    (caption-rows    100 djot--pass1-open-table)
+    (list-fences     100 djot--pass1-open-code)
+    (lazy-notes      100 djot--pass1-open-footnote)
+    (nested-notes     20 djot--pass1-open-footnote)
+    (nested-note-tail 20 djot--pass1-open-footnote)
+    (indented-notes   20 djot--pass1-open-footnote)
     (mixed-quotes    160 djot--push-inlines))
   "Each case gives a family, a starting size, and a helper to count.")
 
@@ -249,6 +250,7 @@ Run from the repository root.  File reading is outside timed regions."
                  "   String chars    Vector cells    Calls  Helper\n"))
   (dolist (spec djot-bench--families)
     (let ((n (cadr spec)) (helper (nth 2 spec)) previous)
+      (unless (fboundp helper) (error "Missing scaling probe: %s" helper))
       (dotimes (_ 3)
         (let* ((doc (djot-bench--input (car spec) n))
                (sample (djot-bench--measure doc helper))
@@ -386,15 +388,16 @@ outside the timing and allocation samples."
         (setq n (* 2 n))))))
 
 (defun djot-bench-block-scans ()
-  "Measure parser creation and subsequent Pull consumption independently."
+  "Time parser creation and subsequent Pull consumption independently.
+Calls count block opening passes during creation and IR ranges during Pull."
   (djot-bench--each-block
    "Bytes ms Conses String-chars Vector-cells Calls"
    (lambda (family n doc)
      (dolist (phase '(scan pull))
        (let ((sample (if (eq phase 'scan)
-                         (djot-bench--measure doc 'djot--scan-definitions
+                         (djot-bench--measure doc 'djot--pass1-open-blocks
                                               #'djot-parser-create)
-                       (djot-bench--measure doc 'djot--read-blocks
+                       (djot-bench--measure doc 'djot--emit-ir-range
                                             #'djot-bench--drain
                                             #'djot-parser-create))))
          (princ (apply #'format "%s %d %s %d %.4f %d %d %d %d\n"
@@ -404,57 +407,39 @@ outside the timing and allocation samples."
   "Count prefix checks and characters processed for DOC during PHASE.
 Observe the original helper results in a separate, untimed source run."
   (let* ((parser (when (eq phase 'pull) (djot-parser-create doc)))
-         (calls 0) (spaces 0) (stripped 0) (quoted 0) (breaks 0)
+         (calls 0) (spaces 0) (stripped 0) (quotes 0) (breaks 0)
          (position
-          (lambda (fn line)
-            (let ((pos (funcall fn line)))
+          (lambda (fn line beg end)
+            (let ((pos (funcall fn line beg end)))
               (setq calls (1+ calls)
-                    spaces (+ spaces (or pos (length line))))
+                    spaces (+ spaces (- pos beg)))
               pos)))
          (strip
-          (lambda (fn line n)
-            (let ((out (funcall fn line n)))
-              (unless (eq line out) (setq stripped (+ stripped (length out))))
-              out)))
-         (count-quote
-          (lambda (lines)
-            (mapc (lambda (line) (setq quoted (+ quoted (length line))))
-                  lines)))
-         (quote-body
-          (lambda (result) (funcall count-quote (car result)) result))
-         (common
-          (lambda (fn lines)
-            (let ((depth (funcall fn lines)))
-              (when (> depth 0) (funcall count-quote lines))
-              depth)))
-         (thematic
-          (lambda (line)
-            ;; Include the first character that rejects the break.
-            (save-match-data
-              (string-match "\\`[ *\t-]*" line)
-              (let ((end (min (length line) (1+ (match-end 0)))))
-                (setq breaks (+ breaks end)))))))
+          (lambda (fn line beg end n)
+            (let ((pos (funcall fn line beg end n)))
+              (setq stripped (+ stripped (- pos beg)))
+              pos)))
+         (quote-prefix (lambda (&rest _) (setq quotes (1+ quotes))))
+         (thematic (lambda (&rest _) (setq breaks (1+ breaks)))))
     (unwind-protect
         (progn
-          (advice-add 'djot--first-nonblank-pos :around position)
-          (advice-add 'djot--strip-indent :around strip)
-          (advice-add 'djot--quote-body :filter-return quote-body)
-          (advice-add 'djot--strip-common-quotes :around common)
-          (advice-add 'djot--thematic-break-p :before thematic)
+          (advice-add 'djot--scan-hspace :around position)
+          (advice-add 'djot--strip-indent-offset :around strip)
+          (advice-add 'djot--quote-content-start :before quote-prefix)
+          (advice-add 'djot--thematic-break-stop :before thematic)
           (if parser (djot-bench--drain parser) (djot-parser-create doc)))
-      (advice-remove 'djot--first-nonblank-pos position)
-      (advice-remove 'djot--strip-indent strip)
-      (advice-remove 'djot--quote-body quote-body)
-      (advice-remove 'djot--strip-common-quotes common)
-      (advice-remove 'djot--thematic-break-p thematic))
-    (list calls spaces stripped quoted breaks)))
+      (advice-remove 'djot--scan-hspace position)
+      (advice-remove 'djot--strip-indent-offset strip)
+      (advice-remove 'djot--quote-content-start quote-prefix)
+      (advice-remove 'djot--thematic-break-stop thematic))
+    (list calls spaces stripped quotes breaks)))
 
 (defun djot-bench-block-visits ()
   "Count work hidden by the frame entry counts in the timing report."
   (unless (string-suffix-p ".el" (symbol-file 'djot-parse))
     (error "Load djot.el explicitly to count inlined helpers"))
   (djot-bench--each-block
-   "Fpos-calls Spaces Stripped-chars Quote-chars Break-chars"
+   "Hspace-calls Spaces Stripped-indent Quote-calls Break-calls"
    (lambda (family n doc)
      (dolist (phase '(scan pull))
        (princ (apply #'format "%s %d %s %d %d %d %d %d\n"
@@ -493,7 +478,7 @@ Observe the original helper results in a separate, untimed source run."
 (defun djot-bench--batches (doc operation)
   "Check OPERATION against full parsing of DOC, outside the measurements.
 Count shared event objects at corresponding positions, nonempty batches,
-largest batch and all block reads, including those yielding no events."
+largest batch and emitted IR ranges, including those yielding no events."
   (let* ((events (djot-parse doc))
          (remaining events)
          (shared 0) (batches 0) (peak 0) (reads 0)
@@ -506,10 +491,11 @@ largest batch and all block reads, including those yielding no events."
                 (unless (and remaining (equal event (car remaining)))
                   (error "Event mismatch in %s" operation))
                 (when (eq event (pop remaining)) (setq shared (1+ shared)))))))
-         (inspect (lambda (parser &rest _) (funcall check (aref parser 1)))))
+         (inspect (lambda (pstate &rest _)
+                    (funcall check (djot--pstate-events pstate)))))
     (unwind-protect
         (progn
-          (advice-add 'djot--parse-block-batch :before count-read)
+          (advice-add 'djot--emit-ir-range :before count-read)
           (if (eq operation 'djot-parse)
               (funcall check (djot-parse doc))
             (advice-add 'djot--parser-refill :after inspect)
@@ -521,7 +507,7 @@ largest batch and all block reads, including those yielding no events."
               (unless (= batches 1) (error "Expected one nonempty batch"))
             (when remaining (error "Missing events in %s" operation))))
       (advice-remove 'djot--parser-refill inspect)
-      (advice-remove 'djot--parse-block-batch count-read))
+      (advice-remove 'djot--emit-ir-range count-read))
     (list (length events) shared batches peak reads)))
 
 (defun djot-bench--event-allocations (doc operation)
@@ -612,7 +598,8 @@ Times and GC counts cover the whole sample.  Allocations are per call."
     (princ (format "Emacs %s %s threshold=%d percentage=%s\n"
                    emacs-version (symbol-file 'djot-parse)
                    threshold percentage))
-    (princ (concat "Input Operation Bytes Events Shared Batches Peak Reads "
+    (princ (concat "Input Operation Bytes Events Shared Batches Peak "
+                   "IR-ranges "
                    "Conses String-chars Vector-cells Policy Count Total-ms "
                    "First-GCs GCs GC-ms\n"))
     (unwind-protect
@@ -627,41 +614,37 @@ Times and GC counts cover the whole sample.  Allocations are per call."
       (error "GC settings changed"))))
 
 (defun djot-bench--frame-counts (doc op)
-  "Count parser vectors, root frames, child block frames and stacks.
-Observe OP on DOC outside timing, supporting both batch implementations."
-  (let* ((parsers 0) (roots 0) (children 0) (stacks 0)
+  "Count parser instances, block scans, closed containers and refills.
+Measure OP on DOC outside timing.  The IR parser has no block reader stack."
+  (let* ((parsers 0) (scans 0) (containers 0) (refills 0)
          (parser (lambda (&rest _) (setq parsers (1+ parsers))))
-         (child (lambda (&rest _) (setq children (1+ children))))
-         (run
-          (lambda (initial &rest _)
-            (setq stacks (1+ stacks))
-            ;; Older drivers pass an initial frame.  The lazy driver
-            ;; starts with a stack that may contain a suspended root.
-            (dolist (frame (if (vectorp initial) (list initial) (cdr initial)))
-              (when (and (vectorp frame) (eq (aref frame 0) 'blocks)
-                         (aref frame 1))
-                (setq roots (1+ roots)))))))
+         (scan (lambda (&rest _) (setq scans (1+ scans))))
+         (close (lambda (&rest _) (setq containers (1+ containers))))
+         (refill (lambda (&rest _) (setq refills (1+ refills)))))
     (unwind-protect
         (progn
           (advice-add 'djot--make-parser :before parser)
-          (advice-add 'djot--schedule-blocks :before child)
-          (advice-add 'djot--run-blocks :before run)
+          (advice-add 'djot--block-parse :before scan)
+          (advice-add 'djot--pass1-close-frame :before close)
+          (advice-add 'djot--parser-refill :before refill)
           (funcall op doc)
           (unless (> parsers 0) (error "Parser probe was bypassed"))
-          (list parsers roots children stacks))
-      (advice-remove 'djot--run-blocks run)
-      (advice-remove 'djot--schedule-blocks child)
+          (list parsers scans containers refills))
+      (advice-remove 'djot--parser-refill refill)
+      (advice-remove 'djot--pass1-close-frame close)
+      (advice-remove 'djot--block-parse scan)
       (advice-remove 'djot--make-parser parser))))
 
 (defun djot-bench-frames (&optional reverse-order)
   "Compare initial delivery, full Pull and full parse with frame counts.
 Load bench-depth.el first.  REVERSE-ORDER swaps the two GC policies.
 The first-event rows report the full document's event count but only
-the first batch's peak, reads and allocations."
+the first batch's peak, IR ranges and allocations."
   (let ((policies (if reverse-order '(t nil) '(nil t))))
     (princ (format "Emacs %s %s\n" emacs-version (symbol-file 'djot-parse)))
-    (princ (concat "Input Operation Parsers Roots Children Stacks Bytes Events "
-                   "Batches Peak Reads Conses Chars Cells Policy Count "
+    (princ (concat "Input Operation Parsers Scans Containers Refills Bytes "
+                   "Events Batches Peak IR-ranges Conses Chars Cells "
+                   "Policy Count "
                    "Total-ms First-GCs GCs GC-ms\n"))
     ;; Warm the timer before recording even the first default-GC sample.
     (djot-bench--gc-sample "warm" #'djot-parse 1 t)

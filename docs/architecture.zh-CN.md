@@ -47,7 +47,7 @@ flowchart TD
 - `djot-parser-next`（或直接 `(funcall parser)`）在队列为空时由 `djot--parser-refill` 补充一个顶层块。
   跳过定义块与孤立题注后才可能取得首条事件。
 - `djot-render-html` 与 `djot-events-to-html` 位于 [djot-html.el](../djot-html.el)，直接消费解析器。
-  `djot--html-batch-lines` 设定每批目标规模，批次总是在完整顶层块边界结束；紧列表 `<p>` 抑制由布尔栈
+  `djot--html-batch-lines` 默认 32，按每行 64 字符估算为 2,048 字符，批次总是在完整顶层块边界结束；紧列表 `<p>` 抑制由布尔栈
   `tight-stack` 跟踪（进入 `blockquote`/`div` 时压入 `nil` 隔离，并在 `djot--html-resume` 中同步恢复）。
 
 `djot--make-parser` 返回一个可调用的 `djot-parser` `oclosure`（`djot-parser-p`），持有
@@ -342,7 +342,7 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 撤回实验时直接使用主模式的匹配函数。个人配置里的私有调用失效时，单点操作可退回公开路径，
 章节跳转可交给 Imenu。公开路径不提供全文枚举或跨编辑跟踪。
 
-[章节读取](../djot-incremental.el#L1862)由 `djot--headings` 返回按源码顺序排列的
+[章节读取](../djot-incremental.el#L1864)由 `djot--headings` 返回按源码顺序排列的
 `(级别 绝对位置 标题源码)`。这与 `djot--emit-heading-ir` 只为顶层标题开启章节的规则一致。
 引用、列表、div、脚注内部的标题可以通过源码路径访问，不参与文档章节分组。
 刷新一次后由 `djot--edit-headings` 扫描顶层块，只对标题还原延迟偏移。
@@ -597,11 +597,11 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 [跟随链接](../README.md#following-links)需要知道引用选中了哪条定义。两个定义可以指向同一个地址，
 链接事件只保留目标及属性，块内源码路径又缺少全文的定义上下文。因此仅在用户执行命令时，
-[定位函数](../djot-incremental.el#L2004)先通过 `djot--link-at-point-local` 做单块快速判定
+[定位函数](../djot-incremental.el#L2006)先通过 `djot--link-at-point-local` 做单块快速判定
 （内联外部链接直接返回，不扫描全文）；仅在涉及引用、片段或脚注时临时放宽限制，对当前文本做一次
 带显式 `oclosure` 观察者的独立 Pull 解析。它不改动已返回的事件、编辑缓存或高亮范围。
 
-1. Pass 1 写入定义或合并脚注时，`djot--obs-def` 通知[位置记录函数](../djot-incremental.el#L1878)
+1. Pass 1 写入定义或合并脚注时，`djot--obs-def` 通知[位置记录函数](../djot-incremental.el#L1880)
    （`djot--navigation-record`）。每张链接表和脚注表各有自己的位置表，按规范化键记录左方括号。
    合并脚注时只传递实际写入的键，因而前向引用、重复定义和嵌套脚注都沿用解析器的选择。普通解析不建立这些位置表。
 2. 行内回调使用去掉容器前缀的逻辑文本，按原文的半开范围判断光标是否命中。外层先报告，
@@ -609,26 +609,26 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
    显式定义优先跳到定义行。标题引用按当时链接表里的目标查找，避免后登记的别名改变先前的解析结果。
 3. 生成标题时记录实际 ID 和首个 `#` 的位置。对重复的显式 ID 取首次输出，自动编号沿用解析器。
    正文之后按引用顺序读取脚注。未引用的脚注里也可以跟随链接，其中的标题不向页面提供锚点。
-4. [命令](../djot-mode.el#L884)确认目标后才将出发点交给 xref。普通编辑不为每个链接创建 marker。
+4. [命令](../djot-mode.el#L886)确认目标后才将出发点交给 xref。普通编辑不为每个链接创建 marker。
    访问其他 Djot 文件时在目标缓冲区查找标题。浏览器调用与 Emacs 内部跳转分开处理。
-   主模式同时注册缓冲区局部的[标准 `xref` 后端](../djot-mode.el#L902)（`djot--xref-backend`），
+   主模式同时注册缓冲区局部的[标准 `xref` 后端](../djot-mode.el#L904)（`djot--xref-backend`），
    复用 `djot-source-path-at-point`、`djot--link-at-point` 与 `djot--xref-definitions-table`，
    使 `M-.` / `M-,` 支持引用定义、脚注、文内/跨文件标题锚点跳转与补全，退出或关闭缓冲区时移除。
    见[定义、返回历史和跨文件测试](../test/djot-mode-tests.el#L755)。
 
 ### 按需检查引用
 
-[交互命令](../djot-mode.el#L1273)临时放宽限制，读取当前缓冲区的未保存内容。
+[交互命令](../djot-mode.el#L1275)临时放宽限制，读取当前缓冲区的未保存内容。
 它复用导航的源码标记、定义表和未引用脚注读取逻辑。没有为每个引用重新调用全文导航，
 也不消费编辑缓存的失效范围。
 
-1. [收集引用](../djot-mode.el#L1184)时在预扫描后绑定观察者回调（行内由[观察宏](../djot.el#L111)分派）。
+1. [收集引用](../djot-mode.el#L1186)时在预扫描后绑定观察者回调（行内由[观察宏](../djot.el#L111)分派）。
    它把逻辑文本中的半开范围换成原文的绝对位置，同时临时保存事件所在的列表单元。
    对 `[a *word*][]` 这样的隐式引用，开始事件等到标签闭合才填入，因此不能在看到左括号时判定缺失。
    普通解析不创建检查记录，公开事件格式不变。
 2. 按 Pull 顺序读取正文和脚注，收集标题、显式属性及脚注产生的 ID。图片描述只贡献替代文字。
    未引用的脚注也检查其正文，但其中的标题不提供页面锚点。原始 HTML 内的 ID 不在检查范围内。
-3. [判定问题](../djot-mode.el#L1164)时沿用事件中的目标。链接和图片的 `nil` 表示未解析，空字符串表示
+3. [判定问题](../djot-mode.el#L1166)时沿用事件中的目标。链接和图片的 `nil` 表示未解析，空字符串表示
    合法空目标。脚注查定义表，不能凭渲染器生成的空脚注项认定已有定义。文内片段在全部锚点收集后
    再核对，考虑 `href` 属性覆盖和百分号编码。按原文位置排序，保留同一问题的多处引用。
 4. 每份源码有独立的只读报告。按钮保存引用起止位置。跳转前核对源缓冲区及正文修改计数，
@@ -652,12 +652,12 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 进入主模式仅加载内置 `outline` 以继承 `outline-1`～`outline-6` 标题配色，不自动启用 `outline-minor-mode`，也不主动改变 `TAB`。折叠保留标题的第一个物理行，续行随正文折叠。
 属性行不作为标题起点，相邻章节之间的属性行可能随前一节隐藏。
 
-[首次搜索](../djot-mode.el#L797)临时放宽限制，沿用 Imenu 的顶层标题读取器，
+[首次搜索](../djot-mode.el#L799)临时放宽限制，沿用 Imenu 的顶层标题读取器，
 防止从围栏或容器内部开始缩窄时误认标题。只保留按源码排序的整数区间
 `(行首 . 最后一个 # 之后的位置)`。同一正文版本内重复搜索复用向量，着色和折叠不会使它失效。
 关闭增量模式时，构造向量所需的解析索引是临时的，Outline 仍按正文修改计数复用前缀。
 
-[双向搜索](../djot-mode.el#L816)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
+[双向搜索](../djot-mode.el#L818)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
 命中从行首算起，级别只数缩进后的 `#`。光标处匹配只设置匹配数据，不移动光标。
 见[命令和边界测试](../test/djot-mode-tests.el#L626)及[批量对照](../test/corpus/README.md#q4-imenu-对照)。
 
@@ -668,10 +668,10 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 从第一个 `#` 所在行到块尾都可以发起修改，属性行除外。指定前缀参数时按修改前的级别划定子树，
 保留内部的级别差。任何待改标题不完整可见时拒绝整次操作。
 
-[编辑计划](../djot-mode.el#L1079)只对确认为标题前缀的行增删一个 `#`。
+[编辑计划](../djot-mode.el#L1081)只对确认为标题前缀的行增删一个 `#`。
 在 `# A` 和紧邻的 `## B` 之间没有空行时，提升 B 会让两行变成同一标题。
 因此检查改动范围的两端，仅在相邻标题将同级且没有分隔时，按原行尾补一个空行。
-[按位置倒序应用](../djot-mode.el#L1113)使后续修改不影响尚未使用的坐标。
+[按位置倒序应用](../djot-mode.el#L1115)使后续修改不影响尚未使用的坐标。
 用 `atomic-change-group` 保证中途失败可回滚。完成后展开原来遮住当前标题正文的折叠，
 避免把新的同级章节继续藏在其中。其他章节的折叠保持原样。见[回归测试](../test/djot-mode-tests.el#L973)。
 
@@ -704,11 +704,14 @@ Font Lock 默认先放宽限制，因此缩窄到围栏内部时仍然能识别�
 
 ## 验证修改
 
-从仓库根目录运行。先确认源码和字节码分别通过，避免旧的 `.elc` 掩盖改动。
+从仓库根目录运行 `python -B test/ci.py` 可完成离线全套验证，包括安装、上游测试、
+补漏规范、指南、不变量、语料对照和源码与字节码 ERT。运行时在根目录和测试目录
+生成本地字节码，须显式指定加载后缀。以下命令供分步复核，计时和分配统计请用经典 GC。
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./djot-mode.el -l ./test/djot-tests.el -l ./test/djot-mode-tests.el \
+  -l ./test/djot-invariants.el \
   -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
@@ -716,16 +719,18 @@ emacs -Q --batch -L . \
   test/djot-tests.el test/djot-mode-tests.el test/djot-package.el \
   bench/bench-scaling.el bench/bench-depth.el bench/bench-memory.el \
   bench/bench-edit.el bench/bench-phases.el bench/bench-isolate.el test/djot-spec.el \
-  test/djot-guide.el test/corpus/render.el
+  test/djot-guide.el test/djot-invariants.el test/corpus/render.el \
+  test/corpus/compare-rev.el
 emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./djot-incremental.elc \
   -l ./djot-mode.elc -l ./test/djot-tests.elc -l ./test/djot-mode-tests.elc \
+  -l ./test/djot-invariants.elc \
   -f ert-run-tests-batch-and-exit
-emacs -Q --batch -L . -l test/djot-spec.elc \
-  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
-emacs -Q --batch -L . -l test/djot-guide.elc -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./test/djot-spec.elc \
+  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-clarifications djot-spec-boundaries djot-spec-documents))"
+emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./test/djot-guide.elc -f ert-run-tests-batch-and-exit
 python3 spec/snapshot.py
 python3 spec/links.py
-emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
+emacs -Q --batch -L . -l ./djot.elc -l ./bench/bench-scaling.elc -f djot-bench-scaling
 ```
 
 [固定边界样本](../test/fixtures/inline-boundaries.json) 同时检查 HTML 和逐事件读取的一致性。
@@ -749,7 +754,7 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 这组测试不能证明所有输入都具有线性复杂度。
 
 比较普通文档的历史版本时，按[性能基线的复现步骤](history/parser/guide-history.zh-CN.md#复现)
-运行 [guide_history.py](../bench/guide_history.py)。各版本在新进程中使用同一份指南和计时函数，
+运行 [guide_history.py](../bench/guide_history.py)。该脚本只提取 `djot.el`，限于 HTML 拆分之前的版本。各版本在新进程中使用同一份指南和计时函数，
 计时后核对两条 HTML 路径。对照相邻提交时按轮次配对，同时检查输出摘要和分配量。
 短计时波动明显时，加 `--interleave` 按单项交替运行各版的独立进程。
 配合 `--include-create` 可同时分开计量解析器创建（含切行与预扫描）。
@@ -774,20 +779,22 @@ emacs -Q --batch -L . -l bench/bench-scaling.elc -f djot-bench-scaling
 
 定位多行容器的重复扫描时，按[块级测量](history/parser/block-scans.zh-CN.md)运行
 `djot-bench-block-scans` 和 `djot-bench-block-visits`。前者分开测量解析器创建和
-后续 Pull，后者用源码统计实际跳过的空白和去前缀后的字符数。对照同字节数的
+后续 Pull，Calls 分别计开启块的轮次和展开 IR 区间的次数。后者用源码统计水平空白扫描、
+跳过的空白量、去除的缩进量、引用与分隔线检查次数。新旧探针的计数口径不同。对照同字节数的
 `scan-lists` 与 `plain-tail`、`list-code` 与 `plain-code`，可以区分定义预扫描和块读取。
 `djot-bench-pathological` 另按上游 20 组构造做缩放测量。
 
 [缓存测量](history/parser/cache-space.zh-CN.md)分开检查累计向量分配、行内临时结构的峰值和
 编辑后旧对象的存活情况。[测量脚本](../bench/bench-memory.el)在内存中的函数副本插入采样点。
-更改行内循环或编辑索引结构时须核对插入位置。弱引用检查会主动触发 GC，应单独运行。
+`djot-bench-memory-inline` 与 `djot-bench-memory-indexes` 依赖旧源码的插桩位置，
+只能按报告中的历史版本重放。弱引用检查会主动触发 GC，应单独运行。
 
 比较全量、Pull 和直接渲染时，按[事件分配与垃圾回收](history/parser/event-gc.zh-CN.md)运行
 `djot-bench-events`。每条路径都从原文开始。默认设置下保留自动 GC，并分别记录首次调用
 和整轮的回收次数。64 MiB 对照要求计时期间没有 GC。修改分批策略时，核对事件顺序、
 非空批次数和最大批，尤其要比较多个独立段落与同一份内容放入一个 div 的结果。
 另用 `djot-bench-frames` [比较首条事件与读完整篇](history/parser/block-frames.zh-CN.md)，
-分开统计根帧、子正文帧与解析器数量。
+当前脚本统计解析器创建、块扫描、容器关闭和队列补充次数，历史报告中的根帧和子正文帧口径已停用。
 
 修改编辑缓存时，按[大文档编辑与索引重建](history/editing/buffer-edit.zh-CN.md#复现)运行
 [编辑基准](../bench/bench-edit.el)。`djot-bench-edit` 分离首次建索引、重复查询、编辑和完整预览。
@@ -879,7 +886,7 @@ flowchart TD
 - **块流扁平表示**：Pass 1 输出扁平的容器起止与叶子 IR 序列（`open-div` … `close-div`、
   `open-list` / `open-list-item` … `close-list-item` / `close-list`、叶子节点）。每个顶层容器 IR
   保存闭合索引 `end-idx`，使 `djot-parser-next` 每次恰好展开**一个完整顶层块**、
-  `djot-render-html` 按约 `djot--html-batch-lines` 批量展开，完整保持既有 Pull 粒度与中途交接语义。
+  `djot-render-html` 按字符预算批量展开，完整保持既有 Pull 粒度与中途交接语义。
 
 ### 单遍开放容器栈逐行算法
 

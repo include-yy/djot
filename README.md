@@ -542,7 +542,7 @@ The package provides no query language or Tree-sitter compatibility layer.
 
 ## Running Tests
 
-Run a single [CI job](.github/workflows/ci.yml) offline with Python 3,
+Run a single [CI job](.github/workflows/ci.yml) offline with Python 3.10+,
 Emacs and a Git checkout containing `1fab2fd` and `86b0e07`. The matrix
 runs the same [driver](test/ci.py) on Emacs 30.1 and 30.2. Use `--emacs`
 to select an executable and `--expect-version 30.1` to check its version.
@@ -567,14 +567,14 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -f ert-run-tests-batch-and-exit
 ```
 
-Run the pinned upstream HTML examples and saved local boundary cases offline
+Run the pinned upstream HTML examples, local clarifications and boundary cases
 from the repository root. The two Python checks use the standard library.
 
 ```sh
 python3 spec/snapshot.py
 python3 spec/links.py
-emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el \
-  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-boundaries djot-spec-documents))"
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-spec.el \
+  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-clarifications djot-spec-boundaries djot-spec-documents))"
 ```
 
 The current snapshot has 311 unflagged HTML examples. CI also runs the
