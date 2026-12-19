@@ -58,7 +58,7 @@ python3 -B test/release.py
 
 脚本会核对[规范快照](spec/versions.json)并在干净 Emacs 环境中完成[安装验证](test/djot-package.el)，通过后写入 `scratch/release/djot-0.1.0.tar`（可用 `--emacs` 与 `--output` 指定路径）。随后在 Emacs 中运行 `M-x package-install-file` 选择该 tar 包即可，激活后会自动编译并关联 `.dj` / `.djot` 文件。若此前安装过同版本号的旧构建，请先卸载并重启 Emacs，避免新旧代码混载。
 
-## 使用说明
+## 快速上手
 
 ```elisp
 (require 'djot)
@@ -79,62 +79,7 @@ python3 -B test/release.py
 (djot-export-html "# 标题\n\n正文。\n" '(:lang "zh-CN"))
 ```
 
-### 事件流约定
-
-`djot-parse` 按文档顺序返回事件列表。例如 `(djot-parse "One *word*.")` 返回：
-
-```elisp
-((start paragraph nil) (str "One ") (start strong nil) (str "word")
- (end strong) (str ".") (end paragraph))
-```
-
-- 容器事件为 `(start KIND META)` 与 `(end KIND)`，`META` 随元素类型而定（例如链接包含 `:href` 与 `:attrs`）。
-- 叶子事件包括 `(str TEXT)`、`(softbreak)`、`(hardbreak)`、`(footnote-ref LABEL)` 等。被引用的脚注正文按首次引用顺序附在主文档之后。不含可见内容的输入（包括只有定义的文档）返回 `nil`。
-- **只读约定**：返回的列表、事件单元及嵌套元数据均视为不可变对象。不同解析结果与缓冲区快照可能共享事件结构；同一列表可反复渲染，如需重排请先拷贝。
-
-### 从 Pull 游标切换至 HTML 渲染
-
-每个 `djot-parser` 都是独立、单向的游标，按需读取原始字符串。在游标消费完毕前不要原地修改源字符串（如需修改请传入 `(copy-sequence source)`）。可将尚未消费完的游标直接交给 `djot-events-to-html` 渲染剩余部分：
-
-```elisp
-(let ((parser (djot-parser-create "One\n\nTwo")))
-  (dotimes (_ 3) (djot-parser-next parser)) ; 跳过第一段：start、str、end
-  (list (djot-events-to-html parser)
-        (djot-parser-next parser)
-        (djot-events-to-html parser)))
-;; => ("<p>Two</p>\n" nil "")
-```
-
-- 渲染器不会重复已消费的事件；若在容器内部交接，会照常补发待闭合的结束标签（如 `</p>`）。
-- 图片在起始事件即输出；若在图片说明内部交接，会跳过剩余 alt 文本。
-- 已拉取过的脚注引用仍决定脚注编号和文末输出集合；若某脚注的最后一段已闭合，回链会落在独立段落中。因此中途交接的输出未必是整篇 HTML 的逐字节后缀。
-- 需要完整片段时，请传入全新游标或完整事件列表（截断的事件列表尾部不含解析器上下文）。
-- 将部分消费的游标传入 `djot-export-html` 会保留相同上下文；自动页面标题仅统计尚未读取起始事件的标题，可用 `:title` 显式指定。
-
-### 脚注与图片标签
-
-- 带属性的脚注引用会附带可选第三元素，例如 `[^n]{.small}` 产出 `(footnote-ref "n" (("class" . "small")))`。HTML 渲染器保留 `href`、`role` 与首个锚点的回链 ID；不冲突的用户 `id` 会落在首次引用的 `<sup>` 或后续引用的 `<a>` 上，与当前脚注 `fnN`/`fnrefN` 同名的 `id` 在 HTML 中忽略（原始事件仍保留）。
-- 引用定义缺失的完整图片语法仍产出图片节点：例如 `![alt][missing]` 的起始事件带 `:src nil` 与 `:reference "missing"`，渲染为 `<img>` 并保留显式属性；而空行内目标 `![alt]()` 拥有空字符串目标，渲染为 `<img alt="alt" src="">`。
-- 图片 `alt` 与隐式引用名取自标签纯文本内容（如 `![a *word*...](url)` 的 `alt` 为 `a word...`）。此类标签内的成对引号事件可能携带第二元素 `paired`，供调用方区分引号定界符与撇号。
-- 脚注内段落支持懒续行：空行后缩进超过定义标记即可开启新段落，该段后续行可省略缩进；空行后接无缩进文本则返回主文档。
-- 段尾反斜杠接水平空白与换行产出硬换行；文件末尾反斜杠转义空格产出不换行空格；文件末尾裸反斜杠保留 djot.js 的硬换行行为。
-
-### 嵌套行内与块级结构
-
-- 行内解析使用显式栈处理强调、跨度、链接与图片，不依赖递归深度（无需调高 `max-lisp-eval-depth`）。例如 `*[a *b*](u)*` 的内层 `*` 归属链接标签，而 `_[bar_](url)` 的 `_` 闭合外层强调、方括号与圆括号退化为字面文本；未闭合后缀如 `[x_y](x_` 仍会隔离标签与目标的定界符。
-- 隐式引用（如 `[a *word*][]`）先完成标签内部解析再查表；深层嵌套延迟引用按外层组一次性规范化，避免重复拼接。
-- 块级扫描同样采用显式栈，支持同行连续嵌套列表标记与缩进续行段落，且一次性合并嵌套脚注定义表。
-
-### 自动 ID、属性与链接规则
-
-- 同一引用标签若多次显式定义，以最后一条为准（含其附带属性）。
-- 标题携带显式 ID 时，整组属性提升到外层 `<section>`；使用自动 ID 时，其余属性留在 `<hN>` 上。带引号属性值内的未转义换行及周边缩进折叠为单个空格。
-- 自动标题 ID 按 djot.js 标点规则生成（如 `# A/B` → `A-B`，`# That's all!` → `That's-all`）。标题内的软换行与硬换行在自动 ID 与纯文本隐式引用名中均计为空格（例如 `# a\` 换行 `b` 生成 `a-b`，正文仍渲染 `<br>`，后文 `[a b][]` 命中，前向引用仍按标题原始文本匹配）。需要固定公开锚点时，可在标题上方放置显式 `{#id}`。
-- 同一 HTML 标签内的属性名按 ASCII 大小写无关去重：`class` 按事件顺序拼接，其余键优先保留精确小写拼写，缺少小写时取首个出现项（例如 `[x](u){HREF=v}` 保留生成的 `href="u"`）。公开事件列表及 Djot 显式 ID 自身的大小写敏感规则保持不变。
-- 链接或图片目标中的未转义 `[` 可启动新标签（`[x](a[^n])` 目标为 `a[^n]` 且不创建脚注；`[x](a[b](u))` 内层链接胜出）。URL 中的字面方括号请转义，如 `[local](http://\[::1\]/)`。
-- 更多歧义边界裁决见[自维护补漏规范（34 条规则）](spec/clarifications.zh-CN.md)。
-
-### 使用 djot-mode 编辑文档
+## 使用 djot-mode 编辑文档
 
 激活安装包或加载 `djot-mode.el` 后，打开 `.dj` / `.djot` 文件即自动进入 `djot-mode`，也可手动运行 `M-x djot-mode`。该主模式派生自 `text-mode`（继承 `RET` 与 `TAB`），局部启用 `djot-incremental-mode`，让 Imenu、Outline、Font Lock、`xref` 与块命令共享同一份缓存；切换主模式或关闭缓冲区时自动释放。
 
@@ -219,6 +164,113 @@ Outline 与 Imenu 共用同一套章节判定：折叠时保留标题首行 `#`�
 
 全部 face 均继承自当前主题。编辑影响后续块结构（例如删掉围栏闭合行导致后文标题变成代码）时，重着色区域会自动向后延伸。
 
+## 公开接口
+
+```mermaid
+flowchart LR
+    S["Djot 字符串"] -->|djot-parse| E["只读事件列表"]
+    B["编辑缓冲区"] -->|djot-buffer-events| E
+    S -->|djot-parser-create| P["Pull 游标"]
+    P -->|djot-parser-next| N["单条事件或 nil"]
+    E -->|djot-events-to-html| H["HTML5 片段字符串"]
+    P -->|djot-events-to-html| H
+    S -->|djot-render-html| H
+    S -->|djot-export-html| D["完整 HTML5 页面"]
+    E -->|djot-export-html| D
+    P -->|djot-export-html| D
+```
+
+通过 `(require 'djot)` 加载核心入口。默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
+
+| 调用 | 说明 |
+|---|---|
+| `(djot-render-html str)` | 返回 HTML5 片段字符串。 |
+| `(djot-parse str)` | 按文档顺序返回完整只读事件列表。 |
+| `(djot-parser-create str)` | 返回可调用的 `djot-parser`（`oclosure`）：先运行 Pass 1 建立块 IR、定义与标题 ID，再按块惰性吐出事件。 |
+| `(djot-parser-p obj)` | 判断 `obj` 是否为 `djot-parser-create` 创建的游标。 |
+| `(djot-parser-next parser)` / `(funcall parser)` | 消费一条只读事件；到达末尾后持续返回 `nil`。 |
+| `(djot-events-to-html events)` | 渲染可复用的事件列表，或[从当前位置继续消费 Pull 游标](#从-pull-游标切换至-html-渲染)；`nil` 或耗尽游标返回 `""`。 |
+| `(djot-render-region beg end)` | 将 `[beg, end)` 作为独立文档渲染并展示于 `*djot-html*`，返回预览缓冲区。 |
+| `(djot-render-buffer)` | 渲染当前缓冲区可见区域至 `*djot-html*` 并返回该缓冲区（缩窄时不含区外定义）。 |
+| `(djot-render-file input-file &optional output-file)` | 按 UTF-8 读取并写出 LF 换行的 UTF-8 HTML 片段，返回输出路径；默认将末尾扩展名替换为 `.html`（无扩展名则追加）。 |
+| `(djot-export-html source &optional options)` | 将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。`options` plist 支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang`（转义属性），以及原样插入的 `:head`、`:preamble`、`:postamble`。 |
+| `(djot-export &optional output-file options)` | 将当前缓冲区可见区域（含未保存修改；缩窄时视作独立文档）原子写出为独立 UTF-8 HTML5 页面。 |
+| `(djot-export-file input-file &optional output-file options)` | 读取 UTF-8 `input-file` 并写出独立 UTF-8 HTML5 页面，沿用 `djot-render-file` 的默认命名与防覆盖规则。 |
+
+导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。在 `options` plist 中显式传入键会覆盖对应定制项（传入 `nil` 可单次清空默认值）。
+
+**预览与写文件安全保证**：
+- 预览命令支持只读源缓冲区与缩窄；复用 `*djot-html*` 但拒绝覆盖只读、关联文件、间接或与源缓冲区共享文本的目标；渲染中断或报错时自动恢复原有预览内容、光标与缩窄状态。
+- `djot-render-file` 与 `djot-export-file` 拒绝输出路径与输入文件相同（如输入 `page.html` 时需另指定输出名），会在目标目录暂存完整文件后原子重命名替换（遵循目标符号链接）。在 Windows 上会临时移开旧文件，安装失败时尝试还原，若还原亦失败则在错误中给出保留原文件的路径。
+
+通过 `(require 'djot-incremental)` 加载编辑缓存入口：
+
+| 调用 | 说明 |
+|---|---|
+| `(djot-incremental-mode &optional arg)` | 传入 `1` 启用缓冲区局部缓存，`-1` 关闭；关闭时保留此前已返回的快照。 |
+| `(djot-buffer-events)` | 返回可见区域的只读事件快照；未缩窄且开启模式时复用未变块。 |
+| `(djot-block-at-point)` | 返回光标处顶层块的 `(:type TYPE :beg BEG :end END)`，无块返回 `nil`（`END` 排他）。 |
+| `(djot-source-path-at-point)` | 返回从外到内的[源码路径](#定位嵌套标记路径)；顶层空行或 `point-max` 返回 `nil`。 |
+
+个人配置请优先使用以上公开接口；`djot--` 前缀为内部实现，随版本演进可能调整。`test/corpus/` 下的结构查询原型仅用于仓库研究，包内不提供独立查询语言或 Tree-sitter 兼容层。
+
+## 事件流与增量解析说明
+
+### 事件流约定
+
+`djot-parse` 按文档顺序返回事件列表。例如 `(djot-parse "One *word*.")` 返回：
+
+```elisp
+((start paragraph nil) (str "One ") (start strong nil) (str "word")
+ (end strong) (str ".") (end paragraph))
+```
+
+- 容器事件为 `(start KIND META)` 与 `(end KIND)`，`META` 随元素类型而定（例如链接包含 `:href` 与 `:attrs`）。
+- 叶子事件包括 `(str TEXT)`、`(softbreak)`、`(hardbreak)`、`(footnote-ref LABEL)` 等。被引用的脚注正文按首次引用顺序附在主文档之后。不含可见内容的输入（包括只有定义的文档）返回 `nil`。
+- **只读约定**：返回的列表、事件单元及嵌套元数据均视为不可变对象。不同解析结果与缓冲区快照可能共享事件结构；同一列表可反复渲染，如需重排请先拷贝。
+
+### 从 Pull 游标切换至 HTML 渲染
+
+每个 `djot-parser` 都是独立、单向的游标，按需读取原始字符串。在游标消费完毕前不要原地修改源字符串（如需修改请传入 `(copy-sequence source)`）。可将尚未消费完的游标直接交给 `djot-events-to-html` 渲染剩余部分：
+
+```elisp
+(let ((parser (djot-parser-create "One\n\nTwo")))
+  (dotimes (_ 3) (djot-parser-next parser)) ; 跳过第一段：start、str、end
+  (list (djot-events-to-html parser)
+        (djot-parser-next parser)
+        (djot-events-to-html parser)))
+;; => ("<p>Two</p>\n" nil "")
+```
+
+- 渲染器不会重复已消费的事件；若在容器内部交接，会照常补发待闭合的结束标签（如 `</p>`）。
+- 图片在起始事件即输出；若在图片说明内部交接，会跳过剩余 alt 文本。
+- 已拉取过的脚注引用仍决定脚注编号和文末输出集合；若某脚注的最后一段已闭合，回链会落在独立段落中。因此中途交接的输出未必是整篇 HTML 的逐字节后缀。
+- 需要完整片段时，请传入全新游标或完整事件列表（截断的事件列表尾部不含解析器上下文）。
+- 将部分消费的游标传入 `djot-export-html` 会保留相同上下文；自动页面标题仅统计尚未读取起始事件的标题，可用 `:title` 显式指定。
+
+### 脚注与图片标签
+
+- 带属性的脚注引用会附带可选第三元素，例如 `[^n]{.small}` 产出 `(footnote-ref "n" (("class" . "small")))`。HTML 渲染器保留 `href`、`role` 与首个锚点的回链 ID；不冲突的用户 `id` 会落在首次引用的 `<sup>` 或后续引用的 `<a>` 上，与当前脚注 `fnN`/`fnrefN` 同名的 `id` 在 HTML 中忽略（原始事件仍保留）。
+- 引用定义缺失的完整图片语法仍产出图片节点：例如 `![alt][missing]` 的起始事件带 `:src nil` 与 `:reference "missing"`，渲染为 `<img>` 并保留显式属性；而空行内目标 `![alt]()` 拥有空字符串目标，渲染为 `<img alt="alt" src="">`。
+- 图片 `alt` 与隐式引用名取自标签纯文本内容（如 `![a *word*...](url)` 的 `alt` 为 `a word...`）。此类标签内的成对引号事件可能携带第二元素 `paired`，供调用方区分引号定界符与撇号。
+- 脚注内段落支持懒续行：空行后缩进超过定义标记即可开启新段落，该段后续行可省略缩进；空行后接无缩进文本则返回主文档。
+- 段尾反斜杠接水平空白与换行产出硬换行；文件末尾反斜杠转义空格产出不换行空格；文件末尾裸反斜杠保留 djot.js 的硬换行行为。
+
+### 嵌套行内与块级结构
+
+- 行内解析使用显式栈处理强调、跨度、链接与图片，不依赖递归深度（无需调高 `max-lisp-eval-depth`）。例如 `*[a *b*](u)*` 的内层 `*` 归属链接标签，而 `_[bar_](url)` 的 `_` 闭合外层强调、方括号与圆括号退化为字面文本；未闭合后缀如 `[x_y](x_` 仍会隔离标签与目标的定界符。
+- 隐式引用（如 `[a *word*][]`）先完成标签内部解析再查表；深层嵌套延迟引用按外层组一次性规范化，避免重复拼接。
+- 块级扫描同样采用显式栈，支持同行连续嵌套列表标记与缩进续行段落，且一次性合并嵌套脚注定义表。
+
+### 自动 ID、属性与链接规则
+
+- 同一引用标签若多次显式定义，以最后一条为准（含其附带属性）。
+- 标题携带显式 ID 时，整组属性提升到外层 `<section>`；使用自动 ID 时，其余属性留在 `<hN>` 上。带引号属性值内的未转义换行及周边缩进折叠为单个空格。
+- 自动标题 ID 按 djot.js 标点规则生成（如 `# A/B` → `A-B`，`# That's all!` → `That's-all`）。标题内的软换行与硬换行在自动 ID 与纯文本隐式引用名中均计为空格（例如 `# a\` 换行 `b` 生成 `a-b`，正文仍渲染 `<br>`，后文 `[a b][]` 命中，前向引用仍按标题原始文本匹配）。需要固定公开锚点时，可在标题上方放置显式 `{#id}`。
+- 同一 HTML 标签内的属性名按 ASCII 大小写无关去重：`class` 按事件顺序拼接，其余键优先保留精确小写拼写，缺少小写时取首个出现项（例如 `[x](u){HREF=v}` 保留生成的 `href="u"`）。公开事件列表及 Djot 显式 ID 自身的大小写敏感规则保持不变。
+- 链接或图片目标中的未转义 `[` 可启动新标签（`[x](a[^n])` 目标为 `a[^n]` 且不创建脚注；`[x](a[b](u))` 内层链接胜出）。URL 中的字面方括号请转义，如 `[local](http://\[::1\]/)`。
+- 更多歧义边界裁决见[自维护补漏规范（34 条规则）](spec/clarifications.zh-CN.md)。
+
 ### 缓冲区增量解析
 
 如不加载主模式，也可单独启用增量缓存：
@@ -269,56 +321,6 @@ Outline 与 Imenu 共用同一套章节判定：折叠时保留标题首行 `#`�
 ```
 
 所有位置均为绝对字符位置（排他结束）；可选 `:open` / `:close` 标出起始标记与闭合后缀（例如链接的 `:close` 覆盖 `](url)`，未闭合代码跨度无 `:close`）。多行范围包含中间换行、缩进与续行前缀。路径描述源码标记结构；生成的章节和解析后的链接目标请通过事件接口获取。首次查询某块时局部重读该块，开启缓存后后续查询可在前文平移后继续复用块内相对位置。
-
-## 公开接口
-
-```mermaid
-flowchart LR
-    S["Djot 字符串"] -->|djot-parse| E["只读事件列表"]
-    B["编辑缓冲区"] -->|djot-buffer-events| E
-    S -->|djot-parser-create| P["Pull 游标"]
-    P -->|djot-parser-next| N["单条事件或 nil"]
-    E -->|djot-events-to-html| H["HTML5 片段字符串"]
-    P -->|djot-events-to-html| H
-    S -->|djot-render-html| H
-    S -->|djot-export-html| D["完整 HTML5 页面"]
-    E -->|djot-export-html| D
-    P -->|djot-export-html| D
-```
-
-通过 `(require 'djot)` 加载核心入口。默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
-
-| 调用 | 说明 |
-|---|---|
-| `(djot-render-html str)` | 返回 HTML5 片段字符串。 |
-| `(djot-parse str)` | 按文档顺序返回完整只读事件列表。 |
-| `(djot-parser-create str)` | 返回可调用的 `djot-parser`（`oclosure`）：先运行 Pass 1 建立块 IR、定义与标题 ID，再按块惰性吐出事件。 |
-| `(djot-parser-p obj)` | 判断 `obj` 是否为 `djot-parser-create` 创建的游标。 |
-| `(djot-parser-next parser)` / `(funcall parser)` | 消费一条只读事件；到达末尾后持续返回 `nil`。 |
-| `(djot-events-to-html events)` | 渲染可复用的事件列表，或[从当前位置继续消费 Pull 游标](#从-pull-游标切换至-html-渲染)；`nil` 或耗尽游标返回 `""`。 |
-| `(djot-render-region beg end)` | 将 `[beg, end)` 作为独立文档渲染并展示于 `*djot-html*`，返回预览缓冲区。 |
-| `(djot-render-buffer)` | 渲染当前缓冲区可见区域至 `*djot-html*` 并返回该缓冲区（缩窄时不含区外定义）。 |
-| `(djot-render-file input-file &optional output-file)` | 按 UTF-8 读取并写出 LF 换行的 UTF-8 HTML 片段，返回输出路径；默认将末尾扩展名替换为 `.html`（无扩展名则追加）。 |
-| `(djot-export-html source &optional options)` | 将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。`options` plist 支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang`（转义属性），以及原样插入的 `:head`、`:preamble`、`:postamble`。 |
-| `(djot-export &optional output-file options)` | 将当前缓冲区可见区域（含未保存修改；缩窄时视作独立文档）原子写出为独立 UTF-8 HTML5 页面。 |
-| `(djot-export-file input-file &optional output-file options)` | 读取 UTF-8 `input-file` 并写出独立 UTF-8 HTML5 页面，沿用 `djot-render-file` 的默认命名与防覆盖规则。 |
-
-导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。在 `options` plist 中显式传入键会覆盖对应定制项（传入 `nil` 可单次清空默认值）。
-
-**预览与写文件安全保证**：
-- 预览命令支持只读源缓冲区与缩窄；复用 `*djot-html*` 但拒绝覆盖只读、关联文件、间接或与源缓冲区共享文本的目标；渲染中断或报错时自动恢复原有预览内容、光标与缩窄状态。
-- `djot-render-file` 与 `djot-export-file` 拒绝输出路径与输入文件相同（如输入 `page.html` 时需另指定输出名），会在目标目录暂存完整文件后原子重命名替换（遵循目标符号链接）。在 Windows 上会临时移开旧文件，安装失败时尝试还原，若还原亦失败则在错误中给出保留原文件的路径。
-
-通过 `(require 'djot-incremental)` 加载编辑缓存入口：
-
-| 调用 | 说明 |
-|---|---|
-| `(djot-incremental-mode &optional arg)` | 传入 `1` 启用缓冲区局部缓存，`-1` 关闭；关闭时保留此前已返回的快照。 |
-| `(djot-buffer-events)` | 返回可见区域的只读事件快照；未缩窄且开启模式时复用未变块。 |
-| `(djot-block-at-point)` | 返回光标处顶层块的 `(:type TYPE :beg BEG :end END)`，无块返回 `nil`（`END` 排他）。 |
-| `(djot-source-path-at-point)` | 返回从外到内的[源码路径](#定位嵌套标记路径)；顶层空行或 `point-max` 返回 `nil`。 |
-
-个人配置请优先使用以上公开接口；`djot--` 前缀为内部实现，随版本演进可能调整。`test/corpus/` 下的结构查询原型仅用于仓库研究，包内不提供独立查询语言或 Tree-sitter 兼容层。
 
 ## 运行测试与基准
 
