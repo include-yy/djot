@@ -404,7 +404,7 @@ QDEPTH leading `>' quote markers are stripped first."
         (forward-line 1)))))
 
 (defun djot--font-lock-table-row (beg end start limit)
-  "Paint column pipes and header cells in table row BEG..END."
+  "Paint column pipes and header cells in BEG..END clipped to START..LIMIT."
   (let* ((qdepth (djot--quote-depth-before beg))
          (head (save-excursion
                  (goto-char end)
@@ -604,7 +604,8 @@ Each run is `(BEG END . FACE)' in the source buffer's coordinates."
         (error 'fallback)))))
 
 (defun djot--code-block-cached-runs (mode beg from end close)
-  "Return `(RUNS LINE-MAP BODY-BEG BODY-END)' or `fallback' for current tick."
+  "Return cached `(RUNS LINE-MAP BODY-BEG BODY-END)' or `fallback'.
+Fontifies fence BEG..END (opener BEG..FROM, closer CLOSE) in MODE."
   (let* ((tick (buffer-chars-modified-tick))
          (table (if (eq tick (car djot--code-fontify-cache))
                     (cdr djot--code-fontify-cache)
@@ -629,7 +630,8 @@ Each run is `(BEG END . FACE)' in the source buffer's coordinates."
         result))))
 
 (defun djot--font-lock-code-block (beg end from to close start limit)
-  "Paint fenced code block BEG..END (opener BEG..FROM, closer TO..END)."
+  "Paint code block BEG..END (opener BEG..FROM, closer TO..END) in START..LIMIT.
+CLOSE is the line start of the closing fence, or nil if unclosed."
   (when from
     (djot--font-lock-paint beg from 'djot-markup start limit))
   (let ((handled nil))
@@ -779,7 +781,7 @@ positions only for the requested portion of the buffer."
       t)))
 
 (defun djot--font-lock-after-change (beg end _old-length)
-  "Tell JIT Lock what to mark stale without parsing in a change hook.
+  "Tell JIT Lock what to mark stale for BEG..END without parsing in a hook.
 The next fontification checks the actual extent after refreshing."
   (when (and (bound-and-true-p jit-lock-mode) djot--font-lock-tick)
     (save-restriction
@@ -813,7 +815,8 @@ once per text revision and retain neither titles nor buffer markers."
 
 (defun djot--outline-search (&optional bound move backward looking-at)
   "Find a section heading as specified by `outline-search-function'.
-Include indentation in the match so motion always lands at line start."
+BOUND, MOVE, BACKWARD, and LOOKING-AT follow that protocol.  Include
+indentation in the match so motion always lands at line start."
   (let* ((backward (and backward (not looking-at)))
          (index (djot--outline-prefixes))
          (pos (point)) (lo 0) (hi (length index))
@@ -861,7 +864,7 @@ Include indentation in the match so motion always lands at line start."
         (outline-show-entry)))))
 
 (defun djot--follow-file (target)
-  "Visit an existing local file, optionally at a Djot heading."
+  "Visit local file TARGET, optionally jumping to a Djot heading fragment."
   (let* ((hash (string-search "#" target))
          (path (djot--decode-link (substring target 0 hash)))
          (file (expand-file-name path))
@@ -1061,7 +1064,7 @@ DELTA is the change to LEFT's level relative to RIGHT's level."
           (cons (- bol (length newline)) newline))))))
 
 (defun djot--heading-prefix-edits (heading delta edits)
-  "Prepend the marker edits for HEADING to EDITS, last line first."
+  "Prepend marker edits for HEADING shifted by DELTA to EDITS, last line first."
   (pcase-let ((`(,depth ,beg ,_ ,end) heading))
     (goto-char beg)
     ;; A continuation may omit the prefix or start with literal #tag.
@@ -1074,7 +1077,7 @@ DELTA is the change to LEFT's level relative to RIGHT's level."
   edits)
 
 (defun djot--heading-edits (delta subtree)
-  "Plan a one-level change at point in descending position order.
+  "Plan heading edits for DELTA (and SUBTREE) in descending position order.
 An edit is (POSITION . STRING) for insertion or (POSITION) to remove
 one hash.  Inspect the full document but respect the editing restriction."
   (let ((lower (point-min)) (upper (point-max)) edits)
@@ -1143,7 +1146,7 @@ Insert a blank line if two adjacent headings would otherwise merge."
 ;;;; On-demand reference checks
 
 (defun djot--lint-add-ids (event ids)
-  "Collect Djot anchors from published EVENT, including footnote links."
+  "Collect Djot anchors from published EVENT into IDS, including footnotes."
   (let* ((attrs
           (pcase (car event)
             ('start
@@ -1159,7 +1162,7 @@ Insert a blank line if two adjacent headings would otherwise merge."
     (when id (puthash id t ids))))
 
 (defun djot--lint-problem (event notes ids)
-  "Return a diagnostic for EVENT, or nil for a resolved reference."
+  "Return a diagnostic for EVENT against NOTES and IDS, or nil if resolved."
   (if (eq (car event) 'footnote-ref)
       (unless (gethash (cadr event) notes) "Undefined footnote")
     (let* ((image (eq (cadr event) 'image))
@@ -1215,7 +1218,7 @@ Insert a blank line if two adjacent headings would otherwise merge."
   (unless (buffer-live-p djot--lint-source)
     (user-error "The Djot source buffer has been killed"))
   (unless (eq djot--lint-tick (buffer-chars-modified-tick djot--lint-source))
-    (user-error "Source changed. Press g to check again"))
+    (user-error "Source changed.  Press g to check again"))
   (djot--visit-link djot--lint-source (button-get button 'djot-beg)))
 
 (defvar-keymap djot--lint-map

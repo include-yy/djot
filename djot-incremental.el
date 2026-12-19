@@ -434,9 +434,8 @@ block entry."
 
 (defun djot--edit-partition (ev parts items chunks-rev chunk-count ranges)
   "Split container event list EV into immutable chunk slots.
-PARTS and optional ITEMS are in reverse source order.  Each range in
-PARTS carries (BEFORE . LAST) in its chunk slot and receives its final
-0-based chunk index in the returned list."
+PARTS and optional ITEMS are in reverse source order.  Append new chunks
+to CHUNKS-REV from CHUNK-COUNT and accumulate ranges into RANGES."
   (let ((cur ev) previous)
     (dolist (range (nreverse parts))
       (let* ((bounds (djot--range-chunk range))
@@ -459,7 +458,8 @@ PARTS carries (BEFORE . LAST) in its chunk slot and receives its final
 
 (defun djot--edit-def-item-ranges (ir-blocks start limit slot anchor links)
   "Collect editable paragraph ranges for definition IR-BLOCKS[START..LIMIT).
-Return nil if the item contains non-paragraph blocks or lazy lines."
+Records item SLOT and LINKS count while advancing event ANCHOR.  Return
+nil if the item contains non-paragraph blocks or lazy lines."
   (let ((idx start) ranges)
     (catch 'complex
       (while (< idx limit)
@@ -492,8 +492,8 @@ Return nil if the item contains non-paragraph blocks or lazy lines."
 (defun djot--edit-definitions (ir-blocks cursor next links ev
                                    chunks-rev chunk-count ranges block)
   "Partition a top-level definition list using IR-BLOCKS[CURSOR..NEXT).
-Use only unindented lists without attached attributes or `]:' tokens.
-Keep item coordinates relative to the public outer BLOCK."
+Record LINKS count and split EV into CHUNKS-REV/CHUNK-COUNT/RANGES,
+keeping item coordinates relative to the public outer BLOCK."
   (let* ((base (djot--block-beg block))
          (blk-end (djot--block-end block))
          (idx (1+ cursor)) (limit (1- next)) (slot 0)
@@ -533,7 +533,8 @@ Keep item coordinates relative to the public outer BLOCK."
            ev parts items chunks-rev chunk-count ranges))))))
 
 (defun djot--edit-quote-parts (ir-blocks idx limit anchor links)
-  "Collect (ANCHOR . PARTS) for a plain top-level blockquote from IR."
+  "Collect (ANCHOR . PARTS) for a blockquote in IR-BLOCKS[IDX..LIMIT).
+Each range rule records LINKS."
   (let (parts)
     (while (< idx limit)
       (let ((pir (aref ir-blocks idx)))
@@ -558,7 +559,8 @@ Keep item coordinates relative to the public outer BLOCK."
     (cons anchor parts)))
 
 (defun djot--edit-list-parts (ir-blocks idx limit anchor base links)
-  "Collect (ANCHOR PARTS . ITEMS) for a plain top-level list from IR."
+  "Collect (ANCHOR PARTS . ITEMS) for a list in IR-BLOCKS[IDX..LIMIT).
+Item offsets are relative to BASE; each rule records LINKS count."
   (let ((slot 0) items parts)
     (while (< idx limit)
       (let ((iir (aref ir-blocks idx)))
@@ -623,9 +625,9 @@ Keep item coordinates relative to the public outer BLOCK."
 
 (defun djot--edit-container (ir-blocks cursor next links ev
                                  chunks-rev chunk-count ranges block)
-  "Partition a top-level blockquote or bullet/ordered/task list from IR.
-Only accept unindented markers, direct plain paragraphs and matching
-events.  Reject lazy continuations, nested blocks and `]:' definitions."
+  "Partition a top-level quote or list from IR-BLOCKS[CURSOR..NEXT).
+Uses LINKS count and BLOCK bounds to split EV into CHUNKS-REV,
+CHUNK-COUNT, and RANGES; reject lazy continuations and `]:' definitions."
   (let* ((top (aref ir-blocks cursor))
          (quote-p (eq (djot--ir-kind top) 'open-blockquote))
          (base (djot--block-beg block))
@@ -1252,7 +1254,7 @@ CHUNK-DELTA is non-nil, shift suffix range chunk indices by CHUNK-DELTA."
     out))
 
 (defun djot--edit-prose-block (blocks beg limit count)
-  "Find exactly COUNT consecutive top-level paragraphs covering BEG..LIMIT."
+  "Find COUNT consecutive paragraphs in BLOCKS covering BEG..LIMIT."
   (when-let* ((hit (djot--edit-locate blocks (1+ beg)))
               (slot (car hit))
               (first (aref blocks slot))
@@ -1283,7 +1285,7 @@ CHUNK-DELTA is non-nil, shift suffix range chunk indices by CHUNK-DELTA."
     valid))
 
 (defun djot--edit-read-prose (ctx beg limit rule chunks c0 c1)
-  "Reparse ordinary paragraphs in BEG..LIMIT via `djot--block-parse'.
+  "Reparse ordinary paragraphs in BEG..LIMIT using CTX and RULE.
 Compare footnote order against CHUNKS[C0..C1].  Assign fresh chunk
 indices starting at C0.  Reject the entire span on any non-paragraph."
   (let ((text (buffer-substring-no-properties beg limit)))
@@ -1340,8 +1342,8 @@ When the paragraph count stays the same, so do the binary partitions."
     (setq slot (1+ slot))))
 
 (defun djot--edit-overwrite (index slot entries delta &optional paths)
-  "Install localized ENTRIES from SLOT, deferring DELTA past the last one.
-Called only during commit.  Preserve the shift at each old pivot."
+  "Install ENTRIES into INDEX from SLOT, deferring DELTA past the last one.
+Invalidate replaced entries from PATHS and preserve each old pivot shift."
   (unless (zerop delta)
     (djot--edit-shift index (+ slot (length entries) -1) delta))
   (dolist (entry entries)
@@ -1427,9 +1429,8 @@ Only `djot--edit-commit-prose' may install the returned values."
               (djot--damage-shift state) 0)))))
 
 (defun djot--edit-remove-prose (cache slot last delta)
-  "Include one adjacent paragraph when SLOT through LAST disappear.
-Keep a surviving neighbor to anchor the window.  If the neighbors
-could interact across the deletion, rebuild instead."
+  "Include an adjacent paragraph in CACHE when SLOT..LAST vanish by DELTA.
+Keep a surviving neighbor to anchor the window, or return nil to rebuild."
   (or (and (> slot 0)
            (djot--edit-prepare-prose cache (1- slot) last delta))
       (and (< (1+ last) (length (djot--cache-index cache)))
@@ -1471,7 +1472,7 @@ An edit starting on a separator needs the paragraph to its left too."
         (djot--edit-prepare-prose cache slot last delta)))))
 
 (defun djot--edit-trim-tail (cache range beg end)
-  "Exclude trailing LFs from a dirty paragraph in CACHE before reading it.
+  "Exclude trailing LFs from dirty paragraph RANGE at BEG..END in CACHE.
 The block owns the first LF.  Both indexes already account for the
 total edit length, so their deferred suffix shifts stay unchanged."
   (save-excursion
@@ -1643,7 +1644,7 @@ enabled, the first whole-buffer query builds a reusable block index."
   end)
 
 (defun djot--source-rank (type)
-  "Order containers before children with exactly the same source bounds."
+  "Return sort rank for source-index TYPE when bounds are identical."
   (pcase type
     ('definition 0)
     ((or 'list 'table) 1)
@@ -1816,7 +1817,7 @@ private rows for this call only.  They can be reused on the next edit."
 (defun djot-source-path-at-point ()
   "Return Djot source ranges at point, outermost first.
 Each entry has :type, :beg and :end.  Optional :open and :close are
-(BEG . END) pairs for the opening marker and closing suffix.  All ranges
+\(BEG . END) pairs for the opening marker and closing suffix.  All ranges
 use absolute character positions with exclusive ends.  Return nil on
 top-level separators and at the end of the accessible text.
 With `djot-incremental-mode', cache paths per queried top-level block.
@@ -1843,7 +1844,8 @@ buffer.  Reuse the block parser without building an inline index."
           (djot--slices-text text (djot--heading-meta-slices hm) " "))))
 
 (defun djot--edit-headings (&optional offset with-end)
-  "Collect section headings from refreshed blocks in source order."
+  "Collect section headings from refreshed blocks, shifted by OFFSET.
+With WITH-END, append the exclusive block end to each entry."
   (let ((blocks (djot--cache-blocks djot--edit-cache))
         headings)
     (dotimes (i (length blocks))
@@ -1874,7 +1876,7 @@ With WITH-END, append the exclusive block end for structural editing."
 ;;;; Link navigation
 
 (defun djot--navigation-record (locations table key source offset)
-  "Mirror a parser definition write or note merge in LOCATIONS.
+  "Record KEY in TABLE from SOURCE at OFFSET inside LOCATIONS.
 Each parser table has its own map from normalized names to positions."
   (let* ((positions (or (gethash table locations)
                         (puthash table (make-hash-table :test #'equal)
@@ -1888,11 +1890,12 @@ Each parser table has its own map from normalized names to positions."
       (puthash key pos positions))))
 
 (defun djot--navigation-lookup (locations table key)
+  "Look up recorded position for KEY in TABLE within LOCATIONS."
   (when-let* ((positions (gethash table locations)))
     (gethash key positions)))
 
 (defun djot--navigation-target (ctx locations type text beg end from to)
-  "Read a confirmed link in logical TEXT, without container prefixes.
+  "Resolve TYPE link at TEXT[BEG..END) (label FROM..TO) via CTX and LOCATIONS.
 Resolve references now, before later headings add plain-text aliases.
 Only the occurrence at point needs its suffix and implicit label read."
   (cond
@@ -1919,7 +1922,7 @@ Only the occurrence at point needs its suffix and implicit label read."
                  (car entry))))))))))
 
 (defun djot--decode-link (text)
-  "Decode percent escapes in a local path or fragment as UTF-8."
+  "Decode percent escapes in local path or fragment TEXT as UTF-8."
   (decode-coding-string (url-unhex-string (encode-coding-string text 'utf-8))
                         'utf-8))
 

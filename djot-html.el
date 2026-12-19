@@ -346,7 +346,7 @@ one batch, so the openers needed here all belong to this batch."
     (_ "</dl>\n")))
 
 (defun djot--push-math-open (meta display-p out)
-  "Push an inline or display math opener for attribute alist META onto OUT."
+  "Push a math opener for META onto OUT; DISPLAY-P selects display math."
   (if meta
       (let* ((cls (if display-p "math display" "math inline"))
              (delim (if display-p ">\\[" ">\\("))
@@ -408,9 +408,9 @@ one batch, so the openers needed here all belong to this batch."
 
 (defmacro djot--html-pcase-start (tag-expr out-var meta-var first-clause
                                            &rest rest-custom)
-  "Compile-time `pcase' over `start' TAG-EXPR with hot tags ordered first.
-FIRST-CLAUSE (paragraph) precedes `djot--html-simple-tags', then
-REST-CUSTOM and `djot--html-fixed-opens'."
+  "Compile-time `pcase' over `start' TAG-EXPR pushing into OUT-VAR.
+Uses META-VAR for attribute alists.  FIRST-CLAUSE precedes
+`djot--html-simple-tags', then REST-CUSTOM and `djot--html-fixed-opens'."
   `(pcase ,tag-expr
      ,first-clause
      ,@(mapcar (lambda (row)
@@ -428,8 +428,8 @@ REST-CUSTOM and `djot--html-fixed-opens'."
                djot--html-fixed-opens)))
 
 (defmacro djot--html-pcase-end (tag-expr out-var first-clause &rest rest-custom)
-  "Compile-time `pcase' over `end' TAG-EXPR with hot tags ordered first.
-FIRST-CLAUSE (paragraph) precedes `djot--html-simple-tags' and
+  "Compile-time `pcase' over `end' TAG-EXPR pushing into OUT-VAR.
+FIRST-CLAUSE precedes `djot--html-simple-tags' and
 `djot--html-fixed-closes', then REST-CUSTOM."
   `(pcase ,tag-expr
      ,first-clause
@@ -442,7 +442,7 @@ FIRST-CLAUSE (paragraph) precedes `djot--html-simple-tags' and
      ,@rest-custom))
 
 (defmacro djot--html-pcase-event (kind-expr out-var hot-clauses &rest cold)
-  "Compile-time `pcase' over top-level KIND-EXPR with hot clauses first.
+  "Compile-time `pcase' over KIND-EXPR pushing leaf strings into OUT-VAR.
 HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
   `(pcase ,kind-expr
      ,@hot-clauses
