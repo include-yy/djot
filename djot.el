@@ -692,10 +692,10 @@ Return (CHAR COUNT INFO-STR INDENT) or nil."
               (setq i (djot--scan-hspace line i len))
               (let ((stop (djot--trim-end-hspace line i len))
                     (k i) (ok t))
-                ;; Backtick fences exclude backticks from the info token.
+                ;; Code fences exclude backticks from the info token.
                 (while (and ok (< k stop))
                   (let ((c (aref line k)))
-                    (if (or (djot--hspace-p c) (and (= ch ?`) (= c ?`)))
+                    (if (or (djot--hspace-p c) (= c ?`))
                         (setq ok nil)
                       (setq k (1+ k)))))
                 (when ok
@@ -820,7 +820,7 @@ that escaped spaces at EOF retain their original trimming rule."
              (p1 (1+ fpos))
              (next (and (< p1 limit) (aref line p1))))
         (cond
-         ((eq cls 'bullet) (or (null next) (eq next ?\s)))
+         ((eq cls 'bullet) (or (null next) (djot--hspace-p next)))
          ((eq cls 'paren) t)
          ((or (eq next ?.) (eq next ?\))) t)
          ;; Reject words like "List" before scanning an ordered token.
@@ -852,7 +852,8 @@ Return t for a PRED-ONLY match, otherwise the list-marker vector."
                                ((eq ch ?\)) ")")))
                  (after (1+ stop)))
             (when (and marker
-                       (or (eq after limit) (eq (aref line after) ?\s)))
+                       (or (eq after limit)
+                           (djot--hspace-p (aref line after))))
               (if pred-only
                   t
                 (let* ((token (substring line beg stop))
@@ -879,7 +880,7 @@ Otherwise return an 8-slot list-marker vector."
         (cond
          ;; Bullet or task list: - / * / +
          ((or (eq fc ?-) (eq fc ?*) (eq fc ?+))
-          (when (or (eq p1 len) (eq (aref line p1) ?\s))
+          (when (or (eq p1 len) (djot--hspace-p (aref line p1)))
             (if pred-only
                 t
               (let ((marker (cond ((eq fc ?-) "-") ((eq fc ?*) "*") (t "+"))))
@@ -889,7 +890,8 @@ Otherwise return an 8-slot list-marker vector."
                          (let ((tc (aref line (+ pos 3))))
                            (or (eq tc ?\s) (eq tc ?x) (eq tc ?X)))
                          (eq (aref line (+ pos 4)) ?\])
-                         (or (eq (+ pos 5) len) (eq (aref line (+ pos 5)) ?\s)))
+                         (or (eq (+ pos 5) len)
+                             (djot--hspace-p (aref line (+ pos 5)))))
                     (vector 'task marker nil nil indent
                             (min len (+ pos 6))
                             (if (eq (aref line (+ pos 3)) ?\s)
@@ -901,7 +903,7 @@ Otherwise return an 8-slot list-marker vector."
                           nil nil))))))
          ;; Definition list: :
          ((eq fc ?:)
-          (when (or (eq p1 len) (eq (aref line p1) ?\s))
+          (when (or (eq p1 len) (djot--hspace-p (aref line p1)))
             (if pred-only
                 t
               (vector 'definition ":" nil nil indent
@@ -2153,27 +2155,32 @@ Return the new column offset after the item marker."
     (djot--cstack-push bs lcf)
     (djot--pass1-open-list-item bs lcf match fpos line-end eff-col)))
 
-(defsubst djot--pass1-try-open-list (bs cf src fpos col line-end)
+(defsubst djot--pass1-finish-empty-term (cf pos)
+  "Emit an empty definition term at POS and open the definition body in CF."
+  (djot--ir-push (djot--cframe-out cf)
+                 (djot--make-ir :kind 'term :beg pos :end pos :meta nil))
+  (djot--pass1-start-def-body cf pos))
+
+(defsubst djot--pass1-try-open-list (bs cf src fpos col line-end
+                                        &optional in-def-term)
   "Try opening a new list at SRC[COL..LINE-END) (first nonblank at FPOS).
+When IN-DEF-TERM is non-nil, finalize an empty definition term first.
 Return the new body column if a list opened, or nil."
   (when (djot--list-plausible-p src fpos nil line-end)
     (when-let* ((match (djot--list-marker-match src nil col line-end)))
+      (when in-def-term (djot--pass1-finish-empty-term cf fpos))
       (djot--pass1-open-list bs cf match fpos col line-end))))
 
-(defun djot--pass1-open-code (bs cf match fpos col line-end
-                                 &optional def-term-p)
-  "Open a fenced code leaf in BS for MATCH at FPOS..LINE-END.
-When DEF-TERM-P is non-nil, open directly as a definition body without
-consuming pending attributes."
-  (let* ((ap (unless def-term-p (djot--pass1-consume-attrs cf)))
+(defun djot--pass1-open-code (bs cf match fpos col line-end)
+  "Open a fenced code leaf in BS for MATCH at FPOS..LINE-END."
+  (let* ((ap (djot--pass1-consume-attrs cf))
          (sbase (or (and (memq (djot--cframe-kind cf)
                                '(list-item footnote-def))
                          (djot--cframe-same-line-base cf))
                     col))
          (findent (- fpos sbase)))
-    (unless def-term-p
-      (setf (djot--cframe-prev-table cf) nil))
-    (setf (djot--bstate-leaf bs)
+    (setf (djot--cframe-prev-table cf) nil
+          (djot--bstate-leaf bs)
           (djot--bstate-alloc-leaf
            bs 'code fpos line-end line-end (car ap) nil
            (djot--make-code-leaf (nth 0 match) (nth 1 match) (nth 2 match)
@@ -2236,23 +2243,6 @@ consuming pending attributes."
     (djot--cstack-push
      bs (djot--make-cframe :kind 'blockquote :ir ir :out out
                            :last-end line-end))))
-
-(defun djot--pass1-open-def-term (bs cf src fpos col line-end)
-  "Open a definition list term (or empty term + code fence) at FPOS in BS."
-  (let ((fc (aref src fpos))
-        match)
-    (if (and (or (eq fc ?`) (eq fc ?~))
-             (setq match (djot--code-fence-match src col line-end)))
-        (progn
-          (djot--ir-push
-           (djot--cframe-out cf)
-           (djot--make-ir :kind 'term :beg fpos :end fpos :meta nil))
-          (djot--pass1-start-def-body cf fpos)
-          (djot--pass1-open-code bs cf match fpos col line-end t))
-      (let ((te (djot--trim-end-hspace src fpos line-end)))
-        (setf (djot--bstate-leaf bs)
-              (djot--bstate-alloc-leaf
-               bs 'term fpos line-end nil nil (list (cons fpos te))))))))
 
 (defun djot--pass1-open-attr (bs cf match fpos)
   "Record parsed block attribute MATCH at FPOS onto CF and advance BS."
@@ -2344,90 +2334,103 @@ consuming pending attributes."
                  (fc (aref src fpos))
                  (dinfo (and (eq (djot--cframe-kind cf) 'list-item)
                              (djot--cframe-extra cf)))
+                 (in-def-term (and dinfo
+                                   (eq (djot--def-item-state dinfo) 'term)))
+                 (tag (and (< fc 128) (aref djot--block-starter-table fc)))
+                 (opened nil)
+                 (list-opened nil)
                  match)
-            (if (and dinfo (eq (djot--def-item-state dinfo) 'term))
-                (progn
-                  (djot--pass1-open-def-term bs cf src fpos col line-end)
-                  (setq done t))
-              (let ((tag (and (< fc 128) (aref djot--block-starter-table fc)))
-                    (opened nil)
-                    (list-opened nil))
-                (pcase tag
-                  ('code
-                   (when (setq match (djot--code-fence-match src col line-end))
-                     (djot--pass1-open-code bs cf match fpos col line-end)
-                     (setq opened t done t)))
-                  ('attr
-                   (when (setq match (djot--try-block-attrs-src
-                                      src fpos line-end
-                                      (djot--bstate-next-pos bs)
-                                      (djot--bstate-cstack bs)
-                                      (djot--bstate-cdepth bs)))
-                     (djot--pass1-open-attr bs cf match fpos)
-                     (setq opened t done t)))
-                  ('heading
-                   (when (setq match (djot--heading-bounds src col line-end))
-                     (djot--pass1-open-heading bs cf match fpos line-end)
-                     (setq opened t done t)))
-                  ('bracket
-                   (cond
-                    ((setq match (djot--link-def-match src col line-end))
-                     (djot--pass1-open-link-def bs cf match fpos col line-end)
-                     (setq opened t done t))
-                    ((setq match (djot--footnote-def-match src col line-end))
-                     (setq col (djot--pass1-open-footnote
-                                bs cf match fpos col line-end)
-                           opened t))))
-                  ('colon
-                   (cond
-                    ((setq match (djot--div-fence-match src col line-end))
-                     (djot--pass1-open-div bs cf match fpos line-end)
-                     (setq opened t done t))
-                    ((setq match (djot--pass1-try-open-list
-                                  bs cf src fpos col line-end))
-                     (setq col match opened t list-opened t))))
-                  ('caption
-                   (when (setq match (djot--caption-start src fpos line-end))
-                     (djot--pass1-open-caption bs cf match fpos line-end)
-                     (setq opened t done t)))
-                  ('quote
-                   (when (setq match (djot--quote-content-start
-                                      src col line-end))
-                     (djot--pass1-open-blockquote bs cf match fpos line-end)
-                     (setq col match opened t)))
-                  ('rule-or-list
-                   (cond
-                    ((djot--thematic-break-p src col line-end)
-                     (djot--pass1-open-thematic-break cf fpos line-end)
-                     (setq opened t done t))
-                    ((setq match (djot--pass1-try-open-list
-                                  bs cf src fpos col line-end))
-                     (setq col match opened t list-opened t))))
-                  ('table
-                   (when (djot--table-row-p src fpos line-end)
-                     (djot--pass1-open-table bs cf src fpos line-end)
-                     (setq opened t done t)))
-                  ('list
-                   (when (setq match (djot--pass1-try-open-list
-                                      bs cf src fpos col line-end))
-                     (setq col match opened t list-opened t))))
-                (when (and (not list-opened)
-                           (or (not opened) (not (eq tag 'attr))))
-                  (setf (djot--cframe-ended-with-sublist cf) nil))
-                ;; Fallback: Paragraph (kept inline on the hot path).
-                (unless opened
-                  (let* ((ap (djot--pass1-consume-attrs cf))
-                         (single-p (and (eq (djot--cframe-kind cf) 'list-item)
-                                        (djot--cframe-same-line-col cf)
-                                        (not (djot--list-plausible-p
-                                              src fpos t line-end)))))
+            (pcase tag
+              ('code
+               (when (setq match (djot--code-fence-match src col line-end))
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (djot--pass1-open-code bs cf match fpos col line-end)
+                 (setq opened t done t)))
+              ('attr
+               (when (setq match (djot--try-block-attrs-src
+                                  src fpos line-end
+                                  (djot--bstate-next-pos bs)
+                                  (djot--bstate-cstack bs)
+                                  (djot--bstate-cdepth bs)))
+                 (djot--pass1-open-attr bs cf match fpos)
+                 (setq opened t done t)))
+              ('heading
+               (when (setq match (djot--heading-bounds src col line-end))
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (djot--pass1-open-heading bs cf match fpos line-end)
+                 (setq opened t done t)))
+              ('bracket
+               (cond
+                ((setq match (djot--link-def-match src col line-end))
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (djot--pass1-open-link-def bs cf match fpos col line-end)
+                 (setq opened t done t))
+                ((setq match (djot--footnote-def-match src col line-end))
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (setq col (djot--pass1-open-footnote
+                            bs cf match fpos col line-end)
+                       opened t))))
+              ('colon
+               (cond
+                ((setq match (djot--div-fence-match src col line-end))
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (djot--pass1-open-div bs cf match fpos line-end)
+                 (setq opened t done t))
+                ((setq match (djot--pass1-try-open-list
+                              bs cf src fpos col line-end in-def-term))
+                 (setq col match opened t list-opened t))))
+              ('caption
+               (when (setq match (djot--caption-start src fpos line-end))
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (djot--pass1-open-caption bs cf match fpos line-end)
+                 (setq opened t done t)))
+              ('quote
+               (when (setq match (djot--quote-content-start
+                                  src col line-end))
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (djot--pass1-open-blockquote bs cf match fpos line-end)
+                 (setq col match opened t)))
+              ('rule-or-list
+               (cond
+                ((djot--thematic-break-p src col line-end)
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (djot--pass1-open-thematic-break cf fpos line-end)
+                 (setq opened t done t))
+                ((setq match (djot--pass1-try-open-list
+                              bs cf src fpos col line-end in-def-term))
+                 (setq col match opened t list-opened t))))
+              ('table
+               (when (djot--table-row-p src fpos line-end)
+                 (when in-def-term (djot--pass1-finish-empty-term cf fpos))
+                 (djot--pass1-open-table bs cf src fpos line-end)
+                 (setq opened t done t)))
+              ('list
+               (when (setq match (djot--pass1-try-open-list
+                                  bs cf src fpos col line-end in-def-term))
+                 (setq col match opened t list-opened t))))
+            (when (and (not list-opened)
+                       (or (not opened) (not (eq tag 'attr))))
+              (setf (djot--cframe-ended-with-sublist cf) nil))
+            ;; Fallback: Definition term or Paragraph (kept inline).
+            (unless opened
+              (let ((ap (djot--pass1-consume-attrs cf)))
+                (if in-def-term
+                    (let ((te (djot--trim-end-hspace src fpos line-end)))
+                      (setf (djot--bstate-leaf bs)
+                            (djot--bstate-alloc-leaf
+                             bs 'term fpos line-end nil nil
+                             (list (cons fpos te)))))
+                  (let ((single-p (and (eq (djot--cframe-kind cf) 'list-item)
+                                       (djot--cframe-same-line-col cf)
+                                       (not (djot--list-plausible-p
+                                             src fpos t line-end)))))
                     (setf (djot--cframe-prev-table cf) nil
                           (djot--bstate-leaf bs)
                           (djot--bstate-alloc-leaf
                            bs 'paragraph fpos line-end nil (car ap)
                            (list (cons fpos line-end)) nil single-p
-                           (cadr ap) (cddr ap)))
-                    (setq done t)))))))))))
+                           (cadr ap) (cddr ap))))))
+              (setq done t))))))))
 
 ;;;; Pass 1 State Machine: Line Loop & Block Entry
 

@@ -156,14 +156,16 @@ Nested images contribute their description to the outer alt text."
       ('ol
        (let ((start (plist-get meta :start))
              (type (pcase (plist-get meta :style)
-                     ('lower-alpha '(("type" . "a")))
-                     ('upper-alpha '(("type" . "A")))
-                     ('lower-roman '(("type" . "i")))
-                     ('upper-roman '(("type" . "I"))))))
+                     ('lower-alpha "a")
+                     ('upper-alpha "A")
+                     ('lower-roman "i")
+                     ('upper-roman "I")))
+             defaults)
+         (when type (push (cons "type" type) defaults))
          (when (and start (not (eq start 1)))
-           (setq attrs (djot--attrs-merge
-                        attrs (list (cons "start" (number-to-string start))))))
-         (when type (setq attrs (djot--attrs-merge attrs type)))
+           (push (cons "start" (number-to-string start)) defaults))
+         (when defaults
+           (setq attrs (djot--attrs-merge defaults attrs)))
          (djot--push-open-tag out "<ol>\n" "<ol" attrs ">\n")))
       ((guard (eq kind 'task))
        (if attrs
@@ -492,7 +494,7 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
           (let ((meta (car (cddr ev))))
             (djot--html-pcase-start (cadr ev) out meta
               ('paragraph
-               (unless (and (> tight-item-depth 0) (null meta))
+               (unless (> tight-item-depth 0)
                  (djot--push-open-tag out "<p>" "<p" meta)))
               ('link (setq out (djot--push-link-open meta out)))
               ('section (setq out (djot--push-section-open meta out)))

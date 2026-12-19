@@ -508,10 +508,11 @@ EXPECTED-EVENTS and EXPECTED-FN-REFS come from plain `djot-parse'."
 
 (defun djot-inv--eof-newline-exempt-p (str)
   "Return non-nil if STR legitimately changes when appending a trailing LF.
-Unclosed code blocks omit the final newline without EOF LF, and a trailing
+Unclosed code blocks omit the final newline without EOF LF, a trailing
 backslash followed by spaces is a non-breaking space without LF vs a
-hardbreak with LF."
-  (or (string-match-p "\\\\[ \t]+\\'" str)
+hardbreak with LF, and a trailing bare CR becomes CRLF when LF is added."
+  (or (eq (aref str (1- (length str))) ?\r)
+      (string-match-p "\\\\[ \t]+\\'" str)
       (let ((ir (car (djot--block-parse str)))
             (unclosed nil))
         (dotimes (i (length ir))

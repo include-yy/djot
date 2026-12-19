@@ -5428,5 +5428,56 @@ and complete source path, allowing for the shift of the suffix."
     (goto-char 9)
     (should (eq (plist-get (djot-block-at-point) :type) 'blockquote))))
 
+(ert-deftest djot-test-differential-fuzz-regressions ()
+  "Regression tests for bugs found by live differential fuzzing."
+  ;; Tight list items suppress <p> even with paragraph attrs (balanced HTML).
+  (should (equal (djot-render-html "- {.cls}\n  hello\n")
+                 "<ul>\n<li>\nhello\n</li>\n</ul>\n"))
+  (should (equal (djot-render-html "- {e=\"\"}\n p\n")
+                 "<ul>\n<li>\np\n</li>\n</ul>\n"))
+  ;; <ol> default attributes precede user attributes without duplicating start.
+  (should (equal (djot-render-html "{.d}\nI. a\n")
+                 "<ol type=\"I\" class=\"d\">\n<li>\na\n</li>\n</ol>\n"))
+  (should (equal (djot-render-html "{start=5}\n3. a\n")
+                 "<ol start=\"5\">\n<li>\na\n</li>\n</ol>\n"))
+  ;; Tab after list markers (bullet, ordered, definition, task checkbox).
+  (should (equal (djot-render-html "-\ta\n") "<ul>\n<li>\na\n</li>\n</ul>\n"))
+  (should (equal (djot-render-html "1.\ta\n") "<ol>\n<li>\na\n</li>\n</ol>\n"))
+  (should (equal (djot-render-html ":\ta\n")
+                 "<dl>\n<dt>a</dt>\n<dd>\n</dd>\n</dl>\n"))
+  (should (equal (djot-render-html "- [ ]\ta\n")
+                 (concat "<ul class=\"task-list\">\n<li>\n"
+                         "<input disabled=\"\" type=\"checkbox\"/>\na\n"
+                         "</li>\n</ul>\n")))
+  (should (equal (djot-render-html "-\t[ ] a\n")
+                 "<ul>\n<li>\n[ ] a\n</li>\n</ul>\n"))
+  ;; Definition list items opening directly with a same-line block.
+  (should (equal (djot-render-html ": - a\n")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<ul>\n<li>\na\n</li>\n"
+                         "</ul>\n</dd>\n</dl>\n")))
+  (should (equal (djot-render-html ": # H\n")
+                 "<dl>\n<dt></dt>\n<dd>\n<h1 id=\"H\">H</h1>\n</dd>\n</dl>\n"))
+  (should (equal (djot-render-html ": 1. a\n")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<ol>\n<li>\na\n</li>\n"
+                         "</ol>\n</dd>\n</dl>\n")))
+  (should (equal (djot-render-html ": ||\n")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<table>\n<tr>\n<td></td>\n"
+                         "</tr>\n</table>\n</dd>\n</dl>\n")))
+  (should (equal (djot-render-html ": > q\n")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<blockquote>\n<p>q</p>\n"
+                         "</blockquote>\n</dd>\n</dl>\n")))
+  (should (equal (djot-render-html ": ---\n")
+                 "<dl>\n<dt></dt>\n<dd>\n<hr>\n</dd>\n</dl>\n"))
+  (should (equal (djot-render-html ": {.x}\n  p\n")
+                 "<dl>\n<dt>p</dt>\n<dd>\n</dd>\n</dl>\n"))
+  (should (equal (djot-render-html ": {.x}\n  - a\n")
+                 (concat "<dl>\n<dt></dt>\n<dd>\n<ul class=\"x\">\n<li>\n"
+                         "a\n</li>\n</ul>\n</dd>\n</dl>\n")))
+  ;; Tilde code fences also reject backticks in info strings.
+  (should (equal (djot-render-html "~~~`\n") "<p>~~~<code></code></p>\n"))
+  (should (equal (djot-render-html "~~~a`b\n") "<p>~~~a<code>b</code></p>\n"))
+  (should (equal (djot-render-html "~~~a~b\n")
+                 "<pre><code class=\"language-a~b\"></code></pre>\n")))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
