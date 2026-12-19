@@ -39,7 +39,8 @@ flowchart TD
 ```
 
 `djot-parser-create` 调用 `djot--block-parse` 完成 Pass 1：直接以原始字符串偏移扫描整篇文档，
-生成扁平块 IR 向量，同时收集显式链接/脚注定义、预留显式 ID 并解析顶层标题的自动 ID。
+生成扁平块 IR 向量，同时收集显式链接和脚注定义。块属性中的显式 ID 全局预留，
+包括脚注内的 ID。随后按文档顺序为各层标题分配自动 ID。
 因此即使调用者只要第一条事件，仍有一次全局块扫描；按需延迟执行的是 Pass 2 的块展开与行内解析。
 
 - `djot-parse` 一次收集正文 IR 展开后的事件，然后按首次引用顺序追加脚注。
@@ -890,8 +891,9 @@ flowchart TD
 5. **Case E · 回卷、闭合 `div`、续行与开新块**：
    - 先回卷失配容器，检查是否匹配同级列表项或闭合外层 `div`（仅对 `div` 之外的祖先列表项调用
      `djot--pass1-note-item-blanks`）；
-   - 未闭合 `div` 时先尝试 `djot--pass1-try-leaf-cont`（其中段落续行仍按 `{...}` 形态预留显式 ID），
-     否则由 `djot--pass1-open-blocks` 按字符分派表 `djot--block-starter-table` 循环开启容器或叶子。
+   - 未闭合 `div` 时先尝试 `djot--pass1-try-leaf-cont`。段落、题注的续行属于行内文本，
+     行首的 `{...}` 不预留块 ID。若无法续行，则关闭叶子，
+     由 `djot--pass1-open-blocks` 按字符分派表 `djot--block-starter-table` 循环开启容器或叶子。
 
 ### 关键规范边界对照
 

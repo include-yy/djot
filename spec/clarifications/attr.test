@@ -203,3 +203,49 @@ p
 <h1>Foo bar</h1>
 </section>
 ```
+
+```
+# Foo bar
+
+[^n]
+
+[^n]: {#Foo-bar}
+  p
+.
+<section id="Foo-bar-1">
+<h1>Foo bar</h1>
+<p><a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a></p>
+</section>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p id="Foo-bar">p<a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
+```
+# Foo bar
+
+[^n]: {#Foo-bar}
+  p
+.
+<section id="Foo-bar-1">
+<h1>Foo bar</h1>
+</section>
+```
+
+```
+# Foo bar
+
+p
+{#Foo-bar}
+.
+<section id="Foo-bar">
+<h1>Foo bar</h1>
+<p>p
+</p>
+</section>
+```

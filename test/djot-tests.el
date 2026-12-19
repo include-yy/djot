@@ -5708,5 +5708,29 @@ and complete source path, allowing for the shift of the suffix."
     (insert "2")
     (should (equal (djot-buffer-events) (djot-parse (buffer-string))))))
 
+(ert-deftest djot-test-block-id-scope ()
+  "Reserve real block IDs in notes, but not paragraph continuations."
+  (dolist (doc '("# H\n\n[^n]\n\n[^n]: {#H}\n  p"
+                 "[H][][^n]\n\n[^n]: {#H}\n  p\n\n# H"))
+    (let ((html (djot-render-html doc)))
+      (should (string-search "<section id=\"H-1\">" html))
+      (should (string-search "<p id=\"H\">p" html))
+      (when (string-prefix-p "[" doc)
+        (should (string-search "href=\"#H-1\"" html)))))
+  (should (string-search "<section id=\"H-1\">"
+                         (djot-render-html "# H\n\n[^n]: {#H}\n  p")))
+  (dolist (doc '("# H\n\np\n{#H}" "[H][]\n\np\n{#H}text\n\n# H"))
+    (should (string-search "<section id=\"H\">" (djot-render-html doc)))))
+
+(ert-deftest djot-test-container-escaped-space ()
+  "Keep an escaped space at EOF across direct and lazy continuations."
+  (dolist (prefix '(": " ": first\n  " ": first\n" "> # first\n"))
+    (let ((doc (concat prefix "x\\ ")))
+      (should (string-search "x&nbsp;" (djot-render-html doc)))
+      (dolist (suffix '("\n" "\r\n"))
+        (should (string-search "x<br>" (djot-render-html
+                                        (concat doc suffix)))))))
+  (should (string-search "<dt>x\\</dt>" (djot-render-html ": x\\\\ "))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

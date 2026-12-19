@@ -644,6 +644,10 @@ If PARTIAL (or single-line ITEM), keep an escaped trailing space."
           (setq ok nil)))))
     (and ok (>= cnt 3))))
 
+(defsubst djot--heading-or-term-end (str start end)
+  "Trim STR from START to END while keeping an escaped final space."
+  (djot--escaped-space-end str start (djot--trim-end-hspace str start end) end))
+
 (defun djot--heading-bounds (str start end)
   "Match a Djot heading in STR[START..END) without allocating text.
 Return (LEVEL TEXT-BEG . TEXT-END) or nil."
@@ -655,9 +659,7 @@ Return (LEVEL TEXT-BEG . TEXT-END) or nil."
         (let ((level (- i hstart)))
           (when (or (eq i end) (djot--hspace-p (aref str i)))
             (setq i (djot--scan-hspace str i end))
-            (cons level
-                  (cons i (djot--escaped-space-end
-                           str i (djot--trim-end-hspace str i end) end)))))))))
+            (cons level (cons i (djot--heading-or-term-end str i end)))))))))
 
 (defun djot--heading-match (line &optional start end)
   "Match a Djot heading on LINE[START..END).  Return (LEVEL . TEXT) or nil."
@@ -1705,12 +1707,6 @@ Return nil when no attributes are pending, or (ATTRS ATTRS-BEG . ATTR-SPANS)."
             (djot--cframe-pending-attr-spans cf) nil)
       (cons (djot--finish-attrs groups) (cons abeg spans)))))
 
-(defun djot--pass1-reserve-id (bs attrs)
-  "Reserve explicit ID from ATTRS in BS's used-ids when in document scope."
-  (when (and attrs (not (djot--pass1-in-note-p bs)))
-    (when-let* ((id (cdr (assoc "id" attrs))))
-      (puthash id 1 (djot--bstate-used-ids bs)))))
-
 (defun djot--pass1-start-def-body (cf beg)
   "Emit `open-definition' for definition item CF starting at BEG."
   (let* ((dinfo (djot--cframe-extra cf))
@@ -2249,7 +2245,9 @@ Return the new body column offset."
   (let ((attrs (car match))
         (new-next (cadr match))
         (final-end (cddr match)))
-    (djot--pass1-reserve-id bs attrs)
+    ;; Block IDs share the document namespace, including inside footnotes.
+    (when-let* ((id (cdr (assoc "id" attrs))))
+      (puthash id 1 (djot--bstate-used-ids bs)))
     (unless (djot--cframe-pending-attrs-beg cf)
       (setf (djot--cframe-pending-attrs-beg cf) fpos))
     (push (cons fpos final-end) (djot--cframe-pending-attr-spans cf))
@@ -2415,7 +2413,7 @@ Return the new body column offset."
             (unless opened
               (let ((ap (djot--pass1-consume-attrs cf)))
                 (if in-def-term
-                    (let ((te (djot--trim-end-hspace src fpos line-end)))
+                    (let ((te (djot--heading-or-term-end src fpos line-end)))
                       (setf (djot--bstate-leaf bs)
                             (djot--bstate-alloc-leaf
                              bs 'term fpos line-end nil nil
@@ -2482,18 +2480,13 @@ Return non-nil if the line was consumed by the active leaf."
           (cf (djot--cstack-top bs)))
       (pcase (djot--leaf-kind leaf)
         ((or 'paragraph 'caption 'orphan-caption)
-         ;; Reserve explicit IDs on attribute-shaped lines inside paragraphs.
-         (when (and (= (aref src fpos) ?\{) (not (djot--pass1-in-note-p bs)))
-           (when-let* ((group (djot--parse-consecutive-attrs
-                               src fpos line-end)))
-             (djot--pass1-reserve-id bs (car group))))
          (djot--leaf-append-slice leaf fpos line-end t)
          (setf (djot--leaf-end leaf) line-end
                (djot--leaf-single-item-p leaf) nil)
          (djot--cframe-touch-end cf line-end)
          t)
         ('term
-         (let ((te (djot--trim-end-hspace src fpos line-end)))
+         (let ((te (djot--heading-or-term-end src fpos line-end)))
            (djot--leaf-append-slice leaf fpos te t)
            (setf (djot--leaf-end leaf) line-end)
            (djot--cframe-touch-end cf line-end)
@@ -2513,10 +2506,7 @@ Return non-nil if the line was consumed by the active leaf."
                              (djot--bstate-cstack bs)
                              (djot--bstate-cdepth bs))
                             'paragraph))
-                   (cons fpos (djot--escaped-space-end
-                               src fpos
-                               (djot--trim-end-hspace src fpos line-end)
-                               line-end))))))
+                   (cons fpos (djot--heading-or-term-end src fpos line-end))))))
            (if slice
                (progn
                  (when (< (car slice) (cdr slice))
@@ -2659,7 +2649,7 @@ sibling opened, `closed' if the list closed, or nil otherwise."
                   'paragraph))
          (let ((k (djot--leaf-kind leaf)))
            (push (cons fpos (if (memq k '(heading term))
-                                (djot--trim-end-hspace src fpos line-end)
+                                (djot--heading-or-term-end src fpos line-end)
                               line-end))
                  (djot--leaf-slices leaf))
            (when (eq k 'heading)
@@ -2784,9 +2774,8 @@ Return (BLOCKS-VECTOR . CTX)."
                     (djot--pass1-open-blocks bs pos line-end)
                     (when (djot--bstate-same-line-frames bs)
                       (djot--pass1-clear-same-line bs)))
-                   ;; Unindented non-attr continuation of top-level paragraph.
-                   ((and (eq (djot--leaf-kind leaf) 'paragraph)
-                         (not (eq c ?\{)))
+                   ;; A continuation cannot introduce block attributes.
+                   ((eq (djot--leaf-kind leaf) 'paragraph)
                     (djot--leaf-append-slice leaf pos line-end t)
                     (setf (djot--leaf-end leaf) line-end
                           (djot--cframe-last-end doc) line-end))
@@ -3128,8 +3117,11 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
              (push '(start term nil) events)
              (when (and in-fn smap (> (length text) 0))
                (funcall in-fn 'term text smap 0 (length text) nil nil))
-             (setq events (djot--push-inlines text ctx events
-                                              nil nil nil nil smap))
+             (setq events
+                   (djot--push-inlines
+                    text ctx events (not (djot--partial-slice-end-p
+                                          ctx (djot--ir-end ir)))
+                    nil nil nil smap))
              (push '(end term) events)))
           ('open-definition
            (let ((dinfo (djot--ir-meta ir)))
