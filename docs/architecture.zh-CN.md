@@ -49,7 +49,7 @@ flowchart TD
   `djot--html-batch-lines` 设定每批目标规模，批次总是在完整顶层块边界结束。
 
 `djot--make-parser` 返回一个可调用的 `djot-parser` `oclosure`（`djot-parser-p`），持有
-`ctx`、`blocks`（Pass 1 块 IR 向量）和热路径可变游标 `djot--pstate`。
+`ctx`、`blocks`（Pass 1 块 IR 向量）和 `state`（热路径可变游标 `djot--pstate`）。
 阶段依次是 `blocks → footnotes → done`。正文结束时先调用 `djot--close-sections` 关闭章节。
 读脚注正文也可能发现新引用，必须等候选队列耗尽才能结束。
 
@@ -330,8 +330,8 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 `(级别 绝对位置 标题源码)`。这与 `djot--emit-heading-ir` 只为顶层标题开启章节的规则一致。
 引用、列表、div、脚注内部的标题可以通过源码路径访问，不参与文档章节分组。
 刷新一次后由 `djot--edit-headings` 扫描顶层块，只对标题还原延迟偏移。
-`djot--edit-heading` 直接对该块切片调用 `djot--block-parse` 取得 `djot--heading-meta`（含
-`level`、`ir-beg` 与 `slices`），再经 `djot--slices-text` 合并换行、保留行内标记。
+`djot--edit-heading` 直接对该块切片调用 `djot--block-parse` 取得块 IR（`djot--ir-beg`）及其
+`djot--heading-meta`（含 `level` 与 `slices`），再经 `djot--slices-text` 合并换行、保留行内标记。
 此过程不建立块内索引，也不依赖上一次完整解析时的行号。
 缩窄或关闭缓存时，在临时缓冲区按可访问文本计算，再加回起点偏移。
 
@@ -598,7 +598,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
    主模式同时注册缓冲区局部的[标准 `xref` 后端](../djot-mode.el#L899)（`djot--xref-backend`），
    复用 `djot-source-path-at-point`、`djot--link-at-point` 与 `djot--xref-definitions-table`，
    使 `M-.` / `M-,` 支持引用定义、脚注、文内/跨文件标题锚点跳转与补全，退出或关闭缓冲区时移除。
-   见[定义、返回历史和跨文件测试](../test/djot-mode-tests.el#L752)。
+   见[定义、返回历史和跨文件测试](../test/djot-mode-tests.el#L755)。
 
 ### 按需检查引用
 
@@ -606,7 +606,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 它复用导航的源码标记、定义表和未引用脚注读取逻辑。没有为每个引用重新调用全文导航，
 也不消费编辑缓存的失效范围。
 
-1. [收集引用](../djot-mode.el#L1181)时在预扫描后绑定[观察函数](../djot.el#L111)。
+1. [收集引用](../djot-mode.el#L1181)时在预扫描后绑定观察者回调（行内由[观察宏](../djot.el#L111)分派）。
    它把逻辑文本中的半开范围换成原文的绝对位置，同时临时保存事件所在的列表单元。
    对 `[a *word*][]` 这样的隐式引用，开始事件等到标签闭合才填入，因此不能在看到左括号时判定缺失。
    普通解析不创建检查记录，公开事件格式不变。
@@ -616,7 +616,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
    合法空目标。脚注查定义表，不能凭渲染器生成的空脚注项认定已有定义。文内片段在全部锚点收集后
    再核对，考虑 `href` 属性覆盖和百分号编码。按原文位置排序，保留同一问题的多处引用。
 4. 每份源码有独立的只读报告。按钮保存引用起止位置。跳转前核对源缓冲区及正文修改计数，
-   失效时提示用 `g` 刷新。命中时沿用 4.4a 的跳转和返回历史。见[交互测试](../test/djot-mode-tests.el#L1178)。
+   失效时提示用 `g` 刷新。命中时沿用 4.4a 的跳转和返回历史。见[交互测试](../test/djot-mode-tests.el#L1181)。
 
 ### Imenu 章节目录
 
@@ -643,7 +643,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 [双向搜索](../djot-mode.el#L814)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
 命中从行首算起，级别只数缩进后的 `#`。光标处匹配只设置匹配数据，不移动光标。
-见[命令和边界测试](../test/djot-mode-tests.el#L623)及[批量对照](../test/corpus/README.md#q4-imenu-对照)。
+见[命令和边界测试](../test/djot-mode-tests.el#L626)及[批量对照](../test/corpus/README.md#q4-imenu-对照)。
 
 ### 调整标题级别
 
@@ -657,7 +657,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 因此检查改动范围的两端，仅在相邻标题将同级且没有分隔时，按原行尾补一个空行。
 [按位置倒序应用](../djot-mode.el#L1110)使后续修改不影响尚未使用的坐标。
 用 `atomic-change-group` 保证中途失败可回滚。完成后展开原来遮住当前标题正文的折叠，
-避免把新的同级章节继续藏在其中。其他章节的折叠保持原样。见[回归测试](../test/djot-mode-tests.el#L970)。
+避免把新的同级章节继续藏在其中。其他章节的折叠保持原样。见[回归测试](../test/djot-mode-tests.el#L973)。
 
 ### Font Lock 分区着色
 
@@ -837,7 +837,8 @@ flowchart TD
    行迭代只通过 `(string-search "\n" src pos)` 推进 `(line-beg, line-end, next-pos)`；
    若 `line-end > line-beg` 且前一字节为 `\r`，逻辑 `line-end` 减 1（忽略 CRLF 的 CR，
    保留独立 CR 字面量）。
-2. **统一无尾换行 EOF 判定**：`djot--ctx-no-final-lf` 记录 `(not (string-suffix-p "\n" src))`。
+2. **统一无尾换行 EOF 判定**：`djot--ctx-no-final-lf` 记录
+   `(and (> len 0) (not (eq (aref src (1- len)) ?\n)))`（空串返回 `nil`）。
    任意段落、题注或未闭合代码块是否处于无尾换行 EOF，只需由 `djot--partial-slice-end-p`
    检查 `(and no-final-lf (= end (length src)))`。
 3. **单一块解析状态机**：Pass 1（`djot--block-parse` / `djot--pass1-process-line`）一次性完成

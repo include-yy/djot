@@ -4995,7 +4995,21 @@ and complete source path, allowing for the shift of the suffix."
                      (car parsed) 0 (length (car parsed))
                      (cdr parsed) nil ps))))
       (should (equal plain mapped))
-      (should (string-search (cdr pair) (djot-events-to-html plain))))))
+      (should (string-search (cdr pair) (djot-events-to-html plain)))))
+  ;; Zero-gap table cell slice maps preserve trailing escaped pipe offsets.
+  (let* ((cell (cadr (djot--table-row "| a\\| |" 0 nil t 0)))
+         (txt (car cell))
+         (smap (cdr cell)))
+    (should (equal txt "a|"))
+    (should (= (djot--slice-map-pos smap 0) 2))
+    (should (= (djot--slice-map-pos smap 1) 4))
+    (should (= (djot--slice-map-end smap txt 2) 5))
+    (should (equal (djot--slice-map-span smap 0 2) '(2 . 5))))
+  (let* ((cell (cadr (djot--table-row "| *a*\\|*b* |" 0 nil t 0)))
+         (smap (cdr cell)))
+    (should (equal (djot--slice-map-span smap 0 3) '(2 . 5)))
+    (should (= (djot--slice-map-pos smap 3) 6)))
+  (should-not (djot--slice-map-end nil "a" 1)))
 
 (ert-deftest djot-test-fast-path-braced-attr-precedence ()
   "Fast paths match slow paths when `{_k=v}' or `{-k=v}' precedes `_}'/`-}'."
@@ -5012,6 +5026,11 @@ and complete source path, allowing for the shift of the suffix."
             (cons "$`x`{_k=v}_}"
                   (concat "<p><span class=\"math inline\">\\(x\\)</span>"
                           "<em>k=v}</em></p>\n"))
+            (cons "$$`x`{_k=v}_}"
+                  (concat "<p><span class=\"math display\">\\[x\\]</span>"
+                          "<em>k=v}</em></p>\n"))
+            (cons "[a]{_x=y} b _}"
+                  "<p>[a]<em>x=y} b </em></p>\n")
             (cons "*a*{_x=y}"
                   "<p><strong _x=\"y\">a</strong></p>\n")
             (cons "`x`{_k=v}"
@@ -5023,7 +5042,19 @@ and complete source path, allowing for the shift of the suffix."
           (expected (cdr pair)))
       (should (equal (djot-render-html doc) expected))
       (should (equal (djot-render-html (concat "\"q\" " doc))
-                     (concat "<p>\u201cq\u201d " (substring expected 3)))))))
+                     (concat "<p>\u201cq\u201d " (substring expected 3))))))
+  ;; Repeated ambiguous attributes after code/math reuse one pairs index.
+  (let* ((calls 0)
+         (count (lambda (&rest _) (setq calls (1+ calls)))))
+    (unwind-protect
+        (progn
+          (advice-add 'djot--inline-pairs :before count)
+          (dolist (item '("`x`{_a=1}" "$`x`{_a=1}" "$$`x`{_a=1}"))
+            (setq calls 0)
+            (djot-render-html (mapconcat (lambda (_) item)
+                                         (number-sequence 1 20) " "))
+            (should (= calls 1))))
+      (advice-remove 'djot--inline-pairs count))))
 
 (ert-deftest djot-test-div-close-list-tightness-and-link-cont ()
   "Keep lists tight before indented div closers and allow link cont spaces."
@@ -5074,7 +5105,53 @@ and complete source path, allowing for the shift of the suffix."
                                     obs)))
     (should (= (length defs) 1))
     (should (equal (cdar defs) "n"))
-    (should (eq (caar defs) (djot--ctx-footnotes (cdr parsed)))))
+    (should (eq (caar defs) (djot--ctx-footnotes (cdr parsed))))
+    (should-not (gethash "x" (djot--ctx-links (cdr parsed)))))
+  ;; Empty table caption does not fire caption block observer.
+  (let* ((blocks nil)
+         (obs (djot--make-observer
+               (lambda (kind &rest _) (push kind blocks)) nil nil nil))
+         (parsed (djot--block-parse "| a |\n\n^ \n" obs)))
+    (djot--emit-ir-range (car parsed) 0 (length (car parsed))
+                         (cdr parsed) nil (djot--make-pstate :ctx (cdr parsed)))
+    (should-not (memq 'caption blocks)))
+  ;; Observer failure during footnote emit keeps fn-queue intact for retry.
+  (let* ((para-hits 0)
+         (obs (djot--make-observer
+               (lambda (kind &rest _)
+                 (when (eq kind 'paragraph)
+                   (setq para-hits (1+ para-hits))
+                   ;; Fail once on [^1]'s body paragraph (2nd paragraph seen).
+                   (when (= para-hits 2)
+                     (error "Simulated footnote observer error"))))
+               nil nil nil))
+         (doc "A [^1] [^2]\n\n[^1]: one\n\n[^2]: two\n")
+         (parser (djot--make-parser doc nil obs))
+         (events nil)
+         (errored nil)
+         ev)
+    (while (not (eq (djot--pstate-phase (djot--parser-state parser)) 'done))
+      (condition-case nil
+          (when (setq ev (djot-parser-next parser))
+            (push ev events))
+        (error (setq errored t))))
+    (should errored)
+    (setq events (nreverse events))
+    (should (equal (djot-events-to-html events) (djot-render-html doc))))
+  ;; Observer failure mid-batch rolls back pstate sections cleanly.
+  (let* ((boom t)
+         (obs (djot--make-observer
+               (lambda (kind &rest _)
+                 (when (and boom (eq kind 'paragraph))
+                   (setq boom nil)
+                   (error "Simulated batch observer error")))
+               nil nil nil))
+         (doc "# H\n\npara\n")
+         (parser (djot--make-parser doc nil obs))
+         (ps (djot--parser-state parser)))
+    (should-error (djot--emit-top-batch ps 32))
+    (should (null (djot--pstate-sections ps)))
+    (should (equal (djot-events-to-html parser) (djot-render-html doc))))
   ;; Definition item opening with a footnote still emits `definition'.
   (with-temp-buffer
     (insert ": term\n\n  [^n]: body\n")
@@ -5086,17 +5163,83 @@ and complete source path, allowing for the shift of the suffix."
   ;; Footnote reference inside an image emits no inline footnote-ref callback
   ;; and keeps link resolution on the enclosing image.
   (let* ((inlines nil)
+         (refs nil)
          (obs (djot--make-observer
-               nil (lambda (kind &rest _) (push kind inlines)) nil nil))
+               nil (lambda (kind &rest _) (push kind inlines)) nil
+               (lambda (&rest _) (push t refs))))
          (parsed (djot--block-parse "![[^n]](img.png)" obs)))
     (djot--emit-ir-range (car parsed) 0 (length (car parsed))
                          (cdr parsed) nil (djot--make-pstate :ctx (cdr parsed)))
-    (should (equal (nreverse inlines) '(image))))
+    (should (equal (nreverse inlines) '(image)))
+    (should (= (length refs) 1)))
   (with-temp-buffer
     (insert "![[^n]](img.png)\n\n[^n]: note\n")
     (djot-incremental-mode 1)
     (goto-char 4)
     (should (equal (djot--link-at-point) "img.png"))))
+
+(ert-deftest djot-test-r2-block-and-inline-regressions ()
+  "Regression tests for R2 checklist block and inline fixes."
+  ;; R1: Thematic break inside or after a list is <hr>, not nested lists.
+  (should (equal (djot-render-html "- a\n- - -\n")
+                 "<ul>\n<li>\na\n</li>\n</ul>\n<hr>\n"))
+  (should (equal (djot-render-html "* a\n* * *\n")
+                 "<ul>\n<li>\na\n</li>\n</ul>\n<hr>\n"))
+  (should (equal (djot-render-html "- a\n\n  - - -\n- b\n")
+                 (concat "<ul>\n<li>\n<p>a</p>\n<hr>\n</li>\n"
+                         "<li>\n<p>b</p>\n</li>\n</ul>\n")))
+  ;; R3: Inline `{-' fallback does not poison replay for inner `{.cls}'.
+  (should (equal (djot-render-html "p {-a=\"x{.cls}\"-}\n")
+                 (concat "<p>p <del>a=\u201c<span class=\"cls\">x</span>"
+                         "\u201d</del></p>\n")))
+  (should (equal (djot-render-html "p {-a=\"x{.cls}\" b=y-}\n")
+                 (concat "<p>p <del>a=\u201c<span class=\"cls\">x</span>"
+                         "\u201d b=y</del></p>\n")))
+  ;; R5: Multiline comments filling a nested inline slice are stripped.
+  (should (equal (djot-render-html "_{% a\n%}_\n")
+                 "<p><em></em></p>\n"))
+  (should (equal (djot-render-html "[{% a\n%}]{.foo}\n")
+                 "<p><span class=\"foo\"></span></p>\n"))
+  (should (equal (djot-render-html "{% a\n%}\n")
+                 "<p>{% a\n%}</p>\n"))
+  ;; R6: Indented `:::' inside footnote-def does not close an outer div.
+  (let ((html (djot-render-html "::: outer\n[^a]: hi\n  :::\n\n[^a]\n")))
+    (should (string-prefix-p
+             (concat "<div class=\"outer\">\n<p><a id=\"fnref1\" "
+                     "href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>"
+                     "</p>\n</div>\n")
+             html)))
+  (let ((html (djot-render-html "::: outer\n[^a]: hi\n:::\n\n[^a]\n")))
+    (should (string-prefix-p "<div class=\"outer\">\n</div>\n<p>" html)))
+  ;; R8: Pass 1 and Pass 2 agree on heading IDs and implicit references.
+  (should (equal (djot-render-html "# :smile:\n")
+                 "<section id=\"s-1\">\n<h1>:smile:</h1>\n</section>\n"))
+  (should (equal (djot-render-html "> # :smile:\n")
+                 "<blockquote>\n<h1 id=\"s-1\">:smile:</h1>\n</blockquote>\n"))
+  (should (equal (djot-render-html "> # a--b\n\n[a--b][]\n")
+                 (concat "<blockquote>\n<h1 id=\"a--b\">a\u2013b</h1>\n"
+                         "</blockquote>\n"
+                         "<p><a href=\"#a--b\">a\u2013b</a></p>\n")))
+  (should (equal (djot-render-html "> # `<b>`{=html} *c*\n")
+                 (concat "<blockquote>\n<h1 id=\"b-c\"><b> "
+                         "<strong>c</strong></h1>\n</blockquote>\n")))
+  (should (equal (djot-render-html "> # \"hi\"\n")
+                 (concat "<blockquote>\n<h1 id=\"hi\">\u201chi\u201d</h1>\n"
+                         "</blockquote>\n")))
+  ;; R9: Math is not treated as raw-inline when scanning braced pairs.
+  (should (equal (djot-render-html "{-a $`x`{=foo-}\n")
+                 (concat "<p><del>a <span class=\"math inline\">"
+                         "\\(x\\)</span>{=foo</del></p>\n")))
+  (should (equal (djot-render-html "{-a $$`x`{=foo-}\n")
+                 (concat "<p><del>a <span class=\"math display\">"
+                         "\\[x\\]</span>{=foo</del></p>\n")))
+  (should (equal (djot-render-html "{-a \\$`x`{=html} b-}\n")
+                 "<p><del>a $x b</del></p>\n"))
+  ;; R12: Backtick count does not split at slice limit; bare CR rejects link.
+  (should (equal (djot--parse-inlines "`a``b" (cdr (djot--block-parse "")) 0 3)
+                 '((start code nil) (str "a`") (end code))))
+  (should (equal (djot-render-html "<https://a.com/x\ry>\n")
+                 "<p>&lt;https://a.com/x\ry&gt;</p>\n")))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
