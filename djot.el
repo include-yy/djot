@@ -3161,7 +3161,9 @@ Return index of closing run or nil."
                                    &optional in-fn smap beg)
   "Read backticks at OPEN in STR using PAIRS and return (EVENTS . NEXT).
 Only a closed run can carry a raw format or attributes.  An unmatched
-opener consumes the remainder of the slice up to LIMIT."
+opener consumes the remainder of the slice up to LIMIT.
+When PAIRS is nil and an ambiguous `{_' or `{-' attribute builds a pair
+index, NEXT is returned as (POS . NEW-PAIRS)."
   (let ((body (1+ open)))
     (while (and (< body limit) (= (aref str body) ?`))
       (setq body (1+ body)))
@@ -3175,15 +3177,17 @@ opener consumes the remainder of the slice up to LIMIT."
                       (setq stop (1- stop))))
                   (djot--slice-verbatim str body stop)))
            (next (if close (+ close width) limit))
-           (format-end (djot--raw-format-end str next limit)))
+           (format-end (djot--raw-format-end str next limit))
+           (new-pairs nil))
       (if format-end
           (let ((name (substring str (+ next 2) (1- format-end))))
             (push (list 'raw-inline name raw) events)
             (setq next format-end))
         (let* ((attr-pairs
                 (or pairs
-                    (and (djot--ambiguous-brace-attr-p str next limit)
-                         (djot--inline-pairs str (or beg 0) limit))))
+                    (when (djot--ambiguous-brace-attr-p str next limit)
+                      (setq new-pairs
+                            (djot--inline-pairs str (or beg 0) limit)))))
                (group (djot--inline-attrs str next limit attr-pairs)))
           (push (if (car group) (list 'start 'code (car group))
                   '(start code nil))
@@ -3193,7 +3197,7 @@ opener consumes the remainder of the slice up to LIMIT."
           (setq next (or (cdr group) next))))
       (djot--obs-inline in-fn smap (if format-end 'raw-inline 'code)
                         str open next body close)
-      (cons events next))))
+      (cons events (if new-pairs (cons next new-pairs) next)))))
 
 (defsubst djot--push-math (text display attrs events)
   "Push math TEXT and its delimiters onto reversed EVENTS.
@@ -3207,7 +3211,7 @@ DISPLAY selects display math.  Attach ATTRS to its opener."
 
 (defun djot--read-math (str pos end pairs &optional in-fn smap beg)
   "Read math at POS in STR before END, consulting PAIRS for attributes.
-Return [text display attrs next].
+Return [text display attrs next new-pairs].
 An unmatched run leaves the dollar sign literal and the backticks free
 to start a separate verbatim span."
   (let* ((next (1+ pos))
@@ -3221,15 +3225,16 @@ to start a separate verbatim span."
                        (djot--find-matching-backticks str body width end))))
       (when close
         (let* ((after (+ close width))
-               (attr-pairs
-                (or pairs
-                    (and (djot--ambiguous-brace-attr-p str after end)
-                         (djot--inline-pairs str (or beg 0) end))))
-               (group (djot--inline-attrs str after end attr-pairs)))
+               (new-pairs
+                (and (not pairs)
+                     (djot--ambiguous-brace-attr-p str after end)
+                     (djot--inline-pairs str (or beg 0) end)))
+               (group (djot--inline-attrs str after end
+                                          (or pairs new-pairs))))
           (djot--obs-inline in-fn smap (if display 'display-math 'inline-math)
                             str pos (or (cdr group) after) body close)
           (vector (djot--slice-verbatim str body close) display
-                  (car group) (or (cdr group) after)))))))
+                  (car group) (or (cdr group) after) new-pairs))))))
 
 (defconst djot--autolink-re
   (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*:[^ \t\n<>]+"
@@ -4448,10 +4453,20 @@ Nested slices share one delimiter index and an explicit stack of frames."
                      (setq i (1+ i))))))
               (?`
                (djot--flush-text run-start i str chunks events)
-               (let ((result (djot--read-verbatim
-                              str i len events (and st (djot--istate-pairs st))
-                              in-fn smap beg)))
-                 (setq events (car result) i (cdr result))))
+               (let* ((result (djot--read-verbatim
+                               str i len events
+                               (and st (djot--istate-pairs st))
+                               in-fn smap beg))
+                      (tail (cdr result)))
+                 (setq events (car result))
+                 (if (consp tail)
+                     (progn
+                       (unless st
+                         (setq st (djot--make-istate
+                                   str ctx beg len in-fn ref-fn smap)))
+                       (setf (djot--istate-pairs st) (cdr tail))
+                       (setq i (car tail)))
+                   (setq i tail))))
               ((or ?_ ?* ?^ ?~)
                (djot--inline-call-reader
                 st (djot--make-istate str ctx beg len in-fn ref-fn smap)
@@ -4503,7 +4518,13 @@ Nested slices share one delimiter index and an explicit stack of frames."
                             str i len (and st (djot--istate-pairs st))
                             in-fn smap beg)))
                  (if math
-                     (pcase-let ((`[,text ,display ,attrs ,resume] math))
+                     (pcase-let ((`[,text ,display ,attrs ,resume ,new-pairs]
+                                  math))
+                       (when new-pairs
+                         (unless st
+                           (setq st (djot--make-istate
+                                     str ctx beg len in-fn ref-fn smap)))
+                         (setf (djot--istate-pairs st) new-pairs))
                        (djot--flush-text run-start i str chunks events)
                        (setq events (djot--push-math text display attrs events)
                              i resume))

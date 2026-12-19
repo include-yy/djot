@@ -17,7 +17,7 @@ import check
 REVIEW = "86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1"
 SUITES = ("djot", "djot-html", "djot-incremental", "djot-mode",
           "test/djot-tests", "test/djot-mode-tests", "test/djot-spec",
-          "test/djot-guide")
+          "test/djot-guide", "test/djot-invariants")
 
 
 def main():
