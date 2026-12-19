@@ -4,18 +4,20 @@
 
 需要 **Emacs 30.1 及以上版本**；原生编译（`native-comp`）可选，开启后常见文档解析吞吐可达 40～75 MiB/s。
 
-[安装](#安装) · [更新日志](CHANGELOG.md) · [公开接口](#公开接口) · [运行测试与基准](#运行测试与基准) · [规范快照](spec/README.md) · [补漏规范](spec/clarifications.zh-CN.md) · [章节与测试对应表](spec/conformance.zh-CN.md) · [维护者架构指南](docs/architecture.zh-CN.md) · [开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md) · [演进历史与性能研究](docs/history/README.md)
+- **快速入口**：[安装](#安装) · [公开接口](#公开接口) · [运行测试与基准](#运行测试与基准)
+- **规范与兼容**：[规范快照](spec/README.md) · [补漏规范](spec/clarifications.zh-CN.md) · [章节与测试对应表](spec/conformance.zh-CN.md)
+- **架构与历史**：[维护者架构指南](docs/architecture.zh-CN.md) · [演进历史与性能研究](docs/history/README.md)
+- **变更与计划**：[更新日志](CHANGELOG.md) · [开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md)
 
 ## 特性概览
 
-- **纯 Emacs Lisp，零运行时依赖**：仅使用内置 `cl-lib`、`subr-x` 与 `oclosure`，严格编译（`byte-compile-warnings t`）与 `checkdoc` 零警告。
-- **拉取式事件流**：首遍扫描建立块级 IR、引用定义与标题 ID，随后可用 `djot-parser-create` / `djot-parser-next` 按块按需消费事件，或用 `djot-parse` 一次性收集只读事件列表。
-- **HTML5 片段渲染与整页导出**：支持纯函数渲染（`djot-render-html`、`djot-events-to-html`）、独立 HTML5 页面导出（`djot-export-html`）及交互式预览/文件导出命令（`djot-render-buffer`、`djot-render-region`、`djot-render-file`、`djot-export`、`djot-export-file`）。
-- **可选增量缓存（`djot-incremental.el`）**：提供无标记（无 overlay/marker）的延迟偏移位置索引，常规段落、围栏代码块、表格及简单容器内编辑可局部重解析并复用未变动块事件；支持块级查询与嵌套源码路径定位。
-- **可选编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供 Imenu 章节导航、Outline 折叠、解析器驱动的 Font Lock（含按语言委派原生 major mode 的围栏代码块着色）、`C-c C-o` / `xref` 链接与脚注定义跳转、`djot-lint` 引用检查、标题升降级、任务列表复选框切换、列表项智能续写、`{% ... %}` 注释与结构感知折行。
-- **完整 Djot 语法与自维护补漏规范**：支持去重标题自动 ID 与隐式前向引用、通用属性（`{#id .cls k=v}`）、围栏容器（`:::`）、代码与原始块、无序/有序（数字、字母、罗马数字）/任务/定义列表、管道表格与题注、嵌套脚注、数学公式、智能引号与标点、大括号定界符（`{*strong*}`、`{_em_}`、`{=mark=}`、`{+ins+}`、`{-del-}`）、行内跨度、符号与注释。仓库自带固定的[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)及 34 条[自维护补漏规范](spec/clarifications.zh-CN.md)（107 个可执行示例）。
+- **拉取式解析核心（`djot.el`）**：纯 Emacs Lisp、零外部依赖（仅用内置 `cl-lib`、`subr-x` 与 `oclosure`），支持按块按需拉取事件（`djot-parser-next`）或一次性收集只读事件列表（`djot-parse`），严格编译与 `checkdoc` 零警告。
+- **HTML5 渲染与整页导出（`djot-html.el`）**：提供纯函数片段渲染、独立 UTF-8 HTML5 页面导出及缓冲区/选区预览与文件导出命令（详见[公开接口](#公开接口)）。
+- **无标记增量缓存（`djot-incremental.el`）**：不依赖 overlay/marker，基于延迟偏移索引在局部编辑时复用未变动块事件，支持块级查询与嵌套源码路径定位。
+- **一体化编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供解析器驱动的高亮与围栏代码块语言着色、Imenu / Outline 导航、`C-c C-o` / `xref` 跳转、`djot-lint` 引用检查，以及列表、标题、注释与折行辅助。
+- **完整 Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等完整规范；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 34 条[自维护补漏规范](spec/clarifications.zh-CN.md)（107 个可执行示例）。
 
-各入口的复杂度与边界行为见[复杂度说明](docs/complexity.zh-CN.md)。Pull 游标在初始化阶段会执行一次全文扫描；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次时间或空间开销。
+各入口的时间与空间复杂度见[复杂度说明](docs/complexity.zh-CN.md)：Pull 游标在初始化阶段会执行一次全文扫描建立块级 IR、引用定义与标题 ID；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次开销。
 
 ## 安装
 
