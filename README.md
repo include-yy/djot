@@ -83,18 +83,18 @@ python3 -B test/release.py
 
 激活安装包或加载 `djot-mode.el` 后，打开 `.dj` / `.djot` 文件即自动进入 `djot-mode`，也可手动运行 `M-x djot-mode`。该主模式派生自 `text-mode`（继承 `RET` 与 `TAB`），局部启用 `djot-incremental-mode`，让 Imenu、Outline、Font Lock、`xref` 与块命令共享同一份缓存；切换主模式或关闭缓冲区时自动释放。
 
-| 快捷键 | 命令 | 功能 |
-|---|---|---|
-| `C-c C-SPC` / `C-c C-@` | `djot-mark-block` | 选中光标所在的顶层块（含前置属性与末尾换行）。 |
-| `C-c C-n` | `djot-narrow-to-block` | 缩窄至当前顶层块（用 `C-x n w` 恢复）。 |
-| `C-c C-o` | `djot-follow-link` | 跟随光标处最内层的链接、图片或脚注；`M-,` 返回。 |
-| `C-c C-c` | `djot-toggle-checkbox` | 切换当前最内层任务列表项的 `[ ]` / `[x]`（清除 `[X]` 为 `[ ]`）。 |
-| `M-RET` | `djot-insert-item` | 在当前行后续写同类列表项（任务项续为 `[ ]`，数字与单字母有序项自动递增）。 |
-| `C-c <` | `djot-promote-heading` | 当前标题升一级；带 `C-u` 连同子树一起升级。 |
-| `C-c >` | `djot-demote-heading` | 当前标题降一级；带 `C-u` 连同子树一起降级。 |
-| `C-c C-p` | `djot-render-buffer` | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。 |
-| `C-c C-e` | `djot-export` | 将当前可见区域（含未保存编辑）导出为独立 UTF-8 HTML5 页面。 |
-| `M-x djot-lint` | `djot-lint` | 检查全文缺失引用、脚注与本地锚点，生成 `*Djot Lint*` 报告。 |
+| 快捷键          | 命令                   | 功能                                                                       |
+|-----------------|------------------------|----------------------------------------------------------------------------|
+| `C-c C-SPC`     | `djot-mark-block`      | 选中光标所在的顶层块（含前置属性与末尾换行）。                             |
+| `C-c C-n`       | `djot-narrow-to-block` | 缩窄至当前顶层块（用 `C-x n w` 恢复）。                                    |
+| `C-c C-o`       | `djot-follow-link`     | 跟随光标处最内层的链接、图片或脚注；`M-,` 返回。                           |
+| `C-c C-c`       | `djot-toggle-checkbox` | 切换当前最内层任务列表项的 `[ ]` / `[x]`（清除 `[X]` 为 `[ ]`）。          |
+| `M-RET`         | `djot-insert-item`     | 在当前行后续写同类列表项（任务项续为 `[ ]`，数字与单字母有序项自动递增）。 |
+| `C-c <`         | `djot-promote-heading` | 当前标题升一级；带 `C-u` 连同子树一起升级。                                |
+| `C-c >`         | `djot-demote-heading`  | 当前标题降一级；带 `C-u` 连同子树一起降级。                                |
+| `C-c C-p`       | `djot-render-buffer`   | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。                          |
+| `C-c C-e`       | `djot-export`          | 将当前可见区域（含未保存编辑）导出为独立 UTF-8 HTML5 页面。                |
+| `M-x djot-lint` | `djot-lint`            | 检查全文缺失引用、脚注与本地锚点，生成 `*Djot Lint*` 报告。                |
 
 常用内置编辑集成：
 - **注释（`M-;`）**：`comment-dwim` 原生使用 Djot 注释语法 `{% ... %}`。
@@ -115,12 +115,12 @@ python3 -B test/release.py
 
 在 Djot 缓冲区运行 `M-x djot-lint` 会检查整篇文档（包括未保存修改与缩窄区之外的内容），在只读 `*Djot Lint*` 报告中按源码顺序列出缺失的链接/图片/脚注定义与未解析本地锚点（行列号从 1 开始）：
 
-| 快捷键 | 功能 |
-|---|---|
-| `TAB` / `S-TAB` | 在各条问题间移动。 |
-| `RET` | 跳到源缓冲区对应位置（`M-,` 返回）。 |
-| `g` | 重新检查并刷新报告。 |
-| `q` | 关闭报告窗口。 |
+| 快捷键          | 功能                                 |
+|-----------------|--------------------------------------|
+| `TAB` / `S-TAB` | 在各条问题间移动。                   |
+| `RET`           | 跳到源缓冲区对应位置（`M-,` 返回）。 |
+| `g`             | 重新检查并刷新报告。                 |
+| `q`             | 关闭报告窗口。                       |
 
 编辑源文档后建议先按 `g` 刷新再跳转。该检查仅在手动调用时运行：接受空行内目标，跳过代码字面量，也会检查未被引用的脚注内部，核对所有 Djot 显式及自动生成的 ID，不解析原始 HTML，也不访问外部文件或网络。
 
@@ -144,11 +144,11 @@ Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部�
 (add-hook 'djot-mode-hook #'outline-minor-mode)
 ```
 
-| 默认快捷键 | 功能 |
-|---|---|
-| `C-c @ C-d` / `C-c @ C-s` | 折叠 / 展开当前章节及子章节。 |
+| 默认快捷键                | 功能                            |
+|---------------------------|---------------------------------|
+| `C-c @ C-d` / `C-c @ C-s` | 折叠 / 展开当前章节及子章节。   |
 | `C-c @ C-t` / `C-c @ C-a` | 折叠全部正文 / 展开整篇缓冲区。 |
-| `C-c @ C-n` / `C-c @ C-p` | 跳至下一个 / 上一个可见标题。 |
+| `C-c @ C-n` / `C-c @ C-p` | 跳至下一个 / 上一个可见标题。   |
 
 Outline 与 Imenu 共用同一套章节判定：折叠时保留标题首行 `#`，多行标题续行随正文折叠，下一标题前的属性行可随前节折叠；缩窄状态下导航限于可见区域，但仍借助上下文识别围栏代码与嵌套容器。
 
@@ -180,22 +180,59 @@ flowchart LR
     P -->|djot-export-html| D
 ```
 
-通过 `(require 'djot)` 加载核心入口。默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
+通过 `(require 'djot)` 加载核心入口（`djot-html` 会在调用渲染或导出入口时自动按需加载）。默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
 
-| 调用 | 说明 |
-|---|---|
-| `(djot-render-html str)` | 返回 HTML5 片段字符串。 |
-| `(djot-parse str)` | 按文档顺序返回完整只读事件列表。 |
-| `(djot-parser-create str)` | 返回可调用的 `djot-parser`（`oclosure`）：先运行 Pass 1 建立块 IR、定义与标题 ID，再按块惰性吐出事件。 |
-| `(djot-parser-p obj)` | 判断 `obj` 是否为 `djot-parser-create` 创建的游标。 |
-| `(djot-parser-next parser)` / `(funcall parser)` | 消费一条只读事件；到达末尾后持续返回 `nil`。 |
-| `(djot-events-to-html events)` | 渲染可复用的事件列表，或[从当前位置继续消费 Pull 游标](#从-pull-游标切换至-html-渲染)；`nil` 或耗尽游标返回 `""`。 |
-| `(djot-render-region beg end)` | 将 `[beg, end)` 作为独立文档渲染并展示于 `*djot-html*`，返回预览缓冲区。 |
-| `(djot-render-buffer)` | 渲染当前缓冲区可见区域至 `*djot-html*` 并返回该缓冲区（缩窄时不含区外定义）。 |
-| `(djot-render-file input-file &optional output-file)` | 按 UTF-8 读取并写出 LF 换行的 UTF-8 HTML 片段，返回输出路径；默认将末尾扩展名替换为 `.html`（无扩展名则追加）。 |
-| `(djot-export-html source &optional options)` | 将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。`options` plist 支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang`（转义属性），以及原样插入的 `:head`、`:preamble`、`:postamble`。 |
-| `(djot-export &optional output-file options)` | 将当前缓冲区可见区域（含未保存修改；缩窄时视作独立文档）原子写出为独立 UTF-8 HTML5 页面。 |
-| `(djot-export-file input-file &optional output-file options)` | 读取 UTF-8 `input-file` 并写出独立 UTF-8 HTML5 页面，沿用 `djot-render-file` 的默认命名与防覆盖规则。 |
+**核心解析与 HTML 片段渲染**
+
+- `(djot-render-html str)`
+
+  返回 HTML5 片段字符串。
+
+- `(djot-parse str)`
+
+  按文档顺序返回完整只读事件列表。
+
+- `(djot-parser-create str)`
+
+  返回可调用的 `djot-parser`（`oclosure`）：先运行 Pass 1 建立块 IR、定义与标题 ID，再按块惰性吐出事件。
+
+- `(djot-parser-p obj)`
+
+  判断 `obj` 是否为 `djot-parser-create` 创建的游标。
+
+- `(djot-parser-next parser)` / `(funcall parser)`
+
+  消费一条只读事件；到达末尾后持续返回 `nil`。
+
+- `(djot-events-to-html events)`
+
+  渲染可复用的事件列表，或[从当前位置继续消费 Pull 游标](#从-pull-游标切换至-html-渲染)；`nil` 或耗尽游标返回 `""`。
+
+**预览与独立页面导出**
+
+- `(djot-render-region beg end)`
+
+  将 `[beg, end)` 作为独立文档渲染并展示于 `*djot-html*`，返回预览缓冲区。
+
+- `(djot-render-buffer)`
+
+  渲染当前缓冲区可见区域至 `*djot-html*` 并返回该缓冲区（缩窄时不含区外定义）。
+
+- `(djot-render-file input-file &optional output-file)`
+
+  按 UTF-8 读取并写出 LF 换行的 UTF-8 HTML 片段，返回输出路径；默认将末尾扩展名替换为 `.html`（无扩展名则追加）。
+
+- `(djot-export-html source &optional options)`
+
+  将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。`options` plist 支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang`（转义属性），以及原样插入的 `:head`、`:preamble`、`:postamble`。
+
+- `(djot-export &optional output-file options)`
+
+  将当前缓冲区可见区域（含未保存修改；缩窄时视作独立文档）原子写出为独立 UTF-8 HTML5 页面。
+
+- `(djot-export-file input-file &optional output-file options)`
+
+  读取 UTF-8 `input-file` 并写出独立 UTF-8 HTML5 页面，沿用 `djot-render-file` 的默认命名与防覆盖规则。
 
 导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。在 `options` plist 中显式传入键会覆盖对应定制项（传入 `nil` 可单次清空默认值）。
 
@@ -203,16 +240,25 @@ flowchart LR
 - 预览命令支持只读源缓冲区与缩窄；复用 `*djot-html*` 但拒绝覆盖只读、关联文件、间接或与源缓冲区共享文本的目标；渲染中断或报错时自动恢复原有预览内容、光标与缩窄状态。
 - `djot-render-file` 与 `djot-export-file` 拒绝输出路径与输入文件相同（如输入 `page.html` 时需另指定输出名），会在目标目录暂存完整文件后原子重命名替换（遵循目标符号链接）。在 Windows 上会临时移开旧文件，安装失败时尝试还原，若还原亦失败则在错误中给出保留原文件的路径。
 
-通过 `(require 'djot-incremental)` 加载编辑缓存入口：
+**缓冲区增量缓存**（通过 `(require 'djot-incremental)` 加载）
 
-| 调用 | 说明 |
-|---|---|
-| `(djot-incremental-mode &optional arg)` | 传入 `1` 启用缓冲区局部缓存，`-1` 关闭；关闭时保留此前已返回的快照。 |
-| `(djot-buffer-events)` | 返回可见区域的只读事件快照；未缩窄且开启模式时复用未变块。 |
-| `(djot-block-at-point)` | 返回光标处顶层块的 `(:type TYPE :beg BEG :end END)`，无块返回 `nil`（`END` 排他）。 |
-| `(djot-source-path-at-point)` | 返回从外到内的[源码路径](#定位嵌套标记路径)；顶层空行或 `point-max` 返回 `nil`。 |
+- `(djot-incremental-mode &optional arg)`
 
-个人配置请优先使用以上公开接口；`djot--` 前缀为内部实现，随版本演进可能调整。`test/corpus/` 下的结构查询原型仅用于仓库研究，包内不提供独立查询语言或 Tree-sitter 兼容层。
+  传入 `1` 启用缓冲区局部缓存，`-1` 关闭；关闭时保留此前已返回的快照。
+
+- `(djot-buffer-events)`
+
+  返回可见区域的只读事件快照；未缩窄且开启模式时复用未变块。
+
+- `(djot-block-at-point)`
+
+  返回光标处顶层块的 `(:type TYPE :beg BEG :end END)`，无块返回 `nil`（`END` 排他）。
+
+- `(djot-source-path-at-point)`
+
+  返回从外到内的[源码路径](#定位嵌套标记路径)；顶层空行或 `point-max` 返回 `nil`。
+
+主模式交互命令、键位表 `djot-mode-map`、高亮配置项与 `defface` 见[使用 `djot-mode` 编辑文档](#使用-djot-mode-编辑文档)（均归属 `djot` 定制组）。个人配置请优先使用以上公开接口；`djot--` 前缀为内部实现，随版本演进可能调整。`test/corpus/` 下的结构查询原型仅用于仓库研究，包内不提供独立查询语言或 Tree-sitter 兼容层。
 
 ## 事件流与增量解析说明
 
