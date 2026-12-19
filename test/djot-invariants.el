@@ -1317,5 +1317,50 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
                                events :test #'equal)))
         (should (<= chars (length s)))))))
 
+(ert-deftest djot-invariants-character-offsets ()
+  "Count buffer characters across a joiner sequence or undecoded bytes."
+  (dolist (multi '(t nil))
+    (with-temp-buffer
+      (set-buffer-multibyte multi)
+      ;; The prefix has three characters, even when displayed as one glyph.
+      (insert "p " (if multi "\U0001f469\u200d\U0001f4bb"
+                     (unibyte-string 255 128 254))
+              " *x*\r\n")
+      (djot-incremental-mode 1)
+      (goto-char 8)
+      (should (member '(:type strong :beg 7 :end 10
+                        :open (7 . 8) :close (9 . 10))
+                      (djot-source-path-at-point)))
+      (goto-char 3)
+      (insert (if multi "e\u0301" (unibyte-string 192 128)))
+      (goto-char 10)
+      (should (member '(:type strong :beg 9 :end 12
+                        :open (9 . 10) :close (11 . 12))
+                      (djot-source-path-at-point)))
+      (should (equal (djot-buffer-events) (djot-parse (buffer-string)))))))
+
+(ert-deftest djot-invariants-gap-history ()
+  "Revalidate a discarded attribute after merging and splitting paragraphs."
+  (dolist (route '(cold eager deferred))
+    (with-temp-buffer
+      (insert "# H\n\nx\n\n{.a}\n\ny\n\n[H][]")
+      (djot-incremental-mode 1)
+      (let* ((old (djot-buffer-events))
+             (saved (prin1-to-string old))
+             (gap "\n\n{.a}\n\n"))
+        (goto-char (point-min))
+        (search-forward "x")
+        (unless (eq route 'cold)
+          (delete-char (length gap))
+          (when (eq route 'eager) (djot-buffer-events))
+          (save-excursion (insert gap)))
+        (should (equal old (djot-buffer-events)))
+        (search-forward ".a")
+        (replace-match "#H" t t)
+        (let ((new (djot-buffer-events)))
+          (should (equal new (djot-parse (buffer-string))))
+          (should (member '(start link (:href "#H-1" :attrs nil)) new)))
+        (should (equal saved (prin1-to-string old)))))))
+
 (provide 'djot-invariants)
 ;;; djot-invariants.el ends here

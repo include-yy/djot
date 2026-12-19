@@ -1,0 +1,266 @@
+{
+  "starting_inputs": 916,
+  "seed_sha256": "859e4c943118d8810f02a15bdb5c6e41cc8864602ef2eb9e78bf308d7d7157d1",
+  "arms": {
+    "20261220-control": {
+      "n": 32768,
+      "distinct": 30073,
+      "sha256": "0d48c6c143dc219c3fd8d99b46aa6147fc8beea3e637e7531283d0337763aa93",
+      "picked": 3298,
+      "novel": 2991,
+      "errors": 0,
+      "elapsed": 18.003,
+      "final_gains": [
+        3093,
+        579,
+        1372
+      ],
+      "picked_distinct": 3278,
+      "B1_groups": {
+        "INLINE-04": 1,
+        "last-empty": 2,
+        "HTML-02": 24,
+        "INLINE-01": 1,
+        "FOOTNOTE-04": 1,
+        "raw-format": 1,
+        "LIST-01": 1,
+        "DIV": 21,
+        "multi": 3,
+        "LIST-02": 2,
+        "ATTR-08": 2
+      }
+    },
+    "20261220-feedback": {
+      "n": 32768,
+      "distinct": 31176,
+      "sha256": "3a16ba97f6630b648c3851f6ac5ca05315370d977d9ce792ffe9e16a19393c6d",
+      "picked": 6566,
+      "novel": 6288,
+      "errors": 0,
+      "elapsed": 24.682,
+      "final_gains": [
+        5194,
+        1575,
+        3447
+      ],
+      "picked_distinct": 6472,
+      "B1_groups": {
+        "INLINE-04": 2,
+        "last-empty": 5,
+        "HTML-02": 57,
+        "multi": 10,
+        "FOOTNOTE-04": 2,
+        "raw-format": 3,
+        "LIST-01": 3,
+        "INLINE-01": 6,
+        "DIV": 41,
+        "ATTR-03": 2,
+        "LIST-02": 2,
+        "ATTR-08": 1,
+        "indent": 1
+      }
+    },
+    "260211-control": {
+      "n": 32768,
+      "distinct": 29970,
+      "sha256": "c11199dbace7666e3e69f6cf9a1ad86d8b851a97770a992b68a8418ebe3df19f",
+      "picked": 3445,
+      "novel": 3138,
+      "errors": 0,
+      "elapsed": 14.272,
+      "final_gains": [
+        3166,
+        604,
+        1446
+      ],
+      "picked_distinct": 3419,
+      "B1_groups": {
+        "LIST-01": 1,
+        "DIV": 14,
+        "HTML-02": 23,
+        "multi": 9,
+        "comment": 6,
+        "INLINE-01": 3,
+        "ATTR-03": 6,
+        "raw-format": 1,
+        "last-empty": 1,
+        "FOOTNOTE-04": 3,
+        "ATTR-08": 5,
+        "LIST-02": 2
+      }
+    },
+    "260211-feedback": {
+      "n": 32768,
+      "distinct": 31071,
+      "sha256": "0ed53f8caa2cd0b953a74565cc9f5d1b31d81d52eb8d02741cff52e0088b04d1",
+      "picked": 6400,
+      "novel": 6120,
+      "errors": 0,
+      "elapsed": 16.209,
+      "final_gains": [
+        5068,
+        1517,
+        3257
+      ],
+      "picked_distinct": 6300,
+      "B1_groups": {
+        "INLINE-04": 1,
+        "LIST-01": 3,
+        "DIV": 12,
+        "HTML-02": 47,
+        "multi": 9,
+        "ATTR-08": 19,
+        "LIST-02": 2,
+        "raw-format": 2,
+        "indent": 1,
+        "TABLE": 1
+      }
+    }
+  },
+  "selected_sha256": "91bd41632842b9f089b03ca25b686c78e6f1b4ae18b4b1f856aeb900d6b35cb0",
+  "tri_input_sha256": "4b905bdb7ce36f0b096bf3e8a809c18bef84f8daec0115a0cbaa0abfee9db3d2",
+  "before": {
+    "EQ": 12416,
+    "B2A_EL_EQ_JS": 7070,
+    "B2C_ALL_DIFFER": 1093,
+    "B2B_EL_EQ_JD": 687,
+    "B1_EL_ONLY": 362
+  },
+  "after": {
+    "EQ": 12431,
+    "B2A_EL_EQ_JS": 7075,
+    "B2C_ALL_DIFFER": 1088,
+    "B2B_EL_EQ_JD": 687,
+    "B1_EL_ONLY": 347
+  },
+  "B1": {
+    "INLINE-04": 3,
+    "ATTR-03": 10,
+    "INLINE-01": 11,
+    "last-empty": 7,
+    "LIST-01": 7,
+    "comment": 7,
+    "multi": 28,
+    "HTML-02": 132,
+    "DIV": 81,
+    "LIST-02": 9,
+    "FOOTNOTE-04": 5,
+    "raw-format": 7,
+    "ATTR-08": 28,
+    "indent": 2,
+    "TABLE": 1
+  },
+  "examples": {
+    "indent-A": [
+      "::: a\n4. - one\n  5. two\n  \n  \n 5. two\n  \n  \n  # x\n:::",
+      "4. 5.\n 5.\n  #"
+    ],
+    "indent-B": [
+      "z[^n]\n\n[^n]: (a) one\n  (b) t a\n  \n    - b\n    - c\n  \n  - d\n  ",
+      "[^n]\n\n[^n]: (a)\n (b)\n  -"
+    ],
+    "multi-head": [
+      "# `#  # \n#  # \n`{=html}# > ",
+      "# ` \n# #"
+    ],
+    "multi-term": [
+      ": apple `x\\  \t\nco_)_\n",
+      ": `x \ny`"
+    ],
+    "raw-format": [
+      "'{}`[][`{=ht)ml}]'\n",
+      "`[`{=)}"
+    ],
+    "last-empty": [
+      "- a\n\n-",
+      "- a\n\n-"
+    ],
+    "comment": [
+      "{.a%.a}.a{",
+      "{.a%}x"
+    ],
+    "table": [
+      "|- {*{A=1 a=2}x{*{***`*`{*`{***`*`{=html}`*`{`{=html}=ht- ](u)'\\x\\\\|\n|-|",
+      "|\\\\|"
+    ],
+    "multi-term-plain": [
+      ": : [x> \n#][] ",
+      ": x \ny"
+    ],
+    "multi-heading": [
+      "# `#  # \n#  # \n`{=html}# > ",
+      "# `x \ny`"
+    ],
+    "empty-ref": [
+      "{=hn]\n\n[^n]: [][]\n\n[]: /u\n",
+      "[]: /u"
+    ],
+    "multi-hardbreak": [
+      "# ab\\\t  \n  c\n  ",
+      "# a\\\t\nb\n\n[ab][]"
+    ],
+    "cr": [
+      "{+ Inserted[r]: /h' are names t +}\n\n\n \r::: a\n` \\\\x\n:::\\\n\n# x\n\n_\\a\\«\n!# # -  >[](u)\n![](u)_",
+      "\r::: a"
+    ]
+  },
+  "terms": [
+    ": : x> \n>](",
+    "- - : >[ > \n>][] \n\nx   ...x-",
+    ": apple\n|x \n|-- fruit\n: banana\n\n  yellow fruit\n",
+    ": x# > #  - \n  x\n  :::\n",
+    ": x> \nt\n ",
+    ": x# \n  [",
+    "::: a\n : {- # # x# \n::",
+    "::: a\n :  #..x# \n::",
+    ": apple `x\\  \t\nco_)_\n",
+    " : a\n-xt]{}  \n  # x\n:%",
+    "![::: a\n   ##    Heading\n  \n  \n  _f{*oo *ba*}r_ baz*\n  \n  \n  # x\n:::\n\n::: a\n> - : : xx# \n:::    Heading\n  \n  \n  _f{*oo *ba*}r_ baz*\n  \n  \n  # x\n:::\n\n::: a\n> - : : xx# \n:::](u)",
+    ":\tterm\n - : > > \n  > \n  \n  ...\"}\"}\n  \n\n# x",
+    ": `\n{*  \n  [foo][]\n  \n:::*}",
+    ":\tterm\n - : > > \n  }  *\"}x\"}\"}\n  \n\n# x",
+    ":\tterm\n - : > > \n  > \n  \n  ...\"}",
+    "{*![`x`\\  is {-deleted\n  q::: a\n  > - : : xx# \n  :::    Heading\n    \n    \n    _f{*oo *ba*}r_ baz*\n    \n    \n    # x\n  :::\n  \n  ::: a\n  > - : : xx# \n  :::*}",
+    ":\tt:\tterm\n - : > > \n  > \n  \n  ...\"}\"}\n  \n\n# x",
+    ": : x> \n#}\n",
+    ": {A=1 a=2}- \n...",
+    "#  - #::: a\n > : :  \\`{=html}  ](u)\t\n](u)c\n",
+    ":\t-- \n\\ \n",
+    ":\tterm\n - : > > \n  > \n  \n.\"}\"}\n  \n\n# x",
+    "::: a\n  - : term\n_  \n      ́_\n  :::bo# x#  > ",
+    "> : {A=1 a=2}- \n  ...",
+    "::: a\n\r\n- : term\n/h' are n# \n:t^# t'jolly'\n",
+    "# - : \" #  : \n\"\n- : \" #  : \n\"\n> # Heading\n",
+    ":\t-- :\t-- \n\\ \n",
+    " : \" #  : \n\"\n-- : \" #  : \n\"\n> # Heading\n",
+    "::: a\n   ##    Heading\n  \n  \n  _f{*oo *ba*}r_ baz*\n  \n  \n  # x\n:::\n\n::: a\n> - : : xx# \n:az*\n  \n  \n  # x\n:::\n\n::: a\n> - : : xx# \n:::",
+    "-  : \" #  : \n  \"\n  -- : \" #  : \n  \"\n  > # Heading\n  ",
+    "# - : \" #  : \n\"\n- : \" #  : \n\"\n> #",
+    ":\tterm\n - : > > \n  > \n  \n  ...\"}\"}\n  \n\n#> \n  > \n  \n  ...\"}\"}\n  \n\n# x",
+    " : a\n-{_> ext]{}  \n  # x\n:%",
+    "::: a\n   ##    Heading\n  \n  \n  _f{*oo *ba*}r_ baz*\n  \n  \n  # x\n:::\n\n::: a\n> - : : xx# \n:::    Headi}_{*f{*oo *ba*}r_ baz*\n  \n  \n  # x\n:::\n\n::: a\n> - : : xx# \n:::",
+    "- ![{* ** *{*_*}*}](u)\n\n:\t-- :\t-- \n\\ \n",
+    "\"# ::: a\n     ##    Heading\n    \n    \n    _f{*oo *ba*}r_ baz*\n    \n    \n    # x\n  :::\n  \n  ::: a\n  > - : : xx# \n  :::    Heading\n    \n    \n    _f{*oo *ba*}r_ baz*\n    \n    \n    # x\n  :::\n  \n  ::: a\n  > - : : xx# \n  :::\"",
+    "{.a .b}\n{.c}\np\n\n\n : \" #  : \n\"\n-- : \" #  : \n\"\n> # Heading\n",
+    "`\n\n# x|--\n\n\\x\n\n|\\||\n\n\nx\n  :::\n  \n  ::: a\n  > - : : xx# \n  :::    Heading\n    \n    \n    _f{*oo *ba*}r_ baz*\n    \n    \n    # x\n  :::\n  \n  ::: a\n  > - : : xx# \n  :::`{=html}",
+    ": : x> \n\\|>  ",
+    ": : x> \n>>  ",
+    ":  ![- \nx\n\n",
+    ": : [x> \n#][] ",
+    ": : [x> - \n#][] ",
+    ": *foo [link](url) `*=foo}\n  [ref]: \n  [ref]: /url*\n  \n  \n  \" x-'\"\n\n# x",
+    ": [x> \n#][] ",
+    "x *}\n\n: term> \nterm\n\n  body\n",
+    ": x> \n  # ",
+    "- : : x> \n : x> \n  # ",
+    "\"z[^n]\n  \n  [^n]: - : : x> \n    \"",
+    ":  : ' - a\n   [-  - b\n ][] \n    - c\n  \n  - d\n  ",
+    ": `  > > `{=html}: > \n$`",
+    ":  : ' - a\n   [-  - b\n ][] \n    - c\n    - d\n  ",
+    ": `  > > `{=html}: > \n$ -*_*[x][]\n|-|",
+    ":  : ' - a  [-  - b\n ][] \n    - c\n  \n  - d\n  ",
+    "[z[^n]\n\n[^n]: - : : x> \n  ](u)",
+    "> - : {*: x*}Foo \n:::> - : {*: x*}Foo \n:::",
+    ": `  > > `{=html}: > \n$`\n\n{*-)\\ \n*}"
+  ]
+}

@@ -6127,5 +6127,38 @@ and complete source path, allowing for the shift of the suffix."
         (goto-char (point-max))
         (should (equal (djot--link-at-point) heading))))))
 
+(ert-deftest djot-test-handoff-independent-cursors ()
+  "Interleave a deep heading and attributed math before rendering both."
+  (let ((head (djot-parser-create "####### H"))
+        (math (djot-parser-create "$$`x&y`{.m}")))
+    (djot-parser-next head)
+    (funcall math)
+    (djot-parser-next head)
+    (should (equal (djot-events-to-html math)
+                   "<span class=\"math display m\">\\[x&amp;y\\]</span></p>\n"))
+    (should (equal (djot-events-to-html head) "H</h7>\n</section>\n"))
+    (should-not (funcall head))
+    (should-not (djot-parser-next math))))
+
+(ert-deftest djot-test-export-title-options ()
+  "Respect a supplied fallback instead of the file or buffer name."
+  (let ((src (make-temp-file "djot-title-" nil ".dj" "body"))
+        (dst (make-temp-file "djot-title-" nil ".html"))
+        (opts '(:default-title "A & B")))
+    (unwind-protect
+        (with-temp-buffer
+          (insert "body")
+          (djot-export dst opts)
+          (let ((page (with-temp-buffer
+                        (insert-file-contents dst)
+                        (buffer-string))))
+            (should (string-search "<title>A &amp; B</title>" page))
+            (djot-export-file src dst opts)
+            (with-temp-buffer
+              (insert-file-contents dst)
+              (should (equal page (buffer-string))))))
+      (delete-file src)
+      (delete-file dst))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
