@@ -1083,6 +1083,27 @@ Return `(ok . LOCAL-HITS)' on success or an error string."
         (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
         (should (equal (prin1-to-string old) saved))))))
 
+(ert-deftest djot-invariants-orphan-id-edit ()
+  "A discarded attribute between paragraphs can still reserve a heading ID."
+  (dolist (doc '("# H\n\nx\n\n{#H}\n\ny"
+                 "[H][]\n\n{#H}\n\ny\n\n# H"
+                 "# H\r\n\r\nx\r\n\r\n{#H\r\n .c}\r\n\r\ny"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-incremental-mode 1)
+      (let* ((old (djot-buffer-events))
+             (saved (prin1-to-string old)))
+        (should (string-search "id=\"H-1\"" (djot-events-to-html old)))
+        (goto-char (point-min))
+        (search-forward "}")
+        (delete-char -1)
+        (let ((new (djot-buffer-events)))
+          (should (equal new (djot-parse (buffer-string))))
+          (should (string-search "id=\"H\"" (djot-events-to-html new))))
+        (insert "}")
+        (should (equal old (djot-buffer-events)))
+        (should (equal saved (prin1-to-string old)))))))
+
 (defun djot-inv--all-positions ()
   "Collect the block and source path at every position including EOF."
   (save-excursion

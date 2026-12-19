@@ -24,12 +24,14 @@
 (cl-defstruct (djot--rule (:type vector) (:copier nil)
                           (:constructor djot--make-rule
                            (kind links &optional slot extra single)))
-  "Local reparse metadata for an editable range.
+  "Read-only reparse metadata for an editable range.
 KIND is `paragraph', `attributed', `table', `code', `definition',
 `item', or `quote'.  LINKS is the reference-table count at block entry.
 SLOT is the container item index, if any.  EXTRA stores fence data for
 `code', a layout signature for `table', or marker width for `item'.
-SINGLE marks a single-line list item paragraph."
+SINGLE marks a single-line list item paragraph.
+Ordinary paragraphs share a rule by identity only when the intervening
+source cannot hide a dependency, such as a discarded block ID."
   kind links slot extra single)
 
 (cl-defstruct (djot--range (:type vector) (:include djot--node) (:copier nil)
@@ -325,10 +327,24 @@ current buffer to avoid random multibyte string indexing."
                   (substring text cbeg cend)
                 (buffer-substring-no-properties (1+ cbeg) (1+ cend))))))))
 
-(defun djot--edit-range (ir blk-beg blk-end chunk opener links)
+(defun djot--edit-prose-rule (beg links previous)
+  "Reuse the rule of PREVIOUS across a blank separator before BEG.
+LINKS is the current link count.  Offsets are zero during this build.
+A discarded attribute can reserve a heading ID without emitting a block."
+  (let ((rule (and previous (djot--range-rule previous))))
+    (if (and rule (eq (djot--rule-kind rule) 'paragraph)
+             (= links (djot--rule-links rule))
+             (progn
+               (goto-char (djot--range-end previous))
+               (skip-chars-forward " \t\r\n" beg)
+               (= (point) beg)))
+        rule
+      (djot--make-rule 'paragraph links))))
+
+(defun djot--edit-range (ir blk-beg blk-end chunk opener links previous)
   "Index top-level IR at BLK-BEG..BLK-END in buffer with event CHUNK.
 OPENER is the first event in CHUNK.  LINKS is the link-table count at
-block entry."
+block entry.  PREVIOUS is the previous editable range, if any."
   (let* ((kind (djot--ir-kind ir))
          (body-beg (djot--buf-line-beg (1+ (djot--ir-beg ir))))
          beg finish rule)
@@ -371,9 +387,9 @@ block entry."
            (not (djot--hspace-p (char-after body-beg))))
       (setq beg body-beg
             finish blk-end
-            rule (djot--make-rule
-                  (if (/= blk-beg body-beg) 'attributed 'paragraph)
-                  links))))
+            rule (if (= blk-beg body-beg)
+                     (djot--edit-prose-rule beg links previous)
+                   (djot--make-rule 'attributed links)))))
     (when rule
       ;; Deleting the final LF may join two blocks.  Code ranges
       ;; instead end at the beginning of the closing fence.
@@ -717,7 +733,7 @@ keeping nested source positions lazy."
                     (setq chunk-count (1+ chunk-count))
                     (when-let* ((range (djot--edit-range
                                         ir blk-beg blk-end cid opener
-                                        link-count)))
+                                        link-count (car ranges))))
                       (push range ranges)))))))
           (setq cursor next))))
     (setf (djot--pstate-cursor pstate) ir-count)
@@ -1279,7 +1295,8 @@ CHUNK-DELTA is non-nil, shift suffix range chunk indices by CHUNK-DELTA."
              (cid (djot--range-chunk range)))
         (setq valid
               (and (eq (djot--block-type (aref blocks block)) 'paragraph)
-                   (equal rule (djot--range-rule range))
+                   ;; Equal fields alone do not certify the old gap.
+                   (eq rule (djot--range-rule range))
                    (or (not previous) (= cid (1+ previous))))
               previous cid
               slot (1+ slot)
