@@ -422,9 +422,9 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 当前进度与下一项任务维护在[第三轮开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md)（前两轮已归档于 [roadmap.zh-CN.md](docs/roadmap.zh-CN.md) 与 [roadmap2.zh-CN.md](docs/roadmap2.zh-CN.md)）。核心解析器、增量缓存、自维护补漏规范与三轮质量专项均已收尾，接下来的主线为：
 
 - **W 阶段（当前首要任务）**：分支、worktree、本地临时产物、`docs/` 与 `test/` 测试资产的集中梳理与规范化。
-- **E1**：渲染器扩展接口（如 `:symbol:`、数学公式、代码高亮与 raw 回调）与公共事件消费抽象。
-- **E2～E4**：实时预览体系（GUI Emacs 下 `shr` / 带 face 文本 / ETAF 三路径排版对照、基于增量缓存的局部更新与交互刷新）。
-- **F 阶段（远期候选）**：纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）、Eldoc、Flymake、CAPF 补全与表格/标记辅助等。
+- **M 阶段（`djot-mode` 补完）**：`xref` 引用反查、Eldoc、Flymake、CAPF 补全、编辑辅助与缩进、表格编辑及代码块独立编辑缓冲（`C-c '`），先固定主模式能力与边界。
+- **E 阶段（渲染扩展与实时预览）**：渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
+- **F 阶段（远期候选）**：纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）、两阶段增量解析深化研究及阅读视觉增强（Conceal / 图片内联预览）。
 
 ## 许可
 
