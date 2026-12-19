@@ -67,7 +67,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 
 | 规范原文 | 代码入口 | 本地 ERT | 功能样本 | 指南编号 | 核对重点 |
 |---|---|---|---|---|---|
-| [Security](djot/doc/syntax.md#security) | [`djot--insert-html`](../djot-html.el#L573) | [`djot-test-dense-html-escapes`](../test/djot-tests.el#L1574) | — | — | 输出边界，普通文本转义，原始 HTML 允许直出 |
+| [Security](djot/doc/syntax.md#security) | [`djot--insert-html`](../djot-html.el#L585) | [`djot-test-dense-html-escapes`](../test/djot-tests.el#L1574) | — | — | 输出边界，普通文本转义，原始 HTML 允许直出 |
 | [Nesting limits](djot/doc/syntax.md#nesting-limits) | [`djot--pass1-process-line`](../djot.el#L2575) | [`djot-test-deep-block-containers`](../test/djot-tests.el#L2292) | — | — | 单遍开放容器栈与扁平 IR，测试覆盖指定深度 |
 
 ## 怎样解释结果

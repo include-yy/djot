@@ -78,3 +78,34 @@ x[^a\[b]
 </ol>
 </section>
 ```
+
+## FOOTNOTE-04
+
+```
+[^]: note
+.
+<p><a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a>: note</p>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p><a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
+```
+[]: /u
+.
+<p>[]: /u</p>
+```
+
+```
+[][]
+
+[]: /u
+.
+<p><a></a></p>
+<p>[]: /u</p>
+```

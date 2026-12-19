@@ -94,3 +94,115 @@ item
 </dd>
 </dl>
 ```
+
+## LIST-05
+
+```
+- > a
+.
+<ul>
+<li>
+<blockquote>
+<p>a</p>
+</blockquote>
+</li>
+</ul>
+```
+
+```
+- a
+- > b
+.
+<ul>
+<li>
+a
+</li>
+<li>
+<blockquote>
+<p>b</p>
+</blockquote>
+</li>
+</ul>
+```
+
+```
+- :::
+  x
+  :::
+.
+<ul>
+<li>
+<div>
+<p>x</p>
+</div>
+</li>
+</ul>
+```
+
+```
+- : term
+
+    body
+.
+<ul>
+<li>
+<dl>
+<dt>term</dt>
+<dd>
+body
+</dd>
+</dl>
+</li>
+</ul>
+```
+
+## LIST-06
+
+```
+{start=5}
+i.
+a.
+.
+<ol start="5" type="a">
+<li>
+</li>
+<li>
+</li>
+</ol>
+```
+
+```
+i.
+a.
+.
+<ol start="9" type="a">
+<li>
+</li>
+<li>
+</li>
+</ol>
+```
+
+```
+i.
+ii.
+.
+<ol type="i">
+<li>
+</li>
+<li>
+</li>
+</ol>
+```
+
+```
+v.
+w.
+.
+<ol start="22" type="a">
+<li>
+</li>
+<li>
+</li>
+</ol>
+```

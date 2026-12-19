@@ -10,7 +10,7 @@
 `jotdown`）与正交组合矩阵系统定位规范模糊区与实现缺陷，把灰色地带沉淀为显式裁决文档与可执行 `.test`
 测试套件；随后继续推进承接自第二轮的渲染扩展性与实时预览。
 
-**当前下一项是 [S4 分主题系统化补漏与分支覆盖率收口](#s-djot-标准补漏与多实现一致性体系)。**
+**当前下一项是 [E1 渲染器扩展接口与公共事件消费抽象](#e-渲染扩展性与实时预览承接自-roadmap-2)。**
 
 ## 本轮原则
 
@@ -130,22 +130,38 @@
       纯 LF 检查全部通过；
     - 4 个核心模块 `checkdoc` 0 警告，80 列与 `git diff --check` 通过。
 
-- [ ] **S4 分主题系统化补漏与分支覆盖率收口**
-  - **任务**：
-    1. 按主题完成 S1 Bucket 2 剩余规范模糊区的逐批裁决与 `.test` 锁定（必要时对 `djot.el`/`djot-html.el`
-       同步收口到本标准裁决）；
-    2. 对 [djot.el](../djot.el) 与 [djot-incremental.el](../djot-incremental.el) 运行冷分支/低覆盖路径扫描，
-       识别现有全套测试从未触达的 `cond`/`if`/`pcase` 分支，补齐边界用例或清理确认不可达的死分支；
-    3. 更新 [architecture.zh-CN.md](architecture.zh-CN.md) 与 [conformance.zh-CN.md](../spec/conformance.zh-CN.md)。
-  - **验收**：Bucket 2 清单全部有明确归属（已裁决入规范或归为明确不覆盖的畸形输入）；冷分支扫描报告与
-    收口结果落盘；全套离线 CI（含双轨 ERT、`djot-invariants`、语料报告与 `checkdoc`）全绿。
+- [x] **S4 分主题系统化补漏与分支覆盖率收口**（2026-12-19 完成）
+  - **裁决与实现**：
+    1. **紧列表不穿透 `<blockquote>` / `<div>` 的 `<p>`**（[djot-html.el](../djot-html.el)
+       `djot--render-html-string` / `djot--html-resume`）：进入与退出 `blockquote`/`div` 时对
+       `tight-stack` 压入/弹出 `nil`，使 `- > a`、`- :::\n  x\n  :::` 保留内部段落 `<p>`（对齐
+       `djot.js`），并同步 Pull 断点恢复逻辑；
+    2. **清空 S1 全部 8 项 Bucket 2 待裁决项并写入规范**：在 [clarifications.zh-CN.md](../spec/clarifications.zh-CN.md)
+       与 [spec/clarifications/](../spec/clarifications/) 新增 `LIST-05`、`LIST-06`、`DEF-03`、`DIV-02`、
+       `ATTR-07`、`ATTR-08`、`FOOTNOTE-04`、`INLINE-05` 共 8 条规则（累计 **33 条规则 / 96 条可执行用例**，
+       待裁决追踪表清零），同步关闭 [compatibility.zh-CN.md](compatibility.zh-CN.md) 761 号待定项；
+    3. **冷分支覆盖率扫描与边界收口**：使用离线插桩脚本扫描 [djot.el](../djot.el) 与
+       [djot-incremental.el](../djot-incremental.el)，确认 **294/294 个函数 100.0% 命中（0 死函数）**，
+       在 [djot-tests.el](../test/djot-tests.el) 新增 `djot-test-s4-cold-branch-coverage`（覆盖
+       `djot--slice-map-pos` `n > 8` 二分查找、`djot--cstack-matching-div` 跨 `blockquote`/`footnote-def`
+       边界、`djot--events-plain-text` 整页 `<title>` 提取、大写罗马/字母消歧、空词条定义项直开块、
+       `djot--html-resume` 紧列表+引用/div 恢复、自动链接与块内脚注导航回退、空代码块/CRLF 列表/嵌套定义列表
+       增量编辑等），将分支覆盖率从 **94.4%（72 未命中）** 提升至 **97.0%（残余 38 条全部为结构防御与兜底分支）**；
+    4. 同步更新 [architecture.zh-CN.md](architecture.zh-CN.md) 与 [conformance.zh-CN.md](../spec/conformance.zh-CN.md)。
+  - **验证**（本地 GNU Emacs 32.0.50；未跑远程 CI）：
+    - `python -B test/ci.py` 全套离线 CI 全绿（exit 0）：`snapshot.py`、`links.py`（33 条规范规则 /
+      8 文件 / 96 用例双向索引通过）、`release.py` 打包安装、29 项 Python 单测、14,021/14,500 语料
+      （0 回退）、源码与字节码双轨 ERT **376/376**、严格字节编译 0 警告、source paths、Font Lock、
+      `depth`、`edits`、纯 LF 全部通过；
+    - 4 个核心模块 `checkdoc` 0 警告，80 列与 `git diff --check` 通过；2,664 份正交矩阵+上游 Spec 三方差分
+      复核 `B2C` 58 → **25**，`B1` 保持 0 真缺陷。
 
 ## E. 渲染扩展性与实时预览（承接自 Roadmap 2）
 
 标准补漏地基收口后，为渲染器补出清晰扩展边界，并承接第一、二轮遗留的实时预览主线。
 
 - [ ] **E1 渲染器扩展接口与公共事件消费抽象**
-  - **问题**：[djot--render-html-string](../djot-html.el#L454-L555) 将所有 HTML 标签、`:symbol:`
+  - **问题**：[djot--render-html-string](../djot-html.el#L454-L567) 将所有 HTML 标签、`:symbol:`
     （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
     链接改写或接入其他输出后端。
   - **任务**：提供向后兼容的可选渲染扩展机制（如可选 options plist：`symbol-handler`、

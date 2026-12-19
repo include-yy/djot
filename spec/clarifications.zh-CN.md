@@ -35,25 +35,33 @@
 | [LIST-02](#list-02-显式-start-属性覆盖标记起始号不重复输出) | 列表 | 显式 `{start=...}` 覆盖标记起始号，不重复输出 `start` | [list.test](clarifications/list.test) |
 | [LIST-03](#list-03-列表内分隔线优先于列表项) | 列表 | 合法分隔线（`- --`、`* **`）结束列表并产出 `<hr>` | [list.test](clarifications/list.test) |
 | [LIST-04](#list-04-列表标记后接受水平制表符) | 列表 | 无序、有序与定义列表标记后均接受 `TAB` | [list.test](clarifications/list.test) |
+| [LIST-05](#list-05-紧列表不穿透引用与围栏-div-的段落标签) | 列表 | 紧列表仅抑制列表项直接子段落，不剥离嵌套 `<blockquote>`/`<div>` 的 `<p>` | [list.test](clarifications/list.test) |
+| [LIST-06](#list-06-罗马数字与小写字母列表前瞻消歧) | 列表 | 歧义标记（`i.`/`v.`）依据后续项消歧，且显式 `start` 去重 | [list.test](clarifications/list.test) |
 | [DEF-01](#def-01-空词条定义列表空行后首块归属释义) | 定义列表 | 空词条定义列表在空行后的缩进首块归属 `<dd>` | [def.test](clarifications/def.test) |
 | [DEF-02](#def-02-定义列表内未缩进围栏代码块续行退出容器) | 定义列表 | 定义列表内未缩进围栏代码续行闭合围栏并退出 `<dl>` | [def.test](clarifications/def.test) |
+| [DEF-03](#def-03-定义列表同行块属性与空行前后归属) | 定义列表 | 词条阶段孤立块属性不跨空行污染 `<dd>`，空行后属性附着释义块 | [def.test](clarifications/def.test) |
 | [DIV-01](#div-01-围栏-div-同宽单层闭合与更宽向上闭合) | 围栏 Div | 同宽度围栏闭合最内层 div，更宽围栏向上闭合匹配外层 | [div.test](clarifications/div.test) |
+| [DIV-02](#div-02-围栏-div-类名复用属性标识符字符集) | 围栏 Div | Div 快捷类名接受 ASCII 字母数字与 `_`/`-`/`:`，拒绝 `.`/非 ASCII/多词 | [div.test](clarifications/div.test) |
 | [ATTR-01](#attr-01-行内-_-与---优先为大括号定界符) | 属性 | 行内 `{_` / `{-` 始终开大括号定界符，键名需用 `{ _k=v}` | [attr.test](clarifications/attr.test) |
 | [ATTR-02](#attr-02-空类名与空-id-不构成合法属性) | 属性 | `{.}` 与 `{#}` 保留字面文本，区别于显式空属性组 `{}` | [attr.test](clarifications/attr.test) |
 | [ATTR-03](#attr-03-同行连续堆叠的块属性) | 属性 | 同一行连续的块属性（`{.a}{.b}`、`{}{}`）作为块属性序列消费 | [attr.test](clarifications/attr.test) |
 | [ATTR-04](#attr-04-容器边界内的孤立块属性不向外泄漏) | 属性 | 引用与定义列表末尾的孤立块属性随容器闭合丢弃 | [attr.test](clarifications/attr.test) |
 | [ATTR-05](#attr-05-显式定界符词边界与失败属性中的符号保护) | 属性 | `[a]{*b*}` 不确认 span；`!{*{.x}` 按整词附着；失败属性不撕裂符号 | [attr.test](clarifications/attr.test) |
 | [ATTR-06](#attr-06-非-ascii-属性标识符与属性值边界) | 属性 | 键名、类名、ID 与无引号值仅接受 ASCII 标识符，非 ASCII 须加引号 | [attr.test](clarifications/attr.test) |
+| [ATTR-07](#attr-07-未缩进多行引号块属性回退为行内属性) | 属性 | 未缩进的多行引号属性退出块属性，在段落内作为行内属性消费 | [attr.test](clarifications/attr.test) |
+| [ATTR-08](#attr-08-块级显式-id-全局参与标题自动-id-去重) | 属性 | 块级 `#id`（含前向与后向）参与标题自动 ID 去重；行内 `#id` 不预扫描 | [attr.test](clarifications/attr.test) |
 | [TABLE-01](#table-01-管道表格分隔行拒绝前导空白并接受尾部空白) | 表格 | 分隔行单元格允许尾部空白，拒绝前导空白 | [table.test](clarifications/table.test) |
 | [TABLE-02](#table-02-管道表格单元格反斜杠奇偶性) | 表格 | 偶数反斜杠不转义紧随其后的管道分隔符 | [table.test](clarifications/table.test) |
 | [TABLE-03](#table-03-孤立表格题注与多份题注取最后一份) | 表格 | 无前置表格的 `^ caption` 不产出 HTML；多份题注取最后一份 | [table.test](clarifications/table.test) |
 | [FOOTNOTE-01](#footnote-01-脚注引用用户-id-避免与-fnrefn-重复) | 脚注 | 首次引用保留 `a#fnrefN`，用户 `#id` 安置在 `<sup>` 上 | [footnote.test](clarifications/footnote.test) |
 | [FOOTNOTE-02](#footnote-02-未被引用的自引用脚注定义不产出尾注) | 脚注 | 仅自引用而未被正文引用的脚注定义不进入尾注列表 | [footnote.test](clarifications/footnote.test) |
 | [FOOTNOTE-03](#footnote-03-脚注标签内的裸方括号与转义方括号) | 脚注 | 裸内层方括号中断脚注标签，转义 `\[` 可匹配同名定义 | [footnote.test](clarifications/footnote.test) |
+| [FOOTNOTE-04](#footnote-04-引用定义与脚注定义标签不可为空) | 脚注 | `[^]:` 与 `[]:` 拒绝为空定义，按普通段落文本处理 | [footnote.test](clarifications/footnote.test) |
 | [INLINE-01](#inline-01-邮箱自动链接须含合法域名部分) | 行内语法 | 邮箱自动链接拒绝无域名 `<a@>` 与非法前缀 `<:@m>` | [inline.test](clarifications/inline.test) |
 | [INLINE-02](#inline-02-链接与图片标签内平衡方括号及目标方括号边界) | 行内语法 | 标签保留内部平衡方括号；目标允许已完成内联结构，拒绝裸 `[` | [inline.test](clarifications/inline.test) |
 | [INLINE-03](#inline-03-文件结尾转义空格与硬换行) | 行内语法 | 无换行结尾的 `x\ ` 产出不换行空格，`x\` 与 `x\t` 产出硬换行 | [inline.test](clarifications/inline.test) |
 | [INLINE-04](#inline-04-孤立裸-cr-作为字面字符保留) | 行内语法 | 非 CRLF 的单独 `\r` 原样保留，不剥离亦不转为 `\n` | [inline.test](clarifications/inline.test) |
+| [INLINE-05](#inline-05-引号间仅含空属性或注释时允许配对闭合) | 行内语法 | 被消费的 `{}`/`{%c%}`/`{.a}` 允许引号闭合，真正空对保持上游行为 | [inline.test](clarifications/inline.test) |
 | [HTML-01](#html-01-空文档与纯定义文档不产出尾换行) | HTML 输出 | 空输入、纯空白、纯引用定义与纯孤立属性文档输出 `""` | [html.test](clarifications/html.test) |
 | [HTML-02](#html-02-html-派生属性与用户属性唯一性) | HTML 输出 | 渲染器派生属性与显式属性同名时不得输出重复 HTML 属性 | [html.test](clarifications/html.test) |
 
@@ -99,6 +107,26 @@
 - **本标准裁决与理由**：采用 `djot.el == djot.js`，所有列表标记（无序、有序、任务、定义）之后均接受 ASCII 空格或水平制表符 `TAB`，保持各类列表词法正交。
 - **锁定测试**：[list.test](clarifications/list.test)（`LIST-04`）。
 
+### LIST-05 紧列表不穿透引用与围栏 Div 的段落标签
+
+- **模糊点与最小反例**：`- > a`、`- :::\n  x\n  :::`（紧列表项内嵌套块引用或围栏 div，其中包含普通段落）。
+- **三方对照**：
+  - `syntax.md`：仅说明紧列表省略列表项内段落的 `<p>` 标签，未规定是否穿透至嵌套的 `<blockquote>` 或 `<div>`。
+  - `djot.js e495774`：仅抑制 `<li>` 直接子段落（及嵌套紧定义列表项），在 `<blockquote>` 与 `<div>` 内部保留 `<p>`。
+  - `jotdown 13f17f6`：将紧列表状态穿透进 `<blockquote>` 与 `<div>`，产出无 `<p>` 的 `<blockquote>\na\n</blockquote>`。
+- **本标准裁决与理由**：采用 `djot.el == djot.js`。紧列表的 `<p>` 抑制边界在进入 `<blockquote>` 与 `<div>` 时重置，确保块引用与围栏 div 内部的块级 HTML 结构完整；嵌套定义列表（`- : term\n\n    body`）继续沿用三方一致行为。
+- **锁定测试**：[list.test](clarifications/list.test)（`LIST-05`）。
+
+### LIST-06 罗马数字与小写字母列表前瞻消歧
+
+- **模糊点与最小反例**：`{start=5}\ni.\na.`、`i.\na.`、`i.\nii.`、`i.\nj.`、`v.\nw.`。
+- **三方对照**：
+  - `syntax.md` / `lists.test`：说明 `i.`、`v.`、`x.` 等兼具字母与罗马数字含义的标记依据后续列表项样式消歧。
+  - `djot.js e495774`：`i.\na.` 归入同一字母列表（`start="9" type="a"`），但叠加 `{start=5}` 时输出非法重复 `<ol start="9" type="a" start="5">`。
+  - `jotdown 13f17f6`：在 `i.\na.` 直接拆成 `<ol type="i">` 与 `<ol type="a">` 两个独立列表。
+- **本标准裁决与理由**：遵循上游前瞻消歧规则（`i.\nii.` 为罗马数字、`i.\na.`/`i.\nj.`/`v.\nw.` 消歧为字母列表），并与 `LIST-02` 组合生效，使 `{start=5}\ni.\na.` 产出合法单一 `<ol start="5" type="a">`。
+- **锁定测试**：[list.test](clarifications/list.test)（`LIST-06`）。
+
 ---
 
 ## DEF：定义列表
@@ -123,6 +151,15 @@
 - **本标准裁决与理由**：采用 `djot.el == djot.js`。外层容器缩进约束优先于内部叶块（包括围栏代码）的续行，防止单个未闭合围栏吞没定义列表之后的整篇文档。
 - **锁定测试**：[def.test](clarifications/def.test)（`DEF-02`）。
 
+### DEF-03 定义列表同行块属性与空行前后归属
+
+- **模糊点与最小反例**：`: {.x}\n p`、`: {.x}\n\n p`、`:\n\n {.x}\n p`。
+- **三方对照**：
+  - `djot.js e495774`：将三者一律渲染为 `<dt>p</dt><dd></dd>`（连 `:\n\n {.x}\n p` 也丢失 `.x` 并误把 `p` 放进 `<dt>`）。
+  - `jotdown 13f17f6`：将三者一律渲染为 `<dt></dt><dd><p class="x">p</p></dd>`（忽略词条阶段与空行边界）。
+- **本标准裁决与理由**：结合 `DEF-01` 与 `ATTR-04` 形成清晰分段——词条阶段出现的独立属性行（`: {.x}\n p`）因词条不支持块属性而被消费，紧随缩进行成为 `<dt>p</dt>`；属性行后紧跟空行（`: {.x}\n\n p`）时，空行结束词条并隔离孤立属性，`<dd>` 内 `<p>p</p>` 不带 `.x`；空行之后在 `<dd>` 内书写的块属性（`:\n\n {.x}\n p`）正常附着为 `<dd><p class="x">p</p></dd>`。
+- **锁定测试**：[def.test](clarifications/def.test)（`DEF-03`）。
+
 ---
 
 ## DIV：围栏 Div
@@ -137,6 +174,16 @@
   - `djot.js e495774` / `jotdown 13f17f6`：两种情形均按最外层可匹配围栏一次闭合全部内层 div，导致同宽嵌套中第一个 `:::` 直接把外层 `::: a` 与内层 `::: b` 一并关掉。
 - **本标准裁决与理由**：闭合围栏优先匹配最内层 div；仅当更外层存在**严格更宽**且宽度不超过当前闭合围栏冒号数的 div 时，才向上升级并连带闭合内层较窄 div。因此同宽嵌套每次闭合一层（符合常见块括号配对直觉），而更宽围栏 `::::` 仍可作为安全逃生口闭合内部未闭合的 `:::`。
 - **锁定测试**：[div.test](clarifications/div.test)（`DIV-01`）。
+
+### DIV-02 围栏 Div 类名复用属性标识符字符集
+
+- **模糊点与最小反例**：`::: a:b`、`:::m:`、`::: :` 对照 `::: .a`、`::: a b`、`::: 中文`。
+- **三方对照**：
+  - `syntax.md`：说明开启围栏 `:::` 后可跟一个可选类名，未单独定义与属性标识符不同的类名字符集。
+  - `djot.js e495774`：额外排除类名中的冒号 `:`，导致 `::: a:b`、`:::m:` 均退化为普通段落。
+  - `jotdown 13f17f6`：与 `djot.el` 一致，贪心匹配前导冒号围栏并跳过可选空白后，按属性标识符字符集 `[A-Za-z0-9_:-]` 读取单一类名。
+- **本标准裁决与理由**：采用 `djot.el == jotdown`。围栏 div 快捷类名与 `ATTR-06` 严格正交，统一复用 ASCII 属性标识符字符集 `[A-Za-z0-9_:-]`（自然支持 `sm:flex` 等含冒号类名，且与无空格写法 `:::x` 保持一致），拒绝含 `.`、非 ASCII 或多个词的围栏行。
+- **锁定测试**：[div.test](clarifications/div.test)（`DIV-02`）。
 
 ---
 
@@ -199,6 +246,25 @@
   - `jotdown 13f17f6`：键名、`.class`、`#id` 与无引号值统一要求 ASCII 标识符，引号属性值、目标词与标题自动 ID 接受 Unicode。
 - **本标准裁决与理由**：采用 `djot.el == jotdown`。属性键名、类名、ID 与无引号属性值统一仅接受 ASCII 标识符字符，规则正交无特例；非 ASCII 属性值须放入引号（如 `{title="中文"}`）；行内属性附着目标词（`中文{.cls}`）与标题自动 ID（`# 标题 测试`）支持 Unicode。
 - **锁定测试**：[attr.test](clarifications/attr.test)（`ATTR-06`）。
+
+### ATTR-07 未缩进多行引号块属性回退为行内属性
+
+- **模糊点与最小反例**：`{k="\n"}`、`{k="a\nb"}\np` 对照带缩进续行的 `{k="\n "}`。
+- **三方对照**：
+  - `attributes.test`：要求多行块级属性与块级注释的续行必须缩进；未缩进时退出块级属性并按普通段落解析。
+  - `djot.js e495774`：在段落内解析 `{k="\n"}` 时未能正确完成多行引号属性，输出丢失右花括号的 `<p>{k=“\n”</p>`。
+  - `jotdown 13f17f6`：与 `djot.el` 一致，未缩进多行引号属性在段落内作为合法行内属性消费，产出 `<p></p>\n`（后接 `\np` 时产出 `<p>\np</p>\n`）。
+- **本标准裁决与理由**：采用 `djot.el == jotdown`。续行缩进的多行块属性按块属性处理（无目标块时依 `HTML-01` 产 `""`）；未缩进时退化为段落并在行内按合法多行引号属性消费。
+- **锁定测试**：[attr.test](clarifications/attr.test)（`ATTR-07`）。
+
+### ATTR-08 块级显式 `#id` 全局参与标题自动 ID 去重
+
+- **模糊点与最小反例**：`{#Foo-bar}\np\n\n# Foo bar`、`# Foo bar\n\n{#Foo-bar}\np` 与 `[a]{#Foo-bar}\n\n# Foo bar`。
+- **三方对照**：
+  - `djot.js e495774`：对前置块级与前置行内 `#Foo-bar` 均将后续标题去重为 `Foo-bar-1`，但对后置块级 `# Foo bar\n\n{#Foo-bar}\np` 产出重复的 `id="Foo-bar"`。
+  - `jotdown 13f17f6`：块级与行内显式 `#id` 均不参与标题自动 ID 去重，三例全部产出重复 `id="Foo-bar"`。
+- **本标准裁决与理由**：所有块级显式 `#id`（无论位于标题之前或之后）在 Pass 1 块扫描阶段统一进入已占用 ID 集合，标题自动 ID 避让为 `Foo-bar-1`；行内显式 `#id` 不在块扫描阶段预收集，以保持单遍块解析与增量编辑局部性。
+- **锁定测试**：[attr.test](clarifications/attr.test)（`ATTR-08`）。
 
 ---
 
@@ -268,6 +334,15 @@
 - **本标准裁决与理由**：采用 `djot.el == djot.js`。脚注标签内不得包含未转义的裸 `[`（遵循统一行内括号配对规则）；转义写法 `\[` 保留原始标签键，可与同名转义脚注定义匹配。
 - **锁定测试**：[footnote.test](clarifications/footnote.test)（`FOOTNOTE-03`）。
 
+### FOOTNOTE-04 引用定义与脚注定义标签不可为空
+
+- **模糊点与最小反例**：`[^]: note`、`[]: /u`、`[][]\n\n[]: /u`。
+- **三方对照**：
+  - `djot.js e495774`：将 `[^]: note` 与 `[]: /u` 作为定义行消费但丢弃内容，使 `a[^]\n\n[^]: note` 产出空尾注、`[][]\n\n[]: /u` 产出无 `href` 链接。
+  - `jotdown 13f17f6`：将空标签视作有效定义键，渲染 `note` 与 `<a href="/u"></a>`。
+- **本标准裁决与理由**：引用链接定义 `[label]:` 与脚注定义 `[^label]:` 的标签不可为空字符串；`[^]: note` 与 `[]: /u` 不构成定义块，按普通段落文本解析（纯空白引用定义 `[ ]: /u` 维持既有测试行为）。
+- **锁定测试**：[footnote.test](clarifications/footnote.test)（`FOOTNOTE-04`）。
+
 ---
 
 ## INLINE：行内语法
@@ -313,6 +388,15 @@
 - **本标准裁决与理由**：仅将 LF 与 CRLF 视作换行符；孤立裸 `\r` 在行内与行尾统一作为普通字面字符保留，保证规则前后一致且在编辑 CRLF 前半字符时状态可预期。
 - **锁定测试**：[inline.test](clarifications/inline.test)（`INLINE-04`）。
 
+### INLINE-05 引号间仅含空属性或注释时允许配对闭合
+
+- **模糊点与最小反例**：`"{}"`、`'{}`（`'{}'`）、`"{%c%}"`、`'{%c%}'`、`"{.a}"`、`'{.a}'` 对照真正空对 `""`、`''`（原 [compatibility.zh-CN.md](../docs/compatibility.zh-CN.md) 761 号待定项）。
+- **三方对照**：
+  - `djot.js e495774`：与 `djot.el` 在全部对照上逐字一致——引号间存在被消费的空属性 `{}`、注释 `{%c%}` 或孤立属性 `{.a}` 时，右侧引号可闭合（`“”` / `‘’`）；真正相邻空对 `""` 产 `““`、`''` 产 `’’`。
+  - `jotdown 13f17f6`：对 `'{}'` 产 `’’`，对 `""` 产 `“”`，单双引号规则不对称。
+- **本标准裁决与理由**：采用 `djot.el == djot.js`。引号内被消费的 `{}`、注释或属性组使引号不再处于字面相邻空对状态，因此正常闭合为成对弯引号；真正空对 `""` 与 `''` 维持上游 `smart.test` 规则。
+- **锁定测试**：[inline.test](clarifications/inline.test)（`INLINE-05`）。
+
 ---
 
 ## HTML：文档级输出
@@ -337,17 +421,6 @@
 
 ---
 
-## 待裁决追踪表（留待 S4）
+## 待裁决追踪状态
 
-下列 S1 三方差分中发现的剩余 Bucket 2 模糊主题暂未纳入本版强制规则，保留在 S4 逐批审查与裁决（必要时同步调整实现）：
-
-| 候选主题 | 最小反例 | 当前三方状态（`djot.el` / `djot.js` / `jotdown`） |
-|---|---|---|
-| Tight list 内引用/div 段落 `<p>` 抑制 | `- > a`、`- :::\n x` | `el == jd` 抑制 `<p>`；`js` 保留 `<p>` |
-| 空定义标签 | `[^]: note`、`[]: /u` | `el` 拒绝空定义标签；`js` 消费为空；`jd` 接受 `[^]:` 渲染正文 |
-| Div 类名含冒号 | `:::m:`、`::: :` | `el == jd` 接受类名；`js` 退化为段落 |
-| 显式 `#id` 与标题自动 ID 碰撞 | `]{#Foo-bar}\n\n# Foo bar` | `el == jd` 保留同名自动 ID；`js` 去重为 `Foo-bar-1` |
-| 多行引号块属性无目标块 | `{k="\n"}` | `el == jd` 输出 `<p></p>`；`js` 保留字面文本 |
-| 定义列表同行块属性后缩进文本 | `: {.x}\n p` | `el == js` 视为 `<dt>p</dt>`；`jd` 视为 `<dd><p class="x">p</p></dd>` |
-| 罗马数字与小写字母列表混排 | `{start=5}\ni.\na.` | `el`/`js` 归入同一字母列表（`js` 重复 `start`）；`jd` 拆成两个列表 |
-| 引号间仅含空属性/注释 | `"{}"`、`'{}'` | 沿用 `compatibility.zh-CN.md` 761 号待定项，待 S4 统一裁决 |
+S1 三方差分识别的全部 Bucket 2 模糊主题与 `compatibility.zh-CN.md` 历史待定项均已完成裁决并纳入上方编号规则（当前 **0 项待裁决**）。后续升级上游快照或扩展正交矩阵如发现新的规范模糊点，将按相同编号体系追加并由 [spec/links.py](links.py) 强制机检。

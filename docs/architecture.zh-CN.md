@@ -46,7 +46,8 @@ flowchart TD
 - `djot-parser-next`（或直接 `(funcall parser)`）在队列为空时由 `djot--parser-refill` 补充一个顶层块。
   跳过定义块与孤立题注后才可能取得首条事件。
 - `djot-render-html` 与 `djot-events-to-html` 位于 [djot-html.el](../djot-html.el)，直接消费解析器。
-  `djot--html-batch-lines` 设定每批目标规模，批次总是在完整顶层块边界结束。
+  `djot--html-batch-lines` 设定每批目标规模，批次总是在完整顶层块边界结束；紧列表 `<p>` 抑制由布尔栈
+  `tight-stack` 跟踪（进入 `blockquote`/`div` 时压入 `nil` 隔离，并在 `djot--html-resume` 中同步恢复）。
 
 `djot--make-parser` 返回一个可调用的 `djot-parser` `oclosure`（`djot-parser-p`），持有
 `ctx`、`blocks`（Pass 1 块 IR 向量）和 `state`（热路径可变游标 `djot--pstate`）。

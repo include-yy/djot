@@ -142,3 +142,64 @@ foo привет{.ru} 中文{.cls}
 <h1>标题 测试</h1>
 </section>
 ```
+
+## ATTR-07
+
+```
+{k="
+"}
+.
+<p></p>
+```
+
+```
+{k="a
+b"}
+p
+.
+<p>
+p</p>
+```
+
+```
+{k="
+ "}
+.
+```
+
+## ATTR-08
+
+```
+{#Foo-bar}
+p
+
+# Foo bar
+.
+<p id="Foo-bar">p</p>
+<section id="Foo-bar-1">
+<h1>Foo bar</h1>
+</section>
+```
+
+```
+# Foo bar
+
+{#Foo-bar}
+p
+.
+<section id="Foo-bar-1">
+<h1>Foo bar</h1>
+<p id="Foo-bar">p</p>
+</section>
+```
+
+```
+[a]{#Foo-bar}
+
+# Foo bar
+.
+<p><span id="Foo-bar">a</span></p>
+<section id="Foo-bar">
+<h1>Foo bar</h1>
+</section>
+```

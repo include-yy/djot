@@ -275,11 +275,12 @@ one batch, so the openers needed here all belong to this batch."
              ('list (push (djot--html-list-tag (plist-get meta :kind)) closers))
              ('list-item
               (push (and (plist-get meta :tight) t) tight))
+             ((or 'blockquote 'div) (push nil tight))
              ('image (setq images (1+ images)))))
           ('end
            (pcase kind
              ((or 'heading 'footnote-item 'table-cell 'list) (pop closers))
-             ('list-item (pop tight))
+             ((or 'list-item 'blockquote 'div) (pop tight))
              ('image (setq images (1- images))))))))
     ;; An image is emitted at its opener.  Its description contributes
     ;; only to alt text, including any nested images.
@@ -363,8 +364,6 @@ one batch, so the openers needed here all belong to this batch."
       (strong      "<strong>"       "<strong"     nil   "</strong>")
       (code        "<code>"         "<code"       nil   "</code>")
       (span        "<span>"         "<span"       nil   "</span>")
-      (blockquote  "<blockquote>\n" "<blockquote" ">\n" "</blockquote>\n")
-      (div         "<div>\n"        "<div"        ">\n" "</div>\n")
       (table       "<table>\n"      "<table"      ">\n" "</table>\n")
       (caption     "<caption>"      "<caption"    nil   "</caption>\n")
       (mark        "<mark>"         "<mark"       nil   "</mark>")
@@ -510,6 +509,13 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
               ('list-item
                (push (djot--list-item-open-string (plist-get meta :task)) out)
                (push (and (plist-get meta :tight) t) tight-stack))
+              ('blockquote
+               (djot--push-open-tag out "<blockquote>\n" "<blockquote"
+                                    meta ">\n")
+               (push nil tight-stack))
+              ('div
+               (djot--push-open-tag out "<div>\n" "<div" meta ">\n")
+               (push nil tight-stack))
               ('table-cell
                (let ((tag (djot--html-cell-tag meta)))
                  (push (djot--cell-open-string tag (plist-get meta :align)) out)
@@ -536,6 +542,12 @@ HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
              (push (if (djot--html-ends-newline-p out flushed)
                        "</li>\n" "\n</li>\n")
                    out))
+            ('blockquote
+             (pop tight-stack)
+             (push "</blockquote>\n" out))
+            ('div
+             (pop tight-stack)
+             (push "</div>\n" out))
             ('table-cell
              (push (if (eq (pop close-stack) 'th) "</th>\n" "</td>\n") out))
             ('footnote-item

@@ -5564,5 +5564,149 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "a{_=v} `c`{-=v} a{ _=v}\n")
                  "<p>a{_=v} <code>c</code>{-=v} <span _=\"v\">a</span></p>\n")))
 
+(ert-deftest djot-test-s4-cold-branch-coverage ()
+  "Exercise cold branches identified by S4 coverage analysis."
+  ;; 1. Binary search in `djot--slice-map-pos' (n > 8, both start and end-p).
+  (let* ((lines (cl-loop for i from 0 below 12
+                         collect (format "> line%02d *w%02d*" i i)))
+         (doc (concat (mapconcat #'identity lines "\n") "\n"))
+         (parsed (djot--block-parse doc))
+         (blocks (car parsed))
+         (para (cl-find 'paragraph blocks :key #'djot--ir-kind))
+         (smap (djot--slice-map-create (djot--ir-slices para))))
+    (should (vectorp smap))
+    (should (> (length smap) 8))
+    (dotimes (i (length smap))
+      (let* ((seg (aref smap i))
+             (lbeg (aref seg 0))
+             (lend (aref seg 1))
+             (rbeg (aref seg 2)))
+        (should (= (djot--slice-map-pos smap lbeg nil) rbeg))
+        (should (= (djot--slice-map-pos smap (1+ lbeg) nil) (1+ rbeg)))
+        (should (= (djot--slice-map-pos smap lend t) (+ rbeg (- lend lbeg))))))
+    ;; Also check `djot--ir-slices' on heading, code, term, caption, orphan.
+    (let* ((mix (concat "# H\n\n^ orph\n\n```\nc\n```\n\n: t\n\n  b\n\n"
+                        "|a|\n|-|\n\n^ cap\n"))
+           (bs (car (djot--block-parse mix)))
+           (tbl (cl-find 'table bs :key #'djot--ir-kind))
+           (cap (and tbl (djot--table-meta-caption (djot--ir-meta tbl)))))
+      (should cap)
+      (should (consp (djot--ir-slices cap)))
+      (dolist (k '(heading code term orphan-caption))
+        (let ((ir (cl-find k bs :key #'djot--ir-kind)))
+          (should ir)
+          (should (consp (djot--ir-slices ir)))))))
+  ;; 2. `djot--cstack-matching-div' does not cross blockquote or footnote-def.
+  (should (equal (djot-render-html ":::\n> :::\n:::\n")
+                 "<div>\n<blockquote>\n<div>\n</div>\n</blockquote>\n</div>\n"))
+  (should (equal (djot-render-html ":::\n> a\n> :::\n> b\n:::\n")
+                 (concat "<div>\n<blockquote>\n<p>a\n:::\nb</p>\n"
+                         "</blockquote>\n</div>\n")))
+  (should (equal (djot-render-html ":::\n> a\n>\n> :::\n> b\n:::\n")
+                 (concat "<div>\n<blockquote>\n<p>a</p>\n<div>\n<p>b</p>\n"
+                         "</div>\n</blockquote>\n</div>\n")))
+  (let ((html (djot-render-html
+               ":::\na[^n]\n\n[^n]: note\n  :::\n  more\n:::\n")))
+    (should (string-search "<div>\n<p>a<a id=\"fnref1\"" html))
+    (should (string-search "<p>note\n:::\nmore" html)))
+  ;; 3. `djot--events-plain-text' across smart punctuation, breaks, symbols.
+  (let* ((src "# A\nB\\\nC\\ 'hi' \"yo\" ... -- --- :smile:\n")
+         (html (djot-render-html src))
+         (page (djot-export-html src)))
+    (should (string-search "<h1>" html))
+    (should (string-search "id=\"A-B" html))
+    (should (string-search "<title>A B C\u00a0\u2018hi\u2019" page))
+    (should (string-search "\u2026 \u2013 \u2014 :smile:</title>" page)))
+  ;; 4. Upper-roman / upper-alpha list disambiguation (`I.\nA.' and `A.\nI.').
+  (should (equal (djot-render-html "I.\nA.\n")
+                 (concat "<ol start=\"9\" type=\"A\">\n"
+                         "<li>\n</li>\n<li>\n</li>\n</ol>\n")))
+  (should (equal (djot-render-html "A.\nI.\n")
+                 "<ol type=\"A\">\n<li>\n</li>\n<li>\n</li>\n</ol>\n"))
+  ;; 5. Definition list empty term opening blocks directly & pred-only `:'.
+  (dolist (src '(": > q\n" ": :::\n  x\n  :::\n" ": ^ cap\n"
+                 ": # H\n" ": ---\n" ": ```\n  c\n  ```\n"
+                 ": |a|\n  |-|\n" ">   \n> text\n"
+                 "- a\n\n: term\n\n  body\n"))
+    (should (equal (djot-render-html src)
+                   (djot-events-to-html (djot-parse src)))))
+  ;; 6. `djot--make-observer' dispatch on all four event kinds.
+  (let ((seen nil))
+    (let ((obs (djot--make-observer
+                (lambda (&rest a) (push (cons 'block a) seen))
+                (lambda (&rest a) (push (cons 'inline a) seen))
+                (lambda (&rest a) (push (cons 'def a) seen))
+                (lambda (&rest a) (push (cons 'ref a) seen)))))
+      (funcall obs 'block 1)
+      (funcall obs 'inline 2)
+      (funcall obs 'def 3)
+      (funcall obs 'ref 4)
+      (should (equal (nreverse seen)
+                     '((block 1) (inline 2) (def 3) (ref 4))))))
+  ;; 7. Table cell map edge cases (escaped pipe & whitespace-only cell).
+  (with-temp-buffer
+    (insert "| \\| |  |\n|-|-|\n")
+    (djot-incremental-mode 1)
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+    (goto-char 1)
+    (should (eq (plist-get (djot-block-at-point) :type) 'table)))
+  ;; 8. Pull-resume across tight list + blockquote / div (`djot--html-resume').
+  (dolist (src '("- > a\n" "- :::\n  x\n  :::\n"))
+    (let* ((full (djot-render-html src))
+           (p (djot-parser-create src))
+           (prefix nil))
+      ;; Consume through `(start blockquote ...)' / `(start div ...)'.
+      (dotimes (_ 3) (push (djot-parser-next p) prefix))
+      (let* ((head-html (djot-events-to-html (nreverse prefix)))
+             (tail-html (djot-events-to-html p)))
+        (should (equal (concat head-html tail-html) full)))))
+  ;; 9. Navigation: autolinks, mailto, and footnote-containing block fallback.
+  (dolist (inc '(nil t))
+    (with-temp-buffer
+      (insert "> See <https://example.com> and <user@example.com> and "
+              "[site](https://a.test) and [^n].\n>\n> [^n]: note\n")
+      (when inc (djot-incremental-mode 1))
+      (goto-char (+ 2 (string-search "https://example.com" (buffer-string))))
+      (should (equal (djot--link-at-point) "https://example.com"))
+      (goto-char (+ 2 (string-search "user@example.com" (buffer-string))))
+      (should (equal (djot--link-at-point) "mailto:user@example.com"))
+      (goto-char (+ 2 (string-search "site" (buffer-string))))
+      (should (equal (djot--link-at-point) "https://a.test"))
+      (goto-char (+ 2 (string-search "[^n]" (buffer-string))))
+      (should (integerp (djot--link-at-point)))))
+  ;; 10. Incremental empty code block edit, CRLF list, and quote fallback.
+  (with-temp-buffer
+    (insert "```\nabc\n```\n")
+    (djot-incremental-mode 1)
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+    (delete-region 5 9)
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+    (goto-char 5)
+    (insert "xyz\n")
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string)))))
+  (with-temp-buffer
+    (insert "- alpha\r\n- beta\r\n")
+    (djot-incremental-mode 1)
+    (goto-char 3)
+    (insert "A")
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string)))))
+  (with-temp-buffer
+    (insert "> line1\n> line2")
+    (djot-incremental-mode 1)
+    (goto-char (point-max))
+    (insert "!")
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+    ;; Strip `> ' from second line to exercise `djot--edit-strip-container' nil.
+    (goto-char 9)
+    (delete-char 2)
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string)))))
+  ;; 11. Nested definition list edit skipping nested `definition' events.
+  (with-temp-buffer
+    (insert ": a\n\n  : b\n\n    c\n\n: d\n\n  e\n")
+    (djot-incremental-mode 1)
+    (goto-char (1- (point-max)))
+    (insert "2")
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
