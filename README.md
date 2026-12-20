@@ -103,13 +103,15 @@ python3 -B test/release.py
 
 ### 链接跳转与 xref
 
-光标位于链接标签或目标上时按 `C-c C-o`（或在 `djot-mode` 中使用标准 `xref` 键位 `M-.` 跳转定义与标识符补全、`M-,` 返回）：
+光标位于链接标签或目标上时按 `C-c C-o`（或在 `djot-mode` 中使用标准 `xref` 键位 `M-.` 跳转定义与标识符补全、`M-?` 反查全文引用、`M-,` 返回）：
 
 - `[read *this*][guide]`、`[guide][]` 与 `[^note]` 支持在引用与有效定义间双向跳转。
+- `M-?`（`xref-find-references`）可从链接定义、脚注定义标记、标题或任意引用处反查全文所有引用点（含折叠格式化引用、隐式标题引用与未引用脚注内的引用，自动跳过代码块）。
 - 标题引用与页内锚点（如 `[intro](#Introduction)`）会跳转到目标标题的 `#` 处，必要时自动展开折叠或解除缩窄。
 - `http`/`https`/`mailto` 链接交由 Emacs `browse-url` 打开；本地路径打开对应文件，支持 `notes.dj#Introduction` 跨文件定位到目标标题。
 - `M-,`（`xref-go-back`）可逐级退回位置（不恢复先前的折叠或缩窄；外部浏览器跳转不计入 Emacs 跳转栈）。
 - 缺失定义、未知标题 ID 以及围栏代码中的字面示例不会移动光标。
+- **Eldoc 上下文提示**：启用 Eldoc（Emacs 默认开启 `global-eldoc-mode`）后，光标停留在链接、图片或脚注引用上时会在 echo area 展示目标地址、文内标题摘要或脚注首行摘要，未定义引用给出温和提示；普通正文与代码块静默且不触发全文扫描。
 
 ### 引用完整性检查
 
@@ -128,7 +130,7 @@ python3 -B test/release.py
 
 使用 `M-x imenu` 跳转到章节标题：含子章节的标题展开为子菜单，选择其中的 `..` 可跳到父标题本身；跳转落点始终在首个 `#`（即使标题上方有属性）。编辑缓冲区后会清空旧菜单以保证位置实时准确。
 
-Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部的标题不构成顶层章节，代码块中的 `#` 示例会被忽略；多行标题合并为单行显示并保留行内标记，同级重名标题自动追加 `(2)`、`(3)` 后缀。
+Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部的标题不构成顶层章节，代码块中的 `#` 示例会被忽略；多行标题合并为单行显示并保留行内标记，同级重名标题自动追加 `(2)`、`(3)` 后缀。同时已接入 `add-log-current-defun-function` 与 `which-func-functions`，启用 `which-function-mode` 或生成变更日志时可自动显示当前嵌套章节路径（如 `Intro > Setup > Windows`）。
 
 ### 标题升降级
 
@@ -383,7 +385,7 @@ python3 -B test/ci.py
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 420 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 424 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 
@@ -431,7 +433,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
 核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
 
-- **M 阶段（`djot-mode` 体验补完）**　先做 M1 导航与实时诊断，涵盖 `xref` 引用反查、章节面包屑、Eldoc 和 Flymake。后续再做 CAPF 补全、编辑辅助与缩进、表格编辑及代码块独立编辑缓冲（`C-c '`）。
+- **M 阶段（`djot-mode` 体验补完）**　M1 导航与上下文提示（`xref` 引用反查、章节面包屑、Eldoc）已完成；后续依次推进 CAPF 补全与代码块语言联动、编辑辅助与缩进、表格编辑及代码块独立编辑缓冲（`C-c '`）。
 - **E 阶段（渲染扩展与实时预览）**：渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
 - **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
 

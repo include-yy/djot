@@ -106,6 +106,25 @@ Work backwards so children are complete when their parent is visited."
              (eq imenu-create-index-function #'djot--imenu-index))
     (setq imenu--index-alist nil)))
 
+(defvar add-log-current-defun-function)
+(defvar which-func-functions)
+(defvar eldoc-documentation-functions)
+
+(defun djot--current-heading-path ()
+  "Return the section heading path at point, or nil before the first heading."
+  (let ((pos (point))
+        stack)
+    (cl-loop for heading in (djot--headings)
+             while (<= (nth 1 heading) pos)
+             do (let ((level (car heading))
+                      (title (string-trim (nth 2 heading))))
+                  (when (string-empty-p title) (setq title "(untitled)"))
+                  (while (and stack (>= (caar stack) level))
+                    (pop stack))
+                  (push (cons level title) stack)))
+    (when stack
+      (mapconcat #'cdr (nreverse stack) " > "))))
+
 ;;;; Parser-driven Font Lock
 
 (defcustom djot-fontify-code-blocks t
@@ -984,25 +1003,40 @@ return after a jump.  Widen if the destination is outside narrowing."
         (match-string 1 suffix))
        ((and suffix (string-match "\\`\\]\\[\\([^]\n]+\\)\\]" suffix))
         (match-string 1 suffix))
+       ((and suffix (string-prefix-p "][]" suffix) label)
+        (let* ((ctx (djot--make-ctx :links (make-hash-table :test #'equal)))
+               (plain (djot--normalize-ref (djot--heading-id-text label ctx))))
+          (if (string-empty-p plain) (string-trim label) plain)))
        ((and label (not (string-empty-p (string-trim label))))
         (string-trim label))
        (t (buffer-substring-no-properties beg end))))))
 
 (cl-defmethod xref-backend-identifier-at-point ((_backend (eql djot)))
-  "Return the Djot link, image or footnote identifier at point, or nil."
+  "Return the Djot link, footnote or definition identifier at point, or nil."
   (save-excursion
     (when (and (eobp) (not (bolp))) (backward-char))
     (let ((pos (point))
-          node)
-      (dolist (item (djot-source-path-at-point))
-        (when (memq (plist-get item :type) '(link image footnote-ref))
-          (setq node item)))
-      (when node
+          (path (djot-source-path-at-point))
+          node def-node)
+      (dolist (item path)
+        (let ((type (plist-get item :type)))
+          (cond
+           ((memq type '(link image footnote-ref)) (setq node item))
+           ((memq type '(link-definition heading)) (setq def-node item)))))
+      (cond
+       (node
         (let ((id (djot--xref-identifier-from-node node)))
           (when (and id (not (string-empty-p id)))
             (propertize id 'djot--xref
                         (list (current-buffer) pos
-                              (buffer-chars-modified-tick)))))))))
+                              (buffer-chars-modified-tick))))))
+       (t
+        (let ((tail (car (last path))))
+          (when (and (null def-node)
+                     (eq (plist-get tail :type) 'footnote-definition))
+            (setq def-node tail)))
+        (when def-node
+          (djot--definition-at-point def-node)))))))
 
 (cl-defmethod xref-backend-identifier-completion-table ((_backend (eql djot)))
   "Return all resolvable link, footnote and heading definitions in this buffer."
@@ -1051,6 +1085,90 @@ return after a jump.  Widen if the destination is outside narrowing."
             (djot--xref-resolve-file target))
            (t nil)))
       (djot--xref-lookup-name identifier))))
+
+(cl-defmethod xref-backend-references ((_backend (eql djot)) identifier)
+  "Find all references to IDENTIFIER in the current Djot buffer."
+  (let ((buf (current-buffer)))
+    (mapcar (lambda (pos) (djot--xref-make-local buf pos))
+            (djot--xref-references identifier))))
+
+;;;; Eldoc context hints
+
+(defun djot--eldoc-trim (text)
+  "Collapse whitespace in TEXT and truncate it for a single-line Eldoc hint."
+  (let ((clean (replace-regexp-in-string
+                "[ \t\r\n]+" " "
+                (string-trim (substring-no-properties text)))))
+    (if (> (length clean) 120)
+        (concat (substring clean 0 117) "...")
+      clean)))
+
+(defun djot--eldoc-summary (pos &optional footnote)
+  "Return a single-line Eldoc summary for target POS.
+When FOOTNOTE is non-nil, strip the leading marker and fall back to the
+first continuation line when the marker line has no body text."
+  (save-excursion
+    (save-match-data
+      (save-restriction
+        (widen)
+        (goto-char pos)
+        (let ((line (buffer-substring-no-properties
+                     (if footnote pos (line-beginning-position))
+                     (line-end-position))))
+          (when footnote
+            (when (string-match "\\`\\[\\^[^]\n]+\\]:[ \t]*" line)
+              (setq line (substring line (match-end 0))))
+            (when (string-empty-p (string-trim line))
+              (forward-line 1)
+              (while (and (not (eobp))
+                          (looking-at "[ \t>]*$"))
+                (forward-line 1))
+              (when (and (not (eobp))
+                         (looking-at "[ \t>]*[ \t]+\\([^ \t\n].*\\)"))
+                (setq line (match-string-no-properties 1)))))
+          (djot--eldoc-trim line))))))
+
+(defun djot--eldoc-function (&optional callback &rest _ignored)
+  "Report an Eldoc summary for the Djot link, image or footnote at point.
+Pass the formatted hint to CALLBACK when given; otherwise return it."
+  (when-let* ((info (djot--eldoc-at-point))
+              (hint
+               (pcase (plist-get info :kind)
+                 ('link
+                  (format "Link: %s" (djot--eldoc-trim (plist-get info :url))))
+                 ('image
+                  (format "Image: %s" (djot--eldoc-trim (plist-get info :url))))
+                 ('anchor
+                  (let ((frag (plist-get info :frag))
+                        (pos (plist-get info :pos)))
+                    (if pos
+                        (format "#%s -> %s" frag (djot--eldoc-summary pos))
+                      (format "Unknown anchor: #%s" frag))))
+                 ('footnote
+                  (let ((key (plist-get info :key))
+                        (pos (plist-get info :pos)))
+                    (if pos
+                        (let ((body (djot--eldoc-summary pos t)))
+                          (if (string-empty-p body)
+                              (format "[^%s]" key)
+                            (format "[^%s]: %s" key body)))
+                      (format "Undefined footnote: [^%s]" key))))
+                 ('ref
+                  (let ((key (plist-get info :key))
+                        (url (plist-get info :url))
+                        (apos (plist-get info :anchor-pos)))
+                    (cond
+                     ((null url)
+                      (format "Undefined %s reference: [%s]"
+                              (if (plist-get info :image) "image" "link") key))
+                     (apos
+                      (format "[%s] -> %s (%s)"
+                              key (djot--eldoc-trim url)
+                              (djot--eldoc-summary apos)))
+                     (t
+                      (format "[%s] -> %s"
+                              key (djot--eldoc-trim url)))))))))
+    (if callback (funcall callback hint) hint)))
 
 ;;;; Heading level changes
 
@@ -1621,6 +1739,8 @@ single-letter ordered markers increment automatically."
   (remove-hook 'kill-buffer-hook #'djot--mode-cleanup t)
   (remove-hook 'change-major-mode-hook #'djot--mode-cleanup t)
   (remove-hook 'xref-backend-functions #'djot--xref-backend t)
+  (remove-hook 'which-func-functions #'djot--current-heading-path t)
+  (remove-hook 'eldoc-documentation-functions #'djot--eldoc-function t)
   (setq djot--code-fontify-cache nil)
   (when djot-incremental-mode
     (djot-incremental-mode -1)))
@@ -1641,6 +1761,9 @@ Enable `outline-minor-mode' to fold sections.
   (setq-local paragraph-separate djot--paragraph-separate-re)
   (setq-local fill-paragraph-function #'djot--fill-paragraph)
   (setq-local imenu-create-index-function #'djot--imenu-index)
+  (setq-local add-log-current-defun-function #'djot--current-heading-path)
+  (add-hook 'which-func-functions #'djot--current-heading-path nil t)
+  (add-hook 'eldoc-documentation-functions #'djot--eldoc-function nil t)
   (setq-local outline-search-function #'djot--outline-search)
   (setq-local outline-level #'djot--outline-level)
   (add-hook 'after-change-functions #'djot--imenu-after-change nil t)

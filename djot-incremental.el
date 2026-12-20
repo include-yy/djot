@@ -2159,5 +2159,240 @@ heading anchors, following the parser's effective definition rules."
                        heads)))
           defs)))))
 
+(defun djot--definition-at-point (node)
+  "Return the canonical xref identifier for definition NODE, or nil.
+NODE is a source-path entry of type `link-definition',
+`footnote-definition' or `heading'."
+  (let* ((type (plist-get node :type))
+         (target (if (eq type 'heading)
+                     (car (plist-get node :open))
+                   (plist-get node :beg))))
+    (when target
+      (save-excursion
+        (save-match-data
+          (save-restriction
+            (widen)
+            (let* ((case-fold-search nil)
+                   found
+                   (on-def
+                    (lambda (table key _source offset)
+                      (when (and offset (= (1+ offset) target)
+                                 (eq (eq table 'heading) (eq type 'heading)))
+                        (setq found
+                              (pcase type
+                                ('heading (concat "#" key))
+                                ('footnote-definition (concat "[^" key "]"))
+                                (_ key))))))
+                   (obs (djot--make-observer nil nil on-def nil))
+                   (parser (djot--edit-parser 1 (point-max) obs)))
+              (while (and (not found) (djot-parser-next parser)))
+              (unless found
+                (djot--navigation-unused-notes parser))
+              found)))))))
+
+(defun djot--xref-references (identifier)
+  "Return sorted buffer positions referencing IDENTIFIER in the full buffer.
+IDENTIFIER uses `[^name]' for footnotes, `#id' for document anchors, a
+normalized label for reference links and images, or a direct URL."
+  (when (and (stringp identifier) (not (string-empty-p identifier)))
+    (save-excursion
+      (save-match-data
+        (save-restriction
+          (widen)
+          (let* ((case-fold-search nil)
+                 (mode (cond
+                        ((and (string-prefix-p "[^" identifier)
+                              (string-suffix-p "]" identifier)
+                              (> (length identifier) 3))
+                         'footnote)
+                        ((and (string-prefix-p "#" identifier)
+                              (> (length identifier) 1))
+                         'anchor)
+                        (t 'link)))
+                 (want (pcase mode
+                         ('footnote
+                          (djot--normalize-ref (substring identifier 2 -1)))
+                         ('anchor
+                          (djot--decode-link (substring identifier 1)))
+                         (_ (djot--normalize-ref identifier))))
+                 ctx ref-hits url-hits
+                 (on-inline
+                  (when (eq mode 'link)
+                    (lambda (type text smap beg end from to)
+                      (when (and (memq type '(link image))
+                                 (< beg end)
+                                 (/= (aref text beg) ?<))
+                        (let* ((pairs (djot--inline-pairs text beg end))
+                               (suffix (djot--label-suffix
+                                        text (1+ to) end pairs
+                                        (eq type 'image))))
+                          (when (and suffix
+                                     (eq (djot--suffix-kind suffix)
+                                         'reference))
+                            (let* ((label (or (djot--suffix-target suffix)
+                                              (djot--heading-id-text
+                                               (substring text from to) ctx)))
+                                   (key (djot--normalize-ref label)))
+                              (when (and (not (string-empty-p key))
+                                         (equal key want))
+                                (when-let* ((a (djot--slice-map-pos smap beg)))
+                                  (push (1+ a) ref-hits))))))))))
+                 (on-ref
+                  (lambda (_text smap beg end cell)
+                    (when-let* ((a (and (< beg end)
+                                        (djot--slice-map-pos smap beg)))
+                                (ev (car cell)))
+                      (pcase mode
+                        ('footnote
+                         (when (and (eq (car ev) 'footnote-ref)
+                                    (equal (cadr ev) want))
+                           (push (1+ a) ref-hits)))
+                        ('anchor
+                         (when (and (eq (car ev) 'start)
+                                    (eq (cadr ev) 'link))
+                           (let* ((meta (nth 2 ev))
+                                  (url (or (cdr (assoc "href"
+                                                       (plist-get meta :attrs)))
+                                           (plist-get meta :href))))
+                             (when (and (stringp url)
+                                        (> (length url) 1)
+                                        (eq (aref url 0) ?#)
+                                        (equal (djot--decode-link
+                                                (substring url 1))
+                                               want))
+                               (push (1+ a) ref-hits)))))
+                        ('link
+                         (when (and (eq (car ev) 'start)
+                                    (memq (cadr ev) '(link image)))
+                           (let* ((image (eq (cadr ev) 'image))
+                                  (meta (nth 2 ev))
+                                  (url (if image
+                                           (plist-get meta :src)
+                                         (or (cdr (assoc
+                                                   "href"
+                                                   (plist-get meta :attrs)))
+                                             (plist-get meta :href)))))
+                             (when (equal url identifier)
+                               (push (1+ a) url-hits)))))))))
+                 (obs (djot--make-observer nil on-inline nil on-ref))
+                 (parser (djot--edit-parser 1 (point-max) obs)))
+            (setq ctx (djot--parser-ctx parser))
+            (while (djot-parser-next parser))
+            (djot--navigation-unused-notes parser obs)
+            (let* ((hits (if (or (not (eq mode 'link))
+                                 ref-hits
+                                 (gethash want (djot--ctx-links ctx)))
+                             ref-hits
+                           url-hits))
+                   (sorted (sort hits #'<)))
+              (cl-delete-duplicates sorted))))))))
+
+(defun djot--eldoc-node-info (ctx locations type text beg end from to)
+  "Describe TYPE link or footnote in TEXT[BEG..END) (label FROM..TO) for Eldoc.
+Resolve definitions against CTX and recorded LOCATIONS."
+  (cond
+   ((eq type 'footnote-ref)
+    (let ((key (djot--normalize-ref (substring text from to))))
+      (list :kind 'footnote :key key
+            :pos (djot--navigation-lookup
+                  locations (djot--ctx-footnotes ctx) key))))
+   ((eq (aref text beg) ?<)
+    (let ((url (substring text from to)))
+      (list :kind 'link
+            :url (if (string-search ":" url) url (concat "mailto:" url)))))
+   (t
+    (let* ((pairs (djot--inline-pairs text beg end))
+           (suffix (djot--label-suffix text (1+ to) end pairs
+                                       (eq type 'image)))
+           (target (and suffix (djot--suffix-target suffix))))
+      (pcase (and suffix (djot--suffix-kind suffix))
+        ('inline
+         (cond
+          ((or (null target) (string-empty-p target)) nil)
+          ((and (not (eq type 'image)) (string-prefix-p "#" target))
+           (let ((frag (djot--decode-link (substring target 1))))
+             (list :kind 'anchor :frag frag
+                   :pos (djot--navigation-lookup locations 'heading frag))))
+          (t (list :kind (if (eq type 'image) 'image 'link)
+                   :url (substring-no-properties target)))))
+        ('reference
+         (let* ((label (or target (djot--heading-id-text
+                                   (substring text from to) ctx)))
+                (key (djot--normalize-ref label))
+                (links (djot--ctx-links ctx))
+                (entry (and (not (string-empty-p key)) (gethash key links)))
+                (url (and entry (car entry)))
+                (pos (and entry (djot--navigation-lookup locations links key)))
+                (apos (and (stringp url) (string-prefix-p "#" url)
+                           (djot--navigation-lookup
+                            locations 'heading
+                            (djot--decode-link (substring url 1))))))
+           (unless (string-empty-p key)
+             (list :kind 'ref :image (eq type 'image) :key key
+                   :url (and (stringp url) (substring-no-properties url))
+                   :pos pos :anchor-pos apos)))))))))
+
+(defun djot--eldoc-at-point ()
+  "Return a plist describing the Djot link, image or footnote at point, or nil."
+  (save-excursion
+    (save-match-data
+      (let ((case-fold-search nil)
+            node)
+        (dolist (item (djot-source-path-at-point))
+          (when (memq (plist-get item :type) '(link image footnote-ref))
+            (setq node item)))
+        (when node
+          (let* ((pos (1- (point)))
+                 (fast (and djot-incremental-mode (not (buffer-narrowed-p))
+                            (djot--link-at-point-local pos))))
+            (cond
+             ((eq fast 'none) nil)
+             ((stringp fast)
+              (list :kind (if (eq (plist-get node :type) 'image) 'image 'link)
+                    :url fast))
+             (t
+              (save-restriction
+                (widen)
+                (let* ((locations (make-hash-table :test #'eq))
+                       ctx info
+                       (on-def
+                        (lambda (table key source offset)
+                          (djot--navigation-record
+                           locations table key source offset)))
+                       (on-inline
+                        (lambda (type text smap beg end from to)
+                          (when-let* (((memq type '(link image footnote-ref)))
+                                      (a (and (< beg end)
+                                              (djot--slice-map-pos smap beg)))
+                                      ((<= a pos))
+                                      (b (djot--slice-map-end smap text end))
+                                      ((< pos b)))
+                            (setq info
+                                  (djot--eldoc-node-info
+                                   ctx locations type text beg end from to)))))
+                       (obs (djot--make-observer nil on-inline on-def nil))
+                       (parser (djot--edit-parser 1 (point-max) obs)))
+                  (setq ctx (djot--parser-ctx parser))
+                  (while (djot-parser-next parser))
+                  (unless info
+                    (djot--navigation-unused-notes
+                     parser (djot--make-observer nil on-inline nil nil)))
+                  ;; Resolve heading anchors even when the link precedes it.
+                  (when (and info (eq (plist-get info :kind) 'anchor)
+                             (null (plist-get info :pos)))
+                    (plist-put info :pos
+                               (djot--navigation-lookup
+                                locations 'heading (plist-get info :frag))))
+                  (when (and info (eq (plist-get info :kind) 'ref)
+                             (null (plist-get info :anchor-pos))
+                             (stringp (plist-get info :url))
+                             (string-prefix-p "#" (plist-get info :url)))
+                    (plist-put info :anchor-pos
+                               (djot--navigation-lookup
+                                locations 'heading
+                                (djot--decode-link
+                                 (substring (plist-get info :url) 1)))))
+                  info))))))))))
+
 (provide 'djot-incremental)
 ;;; djot-incremental.el ends here

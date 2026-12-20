@@ -10,7 +10,7 @@
 主线转入 **`djot-mode` 编辑体验补完（M 阶段）**，随后推进**渲染扩展性与实时预览（E 阶段）**，
 再按实际需求评估 F 阶段的远期候选。
 
-**当前下一项是 [M1 导航与实时诊断补齐（`xref` 引用反查、面包屑、Eldoc、Flymake）](#m-djot-mode-编辑体验补完与边界收口)。**
+**当前下一项是 [M2 补全与代码块语言联动（CAPF 与 `major-mode-remap`）](#m-djot-mode-编辑体验补完与边界收口)。**
 
 - [x] **J7 二次深挖（2026-12-20）**　[热点、对照和限制](history/quality-audit-4/hotspots.md)。
   修复多字节定义名的重复定位，并在按需查询表格路径时共用本次行内展开。未更改公开接口。
@@ -240,12 +240,21 @@
 
 在推进上层渲染扩展与实时预览（E 阶段）之前，先补齐并固定 `djot-mode` 的日常写作、导航、补全与诊断能力，便于统一收口文档、快捷键体系与后续模块拆分边界。
 
-- [ ] **M1 导航与实时诊断补齐（`xref` 引用反查、面包屑、Eldoc、Flymake）**
-  - 补齐 `xref-backend-references`（`M-?` 查找定义/标题在全文的所有引用处），以及
-    `add-log-current-defun-function` / `which-function-mode` 章节路径显示。
-  - **Eldoc 提示**（承接第一轮 4.5）：复用定位能力，在光标停留在链接、引用和脚注处时展示目标或定义摘要。
-  - **Flymake 实时诊断**（承接第一轮 4.6）：复用 `djot-lint` 的全文引用与锚点检查，接入 Flymake
-    后端并在补全定义后自动消除诊断。
+- [x] **M1 导航与上下文提示补齐（`xref` 引用反查、章节面包屑、Eldoc）（2026-12-21）**
+  - **`xref` 引用反查（`M-?`）**：在 [djot-incremental.el](../djot-incremental.el) 新增
+    `djot--definition-at-point` 与 `djot--xref-references`，在 [djot-mode.el](../djot-mode.el)
+    扩展 `xref-backend-identifier-at-point`（支持从链接定义、脚注定义标记、标题及折叠格式化引用处提取权威标识，正文不误触）并实现 `xref-backend-references`（覆盖参考链接/图片、脚注含未引用脚注、文档锚点及未被覆写的隐式标题引用、未定义引用与直接 URL）。
+  - **章节面包屑**：新增 `djot--current-heading-path` 复用 `djot--headings`，缓冲局部挂载到
+    `add-log-current-defun-function` 与 `which-func-functions`，服从缩窄并在切换/关闭时清理。
+  - **Eldoc 上下文提示**（承接第一轮 4.5）：新增 `djot--eldoc-at-point` 与 `djot--eldoc-function`
+    （兼容 `eldoc-documentation-default` 与 `eldoc-documentation-compose` 回调契约）；普通正文/标题/代码块零全文解析，行内链接走单块快路径，参考式链接/锚点/脚注展示单行摘要或温和的未定义提示。
+  - **裁剪记录**：放弃接入 Flymake（原第一轮 4.6）。文档写作场景不适合高频实时波浪线，且 `djot--lint-collect`
+    为同步全文扫描，引用完整性检查继续由按需 `M-x djot-lint` 独家承担。
+  - **本地验收**：新增 4 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L2038)），同步更新
+    [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
+    Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 424 项 ERT、
+    14,500 份冻结语料零回退、97 份 Markdown 零断链、222 文件纯 LF），Emacs 32 严格编译零警告，
+    四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [ ] **M2 补全与代码块语言联动（CAPF 与 `major-mode-remap`）**
   - **CAPF 补全**（`completion-at-point-functions`）：复用 `djot--xref-definitions-table`，支持链接引用

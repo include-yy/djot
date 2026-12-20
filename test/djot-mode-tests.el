@@ -2018,4 +2018,271 @@
         (when (buffer-live-p clone) (kill-buffer clone))
         (when (buffer-live-p base) (kill-buffer base))))))
 
+;;;; M1: Xref references, heading breadcrumbs, and Eldoc
+
+(defvar add-log-current-defun-function)
+(defvar which-func-functions)
+(defvar eldoc-documentation-functions)
+(defvar eldoc-documentation-strategy)
+(defvar eldoc-display-functions)
+(declare-function add-log-current-defun "add-log" ())
+(declare-function which-function "which-func" ())
+(declare-function eldoc--invoke-strategy "eldoc" (interactive))
+
+(defun djot-mode-test--xref-positions (items)
+  "Return sorted buffer positions of xref ITEMS."
+  (mapcar (lambda (item)
+            (marker-position (xref-location-marker (xref-item-location item))))
+          items))
+
+(ert-deftest djot-mode-test-xref-references ()
+  "Find all references from definitions, headings, footnotes and call sites."
+  (with-temp-buffer
+    (insert "[see *more*][ref] ![pic][ref] [inline](/new) ![a *word*][]\n\n"
+            "[A][] [dup](#A-1) [zh](#%E4%B8%AD) [id](#x) [sh][Shadow]\n\n"
+            "[u1][missing] [u2][missing] [^a] [w1](https://a.org) "
+            "[w2](https://a.org)\n\n"
+            "~~~\n[in-code][ref] [^a]\n~~~\n\n"
+            "# A\n\n# A\n\n{#x}\n## Heading\n\n# 中\n\n# Shadow\n\n"
+            "[ref]: /old\n\n> [ref]: /new\n\n[a word]: photo.png\n\n"
+            "[Shadow]: /override\n\n"
+            "[^a]: body text\n\n> [^q]: qbody\n\n"
+            "[^unused]: refs [^a] and [^q] and [u3][ref]\n")
+    (djot-mode)
+    (let ((events (djot-buffer-events))
+          (saved (copy-tree (djot-buffer-events) t)))
+      ;; Standing on link definition finds reference links & images, not inline
+      ;; or code-block occurrences; includes refs inside unused footnotes.
+      (goto-char 1)
+      (search-forward "> [ref]: /new")
+      (goto-char (match-beginning 0))
+      (search-forward "[ref]")
+      (let* ((ident (xref-backend-identifier-at-point 'djot))
+             (refs (xref-backend-references 'djot ident))
+             (pos (djot-mode-test--xref-positions refs)))
+        (should (equal ident "ref"))
+        (should (= (length pos) 3))
+        (dolist (p pos)
+          (goto-char p)
+          (should (looking-at "\\(?:\\[see \\|!\\[pic\\|\\[u3\\)"))))
+      ;; Collapsed formatted reference ![a *word*][] normalizes to "a word".
+      (goto-char 1)
+      (search-forward "*word*")
+      (let* ((ident (xref-backend-identifier-at-point 'djot))
+             (refs (xref-backend-references 'djot ident)))
+        (should (equal ident "a word"))
+        (should (= (length refs) 1)))
+      ;; Standing on footnote marker finds all footnote refs (incl. unused);
+      ;; standing on footnote body prose reports no identifier.
+      (goto-char 1)
+      (search-forward "[^a]: ")
+      (goto-char (match-beginning 0))
+      (let* ((ident (xref-backend-identifier-at-point 'djot))
+             (refs (xref-backend-references 'djot ident)))
+        (should (equal ident "[^a]"))
+        (should (= (length refs) 2)))
+      (search-forward "body")
+      (should-not (xref-backend-identifier-at-point 'djot))
+      ;; Footnote inside blockquote.
+      (goto-char 1)
+      (search-forward "[^q]:")
+      (goto-char (match-beginning 0))
+      (let* ((ident (xref-backend-identifier-at-point 'djot))
+             (refs (xref-backend-references 'djot ident)))
+        (should (equal ident "[^q]"))
+        (should (= (length refs) 1)))
+      ;; Headings: implicit alias, duplicate ID, explicit {#x}, CJK, shadowed.
+      (dolist (case '(("# A\n\n# A" "#A" 1)
+                      ("# A\n\n{#x}" "#A-1" 1)
+                      ("## Heading" "#x" 1)
+                      ("# 中" "#中" 1)
+                      ("# Shadow" "#Shadow" 0)))
+        (goto-char 1)
+        (search-forward (car case))
+        (goto-char (match-beginning 0))
+        (let* ((ident (xref-backend-identifier-at-point 'djot))
+               (refs (xref-backend-references 'djot ident)))
+          (should (equal ident (nth 1 case)))
+          (should (= (length refs) (nth 2 case)))))
+      ;; Undefined references still find every call site in order.
+      (goto-char 1)
+      (search-forward "u1")
+      (let* ((ident (xref-backend-identifier-at-point 'djot))
+             (refs (xref-backend-references 'djot ident)))
+        (should (= (length refs) 2)))
+      ;; Direct inline URL matches identical direct links.
+      (goto-char 1)
+      (search-forward "w1")
+      (let* ((ident (xref-backend-identifier-at-point 'djot))
+             (refs (xref-backend-references 'djot ident)))
+        (should (= (length refs) 2)))
+      ;; Narrowed buffer still resolves full-buffer references.
+      (save-restriction
+        (goto-char 1)
+        (search-forward "[ref]: /old")
+        (narrow-to-region (match-beginning 0) (match-end 0))
+        (goto-char (point-min))
+        (let* ((ident (xref-backend-identifier-at-point 'djot))
+               (refs (xref-backend-references 'djot ident)))
+          (should (equal ident "ref"))
+          (should (= (length refs) 3))))
+      (should (equal events saved)))))
+
+(ert-deftest djot-mode-test-heading-breadcrumbs ()
+  "Report nested section paths via add-log and which-function."
+  (require 'add-log)
+  (require 'which-func)
+  (with-temp-buffer
+    (insert "Preamble\n\n# Intro\n\nBody\n\n## Setup\n\n### Windows\n\n"
+            "## Next\n\n#### Deep\n\n# \n\nTail\n")
+    (djot-mode)
+    (goto-char 1)
+    (should-not (add-log-current-defun))
+    (should-not (which-function))
+    (dolist (case '(("Body" "Intro")
+                    ("### Windows" "Intro > Setup > Windows")
+                    ("Deep" "Intro > Next > Deep")
+                    ("Tail" "(untitled)")))
+      (goto-char 1)
+      (search-forward (car case))
+      (should (equal (add-log-current-defun) (cadr case)))
+      (should (equal (which-function) (cadr case))))
+    ;; Narrowed region only considers accessible headings.
+    (save-restriction
+      (goto-char 1)
+      (search-forward "## Setup")
+      (narrow-to-region (match-beginning 0) (point-max))
+      (search-forward "Windows")
+      (should (equal (add-log-current-defun) "Setup > Windows"))
+      (should (equal (which-function) "Setup > Windows")))
+    ;; Edits refresh breadcrumbs.
+    (goto-char 1)
+    (search-forward "Setup")
+    (replace-match "Install")
+    (search-forward "Windows")
+    (should (equal (add-log-current-defun) "Intro > Install > Windows"))))
+
+(ert-deftest djot-mode-test-eldoc-hints ()
+  "Show concise Eldoc hints on links/footnotes with zero-parse plain text."
+  (with-temp-buffer
+    (insert "Plain prose\n\n"
+            "[web](https://example.org) <user@example.org> ![img](pic.png)\n\n"
+            "[see][ref] [go][sec] [Intro][] [jump](#Intro) [zh](#%E4%B8%AD)\n\n"
+            "[bad](#nope) [miss][no-ref] ![miss-img][no-img] [^miss]\n\n"
+            "[^n] [^ml] [^qn] [^empty] [outer ![inner][pic]][ref]\n\n"
+            "~~~\n[code](https://ignored.example)\n~~~\n\n"
+            "# Intro\n\n# 中\n\n"
+            "[ref]: https://example.org/docs\n\n"
+            "[sec]: #Intro\n\n"
+            "[pic]: /hero.png\n\n"
+            "[^n]: First note line\n\n"
+            "[^ml]:\n\n  Second line body\n\n"
+            "> [^qn]: Quoted note\n\n"
+            "[^empty]:\nUnindented next paragraph\n")
+    (djot-mode)
+    ;; Prime cache on plain text, then verify plain prose does not re-parse.
+    (goto-char 1)
+    (djot-source-path-at-point)
+    (let ((parses 0)
+          (orig (symbol-function 'djot--edit-parser)))
+      (cl-letf (((symbol-function 'djot--edit-parser)
+                 (lambda (&rest args)
+                   (setq parses (1+ parses))
+                   (apply orig args))))
+        (goto-char 3)
+        (should-not (djot--eldoc-function))
+        (goto-char (point-max))
+        (should-not (djot--eldoc-function))
+        (should (= parses 0))))
+    ;; Headings and fenced code report nil.
+    (goto-char 1)
+    (search-forward "ignored.example")
+    (should-not (djot--eldoc-function))
+    (search-forward "# Intro")
+    (should-not (djot--eldoc-function))
+    ;; Inline links, autolinks, images, references, anchors, footnotes.
+    (dolist (case
+             '(("web" "Link: https://example.org")
+               ("user@example" "Link: mailto:user@example.org")
+               ("img](" "Image: pic.png")
+               ("see]" "[ref] -> https://example.org/docs")
+               ("go][" "[sec] -> #Intro (# Intro)")
+               ("Intro][]" "[Intro] -> #Intro (# Intro)")
+               ("jump]" "#Intro -> # Intro")
+               ("zh](" "#中 -> # 中")
+               ("bad](" "Unknown anchor: #nope")
+               ("miss][" "Undefined link reference: [no-ref]")
+               ("miss-img" "Undefined image reference: [no-img]")
+               ("^miss" "Undefined footnote: [^miss]")
+               ("^n]" "[^n]: First note line")
+               ("^ml]" "[^ml]: Second line body")
+               ("^qn]" "[^qn]: Quoted note")
+               ("^empty]" "[^empty]")
+               ("inner]" "[pic] -> /hero.png")
+               ("outer " "[ref] -> https://example.org/docs")))
+      (goto-char 1)
+      (search-forward (car case))
+      (goto-char (match-beginning 0))
+      (should (equal (djot--eldoc-function) (cadr case))))
+    ;; Narrowed and read-only buffer resolves external definitions cleanly.
+    (let ((inhibit-read-only nil))
+      (setq buffer-read-only t)
+      (save-restriction
+        (goto-char 1)
+        (search-forward "[see][ref]")
+        (narrow-to-region (match-beginning 0) (match-end 0))
+        (goto-char (point-min))
+        (should (equal (djot--eldoc-function)
+                       "[ref] -> https://example.org/docs"))))
+    ;; Long targets truncate to a single line at 120 characters.
+    (let ((inhibit-read-only t))
+      (goto-char (point-max))
+      (insert "\n[long](https://example.org/" (make-string 140 ?a) ")\n")
+      (search-backward "[long]")
+      (let ((hint (djot--eldoc-function)))
+        (should (stringp hint))
+        (should-not (string-search "\n" hint))
+        (should (string-suffix-p "..." hint))
+        (should (<= (length hint) 130))))
+    ;; Verify real Eldoc strategies deliver the hint via display functions.
+    (require 'eldoc)
+    (goto-char 1)
+    (search-forward "[see][ref]")
+    (goto-char (match-beginning 0))
+    (dolist (strategy '(eldoc-documentation-default
+                        eldoc-documentation-compose))
+      (let* ((seen nil)
+             (eldoc-documentation-strategy strategy)
+             (eldoc-display-functions
+              (list (lambda (docs _interactive) (setq seen docs)))))
+        (eldoc--invoke-strategy t)
+        (should (= (length seen) 1))
+        (should (equal (caar seen) "[ref] -> https://example.org/docs"))))))
+
+(ert-deftest djot-mode-test-m1-cleanup ()
+  "Remove local breadcrumb and Eldoc hooks on mode switch or buffer kill."
+  (with-temp-buffer
+    (djot-mode)
+    (should (eq add-log-current-defun-function #'djot--current-heading-path))
+    (should (memq #'djot--current-heading-path which-func-functions))
+    (should (memq #'djot--eldoc-function eldoc-documentation-functions))
+    (text-mode)
+    (should-not (memq #'djot--current-heading-path which-func-functions))
+    (should-not (memq #'djot--eldoc-function eldoc-documentation-functions)))
+  (let ((buf (generate-new-buffer " *djot-m1-kill*"))
+        (cleaned nil))
+    (unwind-protect
+        (with-current-buffer buf
+          (djot-mode)
+          (add-hook 'kill-buffer-hook
+                    (lambda ()
+                      (setq cleaned
+                            (and (not (memq #'djot--current-heading-path
+                                            which-func-functions))
+                                 (not (memq #'djot--eldoc-function
+                                            eldoc-documentation-functions)))))
+                    90 t))
+      (kill-buffer buf))
+    (should cleaned)))
+
 ;;; djot-mode-tests.el ends here
