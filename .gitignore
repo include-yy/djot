@@ -1,6 +1,7 @@
 *.elc
 /scratch/
-/test/corpus/__pycache__/
+__pycache__/
+*.py[cod]
 *~
 \#*\#
 .\#*

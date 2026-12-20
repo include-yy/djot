@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+import check_docs
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "test/corpus"))
 import check
@@ -18,6 +20,17 @@ REVIEW = "86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1"
 SUITES = ("djot", "djot-html", "djot-incremental", "djot-mode",
           "test/djot-tests", "test/djot-mode-tests", "test/djot-spec",
           "test/djot-guide", "test/djot-invariants")
+
+
+def lf_files(root):
+    """Use the link checker's Markdown scope, excluding upstream snapshots."""
+    yield from check_docs.documents(root)
+    for pattern in ("*.el", "bench/*.el", "bench/*.py", "test/*.el", "test/*.cjs",
+                    "test/fixtures/*.json", "test/corpus/*.py", "test/corpus/*.el",
+                    "test/corpus/*.cjs", "test/corpus/*.rs", "test/corpus/*.html",
+                    "test/*.py", "spec/*.py", "spec/clarifications/*.test",
+                    ".github/workflows/ci.yml", "LICENSE"):
+        yield from root.glob(pattern)
 
 
 def main():
@@ -123,15 +136,11 @@ def main():
                           "-l", "./bench/bench-edit.elc", "-f", "djot-bench-edit-check",
                           "-f", "djot-bench-edit-bursts", "-f", "djot-bench-edit-tables"])
 
-        for pattern in ("*.el", "bench/*.el", "bench/*.py", "test/*.el", "test/*.cjs",
-                        "test/fixtures/*.json", "test/corpus/*.py", "test/corpus/*.el",
-                        "test/corpus/*.cjs", "test/corpus/*.rs", "test/corpus/*.html",
-                        "test/*.py", "spec/*.py", "spec/*.md",
-                        "spec/clarifications/*.test", ".github/workflows/ci.yml",
-                        "README.md", "LICENSE"):
-            for path in ROOT.glob(pattern):
-                if b"\r" in path.read_bytes():
-                    failures.append(f"CR in {path.relative_to(ROOT)}")
+        paths = list(lf_files(ROOT))
+        for path in paths:
+            if b"\r" in path.read_bytes():
+                failures.append(f"CR in {path.relative_to(ROOT)}")
+        record(f"Checked {len(paths)} files for LF line endings")
         record("Failed: " + ", ".join(failures) if failures else "All checks passed.")
         return int(bool(failures))
 

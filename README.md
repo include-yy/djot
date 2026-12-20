@@ -371,13 +371,19 @@ flowchart LR
 
 ## 运行测试与基准
 
-在带有完整提交历史（含 `1fab2fd` 与 `86b0e07`）的仓库根目录，只需 Python 3.10+ 与 Emacs 即可离线运行与 [GitHub Actions CI](.github/workflows/ci.yml)（矩阵覆盖 Emacs 30.1 / 30.2）完全一致的整套检查：
+在包含 `1fab2fd` 与 `86b0e07` 的完整检出中，使用 Git、Python 3.10+ 和 Emacs 30.1+ 即可离线验证。
+从仓库根目录运行与 [GitHub Actions CI](.github/workflows/ci.yml)（Emacs 30.1 / 30.2）相同的入口。
 
 ```sh
 python3 -B test/ci.py
 ```
 
-可用 `--emacs` 指定可执行文件，用 `--expect-version 30.1` 校验版本。驱动会在 `scratch/` 下新建目录，保存 `ci.log` 与[逐例差分报告](test/corpus/README.md#持续集成)。离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`，执行规范快照/索引校验、临时包安装、34 项 Python 单元测试、14,500 份历史与当前语料零回退核对、严格字节编译、源码与字节码双轨全部 ERT（含核心、主模式、上游规范、严格指南、补漏规范与无 Oracle 不变量测试，共 417 项）、源码路径与 Font Lock 编辑回放以及深度/编辑压测。
+可用 `--emacs` 指定可执行文件，用 `--expect-version 30.1` 校验版本。驱动会在 `scratch/` 下新建目录，保存 `ci.log` 与[逐例差分报告](test/corpus/README.md#持续集成)。
+各项检查的输入、命令与复现条件见[测试总览](test/README.md)。
+
+离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
+检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
+源码和严格编译后的字节码各运行 420 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 
@@ -398,7 +404,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-spec.el \
   --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-clarifications djot-spec-boundaries djot-spec-documents))"
 ```
 
-如需对照本地编译的 `djot.js` 运行实时差分，可设置 `DJOT_JS=../djot.js/dist/djot.js` 后运行 `test/djot-spec.el`；升级上游快照请见[升级流程](spec/README.md#升级流程)。
+对照本地编译的 `djot.js` 时，按[实时差分说明](test/README.md#按需差分与压测工具)设置 `DJOT_JS` 并核对已知差异。升级上游快照请见[升级流程](spec/README.md#升级流程)。
 
 **语法指南套件（74 例，设 `DJOT_GUIDE_STRICT=1` 启用严格比对）**：
 
@@ -409,22 +415,25 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 ### 语料库、三方差分与覆盖率
 
 - **14,500 例固定语料**：`python3 -B test/corpus/check.py` 检查当前工作区（加 `--baseline` 仅校验历史基线 `1fab2fd`）；`python3 -B test/corpus/report.py --previous HEAD --output scratch/reports/review` 生成[逐例差分 HTML 报告](test/corpus/README.md#逐例差分报告)。
-- **三方差分与版本逐字节对照**：`python3 -B test/corpus/compare_rev.py <rev>` 对照 11,573 份输入事件流与 HTML；对照最新版 `djot.js` 与 Rust `jotdown` 的三方差分和分支覆盖率方法见[三方差分指南](test/corpus/tri_diff.md)，纯 Emacs 分支覆盖率可运行 `emacs -Q --batch -L . -l ./test/coverage.el -f djot-cov-run`。
+- **三方差分与版本逐字节对照**　`python3 -B test/corpus/compare_rev.py HEAD` 对照工作区与当前提交的 11,573 份输入事件流及 HTML。与固定版本的 `djot.js` 和 Rust `jotdown` 比较时，见[三方差分指南](test/corpus/tri_diff.md)。纯 Emacs 分支覆盖率可运行 `emacs -Q --batch -L . -l ./test/coverage.el -f djot-cov-run`。
 - **真实文档与专项回放**：包括 [matklad 211 篇真实博客校验](test/corpus/README.md#matklad-真实文档)（`python3 -B test/corpus/matklad.py`）、[自动缩减回放](test/corpus/README.md#自动缩减失败样本)（`reduce.py --replay`）、[差异归因与兼容性裁决](docs/compatibility.zh-CN.md)（`triage.py`、`compat.py`）、[块结构差分](test/corpus/README.md#块结构差分)与[残缺输入回放](test/corpus/README.md#残缺输入与编辑回放)。
 
 ### 性能与复杂度基准
+
+从[基准索引](bench/README.md)选择当前或历史版本的入口。[第四轮代表性负载](bench/README.md#第四轮代表性负载)
+使用 [bench-research.el](bench/bench-research.el) 复测长标签、宽表编辑后查路径及缓存分阶段重建。默认使用合成输入，也可传入真实文档。
 
 - **文档吞吐与缩放曲线**：`emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-documents` 与 `-f djot-bench-scaling`（支持 `djot-bench-events` 对照默认 GC 与局部 64 MiB 阈值，另见[块扫描基准](docs/history/parser/block-scans.zh-CN.md)与[事件分配与 GC 测量](docs/history/parser/event-gc.zh-CN.md)）。
 - **原生编译与多构建实测**：见[第三轮专项 J7 热点与七组合矩阵报告](docs/history/quality-audit-3/profiling.zh-CN.md)（Emacs 30.1 / 32.0.50 Classic GC / MPS × 字节码 / 原生编译）及早期[原生编译研究](docs/history/parser/native-comp.zh-CN.md)。解析器不修改调用者的编译与 GC 设置。
 
 ## 后续计划
 
-当前进度与下一项任务维护在[第三轮开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md)（前两轮已归档于 [roadmap.zh-CN.md](docs/roadmap.zh-CN.md) 与 [roadmap2.zh-CN.md](docs/roadmap2.zh-CN.md)）。核心解析器、增量缓存、自维护补漏规范与三轮质量专项均已收尾，接下来的主线为：
+当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md)。前两轮已归档于 [roadmap.zh-CN.md](docs/roadmap.zh-CN.md) 与 [roadmap2.zh-CN.md](docs/roadmap2.zh-CN.md)。
+核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
 
-- **W 阶段（当前首要任务）**：分支、worktree、本地临时产物、`docs/` 与 `test/` 测试资产的集中梳理与规范化。
-- **M 阶段（`djot-mode` 补完）**：`xref` 引用反查、Eldoc、Flymake、CAPF 补全、编辑辅助与缩进、表格编辑及代码块独立编辑缓冲（`C-c '`），先固定主模式能力与边界。
+- **M 阶段（`djot-mode` 体验补完）**　先做 M1 导航与实时诊断，涵盖 `xref` 引用反查、章节面包屑、Eldoc 和 Flymake。后续再做 CAPF 补全、编辑辅助与缩进、表格编辑及代码块独立编辑缓冲（`C-c '`）。
 - **E 阶段（渲染扩展与实时预览）**：渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
-- **F 阶段（远期候选）**：纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）、两阶段增量解析深化研究及阅读视觉增强（Conceal / 图片内联预览）。
+- **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.zh-CN.md)后暂缓。
 
 ## 许可
 

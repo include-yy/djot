@@ -13,7 +13,8 @@
 
 上游的语法变更记录包含尚未发布的修改。`0.3.2` 是参考实现的包版本。
 判定语法行为时先查同一快照的正文和变更记录，再看对应的测试与实现。
-遇到表述不清或上游实现相互冲突时，在对应表记录输入、输出和选择理由。
+遇到表述不清或上游实现相互冲突时，在[补漏规范](clarifications.zh-CN.md)记录输入、输出和选择理由，
+用[配套样例](clarifications/)锁定裁决。[章节对应表](conformance.zh-CN.md)用于定位实现和测试。
 Schema 描述 djot.js 的 AST，djot.el 对外提供[事件流](../README.md#公开接口)。
 
 两份上游材料均保留原始 MIT 许可及版权声明，见 [djot/LICENSE](djot/LICENSE)
@@ -30,17 +31,17 @@ Schema 描述 djot.js 的 AST，djot.el 对外提供[事件流](../README.md#公
 ## 离线验证
 
 在仓库根目录执行。Windows 下可将 `python3` 换为 `python`，Emacs 路径配置见
-[本地环境说明](../test/corpus/README.md#选择-emacs)。
+[本地环境说明](../test/corpus/README.md#选择-emacs)。其他验证入口见[测试总览](../test/README.md)。
 
 ```sh
-python3 spec/snapshot.py
-python3 spec/links.py
-emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el \
-  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-clarifications djot-spec-boundaries))"
+python3 -B spec/snapshot.py
+python3 -B spec/links.py
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-spec.el \
+  --eval "(ert-run-tests-batch-and-exit '(member djot-spec-upstream djot-spec-clarifications djot-spec-boundaries djot-spec-documents))"
 ```
 
 第一条命令核对包版本、仓库标识、提交格式、文件集合、SHA-256 和样例分类。
-第二条命令检查语法章节顺序、实现和测试符号、行号、指南示例范围、TypeScript 清单，以及
+第二条命令检查 39 个语法章节的顺序、实现和测试符号、行号、指南示例范围、TypeScript 清单，以及
 [自维护补漏规范](clarifications.zh-CN.md)与 `clarifications/*.test` 的双向索引。
 ERT 默认读取本地快照与自维护补漏套件。复现基准时请清除指向其他目录的 `DJOT_TEST_DIR`。
 上述步骤不需要 Node.js、网络或其他项目的检出。
@@ -54,9 +55,11 @@ ERT 默认读取本地快照与自维护补漏套件。复现基准时请清除�
 | `ap` | 1 | 带位置的 AST 输出 |
 | filters.test 中的无标记样例 | 2 | 需要执行 Lua 过滤器 |
 
-后三类只保存并校验文件完整性。`djot-spec-boundaries` 使用本项目的
-[固定边界样本](../test/fixtures/inline-boundaries.json)，另检查逐事件 Pull 与全量解析的一致性。
-它们不计入上游的 311 例。
+后三类只保存并校验文件完整性。以下三组检查另计，不计入上游的 311 例。
+
+- `djot-spec-clarifications` 验证 34 条补漏规则的 107 个示例。
+- `djot-spec-boundaries` 验证 194 份[固定边界样本](../test/fixtures/inline-boundaries.json)，并核对逐事件 Pull 与全量解析的一致性。
+- `djot-spec-documents` 验证[第一阶段清单](../test/corpus/stage-one.json)中 7 份整篇文档的事件、渲染路径与 HTML 摘要。
 
 ## 语法指南示例
 
@@ -67,14 +70,14 @@ ERT 默认读取本地快照与自维护补漏套件。复现基准时请清除�
 
 ```sh
 # 运行全部 74 项回归检查
-emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f ert-run-tests-batch-and-exit
 
 # 单独复查脚注示例
-emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el \
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el \
   --eval "(ert-run-tests-batch-and-exit 'djot-guide-071)"
 
 # 严格比较上游输出，当前预期退出码为 0
-DJOT_GUIDE_STRICT=1 emacs -Q --batch -L . -l ./djot.el -l ./test/djot-guide.el \
+DJOT_GUIDE_STRICT=1 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el \
   -f ert-run-tests-batch-and-exit
 ```
 
@@ -121,7 +124,7 @@ git diff --no-index -- spec/djot.js ../djot-candidate/djot.js
 
 ```sh
 DJOT_TEST_DIR=../djot-candidate/djot.js/test \
-  emacs -Q --batch -L . -l ./djot.el -l ./test/djot-spec.el \
+  emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-spec.el \
   --eval "(ert-run-tests-batch-and-exit 'djot-spec-upstream)"
 ```
 

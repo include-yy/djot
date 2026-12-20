@@ -1,5 +1,7 @@
+# Keep maintained Markdown in LF form even with core.autocrlf enabled.
+*.md text eol=lf
 # Vendored bytes include intentional trailing spaces and blank lines.
-spec/djot/** -text -whitespace
-spec/djot.js/** -text -whitespace
+spec/djot/** -text !eol -whitespace
+spec/djot.js/** -text !eol -whitespace
 # Clarification test fixtures may include intentional trailing spaces.
 spec/clarifications/*.test text eol=lf -whitespace

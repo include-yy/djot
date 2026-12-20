@@ -24,7 +24,10 @@
   - 导航与诊断：[Imenu](README.md#章节导航与-imenu)、[Outline 折叠](README.md#章节折叠)、[标题升降级](README.md#标题升降级)（`C-c <` / `C-c >`，支持 `C-u` 子树）、[链接与脚注跳转及 `xref` 后端](README.md#链接跳转与-xref)（`C-c C-o` / `M-.` / `M-,`）、[按需引用检查](README.md#引用完整性检查)（`M-x djot-lint`）。
 - **标准补漏与质量保障**：
   - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.zh-CN.md)，沉淀 34 条显式边界裁决与 107 个可执行 `.test` 示例（含标题换行 `HEADING-01`、块属性预留 `ATTR-08` 等）。
-  - 新增无 Oracle 不变量测试套件（`test/djot-invariants.el`）与三方差分工作台（对照最新 `djot.js` 与 Rust `jotdown`）；完成三轮独立质量审查与 7 组合多构建字节码/原生编译基准（ERT 增至 417 项）。
+  - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.zh-CN.md)。
+  - [第四轮](docs/history/quality-audit-4/hotspots.zh-CN.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.zh-CN.md)后暂缓跨编辑复用行内事件。
+  - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。现有 47 项 Python 单测，源码和字节码各运行 420 项 ERT。
+  - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 
 ### 升级注意事项
 
