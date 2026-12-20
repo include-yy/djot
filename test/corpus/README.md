@@ -33,6 +33,19 @@ python test/corpus/check.py --baseline
 可用 `git config --local --get djot.emacs` 查看，或用 `git config --local --unset djot.emacs` 清除。
 这个配置由测试脚本读取，直接在终端运行 `emacs` 仍依赖 `PATH`。
 
+在 PowerShell 中也可以按相同优先级自动定位并核实版本，后续将示例命令开头的 `emacs` 替换为 `& $emacs`：
+
+```powershell
+$emacs = $env:EMACS
+if (-not $emacs) {
+    $emacs = Get-Command emacs -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty Source
+}
+if (-not $emacs) { $emacs = git config --local --get djot.emacs }
+if (-not $emacs) { throw '请设置 EMACS 或配置本地 djot.emacs' }
+& $emacs -Q --batch --eval '(princ emacs-version)'
+```
+
 预期结果如下。Emacs 版本和消息的先后顺序可能不同。
 
 ```text

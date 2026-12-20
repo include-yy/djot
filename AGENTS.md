@@ -2,60 +2,50 @@
 
 ## 接手时
 
-1. 先看 `git status --short --branch` 和 `git log -3 --oneline`，区分已有改动和本次工作。保留用户未提交的文件。
-2. 读[当前开发清单](docs/roadmap3.md)的“下一项”和对应验收条件（第一、二轮清单已分别归档于[roadmap.md](docs/roadmap.md)和[roadmap2.md](docs/roadmap2.md)）。用户说“继续”时，按清单一次推进一项。用户另有指定时按当次要求做。
-3. 改接口前看 [README](README.md)，改解析器或编辑缓存前看[维护者架构指南](docs/architecture.md)相关章节。若本地有 `scratch/HANDOFF.md`，它是早期实验记录，当前行为以源码和测试为准。
-
-追查代码由来时，先看[提交索引](docs/history/provenance.md)和[复核原则](docs/roadmap.md#复核原则)。区分当时的说明、今天复现的行为和对原始动机的推断。
-
-需要复核早、中、晚期代表性改动时，从仓库根目录运行 `python -B test/replay/handoff.py`。参阅[交接走查](docs/history/origins/handoff.md)区分本地实测与历史记录。
+1. 先看 `git status --short --branch` 和 `git log -3 --oneline`，区分已有改动与本次工作，保留用户未提交的文件。
+2. 读[当前开发清单](docs/roadmap3.md)的“下一项”与验收条件。用户说“继续”时按清单一次推进一项；用户另有指定时按当次要求做。
+3. 改公开接口前看 [README](README.md)，改解析器或缓存前看[维护者架构指南](docs/architecture.md)；追查历史时从[历史索引](docs/history/README.md)进入，区分原始记录、实测行为与动机推断。
 
 ## 目录约定
 
-在仓库根目录运行 `git ls-files --cached --others --exclude-standard` 查看当前文件，结合 `git status --short` 区分已跟踪文件和新文件。移动文件时同步核对 CI、脚本和文档链接。
-
-- 根目录放核心解析器 [djot.el](djot.el)、HTML 渲染器 [djot-html.el](djot-html.el)、可选缓存 [djot-incremental.el](djot-incremental.el) 和主模式 [djot-mode.el](djot-mode.el)，直接用 `-L .` 加载。
-- [test/](test/README.md) 放 ERT 和差分测试，入口为 [djot-tests.el](test/djot-tests.el)、[djot-mode-tests.el](test/djot-mode-tests.el)、[djot-invariants.el](test/djot-invariants.el)、[djot-spec.el](test/djot-spec.el) 和 [djot-guide.el](test/djot-guide.el)。`test/fixtures/` 放固定样本，[test/corpus/](test/corpus/README.md#文件清单) 放大规模差分工具和快照。
-- [spec/](spec/README.md) 保存当前语法快照、许可和[章节对应表](spec/conformance.md)。上游原件逐字节保存，保留行尾空格。语法指南示例与 `.test` 分开验证，已知差异见[指南测试说明](spec/README.md#语法指南示例)。升级时按[升级流程](spec/README.md#升级流程)生成候选快照。
-- [bench/](bench/README.md) 放性能基准。[docs/](docs/) 放架构指南与开发清单，`docs/history/` 放历史记录、数据和图表。
-- 增删、改名或移动 `test/`、`bench/` 下的文件时，同步更新对应清单。语料目录单列在 `test/corpus/README.md`，其余测试列在 `test/README.md`，基准列在 `bench/README.md`。每个文件在清单首列用 `[相对路径](相对路径)` 登记一次，由 [test/test_inventory.py](test/test_inventory.py) 核对。
-- `scratch/` 放本地实验和预览，已被 Git 忽略。新检出可能没有这个目录。
+- 根目录放核心解析器 [djot.el](djot.el)、HTML 渲染器 [djot-html.el](djot-html.el)、可选增量缓存 [djot-incremental.el](djot-incremental.el) 和主模式 [djot-mode.el](djot-mode.el)，直接用 `-L .` 加载。
+- [test/](test/README.md) 与 [bench/](bench/README.md) 分别放测试与性能基准，大规模差分与冻结快照在 [test/corpus/](test/corpus/README.md#文件清单)。增删、改名或移动 `test/`、`bench/` 文件时，同步更新对应清单（每文件在首列用 `[相对路径](相对路径)` 登记一次，由 [test_inventory.py](test/test_inventory.py) 核对）。
+- [spec/](spec/README.md) 保存上游语法快照、许可、[补漏规范](spec/clarifications.md)和[章节对应表](spec/conformance.md)。上游原件逐字节保留，不得修改。
+- [docs/](docs/) 放架构指南、复杂度说明与开发清单，`docs/history/` 放历史记录与数据。
+- `scratch/` 放本地实验、预览和早期记录（如 `scratch/HANDOFF.md`），已被 Git 忽略；新检出可能不含此目录，当前行为以源码和测试为准。
 
 ## 开发约定
 
-- 用中文和用户沟通。沿用现有文件的语言，Lisp 注释和文档字符串用英文。文件使用 UTF-8、LF，Lisp 按 Emacs 显示宽度控制在 80 列内。
-- 核心支持 Emacs 30.1 起的版本，保持纯 Elisp、无外部运行时依赖，允许使用 Emacs 内置 `cl-lib` 与分层 `oclosure`（热路径纯数据用零开销内联访问器或 `cl-defstruct`，冷对象与带行为对象用 `oclosure`）。编辑器功能放在可选模块中。
-- 保持公开事件列表的顺序和只读约定。共享事件和已返回的缓冲区快照不能原地修改。HTML 入口默认返回片段。
-- 行内嵌套使用显式栈。修改定界符、引号或标签时，同时检查跨层配对和未闭合输入。修改增量解析时，用全量解析核对编辑后的结果。
-- 兼容性问题先保留原始输入和最小复现。对照 Djot 语法文档、djot.js 和 jotdown，记录有意保留的差异。把纯重构和输出变化分开验证。
+- 用中文和用户沟通；沿用现有文件语言，Lisp 注释和文档字符串用英文。文件使用 UTF-8、LF；Lisp 按 Emacs 显示宽度不超过 80 列，核心模块 `checkdoc` 零警告。
+- 核心支持 Emacs 30.1+，纯 Elisp、无外部运行时依赖，允许内置 `cl-lib` 与分层 `oclosure`（热路径纯数据用内联访问器或 `cl-defstruct`，冷对象或带行为对象用 `oclosure`）。编辑器功能放在可选模块中。
+- 保持公开事件列表的顺序和只读约定；共享事件与已返回的缓冲区快照不得原地修改。HTML 入口默认返回片段。
+- 行内嵌套使用显式栈；修改定界符、引号或标签时同时检查跨层配对和未闭合输入；修改增量解析时用全量解析核对编辑结果。
+- 语法以仓库快照和[补漏规范](spec/clarifications.md)为准。三方差分用于发现问题，已有裁决优先；新歧义先保留最小反例，交维护者裁决后补齐规范与可执行测试。
+- 保持模块按需加载。新增或调整公开入口时核对 `autoload`、[README](README.md) 与[打包安装测试](test/djot-package.el)；承诺由 `(require 'djot)` 提供的 HTML 入口须同步 `djot.el` 末尾的手写 `autoload`。仅在进入 `djot-mode` 后使用的命令无需单独 `autoload`。
+- 优先修复最早违反契约的状态转换。利用已有不变量，避免无依据的防御分支、重复状态和单样例特化；纯重构与输出变化分开验证。
+
+## 编辑器与扩展开发
+
+- 编辑器功能优先复用事件流、增量缓存、源码路径与已有语义查询；新增独立语法扫描或持久索引前先说明必要性。
+- 新增命令与默认键绑定须尊重 `text-mode` 和用户习惯，同步文档与[主模式测试](test/djot-mode-tests.el)；编辑操作按需验证撤销、选区、缩窄与只读缓冲区。
+- 钩子、缓存与后台任务按缓冲区隔离；异步结果须核对文档版本，切换主模式或关闭缓冲区时释放资源。
+- 渲染扩展默认关闭时须保持既有输出与调用契约（含事件列表、Pull 游标、中途交接、HTML 片段与整页导出）。
+- 预览不得修改共享事件或消费 Font Lock 专用重绘范围；可选后端缺失时，核心解析器和主模式仍须独立可用。
 
 ## 按改动选择验证
 
-- **Lisp 代码**　从仓库根目录按[验证命令](docs/architecture.md#验证修改)分别加载源码和字节码跑 ERT，并严格编译。显式指定 `.el` 或 `.elc`，避免读到旧字节码。
-- **语法与渲染**　跑相关回归用例，再用 `python test/corpus/check.py` 检查工作区。`--baseline` 从 Git 读取历史版本 `1fab2fd`，不能验证当前修改。保留固定种子、输入顺序和重复项。参考[语料复现指南](test/corpus/README.md)和[上游测试说明](README.md#运行测试与基准)。
-- **性能与复杂度**　使用 [bench-scaling.el](bench/bench-scaling.el) 测量增长。长标签、宽表编辑后查路径和分阶段重建用 [bench-research.el](bench/bench-research.el)，参见[运行方法](bench/README.md#第四轮代表性负载)。可比计时局部设置 64 MiB GC 阈值，核对计时期间没有 GC。不要修改调用者的运行时 GC 策略。报告输入规模、耗时、分配量和对照版本。
-- **规范与索引**　运行 `python spec/snapshot.py` 和 `python spec/links.py`。定义行号变动时运行 `python spec/links.py --refresh` 并检查差异。符号改名和规范章节变动需手工审查映射。
-- **文档与目录**　运行 `python -B test/check_docs.py` 和 `python -B -m unittest discover -s test -p "test_*.py"`，检查本地链接、锚点和清单。另核对命令及源码行号对应的符号。提交前检查 `git diff --check` 和暂存区。
+- **完整验收**　在含完整 Git 历史的检出中运行 `python -B test/ci.py`（涵盖快照、链接、资产清单、打包安装、Python 单测、冻结语料、双轨 ERT、编辑回放与 LF 检查）。注意 `ci.py` **不执行**核心模块 `checkdoc` 和 80 列检查，须另行核对。
+- **Lisp 代码**　按[验证命令](docs/architecture.md#验证修改)分别显式加载 `.el` 和 `.elc` 跑相关 ERT，并开启 `byte-compile-warnings t` 与 `byte-compile-error-on-warn t` 严格编译；避免读到旧字节码。测试环境优先在子进程内隔离，避免污染调用者的全局配置、环境变量与 GC 策略。
+- **语法、渲染与重构**　跑相关回归后，用 `python -B test/corpus/check.py` 检查工作区（`--baseline` 测历史版本 `1fab2fd`，不能验证当前改动）；纯重构另用 `python -B test/corpus/compare_rev.py HEAD` 核对输出等价（提交前用 `HEAD`，提交后改指重构前版本）。参考[测试总览](test/README.md)与[语料复现指南](test/corpus/README.md)。
+- **性能与复杂度**　增长斜率用 [bench-scaling.el](bench/bench-scaling.el)，长标签、宽表定位与分阶段重建用 [bench-research.el](bench/bench-research.el)（见[基准索引](bench/README.md#第四轮代表性负载)）。受控计时在同构建、同输入下多轮交替对照，局部设 64 MiB GC 阈值且核对计时窗口 0 GC，同时核对目标负载与普通文档；报告分配前先用已知分配校验 `memory-use-counts`，失效时标为不可测。
+- **规范与文档**　运行 `python -B spec/snapshot.py`、`python -B spec/links.py`（定义行号变动时 `--refresh` 后手工复核映射）、`python -B test/check_docs.py` 和 `python -B -m unittest discover -s test -p "test_*.py"`。提交前核对 `git diff --check`、命令及源码行号对应符号。
 
 ## 定位 Emacs
 
-优先用用户指定的版本。否则依次检查 `EMACS` 环境变量、`PATH` 中的 `emacs` 和当前检出的本地 Git 配置 `djot.emacs`。路径只放在本机，配置方法见[复现指南](test/corpus/README.md#选择-emacs)。
-
-在 PowerShell 里可用下面的命令定位并核实版本。后续把示例开头的 `emacs` 换成 `& $emacs`。
-
-```powershell
-$emacs = $env:EMACS
-if (-not $emacs) {
-    $emacs = Get-Command emacs -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1 -ExpandProperty Source
-}
-if (-not $emacs) { $emacs = git config --local --get djot.emacs }
-if (-not $emacs) { throw '请设置 EMACS 或配置本地 djot.emacs' }
-& $emacs -Q --batch --eval '(princ emacs-version)'
-```
+依次使用用户指定版本、`EMACS` 环境变量、`PATH` 中的 `emacs`、本地 Git 配置 `djot.emacs`；动手前先核实实际版本，机器路径不入库。配置方法与 PowerShell 自动定位示例见[复现指南](test/corpus/README.md#选择-emacs)。
 
 ## 收尾与交接
 
-- 只在[当前开发清单](docs/roadmap3.md)维护进度。通过验收后勾选，写下日期、验证结果或提交号，并同步更新“下一项”。未完成时记录阻塞原因和可复现步骤。不要把后续任务需要的证据只留在聊天或临时目录里。
-- 向用户说明改动、验证范围、回退和未验证项，区分本地测试与远程 CI。按用户要求提交或推送，提交与推送分开处理。
-- 暂存时逐项核对路径。`scratch/HANDOFF.md`、`scratch/`、本地研究或预览 HTML 和编译产物不随常规改动提交。保留 `codex/event-vector` 实验分支及其关联工作区用于对照。
+- 只在[当前开发清单](docs/roadmap3.md)维护进度：验收后勾选并记录日期、验证结果或提交号，同步更新“下一项”；阻塞时记录原因与可复现步骤，不把后续所需证据只留在聊天或临时目录。
+- 向用户说明改动、验证范围、回退风险与未验证项，明确区分本地测试与远程 CI。仅按用户要求提交或推送，提交与推送分开处理。
+- 暂存时逐项核对路径。`scratch/`、本地预览 HTML 和编译产物不随常规改动提交。保留 `codex/event-vector` 实验分支及其关联工作区用于对照。
