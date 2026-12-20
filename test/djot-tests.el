@@ -6221,5 +6221,25 @@ and complete source path, allowing for the shift of the suffix."
     (should-not (djot-source-path-at-point))
     (should-not (djot-buffer-events))))
 
+(ert-deftest djot-test-long-reference-labels ()
+  "Keep definition and inline keys equal across scripts and whitespace."
+  (dolist (n '(11 12 13 63 64 65 1411))
+    (let ((key (concat (make-string (- n 4) ?a) " end")))
+      (dolist (prefix '("" "中 "))
+        (let* ((doc (concat prefix "[" key "][] [^" key "]\n\n"
+                            "[" key "]: /u\n\n[^" key "]: note"))
+               (events (djot-parse doc)))
+          (should (member '(start link (:href "/u" :attrs nil)) events))
+          (should (member (list 'footnote-ref key) events))
+          (should (member '(str "note") events))))))
+  ;; An earlier quoted bracket can precede whitespace that needs folding.
+  (dolist (name '("中文 a\\]b  continued" "含空白的长标签    text\tend"
+                  "x\\] escaped  text" "ab\u00a0cd  efghijkl"))
+    (let ((key (mapconcat #'identity (split-string name "[ \t\r\n]+" t) " ")))
+      (dolist (end '("]" "x" ""))
+        (let* ((src (concat "前[ " name "\t" end))
+               (limit (- (length src) (length end))))
+          (should (equal (djot--normalize-ref src 2 limit) key)))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

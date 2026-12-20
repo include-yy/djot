@@ -980,8 +980,12 @@ flowchart TD
 - Pass 1 顺序扫描多字节原文时，尽量只复制叶子文本，避免立即按字符扫描子串。
   表格拆格留在 Pass 2，标题去脚注推迟到 `djot--resolve-pass1-headings`。
   纯 ASCII 输入可在 Pass 2 按需读取连续切片。
-- 对定义名与行内脚注名，`djot--normalize-ref` 接收原串和半开区间，在原串上裁剪、
-  折叠空白。对已取得的完整标签，先用未指定起点的 `string-search` 搜索 ASCII 空白。
+- 对定义名与行内脚注名，`djot--normalize-ref` 在原串上裁去区间两端的空白。短区间直接扫描。
+  对较长区间，先取出候选结果。根据标签自身的字节数与字符数选择搜索方式，避免中文原文中的
+  英文标签也逐字扫描。若两者相等，直接在标签上用 `string-search` 筛查。
+  多字节标签在原串上搜索到右方括号为止。提前遇到转义括号时回到原区间检查，不改变标签边界。
+  无需折叠时直接返回候选串。见[长标签复核](history/quality-audit-4/hotspots.zh-CN.md#复核后修正长标签区间)。
+- 对已经取得的完整标签，先用未指定起点的 `string-search` 搜索 ASCII 空白。
   搜索未命中时无需换算字符下标，普通单空格也无需逐字重写。
 - 此约束不能推出全程线性。连续多字节块属性和含空白的多字节行内标签仍可能切换索引。
   见[实测与边界](history/quality-audit-4/hotspots.zh-CN.md)和[复杂度说明](complexity.zh-CN.md)。

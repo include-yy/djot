@@ -172,23 +172,37 @@ once the enclosing label finishes."
   "Return non-nil if CH is valid in a Djot attribute identifier or bare value."
   (aref djot--attr-ident-table ch))
 
+(defsubst djot--ref-fold-p (text)
+  "Check TEXT for double spaces, a tab, CR or LF."
+  (or (string-search "  " text) (string-search "\n" text)
+      (string-search "\t" text) (string-search "\r" text)))
+
 (defun djot--normalize-ref (str &optional beg end)
   "Trim and collapse ASCII whitespace in STR or its range BEG..END.
 Scan a definition in place.  Indexing a multibyte copy would evict
 the source string from Emacs's character-to-byte position cache."
   (let* ((start (or beg 0))
          (limit (or end (length str)))
-         ;; For whole labels, single spaces only need trimming at the
-         ;; edges.  A failed search needs no character index.
-         (scan (or beg end (string-search "  " str)
-                   (string-search "\n" str) (string-search "\t" str)
-                   (string-search "\r" str)))
-         parts)
+         (scan (or beg end (djot--ref-fold-p str)))
+         key parts)
     (when (or scan (string-search " " str))
-      (while (and (< start limit) (djot--ws-char-p (aref str start)))
-        (setq start (1+ start)))
       (while (and (< start limit) (djot--ws-char-p (aref str (1- limit))))
-        (setq limit (1- limit))))
+        (setq limit (1- limit)))
+      (while (and (< start limit) (djot--ws-char-p (aref str start)))
+        (setq start (1+ start))))
+    ;; Short slices are cheaper to scan directly.  For a long one,
+    ;; try the result string once and keep it if no folding is needed.
+    (when (and (or beg end) (>= (- limit start) 12))
+      (setq key (if (and (zerop start) (= limit (length str)))
+                    str
+                  (substring str start limit)))
+      (setq scan
+            (if (= (string-bytes key) (length key))
+                (djot--ref-fold-p key)
+              ;; Stay on STR.  Stop at the closing bracket, falling back
+              ;; to the bounded loop if an escaped bracket comes first.
+              (or (not end) (= end (length str)) (/= (aref str end) ?\])
+                  (< (string-match-p "[]\t\n\r]\\|  " str start) limit)))))
     (when scan
       (let ((i start))
         (while (< i limit)
@@ -204,6 +218,7 @@ the source string from Emacs's character-to-byte position cache."
     (cond
      (parts (push (substring str start limit) parts)
             (apply #'concat (nreverse parts)))
+     (key key)
      ((and (zerop start) (= limit (length str))) str)
      (t (substring str start limit)))))
 
