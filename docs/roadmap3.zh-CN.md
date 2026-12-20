@@ -6,10 +6,10 @@
 （`test/djot-invariants.el`）。
 
 本轮已完成**Djot 标准补漏与自维护一致性规范（Djot Clarified Profile）**（S1～S4）及四轮独立质量审查与热点研究。
-**W 阶段**已清理本地工作区和临时产物，接下来整理文档与测试资产。
+**W 阶段**已清理本地工作区和临时产物，核对技术文档并接入链接检查，接下来整理测试资产。
 随后推进 **`djot-mode` 编辑体验补完（M 阶段）**，再进入**渲染扩展性与实时预览（E 阶段）**。
 
-**当前下一项是 [W2 `docs/` 内部梳理与文档链接机检](#w-文档测试资产与工作区产物整理当前首要任务)。**
+**当前下一项是 [W3 测试工具职责分层、文档对齐与测试资产可复现性审计](#w-文档测试资产与工作区产物整理当前首要任务)。**
 
 - [x] **J7 二次深挖（2026-12-20）**　[热点、对照和限制](history/quality-audit-4/hotspots.zh-CN.md)。
   修复多字节定义名的重复定位，并在按需查询表格路径时共用本次行内展开。未更改公开接口。
@@ -191,15 +191,18 @@
   - **W3 复核线索**　清理前后 `matklad.py` 均能读取 211 篇文章。隔离编译清单漏带
     `djot-html.el`，本机验证时仅为该进程将仓库根目录加入 `EMACSLOADPATH`，两次均匹配 211/211。
 
-- [ ] **W2 `docs/` 内部梳理与文档链接机检**
-  - **现状**　W1 收尾时，`docs/` 含 7 份顶层文档与 `docs/history/` 下 317 个历史文件。
-    四轮专项后需对照最新实现复核 [architecture.zh-CN.md](architecture.zh-CN.md)。
-    全仓扫描已发现历史文档存在旧锚点失效（如 `docs/history/editing/shared-reads.zh-CN.md:110`）。
-  - **任务**：
-    1. 核对并同步 [architecture.zh-CN.md](architecture.zh-CN.md) 与 [complexity.zh-CN.md](complexity.zh-CN.md) 中关于脚注一次性合并、深层隐式引用区间规范化、表格单遍扫描及 `djot-mode` 新能力的描述与行号。
-    2. 梳理 `docs/history/` 目录层次与各总览索引（`README.md`、`chronicle.zh-CN.md`、`provenance.zh-CN.md`、`commit-history.zh-CN.md`）的分工边界，修复现存断链与失效锚点，统一中文文档风格。
-    3. 将全仓 Markdown 相对路径与标题锚点校验固化为可重复运行的检查脚本（并评估是否接入 `test/ci.py`）。
-  - **验收**：全仓 Markdown 相对路径与 `#anchor` 校验 0 断链；`architecture.zh-CN.md` 关键符号与实现一致；纯文档核查通过 `git diff --check`。
+- [x] **W2 `docs/` 内部梳理与文档链接机检（2026-12-20）**
+  - **技术文档**　对照 `38196b0` 的源码核对[架构指南](architecture.zh-CN.md)与[复杂度说明](complexity.zh-CN.md)。
+    补齐嵌套脚注合并、隐式标签与多字节定位、表格拆格与路径共读、主模式行为和剩余复杂度限制。
+    核对架构指南中 41 个源码行号链接，区分现行验证命令与历史复测条件。
+  - **历史资料**　[历史索引](history/README.md)说明四份总览的适用场景和提交区间，
+    补齐第四轮及其数据入口。沿本地链接可达全部 317 份历史文件。
+    修复旧段落共读锚点，校正错位源码链接。历史实现已变更的链接按对应提交核验。
+  - **机检**　`python -B test/check_docs.py` 检查全仓自维护 Markdown，已与 11 项单测一起接入
+    `test/ci.py`。原型误报的 `url` 位于双反引号代码跨度内，保留原例。已移除两个本机过渡脚本。
+  - **本地验收**　95 份 Markdown 的本地路径与锚点零错误。`spec/snapshot.py`、`spec/links.py`
+    和 `git diff --check` 通过。Windows x64、Emacs 32.0.50 完整离线 CI 通过，
+    源码和字节码各 420 项 ERT，14,500 份语料零回退。未运行远程 CI。
 
 - [ ] **W3 测试工具职责分层、文档对齐与测试资产可复现性审计**
   - **基线**　`38196b0` 的干净完整克隆已通过离线 CI，无需已有的 `scratch/` 或本地归档引用。
@@ -255,7 +258,7 @@
 `djot-mode` 主体编辑能力与模块边界固定后，再推进渲染器扩展接口与实时预览主线。
 
 - [ ] **E1 渲染器扩展接口与公共事件消费抽象**
-  - **问题**：[djot--render-html-string](../djot-html.el#L454-L567) 将所有 HTML 标签、`:symbol:`
+  - **问题**：[djot--render-html-string](../djot-html.el#L496-L630) 将所有 HTML 标签、`:symbol:`
     （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
     链接改写或接入其他输出后端。
   - **任务**：提供向后兼容的可选渲染扩展机制（如可选 options plist：`symbol-handler`、

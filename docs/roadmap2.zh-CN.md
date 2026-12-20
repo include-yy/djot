@@ -35,10 +35,10 @@
 先清掉已经复现的明确缺陷和边界歧义，避免带着隐患做大规模重构。
 
 - [x] **A1 修复 HTML 工作缓冲区毒化与文本属性泄漏**
-  - **问题**：[djot--with-html-buffer](../djot.el#L4031-L4044) 复用全局隐藏缓冲区
+  - **问题**：[djot--with-html-buffer](https://github.com/include-yy/djot/blob/02c85789d89c785d1c4712643cbf8f35bfca6e3e/djot.el#L4031-L4044) 复用全局隐藏缓冲区
     ` *djot-html-work*` 时未绑定 `inhibit-read-only`，且入口未剥离输入字符串的文本属性。
     传入带 `read-only` 文本属性的字符串给 `djot-render-html` / `djot-events-to-html` 时，
-    [djot--insert-escaped-html](../djot.el#L3985-L4000) 抛出 `(text-read-only)`，且脏文本
+    [djot--insert-escaped-html](https://github.com/include-yy/djot/blob/02c85789d89c785d1c4712643cbf8f35bfca6e3e/djot.el#L3985-L4000) 抛出 `(text-read-only)`，且脏文本
     滞留在工作缓冲区内，导致同一会话中后续所有正常 HTML 渲染在 `(erase-buffer)` 处永久失败；
     普通文本属性也会沿 `substring` 透传进事件列表与 HTML 返回值。此外，渲染超大文档后
     隐藏工作缓冲区只做 `erase-buffer` 而不重置，可能长期占用大块内存。
@@ -53,9 +53,9 @@
     `buffer-substring-no-properties`。新增 `djot-test-propertized-and-read-only-input` 覆盖全部路径。
 
 - [x] **A2 核对罗马数字列表规则与隐式边界守卫**
-  - **问题**：[djot--roman-to-int](../djot.el#L687-L701) 当前接受 `il.`（49）、`vx.`（5）、
-    `iiii.`（4）等非常规组合；此外如 [djot--hardbreak-end](../djot.el#L3129-L3139) 与
-    [djot--push-inlines](../djot.el#L3499-L3521) 之间存在依赖隐式不变量防越界的写法。
+  - **问题**：[djot--roman-to-int](https://github.com/include-yy/djot/blob/02c85789d89c785d1c4712643cbf8f35bfca6e3e/djot.el#L687-L701) 当前接受 `il.`（49）、`vx.`（5）、
+    `iiii.`（4）等非常规组合；此外如 [djot--hardbreak-end](https://github.com/include-yy/djot/blob/02c85789d89c785d1c4712643cbf8f35bfca6e3e/djot.el#L3129-L3139) 与
+    [djot--push-inlines](https://github.com/include-yy/djot/blob/02c85789d89c785d1c4712643cbf8f35bfca6e3e/djot.el#L3499-L3521) 之间存在依赖隐式不变量防越界的写法。
   - **任务**：对照[语法规范](../spec/djot/doc/syntax.md)、djot.js 与 jotdown 核实罗马数字
     匹配规则（与上游一致时补注释与测试锁定，不一致则修正并复跑差分）；排查并加固高风险隐式索引假设。
   - **验收**：离线规范测试、严格指南测试与 14,500 差分语料核对无意外回退。
@@ -77,8 +77,8 @@
   - **问题**：三个运行时文件合计 **878 处**裸 `aref`/`aset`（`djot.el` 532、
     `djot-incremental.el` 334、`djot-mode.el` 12）；十余种内部向量（`parser`、`frame`、
     `range`、`block`、`row`、`damage`、`span` 等）靠数字下标读写，且跨模块直接穿透私有结构
-    （如 [djot-mode.el:503](../djot-mode.el#L503) 的 `(aref parser 4)` 与
-    [djot-mode.el:164](../djot-mode.el#L164) 解构 6 槽 `row`）；同时存在 `pre-vec`、
+    （如 [djot-mode.el:503](https://github.com/include-yy/djot/blob/02c85789d89c785d1c4712643cbf8f35bfca6e3e/djot-mode.el#L503) 的 `(aref parser 4)` 与
+    [djot-mode.el:164](https://github.com/include-yy/djot/blob/02c85789d89c785d1c4712643cbf8f35bfca6e3e/djot-mode.el#L164) 解构 6 槽 `row`）；同时存在 `pre-vec`、
     `heading[4]`、`item-task`、`range[5]` 等同槽多态复用。
   - **任务**：使用纯 Elisp 轻量宏（生成内联 `defsubst` 读写访问器，展开等价于直接 `aref`/`aset`）
     为所有内部数据结构建立具名字段与构造器；收拢或拆分同槽多态字段；为
@@ -161,9 +161,9 @@
       纯中文 127,000 字（287 KB）parse 18.90 → 13.17 ms（**-30.3%**）。
 
 - [x] **B3 拆解行内状态机与 HTML 渲染器，补齐轻量源码行偏移换算**
-  - **问题**：[djot--push-inlines](../djot.el#L3515-L3908)（394 行）、
-    [djot--inline-pairs](../djot.el#L3310-L3487)（178 行）、
-    [djot--insert-html](../djot.el#L4340-L4538)（199 行）体量过重、快路径与状态转移混杂；
+  - **问题**：[djot--push-inlines](https://github.com/include-yy/djot/blob/b75980cf9a6ce58b2855eba670cd710667c47134/djot.el#L3515-L3908)（394 行）、
+    [djot--inline-pairs](https://github.com/include-yy/djot/blob/b75980cf9a6ce58b2855eba670cd710667c47134/djot.el#L3310-L3487)（178 行）、
+    [djot--insert-html](https://github.com/include-yy/djot/blob/b75980cf9a6ce58b2855eba670cd710667c47134/djot.el#L4340-L4538)（199 行）体量过重、快路径与状态转移混杂；
     行内节点仍未直接复用 B2 产出的段落切片原偏移表。
   - **任务**：按职责把上述三个大函数拆为语义清晰的短函数（热点保留 `defsubst` 或低开销传递）；
     为行内解析补齐基于段落行切片表的小开销坐标换算接口（替代逐字文本属性追踪）。
@@ -337,35 +337,35 @@
     `paragraph-separate` 与 `fill-paragraph-function`。在列表、引用、标题、块属性或表格上
     执行 `M-q` 会破坏文档结构，`M-;` 无法插入 Djot 注释。
   - **实现与验证**：
-    - 在 [djot-mode.el](../djot-mode.el#L611-L852) 新增 `Paragraph filling and comments`：
+    - 在 [djot-mode.el](https://github.com/include-yy/djot/blob/548d766f948aa91ab5d97870e6f4a6016346291d/djot-mode.el#L611-L844) 新增 `Paragraph filling and comments`：
       - 配置 `comment-start`（`"{% "`）、`comment-end`（`" %}"`）、`comment-start-skip`、`comment-end-skip`、`comment-padding`（`""`）与 `comment-use-syntax`（`nil`），支持 `M-;` / `comment-region` / `uncomment-region`；
       - 配置 Djot 感知的 `paragraph-start` / `paragraph-separate` 支持 `M-{` / `M-}` 段落移动；
       - 实现基于 `djot-source-path-at-point` 的 `djot--fill-paragraph`：自动保护代码/raw 围栏、表格与表注、标题、分隔线、链接定义、定义项 `term` 与块属性行；对顶层带属性段落跳过前导块属性行仅折行正文；按显示宽度派生续行前缀（保留 `>` 引用层，列表/任务/脚注标记转等宽空格）；切分保护行尾奇数个 `\` 的硬换行；借助临时缓冲区调用原生 `fill-region-as-paragraph` 完整支持中英文混排、`fill-column` 与 `kinsoku`，并以最小差量 + `atomic-change-group` 写回支持一步撤销与窄化；
-    - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1268-L1459) 新增 6 组 ERT（普通/中英混排/硬换行与撤销、属性与 div、多级列表/任务/定义/脚注、单/多层与嵌套引用、保护块与窄化、注释与段落移动）；
+    - 在 [djot-mode-tests.el](https://github.com/include-yy/djot/blob/548d766f948aa91ab5d97870e6f4a6016346291d/test/djot-mode-tests.el#L1268-L1460) 新增 6 组 ERT（普通/中英混排/硬换行与撤销、属性与 div、多级列表/任务/定义/脚注、单/多层与嵌套引用、保护块与窄化、注释与段落移动）；
     - 本地 Emacs 32.0.50 验证：40 文件严格编译 0 警告、源码与字节码 ERT **346/346** 全绿、5,520 次 Font Lock 回放通过、ELPA 包安装验证通过、`spec/snapshot.py` 与 `spec/links.py` 通过。
 
 - [x] **C2 任务列表切换与常用写作辅助**（2026-12-19 完成）
   - **实现与验证**：
-    - 在 [djot-mode.el](../djot-mode.el#L854-L936) 新增 `List and task helpers`，绑定 `C-c C-c` 到 `djot-toggle-checkbox`、`M-RET` 到 `djot-insert-item`（不劫持普通 `RET`，`syntax-table` 保持继承 `text-mode-syntax-table` 不做侵入式改动）；
+    - 在 [djot-mode.el](https://github.com/include-yy/djot/blob/548d766f948aa91ab5d97870e6f4a6016346291d/djot-mode.el#L846-L935) 新增 `List and task helpers`，绑定 `C-c C-c` 到 `djot-toggle-checkbox`、`M-RET` 到 `djot-insert-item`（不劫持普通 `RET`，`syntax-table` 保持继承 `text-mode-syntax-table` 不做侵入式改动）；
     - `djot-toggle-checkbox` 复用 `djot-source-path-at-point` 与 `djot--list-marker-match` 精准定位最内层任务列表项 `:open` 复选框，原地单字符切换 `[ ]` ↔ `[x]`（`[X]` 清为 `[ ]`），自动忽略代码/raw 围栏、行内字面代码与普通列表项，保护只读缓冲区与缩窄边界；
     - `djot-insert-item` 支持无序、任务（续写为未勾选 `[ ]`）、有序数字/单字母递增、定义列表及引用块内列表的同级续写；
-    - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1462-L1600) 新增 3 组 ERT（普通/多行/多级/引用/空任务切换、代码围栏/字面文本/只读/缩窄守卫、各类列表项续写），同步刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 行号链接；
+    - 在 [djot-mode-tests.el](https://github.com/include-yy/djot/blob/548d766f948aa91ab5d97870e6f4a6016346291d/test/djot-mode-tests.el#L1462-L1602) 新增 3 组 ERT（普通/多行/多级/引用/空任务切换、代码围栏/字面文本/只读/缩窄守卫、各类列表项续写），同步刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 行号链接；
     - 本地 Emacs 32.0.50 验证：40 文件严格编译 0 警告、源码与字节码 ERT **349/349** 全绿、5,520 次 Font Lock 回放通过、`spec/snapshot.py` 与 `spec/links.py` 通过。
 
 - [x] **C3 视觉层级与语法高亮增强**（2026-12-19 完成）
   - **实现与验证**：
-    - 在 [djot-mode.el](../djot-mode.el#L106-L705) 新增 `djot-heading-1`～`djot-heading-6`（继承内置 `outline-1`～`outline-6` 与 `djot-heading`，兼顾主题大纲层次与 `djot-heading` 向后兼容，超过 6 级钳位到 `djot-heading-6`，多行标题续行 `#` 同样涂 `djot-markup`）；
+    - 在 [djot-mode.el](https://github.com/include-yy/djot/blob/f3cd59aee6ca364c3412991f22c0a88399ed1bcf/djot-mode.el#L106-L714) 新增 `djot-heading-1`～`djot-heading-6`（继承内置 `outline-1`～`outline-6` 与 `djot-heading`，兼顾主题大纲层次与 `djot-heading` 向后兼容，超过 6 级钳位到 `djot-heading-6`，多行标题续行 `#` 同样涂 `djot-markup`）；
     - 新增克制的块级视觉层级 face：`djot-blockquote`（含多行/嵌套引用续行 `>` 标记对齐）、`djot-list-marker`（无序/有序/任务/定义列表标记）、`djot-term`（定义术语）、`djot-table-delimiter`（精确跳过行内代码 `` `a|b` `` 与转义 `\|` 的列分隔符及分隔行）、`djot-table-header`（表头行，含引用块内表格）、`djot-caption`（表注正文）与 `djot-code-block`（启用多语言高亮时的等宽底面，避免普通代码与 `font-lock-string-face` 撞色）；
     - 新增可选围栏代码块多语言高亮：`djot-fontify-code-blocks`（默认 `t`，设为 `nil` 完全回退 `djot-code` 保持向后兼容）、`djot-fontify-code-block-max-size`（默认 8,192 字符单块保护）与 `djot-code-block-mode-alist`；借助 `delay-mode-hooks` 复用按 mode 缓存的隐藏工作缓冲（每次重置 `font-lock-syntactically-fontified` 与 `syntax-ppss` 防跨块污染、跳过 `djot-mode` 防自嵌套、按当前 `buffer-chars-modified-tick` 缓存局部切片重绘结果，并在 `djot--mode-cleanup` 清理），自动剥离外层引用 `>` 与列表缩进前缀；
-    - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1606-L1767) 新增 3 组 ERT（`djot-mode-test-font-lock-headings`、`djot-mode-test-font-lock-structure`、`djot-mode-test-font-lock-code-blocks`）并同步更新既有 3 处 face 断言，刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 中 `djot-mode.el` 行号链接；
+    - 在 [djot-mode-tests.el](https://github.com/include-yy/djot/blob/f3cd59aee6ca364c3412991f22c0a88399ed1bcf/test/djot-mode-tests.el#L1606-L1764) 新增 3 组 ERT（`djot-mode-test-font-lock-headings`、`djot-mode-test-font-lock-structure`、`djot-mode-test-font-lock-code-blocks`）并同步更新既有 3 处 face 断言，刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 中 `djot-mode.el` 行号链接；
     - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码 ERT **352/352**（1 skipped `djot-spec-differential`）全绿、5,520 次既有 + 2,620 次多语言/表格/多行标题 Font Lock 随机编辑回放全部 0 差异、235 KB 含 1,200 代码块大文档字节码基准（0 GC）：普通段落单字符编辑 **0.059 ms**（关闭语言高亮 `0.060 ms`）、`elisp` 代码块内编辑 **0.775 ms**、8.7 KB 超大块安全触发上限回退 `djot-code`（**0.452 ms**）；`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
 
 - [x] **C4 接入标准 `xref` 后端**（2026-12-19 完成）
   - **实现与验证**：
-    - 在 [djot-incremental.el](../djot-incremental.el#L2055-L2098) 新增 `djot--xref-definitions-table`，复用 `djot--edit-parser` 与 `djot--navigation-record` 按解析器生效规则收集链接/图片定义（显式覆盖同名标题、后定义覆盖先定义）、脚注定义（`[^name]`，后定义覆盖）与标题锚点（`#id`，同 ID 取首次出现）；
-    - 在 [djot-mode.el](../djot-mode.el#L902-L1052) 实现标准 `xref` 后端 `'djot`（`djot--xref-backend`、`xref-backend-identifier-at-point`、`xref-backend-identifier-completion-table`、`xref-backend-definitions`），并在 `djot-mode` 中局部注册 `xref-backend-functions`、`djot--mode-cleanup` 中显式清理；
+    - 在 [djot-incremental.el](https://github.com/include-yy/djot/blob/f9687f326b6c7c35ea8b462514d5433a8656c457/djot-incremental.el#L2055-L2099) 新增 `djot--xref-definitions-table`，复用 `djot--edit-parser` 与 `djot--navigation-record` 按解析器生效规则收集链接/图片定义（显式覆盖同名标题、后定义覆盖先定义）、脚注定义（`[^name]`，后定义覆盖）与标题锚点（`#id`，同 ID 取首次出现）；
+    - 在 [djot-mode.el](https://github.com/include-yy/djot/blob/f9687f326b6c7c35ea8b462514d5433a8656c457/djot-mode.el#L902-L1051) 实现标准 `xref` 后端 `'djot`（`djot--xref-backend`、`xref-backend-identifier-at-point`、`xref-backend-identifier-completion-table`、`xref-backend-definitions`），并在 `djot-mode` 中局部注册 `xref-backend-functions`、`djot--mode-cleanup` 中显式清理；
     - 光标处标识符提取直接复用 `djot-source-path-at-point`（非链接/代码块零全文扫描），定义跳转复用 B5 优化后的 `djot--link-at-point`（支持缩窄外跳、同名覆盖、前向引用与跨文件 `.dj`/`.djot` 锚点，未打开目标文件仅用临时读取构造 `xref-file-location` 不留冗余缓冲，已打开目标文件实时识别未保存标题）；
-    - 在 [djot-mode-tests.el](../test/djot-mode-tests.el#L1766-L1947) 新增 4 组 ERT（`djot-mode-test-xref-definitions-and-return`、`djot-mode-test-xref-completion-and-missing`、`djot-mode-test-xref-cross-file`、`djot-mode-test-xref-cleanup`），刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 对应行号与说明；
+    - 在 [djot-mode-tests.el](https://github.com/include-yy/djot/blob/f9687f326b6c7c35ea8b462514d5433a8656c457/test/djot-mode-tests.el#L1766-L1947) 新增 4 组 ERT（`djot-mode-test-xref-definitions-and-return`、`djot-mode-test-xref-completion-and-missing`、`djot-mode-test-xref-cross-file`、`djot-mode-test-xref-cleanup`），刷新 [architecture.zh-CN.md](architecture.zh-CN.md) 对应行号与说明；
     - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码全量 ERT **356/356**（1 skipped `djot-spec-differential`，其中 `djot-mode-tests` 61/61）全绿、`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
 
 ## D. 独立页面导出
@@ -374,10 +374,10 @@
 
 - [x] **D1 独立页面导出 (`djot-export`)**（承接第一轮 4.8，2026-12-19 完成）
   - **实现与验证**：
-    - 在 [djot-html.el](../djot-html.el#L693-L962) 抽出通用原子写盘函数 `djot--write-file-atomically`（与 `djot-render-file` 共用临时目录、权限保留、同文件/硬链接覆盖保护及 Windows 备份回滚恢复）；新增定制选项 `djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble` 与公开入口 `djot-export-html`、`djot-export`、`djot-export-file`；
+    - 在 [djot-html.el](https://github.com/include-yy/djot/blob/88fcec5b28f982855b3a5fbd31b517843e0bff39/djot-html.el#L693-L961) 抽出通用原子写盘函数 `djot--write-file-atomically`（与 `djot-render-file` 共用临时目录、权限保留、同文件/硬链接覆盖保护及 Windows 备份回滚恢复）；新增定制选项 `djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble` 与公开入口 `djot-export-html`、`djot-export`、`djot-export-file`；
     - 完整 HTML5 骨架包含 `<!DOCTYPE html>`、`<meta charset="utf-8">` 与 `<title>`；纯文本标题（优先 `:title` > 首个一级/任意级标题纯文本 > 文件名基名/缓冲名 > 空串）与 `:lang` 属性严格 HTML 转义，`:head` / `:preamble` / `:postamble` 原样插入原始 HTML；`<body>` 正文与 `djot-render-html` / `djot-events-to-html` 逐字节一致；
-    - `djot-export` 支持未保存编辑与只读缓冲区，未缩窄开启 `djot-incremental-mode` 时复用 `djot-buffer-events`，缩窄时作为独立文档导出；在 [djot.el](../djot.el#L4677-L4684) 补充 autoload 桥接并在 [djot-mode.el](../djot-mode.el#L53) 绑定 `C-c C-e`；同步更新 [README.md](../README.md#公开接口) 与 [architecture.zh-CN.md](architecture.zh-CN.md)；
-    - 在 [djot-tests.el](../test/djot-tests.el#L4809-L4972) 新增 3 组 ERT（`djot-test-export-html-wrapper`、`djot-test-export-buffer-unsaved-and-narrowed`、`djot-test-export-file-and-protection`），同步补充 [djot-mode-tests.el](../test/djot-mode-tests.el#L55) 与 [djot-package.el](../test/djot-package.el#L71) 校验；
+    - `djot-export` 支持未保存编辑与只读缓冲区，未缩窄开启 `djot-incremental-mode` 时复用 `djot-buffer-events`，缩窄时作为独立文档导出；在 [djot.el](https://github.com/include-yy/djot/blob/88fcec5b28f982855b3a5fbd31b517843e0bff39/djot.el#L4677-L4684) 补充 autoload 桥接并在 [djot-mode.el](https://github.com/include-yy/djot/blob/88fcec5b28f982855b3a5fbd31b517843e0bff39/djot-mode.el#L54) 绑定 `C-c C-e`；同步更新 [README.md](../README.md#公开接口) 与 [architecture.zh-CN.md](architecture.zh-CN.md)；
+    - 在 [djot-tests.el](https://github.com/include-yy/djot/blob/88fcec5b28f982855b3a5fbd31b517843e0bff39/test/djot-tests.el#L4809-L4969) 新增 3 组 ERT（`djot-test-export-html-wrapper`、`djot-test-export-buffer-unsaved-and-narrowed`、`djot-test-export-file-and-protection`），同步补充 [djot-mode-tests.el](../test/djot-mode-tests.el#L55) 与 [djot-package.el](https://github.com/include-yy/djot/blob/88fcec5b28f982855b3a5fbd31b517843e0bff39/test/djot-package.el#L70-L87) 校验；
     - 本地 Emacs 32.0.50 验证：39 文件严格字节编译 0 警告、字节码与源码全量 ERT **359/359**（1 skipped `djot-spec-differential`）全绿、`test/release.py` ELPA 打包安装与 autoload 验证通过、`spec/snapshot.py`、`spec/links.py`、80 列与 LF 检查全部通过。
 
 ## E. 渲染扩展性与实时预览
@@ -385,7 +385,7 @@
 为渲染器补出清晰扩展边界，并承接第一轮的 **4.7 实时预览**。
 
 - [ ] **E1 渲染器扩展接口与公共事件消费抽象**
-  - **问题**：[djot--render-html-string](../djot-html.el#L448-L549) 将所有 HTML 标签、`:symbol:`
+  - **问题**：[djot--render-html-string](https://github.com/include-yy/djot/blob/e415ced6706938e8b495331a9053743c0e6b603d/djot-html.el#L448-L549) 将所有 HTML 标签、`:symbol:`
     （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
     链接改写或接入其他输出后端。
   - **任务**：提供向后兼容的可选渲染扩展机制（如可选 options plist：`symbol-handler`、

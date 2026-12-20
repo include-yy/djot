@@ -11,24 +11,24 @@
 
 ### 1. 主模式需要知道脏队列的内部布局
 
-基线的[变更通知](../../../djot-mode.el#L242)直接读 `djot--edit-tick`、`djot--edit-damage`、
+基线的[变更通知](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-mode.el#L185)直接读 `djot--edit-tick`、`djot--edit-damage`、
 `djot--edit-dirty` 和 `djot--edit-index`。为了判断能否只标记一个段落，它要知道队列保存序号、
 规则在条目第 4 槽、规则的首元素是类型，失效向量的第 1、2 槽是边界。这里和下文均从 0 计数。
-同一处还依赖[定义列表行首检查](../../../djot-incremental.el#L482)已经在变更前后各执行一次。
+同一处还依赖[定义列表行首检查](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L460)已经在变更前后各执行一次。
 改动任一约定，都可能使先滚动到远处的用户看到过期高亮。
 
 建议把「已通过校验的单段修改能否给出局部范围」收回编辑缓存，返回一对当前坐标或 `nil`。
 主模式只负责判断 JIT Lock 是否启用，无法确定时让它检查全文。保留现有
-[`djot--edit-take-damage`](../../../djot-incremental.el#L885)作为解析后的单独消费入口。
+[`djot--edit-take-damage`](../../../djot-incremental.el#L1606)作为解析后的单独消费入口。
 变更钩子内不能调用它，否则会提前解析并消耗尚未重画的范围。
 
 验收时对照 [E4 的通知与实际着色量](paragraph-repaint.zh-CN.md)，并保留
-[先预览、先查看远处、反向批量修改](../../../test/djot-mode-tests.el#L386)。
+[先预览、先查看远处、反向批量修改](../../../test/djot-mode-tests.el#L397)。
 只有外部调用方不再直接读取上述四个变量、变更钩子没有增加解析或重复构造区间，才算完成这一步。
 
 ### 2. 拆合段与普通刷新有两种不同的提交时机
 
-基线中，[`djot--edit-refresh`](../../../djot-incremental.el#L855) 把普通更新收集到 `replacements`，
+基线中，[`djot--edit-refresh`](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L784) 把普通更新收集到 `replacements`，
 所有范围通过校验后才写回。拆段则在循环内部调用
 `djot--edit-replace-prose`，成功返回时已经写回两个索引、
 事件组链、位置缓存和失效状态。合段又从修改计数失效的入口进入同一函数。
@@ -56,11 +56,11 @@
 优先封装跨边界且容易用错的操作，例如「按槽还原绝对位置」和「判断单段重画资格」。
 局部同时读取多个字段时沿用具名解构。已有 162 处字面整数下标访问，包含解析器、文本和临时向量，
 不宜按出现次数机械地生成 162 个替换点。核心已有 `djot--ctx-*` 读取器，可先收拢
-[`parser` 第 1～4 槽的直接访问](../../../djot-incremental.el#L372)，明确队列何时反转、移交和置空。
+[`parser` 第 1～4 槽的直接访问](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L350)，明确队列何时反转、移交和置空。
 
-范围、顶层块、列表项可以共享[定位、平移和包含判断](../../../djot-incremental.el#L428)。
+范围、顶层块、列表项可以共享[定位、平移和包含判断](../../../djot-incremental.el#L765)。
 `djot--edit-locate` 按结束位置找第一个候选，还支持按槽定位。
-[`djot--source-next`](../../../djot-incremental.el#L1089) 按开始位置找第一个严格靠后的条目。
+[`djot--source-next`](../../../djot-incremental.el#L1791) 按开始位置找第一个严格靠后的条目。
 后者还查行映射。合并两种查找很容易混淆「末尾可插入」与「查询半开区间」。
 
 ## 规模和依赖
@@ -81,12 +81,12 @@ E0 至 E6 净增 475 行，E1、E3 和 E6 分别增加 159、151 和 149 行。
 
 | 函数，省略 `djot--edit-` | 行数 | 控制结构 | 最大嵌套 | 直接涉及的局部状态数 | 审查重点 |
 |---|---:|---:|---:|---:|---|
-| [after](../../../djot-incremental.el#L535) | 39 | 9 | 3 | 9 | 通知匹配、合段候选、索引平移、失效通知 |
-| [replace-prose](../../../djot-incremental.el#L744) | 53 | 10 | 3 | 7 | 两套坐标、事件组所有权和写回顺序 |
-| [rebuild](../../../djot-incremental.el#L372) | 55 | 6 | 4 | 7 | 全文解析批次、定义列表分组、整套缓存发布 |
-| [range](../../../djot-incremental.el#L159) | 50 | 10 | 4 | 0 | 预扫描记录、属性、末行 LF 与重读规则 |
-| [definitions](../../../djot-incremental.el#L294) | 45 | 10 | 5 | 0 | 切分私有链表，发布前改变第 3 槽的含义 |
-| [with-path](../../../djot-incremental.el#L1168) | 40 | 7 | 2 | 2 | 行内回调、后缀对齐、替换源码区间 |
+| [after](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L513) | 39 | 9 | 3 | 9 | 通知匹配、合段候选、索引平移、失效通知 |
+| [replace-prose](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L706) | 53 | 10 | 3 | 7 | 两套坐标、事件组所有权和写回顺序 |
+| [rebuild](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L350) | 55 | 6 | 4 | 7 | 全文解析批次、定义列表分组、整套缓存发布 |
+| [range](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L137) | 50 | 10 | 4 | 0 | 预扫描记录、属性、末行 LF 与重读规则 |
+| [definitions](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L272) | 45 | 10 | 5 | 0 | 切分私有链表，发布前改变第 3 槽的含义 |
+| [with-path](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L1120) | 40 | 7 | 2 | 2 | 行内回调、后缀对齐、替换源码区间 |
 
 统计方法为用 Emacs `read` 读取顶层 `defun` 和 `define-minor-mode`，按表达式首尾物理行计长，
 含注释和文档字符串。递归访问未宏展开的列表，跳过 `quote`。遇到 `if`、`when`、`unless`、`cond`、
@@ -97,9 +97,9 @@ E0 至 E6 净增 475 行，E1、E3 和 E6 分别增加 159、151 和 149 行。
 
 **文件边界建议。** 主模式加载编辑缓存，编辑缓存加载核心。缓存引用核心的 24 个函数或内联定义、
 三个动态回调变量和一张块起始字符表。核心只在启用缓存的预览中通过
-[`djot-buffer-events`](../../../djot.el#L4518) 取得快照。反向回调用来记录源码和定义项位置。
+[`djot-buffer-events`](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot.el#L4500) 取得快照。反向回调用来记录源码和定义项位置。
 
-[源码定位部分](../../../djot-incremental.el#L958)在基线中从第 910 行开始，但前半段读行要调用 `djot--source-tag`，
+[源码定位部分](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L910)在基线中从第 910 行开始，但前半段读行要调用 `djot--source-tag`，
 刷新要调用 `djot--edit-with-path`，后者又调用 `djot--edit-reparse` 和 `djot--edit-locate`。
 直接按行切开仍有双向依赖。可以先在文件内聚合不读缓冲区状态的定位、平移、偏移展开函数。
 等位置算法能只接收参数、返回结果，并且确有第二个独立使用者，再决定是否增加加载和打包单元。
@@ -118,11 +118,11 @@ E0 至 E6 净增 475 行，E1、E3 和 E6 分别增加 159、151 和 149 行。
 | 着色 | `damage` 独立于脏队列。预览或路径查询可以先清空队列，仍须保留待重画范围直至消费 |
 | 缩窄、关闭或切换缓冲区 | 缩窄查询独立处理。关闭清空引用。间接缓冲区不能把其他缓冲区建的索引当作自己的 |
 
-局部重读规则的共同出口是 [reparse](../../../djot-incremental.el#L658) 的脚注标签顺序检查。
+局部重读规则的共同出口是 [reparse](../../../djot-incremental.el#L1199) 的脚注标签顺序检查。
 普通段落和定义正文还核对链接上下文。定义正文另受行首和缩进限制。表格必须保留行列、缩进和题注边界，
 代码正文必须保留原闭围栏。E6 拆合额外排除含脚注引用的段落。适合统一的是失败后的回退和提交顺序，
 这些不同的语法条件应继续独立。一个可单独复核的小例子是
-[段首的显式 `?^` 排除](../../../djot-incremental.el#L148)和[字符表中的同一字符](../../../djot.el#L679)重复。
+[段首的显式 `?^` 排除](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L126)和[字符表中的同一字符](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot.el#L670)重复。
 
 ## 各项优化是否值得保留
 
@@ -206,22 +206,22 @@ emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc -l ./djot-mode.elc
 | 修改已缓存定义正文中的粗体 | `djot--source-move-tail` 返回后 | 1 |
 | 删除闭围栏的最后一个字符 | `djot--edit-rebuilt-damage` 返回后 | 1 |
 
-两个版本各 8 次都能重试。已有 [ERT](../../../test/djot-tests.el#L3718) 覆盖区间拼接中断，
-另有[拆合及撤销](../../../test/djot-tests.el#L3739)、[未消费失效范围](../../../test/djot-tests.el#L3301)
-及[间接缓冲区](../../../test/djot-tests.el#L1967)测试。基线中其余中断点只用单独探针复核。
+两个版本各 8 次都能重试。已有 [ERT](../../../test/djot-tests.el#L3890) 覆盖区间拼接中断，
+另有[拆合及撤销](../../../test/djot-tests.el#L3911)、[未消费失效范围](../../../test/djot-tests.el#L3451)
+及[间接缓冲区](../../../test/djot-tests.el#L2109)测试。基线中其余中断点只用单独探针复核。
 没有模拟每条写入指令之间的退出、任意重入或交互窗口重绘失败。
 
 ## 重构复核
 
-4.2d 将段落范围判定移到 [`djot--edit-provisional-damage`](../../../djot-incremental.el#L61)。
-主模式不再读取前述四个变量。[通知测试](../../../test/djot-mode-tests.el#L461)在变更钩子执行时禁止刷新，
+4.2d 将段落范围判定移到 [`djot--edit-provisional-damage`](../../../djot-incremental.el#L122)。
+主模式不再读取前述四个变量。[通知测试](../../../test/djot-mode-tests.el#L472)在变更钩子执行时禁止刷新，
 核对缩窄下返回的范围，并检查预览后仍有一次待消费的重画通知。
 
-普通刷新由 [`djot--edit-refresh-ranges`](../../../djot-incremental.el#L827) 统一写回。
-只有失败后才尝试拆段。原 `djot--edit-replace-prose` 拆为[校验旧上下文](../../../djot-incremental.el#L728)、
-[准备替换结果](../../../djot-incremental.el#L744)和[提交](../../../djot-incremental.el#L779)。
+普通刷新由 [`djot--edit-refresh-ranges`](../../../djot-incremental.el#L1534) 统一写回。
+只有失败后才尝试拆段。原 `djot--edit-replace-prose` 拆为[校验旧上下文](../../../djot-incremental.el#L1299)、
+[准备替换结果](../../../djot-incremental.el#L1387)和[提交](../../../djot-incremental.el#L1436)。
 拆合成功时临时分配一个八槽向量，提交端一次解构，不保存在缓冲区中。
-[两次索引重排](../../../test/djot-tests.el#L3835)和[批量重读、完整重建](../../../test/djot-tests.el#L3863)
+[两次索引重排](../../../test/djot-tests.el#L4094)和[批量重读、完整重建](../../../test/djot-tests.el#L4122)
 的中断重试均已加入 ERT。两版重新执行上表的 8 个中断探针，结果一致。
 
 在 `7425f04` 与重构版上分别运行 [E4](../../../bench/bench-repaint.el) 和 [E6](../../../bench/bench-structure.el)

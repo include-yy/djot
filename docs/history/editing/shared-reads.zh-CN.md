@@ -107,7 +107,7 @@ python -B bench/e3.py --prototype --emacs emacs --output scratch/e3-run
 在 `djot-incremental.el` 内显式传入位置请求，沿用公开接口。与原型相比，
 同一段的多次待处理修改可以累计长度差。定义列表项被移出缓存后，更新其私有区间时
 无需复制后续的每个向量。中断时丢弃未完成的索引，下次查询独立读取。
-详见[编辑缓存](../../architecture.zh-CN.md#段落事件和区间共用一次读取)。
+详见[编辑缓存](../../architecture.zh-CN.md#块内源码路径)。
 
 以下命令在两个临时目录分别编译 `052ec6d` 和工作区，测量时不安装原型或计数 advice。
 读取次数另在插桩进程核对。路径、事件、HTML 和旧快照的验收与原型相同。

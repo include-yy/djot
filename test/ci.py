@@ -78,6 +78,9 @@ def main():
 
         run("snapshot", [*python, "spec/snapshot.py"])
         run("links", [*python, "spec/links.py"])
+        run("Markdown tests", [*python, "-m", "unittest", "discover", "-s", "test",
+                               "-p", "test_check_docs.py"])
+        run("Markdown links", [*python, "test/check_docs.py"])
         with tempfile.TemporaryDirectory(prefix="djot-install-") as package_dir:
             run("installed package", [*python, "test/release.py", "--emacs", env["EMACS"],
                                       "--output", package_dir])
@@ -123,7 +126,7 @@ def main():
         for pattern in ("*.el", "bench/*.el", "bench/*.py", "test/*.el", "test/*.cjs",
                         "test/fixtures/*.json", "test/corpus/*.py", "test/corpus/*.el",
                         "test/corpus/*.cjs", "test/corpus/*.rs", "test/corpus/*.html",
-                        "test/ci.py", "spec/*.py", "spec/*.md",
+                        "test/*.py", "spec/*.py", "spec/*.md",
                         "spec/clarifications/*.test", ".github/workflows/ci.yml",
                         "README.md", "LICENSE"):
             for path in ROOT.glob(pattern):
