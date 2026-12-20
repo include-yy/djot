@@ -89,6 +89,7 @@ python3 -B test/release.py
 | `C-c C-n`       | `djot-narrow-to-block` | 缩窄至当前顶层块（用 `C-x n w` 恢复）。                                    |
 | `C-c C-o`       | `djot-follow-link`     | 跟随光标处最内层的链接、图片或脚注；`M-,` 返回。                           |
 | `C-c C-l`       | `djot-insert-link`     | 插入 `[text](url)` 链接模板，或对选区包裹、改链、剥离链接。                |
+| `C-c '`         | `djot-edit-code-block` | 在对应语言的独立缓冲中编辑围栏代码块或原始块（`C-c '` / `C-c C-c` 写回关闭、`C-x C-s` 写回、`C-c C-k` 放弃）。 |
 | `C-c C-s b/e/c` | `djot-toggle-strong` 等 | 对选区或光标处包裹/切换 `*strong*`、`_emph_`、`` `code` ``（自动选反引号长度）。 |
 | `C-c C-s m/d/i` | `djot-toggle-mark` 等  | 对选区或光标处包裹/切换 `{=mark=}`、`{-del-}`、`{+ins+}`。                 |
 | `C-c C-s f / C` | `djot-insert-footnote` / `djot-insert-code-block` | 插入自动编号脚注并跳至文末定义（`M-,` 返回），或插入/包裹围栏代码块。 |
@@ -397,7 +398,7 @@ python3 -B test/ci.py
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 434 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 436 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 
@@ -445,8 +446,8 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
 核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
 
-- **M 阶段（`djot-mode` 体验补完）**　M1～M4（导航与上下文提示、CAPF 补全与代码块 `major-mode-remap` 联动、行内/块级编辑辅助与缩进、管道表格编辑）均已完成；下一步推进 M5 代码块独立编辑缓冲（`C-c '`）。
-- **E 阶段（渲染扩展与实时预览）**：渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
+- **M 阶段（`djot-mode` 体验补完，已完成）**　M1～M5（导航与上下文提示、CAPF 补全与代码块 `major-mode-remap` 联动、行内/块级编辑辅助与缩进、管道表格编辑、代码块专用编辑缓冲 `C-c '`）已全部收口。
+- **E 阶段（渲染扩展与实时预览）**：下一步推进渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
 - **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
 
 ## 许可

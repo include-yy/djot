@@ -68,6 +68,7 @@ Use \\[widen] to restore access to the whole buffer."
   "C-c C-n"     #'djot-narrow-to-block
   "C-c C-o"     #'djot-follow-link
   "C-c C-l"     #'djot-insert-link
+  "C-c '"       #'djot-edit-code-block
   "C-c C-s"     djot-style-map
   "C-c C-t"     djot-table-map
   "C-c C-c"     #'djot-toggle-checkbox
@@ -3312,6 +3313,421 @@ With prefix argument BEFORE, insert the new column to the left."
          (djot--table-render new-rows new-ncols prefix nl))
         (djot--table-goto-cell first-bol cur-row target-col)))))
 
+;;;; Dedicated code block editing
+
+(cl-defstruct (djot--src-session (:constructor djot--make-src-session))
+  "Active edit session linking a Djot code block and its edit buffer."
+  source edit-buf overlay
+  open-mark body-beg body-end close-mark
+  fence-char fence-len closed-p need-open-nl
+  line-prefix quote-prefix qdepth indent newline
+  source-tick window-config)
+
+(defvar-local djot--src-edit-sessions nil
+  "List of active `djot--src-session' records owned by this Djot buffer.")
+
+(defvar-local djot--src-edit-session nil
+  "The `djot--src-session' associated with this dedicated edit buffer.")
+
+(defvar-keymap djot-src-edit-mode-map
+  :doc "Keymap for `djot-src-edit-mode'."
+  "C-c '"   #'djot-src-edit-exit
+  "C-c C-c" #'djot-src-edit-exit
+  "C-c C-k" #'djot-src-edit-abort
+  "C-x C-s" #'djot-src-edit-save)
+
+(define-minor-mode djot-src-edit-mode
+  "Minor mode active in a dedicated Djot code block edit buffer."
+  :lighter " Djot-Src"
+  :keymap djot-src-edit-mode-map)
+
+(defun djot--src-edit-detach (session)
+  "Release overlays, markers and source registration for SESSION."
+  (when-let* ((ov (djot--src-session-overlay session)))
+    (delete-overlay ov)
+    (setf (djot--src-session-overlay session) nil))
+  (dolist (m (list (djot--src-session-open-mark session)
+                   (djot--src-session-body-beg session)
+                   (djot--src-session-body-end session)
+                   (djot--src-session-close-mark session)))
+    (when (markerp m) (set-marker m nil)))
+  (let ((src (djot--src-session-source session)))
+    (when (buffer-live-p src)
+      (with-current-buffer src
+        (setq djot--src-edit-sessions
+              (delq session djot--src-edit-sessions))))))
+
+(defun djot--src-edit-kill-hook ()
+  "Clean up source markers and overlays when killing an edit buffer."
+  (when djot--src-edit-session
+    (djot--src-edit-detach djot--src-edit-session)
+    (setq djot--src-edit-session nil)))
+
+(defun djot--src-edit-line-info (open-beg)
+  "Return (LINE-PREFIX QUOTE-PREFIX QDEPTH INDENT) for fence at OPEN-BEG."
+  (save-excursion
+    (goto-char open-beg)
+    (let* ((bol (line-beginning-position))
+           (qdepth 0)
+           (p bol)
+           (after-q bol))
+      (while (< p open-beg)
+        (while (and (< p open-beg) (djot--hspace-p (char-after p)))
+          (setq p (1+ p)))
+        (if (and (< p open-beg) (eq (char-after p) ?>))
+            (progn
+              (setq qdepth (1+ qdepth) p (1+ p))
+              (when (and (< p open-beg) (djot--hspace-p (char-after p)))
+                (setq p (1+ p)))
+              (setq after-q p))
+          (setq p open-beg)))
+      (let* ((line-prefix (buffer-substring-no-properties bol open-beg))
+             (quote-prefix (djot--quote-blank-prefix bol qdepth))
+             (indent (- open-beg after-q)))
+        (list line-prefix quote-prefix qdepth indent)))))
+
+(defun djot--src-edit-extract-body (body-beg body-end qdepth indent)
+  "Extract code lines from BODY-BEG..BODY-END stripping QDEPTH and INDENT."
+  (if (>= body-beg body-end)
+      ""
+    (let (lines
+          (ended-nl (eq (char-before body-end) ?\n)))
+      (save-excursion
+        (goto-char body-beg)
+        (let ((done nil))
+          (while (and (not done) (< (point) body-end))
+            (let* ((lstart (point))
+                   (lend (min (line-end-position) body-end))
+                   (cr (and (> lend lstart) (eq (char-before lend) ?\r)))
+                   (cend (if cr (1- lend) lend))
+                   (cstart (progn
+                             (goto-char lstart)
+                             (djot--skip-quote-prefixes qdepth cend)
+                             (point)))
+                   (rem indent))
+              (while (and (> rem 0) (< cstart cend)
+                          (djot--hspace-p (char-after cstart)))
+                (setq cstart (1+ cstart) rem (1- rem)))
+              (push (buffer-substring-no-properties cstart cend) lines)
+              (goto-char lstart)
+              (forward-line 1)
+              (when (or (= (point) lstart) (>= (point) body-end))
+                (setq done t))))))
+      (concat (mapconcat #'identity (nreverse lines) "\n")
+              (if ended-nl "\n" "")))))
+
+(defun djot--src-edit-select-mode (lang)
+  "Activate an appropriate major mode for LANG in the current edit buffer."
+  (let ((modes (djot--code-block-modes lang))
+        (activated nil))
+    (while (and modes (not activated))
+      (let ((mode (pop modes)))
+        (condition-case nil
+            (progn
+              (funcall mode)
+              (when (and (string-suffix-p "-ts-mode" (symbol-name mode))
+                         (null font-lock-defaults)
+                         (or (not (fboundp 'treesit-parser-list))
+                             (null (treesit-parser-list))))
+                (error "Tree-sitter grammar unavailable for %s" mode))
+              (setq activated t))
+          (error nil))))
+    (unless activated
+      (text-mode))))
+
+(defun djot--src-edit-max-fence-run (lines fence-char)
+  "Return the longest leading FENCE-CHAR run across LINES."
+  (let ((best 0))
+    (dolist (line lines)
+      (let ((i 0)
+            (len (length line)))
+        (while (and (< i len) (djot--hspace-p (aref line i)))
+          (setq i (1+ i)))
+        (let ((start i))
+          (while (and (< i len) (eq (aref line i) fence-char))
+            (setq i (1+ i)))
+          (when (> (- i start) best)
+            (setq best (- i start))))))
+    best))
+
+(defun djot--src-edit-format-body (text session)
+  "Format edited TEXT with SESSION prefixes and return (FORMATTED . MAX-RUN)."
+  (let* ((nl (djot--src-session-newline session))
+         (line-pre (djot--src-session-line-prefix session))
+         (quote-pre (djot--src-session-quote-prefix session))
+         (qdepth (djot--src-session-qdepth session))
+         (closed (djot--src-session-closed-p session))
+         (fchar (djot--src-session-fence-char session)))
+    (if (string-empty-p text)
+        (cons "" 0)
+      (let* ((had-nl (string-suffix-p "\n" text))
+             (trimmed (if had-nl (substring text 0 -1) text))
+             (lines (split-string trimmed "\n"))
+             (max-run (djot--src-edit-max-fence-run lines fchar))
+             (prefixed
+              (mapcar (lambda (line)
+                        (cond
+                         ((not (string-empty-p line))
+                          (concat line-pre line))
+                         ((> qdepth 0) quote-pre)
+                         (t "")))
+                      lines))
+             (joined (mapconcat #'identity prefixed nl)))
+        (cons (if (or closed had-nl) (concat joined nl) joined)
+              max-run)))))
+
+(defun djot--src-edit-code-block-at-point ()
+  "Return the fenced `code-block' or `raw-block' entry at point, or nil."
+  (let* ((bol (line-beginning-position))
+         (eol (line-end-position))
+         (path (save-excursion
+                 (goto-char (djot--line-probe-pos bol eol))
+                 (djot-source-path-at-point)))
+         found)
+    (dolist (entry path)
+      (when (memq (plist-get entry :type) '(code-block raw-block))
+        (setq found entry)))
+    found))
+
+(defun djot--src-edit-find-existing (open-beg)
+  "Return an existing live edit session in this buffer for OPEN-BEG, or nil."
+  (cl-find-if
+   (lambda (s)
+     (and (buffer-live-p (djot--src-session-edit-buf s))
+          (let ((m (djot--src-session-open-mark s)))
+            (and (markerp m) (eq (marker-position m) open-beg)))))
+   djot--src-edit-sessions))
+
+(defun djot-edit-code-block ()
+  "Edit the Djot fenced code or raw block at point in a dedicated buffer.
+Use \\[djot-src-edit-exit] to write changes back and close,
+\\[djot-src-edit-save] to write back without closing, or
+\\[djot-src-edit-abort] to discard changes."
+  (interactive "*")
+  (barf-if-buffer-read-only)
+  (save-match-data
+    (let ((cb (djot--src-edit-code-block-at-point)))
+      (unless cb
+        (user-error "No Djot code block at point"))
+      (let* ((open (plist-get cb :open))
+             (close (plist-get cb :close))
+             (open-beg (car open))
+             (open-end (cdr open))
+             (close-beg (car close))
+             (close-end (cdr close)))
+        (unless (and open-beg open-end)
+          (user-error "No Djot code block at point"))
+        (if-let* ((existing (djot--src-edit-find-existing open-beg)))
+            (pop-to-buffer (djot--src-session-edit-buf existing))
+          (let* ((open-eol (save-excursion
+                             (goto-char open-end)
+                             (line-end-position)))
+                 (need-open-nl (and (not close-beg) (>= open-eol (point-max))))
+                 (body-beg (if need-open-nl (point-max) (1+ open-eol)))
+                 (body-end (if close-beg
+                               (save-excursion
+                                 (goto-char close-beg)
+                                 (line-beginning-position))
+                             (plist-get cb :end)))
+                 (nl (if (and (> open-eol open-beg)
+                              (eq (char-before open-eol) ?\r))
+                         "\r\n" "\n"))
+                 (fence-str (buffer-substring-no-properties open-beg open-end))
+                 (fence (djot--code-fence-match fence-str))
+                 (fchar (or (nth 0 fence) ?\`))
+                 (flen (or (nth 1 fence) 3))
+                 (raw-lang (or (nth 2 fence) ""))
+                 (lang (if (and (eq (plist-get cb :type) 'raw-block)
+                                (string-prefix-p "=" raw-lang))
+                           (substring raw-lang 1)
+                         raw-lang)))
+            (unless (and (<= (point-min) open-beg)
+                         (<= (or close-end body-end) (point-max)))
+              (user-error "Code block extends outside the restriction"))
+            (pcase-let*
+                ((`(,line-pre ,quote-pre ,qdepth ,indent)
+                  (djot--src-edit-line-info open-beg))
+                 (body-text (djot--src-edit-extract-body
+                             body-beg body-end qdepth indent))
+                 (rel-line (if (and (>= (point) body-beg) (<= (point) body-end))
+                               (count-lines body-beg (line-beginning-position))
+                             0))
+                 (rel-col (if (and (>= (point) body-beg) (<= (point) body-end))
+                              (max 0 (- (current-column)
+                                        (string-width line-pre)))
+                            0))
+                 (src-buf (current-buffer))
+                 (wconfig (current-window-configuration))
+                 (ov (make-overlay open-beg (or close-end body-end)))
+                 (edit-name (format "*Djot Src %s[%s]*"
+                                    (buffer-name src-buf)
+                                    (if (string-empty-p lang) "text" lang)))
+                 (edit-buf (generate-new-buffer edit-name))
+                 (session (djot--make-src-session
+                           :source src-buf
+                           :edit-buf edit-buf
+                           :overlay ov
+                           :open-mark (copy-marker open-beg nil)
+                           :body-beg (copy-marker body-beg nil)
+                           :body-end (copy-marker body-end t)
+                           :close-mark (and close-beg
+                                            (copy-marker close-beg t))
+                           :fence-char fchar
+                           :fence-len flen
+                           :closed-p (not (null close-beg))
+                           :need-open-nl need-open-nl
+                           :line-prefix line-pre
+                           :quote-prefix quote-pre
+                           :qdepth qdepth
+                           :indent indent
+                           :newline nl
+                           :source-tick (buffer-chars-modified-tick)
+                           :window-config wconfig)))
+              (overlay-put ov 'face 'secondary-selection)
+              (push session djot--src-edit-sessions)
+              (with-current-buffer edit-buf
+                (insert body-text)
+                (djot--src-edit-select-mode lang)
+                (djot-src-edit-mode 1)
+                (setq djot--src-edit-session session)
+                (setq-local header-line-format
+                            (substitute-command-keys
+                             (concat
+                              "Djot code block: \\[djot-src-edit-exit] finish,"
+                              " \\[djot-src-edit-save] write back,"
+                              " \\[djot-src-edit-abort] abort")))
+                (add-hook 'kill-buffer-hook #'djot--src-edit-kill-hook nil t)
+                (goto-char (point-min))
+                (forward-line rel-line)
+                (move-to-column rel-col)
+                (set-buffer-modified-p nil))
+              (pop-to-buffer edit-buf))))))))
+
+(defun djot--src-edit-write-back (session)
+  "Write current edit buffer contents back into SESSION's Djot source buffer.
+Return the updated body start position in the source buffer."
+  (let* ((src (djot--src-session-source session))
+         (text (buffer-substring-no-properties (point-min) (point-max))))
+    (unless (buffer-live-p src)
+      (user-error "The Djot source buffer has been killed"))
+    (pcase-let ((`(,formatted . ,max-run)
+                 (djot--src-edit-format-body text session)))
+      (with-current-buffer src
+        (barf-if-buffer-read-only)
+        (unless (and (marker-buffer (djot--src-session-open-mark session))
+                     (marker-buffer (djot--src-session-body-beg session))
+                     (marker-buffer (djot--src-session-body-end session)))
+          (user-error "Code edit session is no longer attached"))
+        (unless (eq (buffer-chars-modified-tick)
+                    (djot--src-session-source-tick session))
+          (user-error "Source buffer was modified outside code edit"))
+        (let* ((open-pos (marker-position
+                          (djot--src-session-open-mark session)))
+               (bstart (marker-position (djot--src-session-body-beg session)))
+               (bend (marker-position (djot--src-session-body-end session)))
+               (cm (djot--src-session-close-mark session))
+               (close-pos (and cm (marker-position cm)))
+               (close-off (and close-pos (- close-pos bend)))
+               (need-nl (and (djot--src-session-need-open-nl session)
+                             (not (string-empty-p formatted))))
+               (nl (djot--src-session-newline session))
+               (payload (if need-nl (concat nl formatted) formatted))
+               (flen (djot--src-session-fence-len session))
+               (fchar (djot--src-session-fence-char session))
+               (delta (if (>= max-run flen) (1+ (- max-run flen)) 0))
+               (extra (and (> delta 0) (make-string delta fchar)))
+               (old-body (buffer-substring-no-properties bstart bend)))
+          (unless (and (<= (point-min) open-pos)
+                       (<= (or close-pos bend) (point-max)))
+            (user-error "Code block extends outside the restriction"))
+          (when (or (not (equal old-body payload)) (> delta 0))
+            (atomic-change-group
+              (save-excursion
+                (unless (equal old-body payload)
+                  (goto-char bstart)
+                  (delete-region bstart bend)
+                  (insert payload))
+                (let ((new-bend (+ bstart (length payload))))
+                  (when (> delta 0)
+                    (when close-off
+                      (goto-char (+ new-bend close-off))
+                      (insert extra))
+                    (goto-char open-pos)
+                    (insert extra)
+                    (setf (djot--src-session-fence-len session)
+                          (+ flen delta)))
+                  (let* ((new-bstart (+ bstart delta
+                                        (if need-nl (length nl) 0)))
+                         (final-bend (+ bstart delta (length payload))))
+                    (set-marker (djot--src-session-body-beg session)
+                                new-bstart)
+                    (set-marker (djot--src-session-body-end session)
+                                final-bend)
+                    (when cm
+                      (set-marker cm (+ final-bend close-off)))
+                    (when-let* ((ov (djot--src-session-overlay session)))
+                      (move-overlay ov open-pos
+                                    (if cm
+                                        (+ final-bend close-off
+                                           (djot--src-session-fence-len
+                                            session))
+                                      final-bend))))))))
+          (when need-nl
+            (setf (djot--src-session-need-open-nl session) nil))
+          (setf (djot--src-session-source-tick session)
+                (buffer-chars-modified-tick))
+          (marker-position (djot--src-session-body-beg session)))))))
+
+(defun djot-src-edit-save ()
+  "Write the current code block edit buffer back to its Djot source buffer."
+  (interactive)
+  (unless djot--src-edit-session
+    (user-error "Not in a Djot code block edit buffer"))
+  (djot--src-edit-write-back djot--src-edit-session)
+  (set-buffer-modified-p nil)
+  (message "Updated Djot code block"))
+
+(defun djot--src-edit-finish (session write-back)
+  "Close SESSION's edit buffer, writing back edits when WRITE-BACK is non-nil."
+  (let ((src (djot--src-session-source session))
+        (edit-buf (djot--src-session-edit-buf session))
+        (wconfig (djot--src-session-window-config session))
+        (rel-line (1- (line-number-at-pos)))
+        (rel-col (current-column))
+        (line-pre (djot--src-session-line-prefix session))
+        (body-start nil))
+    (when write-back
+      (setq body-start (djot--src-edit-write-back session)))
+    (setq djot--src-edit-session nil)
+    (djot--src-edit-detach session)
+    (when (buffer-live-p edit-buf)
+      (with-current-buffer edit-buf
+        (set-buffer-modified-p nil))
+      (kill-buffer edit-buf))
+    (when (buffer-live-p src)
+      (when (and wconfig (not noninteractive))
+        (ignore-errors (set-window-configuration wconfig)))
+      (pop-to-buffer src)
+      (when (and write-back body-start
+                 (<= (point-min) body-start (point-max)))
+        (goto-char body-start)
+        (forward-line rel-line)
+        (move-to-column (+ (string-width line-pre) rel-col))))))
+
+(defun djot-src-edit-exit ()
+  "Write edits back to the Djot source buffer and close the edit buffer."
+  (interactive)
+  (unless djot--src-edit-session
+    (user-error "Not in a Djot code block edit buffer"))
+  (djot--src-edit-finish djot--src-edit-session t))
+
+(defun djot-src-edit-abort ()
+  "Discard edits and close the Djot code block edit buffer."
+  (interactive)
+  (unless djot--src-edit-session
+    (user-error "Not in a Djot code block edit buffer"))
+  (djot--src-edit-finish djot--src-edit-session nil))
+
 (defun djot--mode-cleanup ()
   "Release the local Djot cache when leaving the mode."
   ;; The local kill hook survives a change of major mode.
@@ -3321,6 +3737,9 @@ With prefix argument BEFORE, insert the new column to the left."
   (remove-hook 'which-func-functions #'djot--current-heading-path t)
   (remove-hook 'eldoc-documentation-functions #'djot--eldoc-function t)
   (remove-hook 'completion-at-point-functions #'djot--completion-at-point t)
+  (dolist (session (copy-sequence djot--src-edit-sessions))
+    (djot--src-edit-detach session))
+  (setq djot--src-edit-sessions nil)
   (setq djot--code-fontify-cache nil)
   (when djot-incremental-mode
     (djot-incremental-mode -1)))

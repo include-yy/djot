@@ -3063,4 +3063,165 @@
       (should-error (djot-table-insert-column) :type 'buffer-read-only)
       (should-error (djot-table-delete-column) :type 'buffer-read-only))))
 
+(ert-deftest djot-mode-test-src-edit-roundtrip ()
+  "Edit Djot code and raw blocks in dedicated language buffers."
+  (let ((src (generate-new-buffer " *djot-m5-src*")))
+    (unwind-protect
+        (with-current-buffer src
+          (djot-mode)
+          (buffer-enable-undo)
+          (should (eq (key-binding (kbd "C-c '")) #'djot-edit-code-block))
+          ;; Top-level elisp block: save, edit again, exit, single-step undo.
+          (insert "{.demo}\n```elisp\n(setq x 1)\n```\n")
+          (undo-boundary)
+          (goto-char 1)
+          (search-forward "x ")
+          (djot-edit-code-block)
+          (let ((edit-buf (current-buffer)))
+            (should (derived-mode-p 'emacs-lisp-mode))
+            (should djot-src-edit-mode)
+            (should (eq (key-binding (kbd "C-c '")) #'djot-src-edit-exit))
+            (should (eq (key-binding (kbd "C-c C-c")) #'djot-src-edit-exit))
+            (should (eq (key-binding (kbd "C-c C-k")) #'djot-src-edit-abort))
+            (should (eq (key-binding (kbd "C-x C-s")) #'djot-src-edit-save))
+            (should (equal (buffer-string) "(setq x 1)\n"))
+            (should (looking-at "1"))
+            ;; Re-entering on the same block reuses the existing edit buffer.
+            (with-current-buffer src
+              (djot-edit-code-block)
+              (should (eq (current-buffer) edit-buf)))
+            (delete-char 1)
+            (insert "2")
+            (djot-src-edit-save)
+            (should (buffer-live-p edit-buf))
+            (should-not (buffer-modified-p edit-buf))
+            (with-current-buffer src
+              (should (equal (buffer-string)
+                             "{.demo}\n```elisp\n(setq x 2)\n```\n")))
+            (goto-char (point-max))
+            (insert "(+ x 3)\n")
+            (djot-src-edit-exit)
+            (should-not (buffer-live-p edit-buf)))
+          (should (eq (current-buffer) src))
+          (should-not djot--src-edit-sessions)
+          (should (equal (buffer-string)
+                         "{.demo}\n```elisp\n(setq x 2)\n(+ x 3)\n```\n"))
+          ;; Blockquoted and indented block restores `>' and indent cleanly.
+          (erase-buffer)
+          (insert "> - item\n>\n>   ```python\n"
+                  ">   def f():\n>       return 1\n>\n>   f()\n>   ```\n")
+          (undo-boundary)
+          (goto-char 1)
+          (search-forward "return")
+          (djot-edit-code-block)
+          (should (equal (buffer-string) "def f():\n    return 1\n\nf()\n"))
+          (goto-char (point-min))
+          (search-forward "1")
+          (replace-match "42")
+          (djot-src-edit-exit)
+          (undo-boundary)
+          (should (equal (buffer-string)
+                         (concat "> - item\n>\n>   ```python\n"
+                                 ">   def f():\n>       return 42\n>\n"
+                                 ">   f()\n>   ```\n")))
+          (undo 1)
+          (should (string-search "return 1" (buffer-string)))
+          ;; Empty block and raw HTML block work, and inner fences widen safely.
+          (erase-buffer)
+          (insert "```djot\n```\n\n```=html\n<b>hi</b>\n```\n")
+          (goto-char 1)
+          (djot-edit-code-block)
+          (should (equal (buffer-string) ""))
+          (insert "```py\n1\n```\n")
+          (djot-src-edit-exit)
+          (should (string-prefix-p "````djot\n```py\n1\n```\n````\n"
+                                   (buffer-string)))
+          (goto-char 1)
+          (search-forward "<b>")
+          (djot-edit-code-block)
+          (should (derived-mode-p 'html-mode))
+          (goto-char (point-min))
+          (search-forward "hi")
+          (replace-match "ok")
+          (djot-src-edit-exit)
+          (should (string-search "```=html\n<b>ok</b>\n```\n" (buffer-string)))
+          ;; Unclosed fence at EOF without trailing newline.
+          (erase-buffer)
+          (insert "```elisp")
+          (goto-char 3)
+          (djot-edit-code-block)
+          (insert "(+ 1 2)")
+          (djot-src-edit-exit)
+          (should (equal (buffer-string) "```elisp\n(+ 1 2)")))
+      (when (buffer-live-p src)
+        (with-current-buffer src
+          (dolist (s (copy-sequence djot--src-edit-sessions))
+            (when (buffer-live-p (djot--src-session-edit-buf s))
+              (kill-buffer (djot--src-session-edit-buf s)))))
+        (kill-buffer src)))))
+
+(ert-deftest djot-mode-test-src-edit-guards-and-cleanup ()
+  "Verify abort, concurrent edit guard, mode cleanup and read-only checks."
+  (let ((src (generate-new-buffer " *djot-m5-guard*")))
+    (unwind-protect
+        (with-current-buffer src
+          (djot-mode)
+          (insert "Plain text\n\n```elisp\n(+ 1 2)\n```\n")
+          ;; Refuses outside a code block.
+          (goto-char 1)
+          (should-error (djot-edit-code-block) :type 'user-error)
+          ;; Abort discards edits and cleans up overlay & session.
+          (search-forward "(+ 1 2)")
+          (djot-edit-code-block)
+          (let ((edit-buf (current-buffer)))
+            (insert "; discarded\n")
+            (djot-src-edit-abort)
+            (should-not (buffer-live-p edit-buf)))
+          (should (eq (current-buffer) src))
+          (should-not djot--src-edit-sessions)
+          (should (null (overlays-in (point-min) (point-max))))
+          (should (equal (buffer-string)
+                         "Plain text\n\n```elisp\n(+ 1 2)\n```\n"))
+          ;; Concurrent edit to source rejects write-back without losing work.
+          (goto-char 1)
+          (search-forward "(+ 1 2)")
+          (djot-edit-code-block)
+          (let ((edit-buf (current-buffer)))
+            (insert "; kept\n")
+            (with-current-buffer src
+              (goto-char 1)
+              (insert "!"))
+            (should-error (djot-src-edit-exit) :type 'user-error)
+            (should (buffer-live-p edit-buf))
+            (kill-buffer edit-buf))
+          (with-current-buffer src
+            (should-not djot--src-edit-sessions)
+            (should (null (overlays-in (point-min) (point-max))))
+            ;; Switching major mode detaches active sessions and overlays.
+            (goto-char 1)
+            (search-forward "(+ 1 2)")
+            (djot-edit-code-block)
+            (let ((edit-buf (current-buffer)))
+              (with-current-buffer src
+                (should (= (length djot--src-edit-sessions) 1))
+                (text-mode)
+                (should-not djot--src-edit-sessions)
+                (should (null (overlays-in (point-min) (point-max)))))
+              (with-current-buffer edit-buf
+                (should-error (djot-src-edit-save) :type 'user-error))
+              (kill-buffer edit-buf))
+            ;; Read-only guard.
+            (set-buffer src)
+            (djot-mode)
+            (goto-char 1)
+            (search-forward "(+ 1 2)")
+            (let ((buffer-read-only t))
+              (should-error (djot-edit-code-block) :type 'buffer-read-only))))
+      (when (buffer-live-p src)
+        (with-current-buffer src
+          (dolist (s (copy-sequence djot--src-edit-sessions))
+            (when (buffer-live-p (djot--src-session-edit-buf s))
+              (kill-buffer (djot--src-session-edit-buf s)))))
+        (kill-buffer src)))))
+
 ;;; djot-mode-tests.el ends here
