@@ -3,12 +3,12 @@
 ## 接手时
 
 1. 先看 `git status --short --branch` 和 `git log -3 --oneline`，区分已有改动和本次工作。保留用户未提交的文件。
-2. 读[当前开发清单](docs/roadmap3.zh-CN.md)的“下一项”和对应验收条件（第一、二轮清单已分别归档于[roadmap.zh-CN.md](docs/roadmap.zh-CN.md)和[roadmap2.zh-CN.md](docs/roadmap2.zh-CN.md)）。用户说“继续”时，按清单一次推进一项。用户另有指定时按当次要求做。
-3. 改接口前看 [README](README.md)，改解析器或编辑缓存前看[维护者架构指南](docs/architecture.zh-CN.md)相关章节。若本地有 `scratch/HANDOFF.md`，它是早期实验记录，当前行为以源码和测试为准。
+2. 读[当前开发清单](docs/roadmap3.md)的“下一项”和对应验收条件（第一、二轮清单已分别归档于[roadmap.md](docs/roadmap.md)和[roadmap2.md](docs/roadmap2.md)）。用户说“继续”时，按清单一次推进一项。用户另有指定时按当次要求做。
+3. 改接口前看 [README](README.md)，改解析器或编辑缓存前看[维护者架构指南](docs/architecture.md)相关章节。若本地有 `scratch/HANDOFF.md`，它是早期实验记录，当前行为以源码和测试为准。
 
-追查代码由来时，先看[提交索引](docs/history/provenance.zh-CN.md)和[复核原则](docs/roadmap.zh-CN.md#复核原则)。区分当时的说明、今天复现的行为和对原始动机的推断。
+追查代码由来时，先看[提交索引](docs/history/provenance.md)和[复核原则](docs/roadmap.md#复核原则)。区分当时的说明、今天复现的行为和对原始动机的推断。
 
-需要复核早、中、晚期代表性改动时，从仓库根目录运行 `python -B test/replay/handoff.py`。参阅[交接走查](docs/history/origins/handoff.zh-CN.md)区分本地实测与历史记录。
+需要复核早、中、晚期代表性改动时，从仓库根目录运行 `python -B test/replay/handoff.py`。参阅[交接走查](docs/history/origins/handoff.md)区分本地实测与历史记录。
 
 ## 目录约定
 
@@ -16,7 +16,7 @@
 
 - 根目录放核心解析器 [djot.el](djot.el)、HTML 渲染器 [djot-html.el](djot-html.el)、可选缓存 [djot-incremental.el](djot-incremental.el) 和主模式 [djot-mode.el](djot-mode.el)，直接用 `-L .` 加载。
 - [test/](test/README.md) 放 ERT 和差分测试，入口为 [djot-tests.el](test/djot-tests.el)、[djot-mode-tests.el](test/djot-mode-tests.el)、[djot-invariants.el](test/djot-invariants.el)、[djot-spec.el](test/djot-spec.el) 和 [djot-guide.el](test/djot-guide.el)。`test/fixtures/` 放固定样本，[test/corpus/](test/corpus/README.md#文件清单) 放大规模差分工具和快照。
-- [spec/](spec/README.md) 保存当前语法快照、许可和[章节对应表](spec/conformance.zh-CN.md)。上游原件逐字节保存，保留行尾空格。语法指南示例与 `.test` 分开验证，已知差异见[指南测试说明](spec/README.md#语法指南示例)。升级时按[升级流程](spec/README.md#升级流程)生成候选快照。
+- [spec/](spec/README.md) 保存当前语法快照、许可和[章节对应表](spec/conformance.md)。上游原件逐字节保存，保留行尾空格。语法指南示例与 `.test` 分开验证，已知差异见[指南测试说明](spec/README.md#语法指南示例)。升级时按[升级流程](spec/README.md#升级流程)生成候选快照。
 - [bench/](bench/README.md) 放性能基准。[docs/](docs/) 放架构指南与开发清单，`docs/history/` 放历史记录、数据和图表。
 - 增删、改名或移动 `test/`、`bench/` 下的文件时，同步更新对应清单。语料目录单列在 `test/corpus/README.md`，其余测试列在 `test/README.md`，基准列在 `bench/README.md`。每个文件在清单首列用 `[相对路径](相对路径)` 登记一次，由 [test/test_inventory.py](test/test_inventory.py) 核对。
 - `scratch/` 放本地实验和预览，已被 Git 忽略。新检出可能没有这个目录。
@@ -31,7 +31,7 @@
 
 ## 按改动选择验证
 
-- **Lisp 代码**　从仓库根目录按[验证命令](docs/architecture.zh-CN.md#验证修改)分别加载源码和字节码跑 ERT，并严格编译。显式指定 `.el` 或 `.elc`，避免读到旧字节码。
+- **Lisp 代码**　从仓库根目录按[验证命令](docs/architecture.md#验证修改)分别加载源码和字节码跑 ERT，并严格编译。显式指定 `.el` 或 `.elc`，避免读到旧字节码。
 - **语法与渲染**　跑相关回归用例，再用 `python test/corpus/check.py` 检查工作区。`--baseline` 从 Git 读取历史版本 `1fab2fd`，不能验证当前修改。保留固定种子、输入顺序和重复项。参考[语料复现指南](test/corpus/README.md)和[上游测试说明](README.md#运行测试与基准)。
 - **性能与复杂度**　使用 [bench-scaling.el](bench/bench-scaling.el) 测量增长。长标签、宽表编辑后查路径和分阶段重建用 [bench-research.el](bench/bench-research.el)，参见[运行方法](bench/README.md#第四轮代表性负载)。可比计时局部设置 64 MiB GC 阈值，核对计时期间没有 GC。不要修改调用者的运行时 GC 策略。报告输入规模、耗时、分配量和对照版本。
 - **规范与索引**　运行 `python spec/snapshot.py` 和 `python spec/links.py`。定义行号变动时运行 `python spec/links.py --refresh` 并检查差异。符号改名和规范章节变动需手工审查映射。
@@ -56,6 +56,6 @@ if (-not $emacs) { throw '请设置 EMACS 或配置本地 djot.emacs' }
 
 ## 收尾与交接
 
-- 只在[当前开发清单](docs/roadmap3.zh-CN.md)维护进度。通过验收后勾选，写下日期、验证结果或提交号，并同步更新“下一项”。未完成时记录阻塞原因和可复现步骤。不要把后续任务需要的证据只留在聊天或临时目录里。
+- 只在[当前开发清单](docs/roadmap3.md)维护进度。通过验收后勾选，写下日期、验证结果或提交号，并同步更新“下一项”。未完成时记录阻塞原因和可复现步骤。不要把后续任务需要的证据只留在聊天或临时目录里。
 - 向用户说明改动、验证范围、回退和未验证项，区分本地测试与远程 CI。按用户要求提交或推送，提交与推送分开处理。
 - 暂存时逐项核对路径。`scratch/HANDOFF.md`、`scratch/`、本地研究或预览 HTML 和编译产物不随常规改动提交。保留 `codex/event-vector` 实验分支及其关联工作区用于对照。

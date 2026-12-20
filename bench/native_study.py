@@ -3,7 +3,7 @@
 
 For the reviewed source only. Some variants bypass advice or suppress
 type checks. Never load experimental artifacts into an interactive Emacs.
-See docs/history/parser/native-study.zh-CN.md for the baselines and limitations.
+See docs/history/parser/native-study.md for the baselines and limitations.
 """
 
 import argparse

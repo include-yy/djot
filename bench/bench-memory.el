@@ -6,7 +6,7 @@
 
 ;; Run from the repository root in a fresh batch process.  Use bytecode
 ;; for cumulative allocations and explicit source for the lifetime probes.
-;; See docs/history/parser/cache-space.zh-CN.md for the commands and units.
+;; See docs/history/parser/cache-space.md for the commands and units.
 
 ;;; Code:
 

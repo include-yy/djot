@@ -76,13 +76,13 @@ python -B test/corpus/tri_diff.py --with-spec --legacy-filters --s1-fuzz
 
 EQ 表示三方一致。B1 表示仅 djot.el 不同，B2a 表示仅 jotdown 不同，
 B2b 表示仅 djot.js 不同，B2c 表示三方各异。分类只反映输出关系。
-例如 `0.` 在另外两家都丢失了起始值，需结合[补漏规范](../../spec/clarifications.zh-CN.md)
+例如 `0.` 在另外两家都丢失了起始值，需结合[补漏规范](../../spec/clarifications.md)
 判断。上游期望值由 [ERT](../djot-spec.el) 独立校验。
 
 ### 第三轮反馈变异的复现边界
 
 S1 的 4,124 份公开输入**完整可复现**，固定顺序由单测校验。
-第三轮专项 J3 的[反馈变异](../../docs/history/quality-audit-3/feedback.zh-CN.md)
+第三轮专项 J3 的[反馈变异](../../docs/history/quality-audit-3/feedback.md)
 **部分可复现**。[归档](../../docs/history/quality-audit-3/feedback.json)含 13 对代表性输入、
 词条修复改变的 57 份原文，以及实验种子和摘要。以下 Bash 命令重放保留下来的文本。
 

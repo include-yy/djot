@@ -1,6 +1,6 @@
 # 基准与历史实验复跑索引
 
-从仓库根目录运行。先按用途选入口。当前算法的成本见[复杂度说明](../docs/complexity.zh-CN.md)，
+从仓库根目录运行。先按用途选入口。当前算法的成本见[复杂度说明](../docs/complexity.md)，
 旧版的输入、原始数据与结论见[历史索引](../docs/history/README.md)。
 
 ## 使用约定
@@ -42,7 +42,7 @@
 | [bench-research.el](bench-research.el) | 完整可复现 | [第四轮代表性负载](#第四轮代表性负载)在当前实现上复测长标签、宽表和分阶段重建，支持可选的真实文件。 |
 
 以下主线命令使用已严格编译的文件。可先运行本地 CI 生成字节码。
-单独编译时参照[架构指南](../docs/architecture.zh-CN.md#验证修改)显式加载相同版本的模块。
+单独编译时参照[架构指南](../docs/architecture.md#验证修改)显式加载相同版本的模块。
 
 ```bash
 emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./bench/bench-scaling.elc -f djot-bench-scaling
@@ -75,17 +75,17 @@ run_djot_research --input spec/djot/doc/syntax.md --table-at 13505
 计时外单独测一次分配。计数器未通过已知分配探针时显示 `NA`。
 MPS 下计数器和回收统计可能不反映后台工作，不能据此推断没有分配或回收。
 
-1. **[长标签](../docs/history/quality-audit-4/hotspots.zh-CN.md#复核后修正长标签区间)**
+1. **[长标签](../docs/history/quality-audit-4/hotspots.md#复核后修正长标签区间)**
    每份输入计时六次全量解析，另做预热和分配探针。链接定义、脚注定义、脚注引用、隐式链接分别对应
    `def`、`fndef`、`fnref`、`implicit`。每种有五组输入。
    `en`、`zh` 使用 1,411 字符标签，重复 64 次。`mixed` 在英文组前加中文，让英文标签位于
    多字节源串中。`short-zh` 与 `fold-zh` 各重复 2,048 次，分别使用 `中文abc` 与 `中文   abc`。
-2. **[表格定位](../docs/history/quality-audit-4/hotspots.zh-CN.md#同次表格编辑与定位)**
+2. **[表格定位](../docs/history/quality-audit-4/hotspots.md#同次表格编辑与定位)**
    在 384 列、四个数据行的热缓存中插入 `x` 后立即查路径，删除后再查。
    `fused` 直接查，`separate` 先做无路径请求的缓存刷新，再独立定位。
    六轮交替顺序，每个窗口含一对插删，时间和分配均折算为单步。计时外断言两次编辑
    分别触发两次或四次表格展开，并核对局部命中、冷路径、全文事件及旧快照。
-3. **[重建分解](../docs/history/quality-audit-4/rebuild.zh-CN.md)**
+3. **[重建分解](../docs/history/quality-audit-4/rebuild.md)**
    用同一宽表、2,048 个短段落和 48 节带深层列表、div、引用、脚注及 128 列表格的混合文档。
    在文首加控制标题并交替插删，钩子在计时外。每次确认真实刷新换了缓存并消费重绘区间。
    分别取 12 次测量的中位数。`p1` 含缓冲区复制、脚注前缀检测与建解析器。
@@ -153,8 +153,8 @@ python -B bench/e0.py --synthetic-only --output scratch/e0.csv
 |---|---|---|
 | [guide_history.py](guide_history.py) | 完整可复现 | `ed53e29`，`python -B bench/guide_history.py --cycles 2 --output scratch/guide.csv 1fab2fd 3dc0b1f`。三份指南，核对两条 HTML 路径，保存版本、耗时、分配和输出摘要。 |
 | [bench-phases.el](bench-phases.el) | 完整可复现 | 同一检出，`python -B bench/guide_history.py --phases --cycles 2 --output scratch/phases 1fab2fd 3dc0b1f`。核对阶段时间加和，输出 `timings.csv` 和 `counts.csv`。 |
-| [bench-isolate.el](bench-isolate.el) | 完整可复现 | `0275f77`，按[隔离步骤](../docs/history/parser/guide-isolation.zh-CN.md#复现)导出 `3dc0b1f` 核心并调用 `djot-bench-isolate-check`、`djot-bench-isolate`。验证替换点和输出，估算省略指定工作时的潜在收益上界。 |
-| [native_study.py](native_study.py) | 完整可复现 | `ed53e29`，`python -B bench/native_study.py --cycles 4 --output scratch/native`。按 SHA-256 检查由 `fdf6ce2` 复原的源码，生成[原生变体测量与转储统计](../docs/history/parser/native-study.zh-CN.md#默认-gc输出与复现)。原实验使用 Emacs 32.0.50、libgccjit 16.2.0。 |
+| [bench-isolate.el](bench-isolate.el) | 完整可复现 | `0275f77`，按[隔离步骤](../docs/history/parser/guide-isolation.md#复现)导出 `3dc0b1f` 核心并调用 `djot-bench-isolate-check`、`djot-bench-isolate`。验证替换点和输出，估算省略指定工作时的潜在收益上界。 |
+| [native_study.py](native_study.py) | 完整可复现 | `ed53e29`，`python -B bench/native_study.py --cycles 4 --output scratch/native`。按 SHA-256 检查由 `fdf6ce2` 复原的源码，生成[原生变体测量与转储统计](../docs/history/parser/native-study.md#默认-gc输出与复现)。原实验使用 Emacs 32.0.50、libgccjit 16.2.0。 |
 
 `guide_history.py` 默认比较 `1fab2fd` 至 `3dc0b1f` 的八个指定版本。脚本从每版只取 `djot.el`，
 不能直接加入自 `720d0ad` 起拆出 `djot-html.el` 的版本。至少选两版。奇数个版本需
@@ -162,7 +162,7 @@ python -B bench/e0.py --synthetic-only --output scratch/e0.csv
 起的单遍容器栈。隔离替身和原生变体只在独立批处理进程使用，计时外的 ERT 与全语料检查见原报告。
 
 `bench-memory.el` 的 `djot-bench-memory-inline` 和 `djot-bench-memory-indexes` 按旧源码文本插入采样点。
-在支持线程的 Emacs 上检出 `a4da5aa`，按[生存期复测](../docs/history/parser/cache-space.zh-CN.md#复现)
+在支持线程的 Emacs 上检出 `a4da5aa`，按[生存期复测](../docs/history/parser/cache-space.md#复现)
 运行这两个入口，观察峰值与回收后仍存活的对象。不要把历史槽数套到当前结构。
 
 ### 源码范围、增量编辑与查询
@@ -171,7 +171,7 @@ python -B bench/e0.py --synthetic-only --output scratch/e0.csv
 |---|---|---|
 | [ranges.py](ranges.py)、[bench-ranges.el](bench-ranges.el) | 完整可复现 | `daedbaa`，`python -B bench/ranges.py --output scratch/ranges.csv`。在 `111a029` 的行内解析器插桩，比较宽、深合成块与指南的建索引、查点和编辑。 |
 | [e0.py](e0.py)、[bench-e0.el](bench-e0.el) | 完整可复现 | `71b0efa`，见上方合成组。去掉 `--synthetic-only` 可加博客。固定 `e7c91dc`，比较整段、事件与按项复用，核对事件和源码。 |
-| [bench-definitions.el](bench-definitions.el) | 完整可复现 | `1b448d1`，按[定义列表复测](../docs/history/editing/definition-edits.zh-CN.md#复测)运行 `djot-bench-definitions`。合成 1 KiB 单元，核对首、中、末项重读范围与重绘量。 |
+| [bench-definitions.el](bench-definitions.el) | 完整可复现 | `1b448d1`，按[定义列表复测](../docs/history/editing/definition-edits.md#复测)运行 `djot-bench-definitions`。合成 1 KiB 单元，核对首、中、末项重读范围与重绘量。 |
 | [copies.py](copies.py)、[bench-copies.el](bench-copies.el) | 完整可复现 | `052ec6d`，`python -B bench/copies.py --output scratch/copies`。对照 `1b448d1`，核对合成容器和博客的输出，分别记录复制、分配和连续编辑。 |
 | [e3.py](e3.py)、[bench-e3.el](bench-e3.el)、[e3-prototype.el](e3-prototype.el) | 完整可复现 | `8eb2b14`，`python -B bench/e3.py --output scratch/e3`。加 `--prototype` 在另一输出目录复测旧 advice。对照 `052ec6d`，从博客与合成输入核对读取次数、路径和高亮。 |
 | [repaint.py](repaint.py)、[bench-repaint.el](bench-repaint.el) | 完整可复现 | `3de0711`，`python -B bench/repaint.py --output scratch/paint`。对照 `3193095`，用博客和定义列表核对通知、重绘范围与连续编辑。 |
@@ -190,7 +190,7 @@ python -B bench/e0.py --synthetic-only --output scratch/e0.csv
 
 ### GC 与平台实验
 
-下表除独立暂停探针外都使用博客。见[同源构建步骤](../docs/history/emacs-gc/gc-study.zh-CN.md#复现)。
+下表除独立暂停探针外都使用博客。见[同源构建步骤](../docs/history/emacs-gc/gc-study.md#复现)。
 原实验为 Windows x64、MSYS2 UCRT64、Emacs 32.0.50（源码 `0ce5e0d`）。
 将 `CLASSIC`、`MPS` 替换为同一份源码分别用 `--without-mps`、`--with-mps` 构建的可执行文件。
 原生组还需匹配的 libgccjit，`INSTALLED` 表示原版 MPS 安装目录下的 `emacs.exe`。
@@ -206,11 +206,11 @@ M6、M7 的模块清单和加载校验包含旧 `djot--read-blocks` 等符号，
 | [gc_idle.py](gc_idle.py)、[bench-gc-idle.el](bench-gc-idle.el) | 完整可复现 | `8290080`，`python -B bench/gc_idle.py --classic CLASSIC --mps MPS --output scratch/m3`。对比暂停目标、空闲计时器与增量步长。 |
 | [gc_space.py](gc_space.py)、[bench-gc-space.el](bench-gc-space.el) | 完整可复现 | `36c5bb5`，`python -B bench/gc_space.py --classic CLASSIC --mps MPS --output scratch/m4`。测量打开、着色、编辑和关闭后的内存。 |
 | [gc_gen.py](gc_gen.py)、[bench-gc-gen.el](bench-gc-gen.el) | 完整可复现 | `7d65fbc`，`python -B bench/gc_gen.py --classic CLASSIC --mps MPS --output scratch/m5`。核对分配、存活与晋升，另有 `--chains` 和 `--lifetimes`。 |
-| [gc_allocator.py](gc_allocator.py)、[bench-gc-allocator.el](bench-gc-allocator.el) | 部分可复现 | `7d65fbc`，`python -B bench/gc_allocator.py --classic CLASSIC --installed INSTALLED --mi MI --output scratch/m5a`。原装 MPS 与私有 mimalloc 构建的[分配器对照](../docs/history/emacs-gc/gc-allocator.zh-CN.md#复现)另需 `MI` 对应的私有源码 `103f38c`。可核对已归档摘要和数据。 |
+| [gc_allocator.py](gc_allocator.py)、[bench-gc-allocator.el](bench-gc-allocator.el) | 部分可复现 | `7d65fbc`，`python -B bench/gc_allocator.py --classic CLASSIC --installed INSTALLED --mi MI --output scratch/m5a`。原装 MPS 与私有 mimalloc 构建的[分配器对照](../docs/history/emacs-gc/gc-allocator.md#复现)另需 `MI` 对应的私有源码 `103f38c`。可核对已归档摘要和数据。 |
 | [gc_native.py](gc_native.py) | 完整可复现 | `3ca35be`，`python -B bench/gc_native.py --classic CLASSIC --mps MPS --output scratch/m6`。核对字节码、原生实际加载路径，输出四组运行结果与校验摘要。 |
 | [gc_soak.py](gc_soak.py)、[bench-gc-soak.el](bench-gc-soak.el) | 完整可复现 | `3083a70`，`python -B bench/gc_soak.py --classic CLASSIC --mps MPS --output scratch/m7`。需要 GUI，`--smoke` 可缩短回放，检查长时编辑与对象释放。 |
 | [gc_pause.py](gc_pause.py)、[bench-mps-pause.el](bench-mps-pause.el) | 完整可复现 | `3083a70`，`python -B bench/gc_pause.py --mps MPS --output scratch/pause`。不加载 Djot，独立对比两种列表存活窗口，输出暂停 CSV。 |
 
 Windows 分配器的 `--arena`、`--ucrt` 选项需要另建对照程序。
-[W6 长时实验](../docs/history/emacs-gc/w6-soak.zh-CN.md)的本机驱动和私有补丁也未随仓库分发。
+[W6 长时实验](../docs/history/emacs-gc/w6-soak.md)的本机驱动和私有补丁也未随仓库分发。
 没有这些材料时，只能检查报告和归档 CSV，不能由同名输出推断重跑成功。

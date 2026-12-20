@@ -7,14 +7,14 @@
 
 | 对象 | 当前基准 | 本地内容 |
 |---|---|---|
-| djot.el | `0.1.0` | [核心实现](../djot.el) · [章节、实现与测试对应表](conformance.zh-CN.md) · [自维护补漏规范（Clarified Profile）](clarifications.zh-CN.md) |
+| djot.el | `0.1.0` | [核心实现](../djot.el) · [章节、实现与测试对应表](conformance.md) · [自维护补漏规范（Clarified Profile）](clarifications.md) |
 | [jgm/djot](https://github.com/jgm/djot/tree/d77f8a0cbea6785c42b3e2b03463195b5ca6f7c7) | `d77f8a0` | [项目说明](djot/README.md) · [语法正文](djot/doc/syntax.md) · [带 HTML 输出的指南](djot/doc/syntax.html) · [变更记录](djot/changelog.md) · [速查表](djot/doc/cheatsheet.md) · [Markdown 用户入门](djot/doc/quickstart-for-markdown-users.md) |
 | [jgm/djot.js](https://github.com/jgm/djot.js/tree/f39060e169cb51c8c7e457504e9299583cdb543f) | `0.3.2`，`f39060e` | [项目说明](djot.js/README.md) · [变更记录](djot.js/CHANGELOG.md) · [全部 .test 文件](djot.js/test/) · [TypeScript 测试](djot.js/src/) · [JavaScript AST 的 JSON Schema](djot.js/djot-schema.json) |
 
 上游的语法变更记录包含尚未发布的修改。`0.3.2` 是参考实现的包版本。
 判定语法行为时先查同一快照的正文和变更记录，再看对应的测试与实现。
-遇到表述不清或上游实现相互冲突时，在[补漏规范](clarifications.zh-CN.md)记录输入、输出和选择理由，
-用[配套样例](clarifications/)锁定裁决。[章节对应表](conformance.zh-CN.md)用于定位实现和测试。
+遇到表述不清或上游实现相互冲突时，在[补漏规范](clarifications.md)记录输入、输出和选择理由，
+用[配套样例](clarifications/)锁定裁决。[章节对应表](conformance.md)用于定位实现和测试。
 Schema 描述 djot.js 的 AST，djot.el 对外提供[事件流](../README.md#公开接口)。
 
 两份上游材料均保留原始 MIT 许可及版权声明，见 [djot/LICENSE](djot/LICENSE)
@@ -25,7 +25,7 @@ Schema 描述 djot.js 的 AST，djot.el 对外提供[事件流](../README.md#公
   和[样式表](djot/doc/syntax.css)。上游用 Pandoc 和外部 `djot` 命令生成页面。
   离线测试直接读取发布的 HTML，无需重建。若要实验生成步骤，请在单独的上游检出中操作。
 - `djot.js/` 共 43 个文件，含 26 份功能样本和 13 个 TypeScript 测试源文件。
-  [移植清单](typescript-tests.zh-CN.md)逐一说明当前验证范围及移植建议。
+  [移植清单](typescript-tests.md)逐一说明当前验证范围及移植建议。
   这里只保存测试原件，不包含运行这些测试所需的上游实现或 Jest 环境。
 
 ## 离线验证
@@ -42,7 +42,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-spec.el \
 
 第一条命令核对包版本、仓库标识、提交格式、文件集合、SHA-256 和样例分类。
 第二条命令检查 39 个语法章节的顺序、实现和测试符号、行号、指南示例范围、TypeScript 清单，以及
-[自维护补漏规范](clarifications.zh-CN.md)与 `clarifications/*.test` 的双向索引。
+[自维护补漏规范](clarifications.md)与 `clarifications/*.test` 的双向索引。
 ERT 默认读取本地快照与自维护补漏套件。复现基准时请清除指向其他目录的 `DJOT_TEST_DIR`。
 上述步骤不需要 Node.js、网络或其他项目的检出。
 
@@ -141,7 +141,7 @@ DJOT_TEST_DIR=../djot-candidate/djot.js/test \
 `DJOT_TEST_DIR` 仅切换功能样本。替换快照后还要运行[语法指南示例](#语法指南示例)的两种模式。
 符号位置或示例范围变化时执行 `python3 spec/links.py --refresh`，检查生成的行号和编号差异。
 章节增删或符号改名时先手工更新对应表。清除候选目录覆盖后，重跑离线验证、
-[源码与字节码测试](../docs/architecture.zh-CN.md#验证修改)，并在干净检出中复核。
+[源码与字节码测试](../docs/architecture.md#验证修改)，并在干净检出中复核。
 提交时让实现、清单、快照和对应表一起可用。
 
 **历史差分基线单独维护。** [14,500 例语料](../test/corpus/README.md)记录的是

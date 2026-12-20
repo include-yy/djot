@@ -7,9 +7,9 @@ import re
 import sys
 
 SPEC = Path(__file__).resolve().parent
-INDEX = SPEC / "conformance.zh-CN.md"
-AUDIT = SPEC / "typescript-tests.zh-CN.md"
-CLARIFICATIONS = SPEC / "clarifications.zh-CN.md"
+INDEX = SPEC / "conformance.md"
+AUDIT = SPEC / "typescript-tests.md"
+CLARIFICATIONS = SPEC / "clarifications.md"
 CLARIFICATIONS_DIR = SPEC / "clarifications"
 SYNTAX = SPEC / "djot" / "doc" / "syntax.md"
 SOURCES = ("../djot.el", "../djot-html.el")
@@ -39,7 +39,7 @@ def check_audit():
                       AUDIT.read_text(encoding="utf-8"), re.M)
     expected = sorted(p.name for p in (SPEC / "djot.js/src").glob("*.spec.ts"))
     if not expected or sorted(rows) != [(s, s) for s in expected]:
-        raise ValueError("Review the file list in typescript-tests.zh-CN.md")
+        raise ValueError("Review the file list in typescript-tests.md")
     print(f"Checked {len(rows)} TypeScript test inventory entries")
 
 
@@ -72,17 +72,17 @@ def guide_link(items):
 
 
 def check_clarifications():
-    """Verify two-way indexing between clarifications.zh-CN.md and *.test."""
+    """Verify two-way indexing between clarifications.md and *.test."""
     text = CLARIFICATIONS.read_text(encoding="utf-8")
     summary = re.findall(
         r"^\| \[([A-Z]+-\d{2})\]\(#([^)]+)\) \| (?:\\.|[^|])+ \| (?:\\.|[^|])+ \| "
         r"\[([^\]]+\.test)\]\(clarifications/([^)]+\.test)\) \|$",
         text, re.M)
     if not summary:
-        raise ValueError("No rule rows found in clarifications.zh-CN.md")
+        raise ValueError("No rule rows found in clarifications.md")
     summary_ids = [rule_id for rule_id, _, _, _ in summary]
     if len(summary_ids) != len(set(summary_ids)):
-        raise ValueError("Duplicate rule ID in clarifications.zh-CN.md table")
+        raise ValueError("Duplicate rule ID in clarifications.md table")
     summary_map = {}
     anchor_map = {}
     for rule_id, anchor, label, filename in summary:
@@ -94,7 +94,7 @@ def check_clarifications():
     headings = list(re.finditer(r"^### (([A-Z]+-\d{2}) .+)$", text, re.M))
     body_ids = [m[2] for m in headings]
     if body_ids != summary_ids:
-        raise ValueError("Rule table and section headings differ in clarifications.zh-CN.md")
+        raise ValueError("Rule table and section headings differ in clarifications.md")
 
     for i, match in enumerate(headings):
         full_heading = match[1]
@@ -120,7 +120,7 @@ def check_clarifications():
 
     actual_files = sorted(p.name for p in CLARIFICATIONS_DIR.glob("*.test"))
     if actual_files != sorted(expected_by_file):
-        raise ValueError("Clarification .test file set differs from clarifications.zh-CN.md")
+        raise ValueError("Clarification .test file set differs from clarifications.md")
 
     total_examples = 0
     for filename in actual_files:

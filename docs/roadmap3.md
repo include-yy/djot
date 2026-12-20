@@ -1,0 +1,338 @@
+# djot.el 第三轮开发清单（Roadmap 3）
+
+本清单承接已归档的[第一轮开发清单](roadmap.md)与[第二轮开发清单](roadmap2.md)。
+前两轮已完成单遍开放容器栈解析器、显式 `oclosure` 观察者、不可变分片增量缓存、
+独立 HTML5 渲染与页面导出、`djot-mode` 写作辅助与 `xref` 后端，以及无 Oracle 不变量测试套件
+（`test/djot-invariants.el`）。
+
+本轮已完成**Djot 标准补漏与自维护一致性规范（Djot Clarified Profile）**（S1～S4）及四轮独立质量审查与热点研究。
+**W 阶段**已完成工作区清理、文档同步、测试资产审计与全仓库体检。
+主线转入 **`djot-mode` 编辑体验补完（M 阶段）**，随后推进**渲染扩展性与实时预览（E 阶段）**，
+再按实际需求评估 F 阶段的远期候选。
+
+**当前下一项是 [M1 导航与实时诊断补齐（`xref` 引用反查、面包屑、Eldoc、Flymake）](#m-djot-mode-编辑体验补完与边界收口)。**
+
+- [x] **J7 二次深挖（2026-12-20）**　[热点、对照和限制](history/quality-audit-4/hotspots.md)。
+  修复多字节定义名的重复定位，并在按需查询表格路径时共用本次行内展开。未更改公开接口。
+  独立复核后修正长英文定义和脚注的区间扫描退化，[补测四类长标签及混排输入](history/quality-audit-4/hotspots.md#复核后修正长标签区间)。
+
+## 本轮原则
+
+1. **标准补漏先于被动兼容**：区分三类差异——三方共识下的 `djot.el` 实现缺陷直接修复；上游单一实现
+   （如旧版 `djot.js 0.3.2`）自身怪癖不盲目模仿；上游规范未定义且多实现分歧的边界，经清晰原则
+   （正交性、线性复杂度、合法 HTML、局部可判定性）裁决后写入自维护补漏规范并用可执行 `.test` 锁死。
+2. **高信噪比系统测试**：优先以多实现投票、正交特性组合矩阵和分支覆盖缺口驱动缺陷发现，避免在单实现
+   噪声上低效人工筛选；纯重构与语义/输出变更仍分开验证。
+3. **守住核心约束**：纯 Elisp、Emacs 30.1+、无外部运行时依赖（允许内置 `cl-lib` 与分层 `oclosure`）、
+   `byte-compile-warnings t` 零警告、核心模块 `checkdoc` 零警告、Lisp 控制在 80 列内且使用 UTF-8/LF。
+
+## S. Djot 标准补漏与多实现一致性体系（已完成）
+
+把“系统高效地发现 bug”和“给 Djot 标准补漏”合为同一条流水线，沉淀长期可复用的自维护规范与测试资产。
+
+- [x] **S1 搭建三方差分与正交组合工作台**（2026-12-19 完成）
+  - **问题**：当前差分仅对照 `djot.js 0.3.2` 单一旧版，随机 fuzz 输出中约 83% 为该版本自身缺陷或已锁定
+    版本差异，人工淘真 bug 信噪比低；且随机拼接难以系统覆盖块容器与行内语法的正交组合。
+  - **实现与复现**：
+    - 参考实现固定为 `djot.js e495774` 和 Rust `jotdown 0.10.0`（`13f17f6`，启用 `html,deterministic`）。
+      [复现说明](../test/corpus/tri_diff.md)涵盖构建、M1～M8 确定性组合矩阵（2,358 份去重输入）和批量缩减。
+    - 用 `python -B test/corpus/tri_diff.py --with-spec --legacy-filters --max-shrink-b2 400`
+      复现首轮输入。历史冒烟扫描包含 311 条 HTML 用例和 2 条按普通文本读取的 Lua 过滤器用例。
+      其中 280 条全一致，**0 条 Bucket 1**，33 条 Bucket 2 均为 `djot.el == djot.js != jotdown`。
+  - **首轮扫描结果**（`djot.el` `ee22bab` / `djot.js` `e495774` / `jotdown` `13f17f6`，0 崩溃）：
+    - **正交矩阵 + 上游 Spec（2,664 份，18.74s）**：`EQ=1,684`、`Bucket 1 (js==jd!=el)=251`（缩减为
+      **152 个去重最小反例**）、`Bucket 2 (js!=jd)=729`（`2a=502`、`2b=169`、`2c=58`，抽样 400 例缩减为
+      **100 个去重最小反例**）；
+    - **补充随机语料（+1,500 份共 4,124 份，19.16s）**：`EQ=2,400`、`Bucket 1=279`（174 个去重最小反例，
+      相对正交矩阵仅新增 1 个根因 `{}{}`）、`Bucket 2=1,445`。
+  - **Bucket 1 根因清单（供 S2 逐项清算，共 11 组）**：
+    1. **同行嵌套列表缩进基线**（`- *\n  *`、`1. 2.\n  2.`、`: :\n  :`、`- : \`\`\`\n    `）；
+    2. **空子块（空子列表/空脚注定义）后空行误标外层为 loose**（`- -\n\n b`、`1. 2.\n\n b`、`- [^m]:\n\n x`）；
+    3. **容器内标题与顶层标题自动 ID 去重顺序反转**（`> # H\n# H`）；
+    4. **容器内标题缺失前向隐式引用**（`[Introduction][]\n\n> # Introduction`、`- # ...`、`[^n]: # ...`）；
+    5. **fenced div 闭合围栏冒号数 >= 外层时连带关闭内层 div**（`::::\n:::\n::::\nb`、`:::\n:::x\n:::\n#`）；
+    6. **表格分隔行单元格尾部空白**（`|- |`）；
+    7. **有序列表 `0.` 的 `start` 属性**（`0.` 两家输出 `<ol>` 无 `start="0"`，待核规范）；
+    8. **显式 `{start=5}\n3.` 属性去重**（两家输出非法重复 `<ol start="3" start="5">`，`djot.el` 合法去重为
+       `<ol start="5">`——候选转入 S3 补漏规范保留）；
+    9. **未闭合单反引号行内数学**（`` $` `` 两家输出空 inline math）；
+    10. **行内裸 `_`/`-` 键名与连续空属性 `{}{}`**（`a{_=v}`/`a{-=v}` 两家按定界符回退；`{}{}` 两家输出 `<p></p>`）；
+    11. **行尾孤立 `\r` 剥离与极简邮箱自动链接 `<a@>`**（`a\r` → `<p>a</p>`；`<a@>` → `mailto:a@`）。
+  - **Bucket 2 规范漏洞主题清单（供 S3/S4 逐批裁决，初步归为 11 类）**：
+    空文档/纯定义尾换行、tight list 内引用/div 段落 `<p>` 抑制、定义列表空行后首块归 `<dt>` 或 `<dd>`、
+    定义列表内未缩进围栏代码续行、空属性 `{.}`/`{#}` 与多行引号属性与引用内孤立属性泄漏（`> {.c}\nx`）、
+    列表内分隔线优先级（`* **`/`- --`）、表格分隔行前导空格（`| -|`）与反斜杠奇偶性（`|\\||`）、
+    div 类名含冒号（`:::m:`）、Tab 列表标记（`-\t`）、脚注自引用与 `[^]{#x}` 重复 `id` 属性、
+    行内裸 `\r` 与 EOF 尾部 `\\ `。
+
+- [x] **S2 清算高置信度实现缺陷（Bucket 1）**（2026-12-19 完成）
+  - **实现与修复**：
+    1. **同行嵌套列表缩进基线**（[djot.el](../djot.el) `djot--pass1-open-list`）：同行嵌套列表纳入
+       `list-item` 的 `same-line-base` 计算，修复 `- *\n  *`、`1. 2.\n  2.`、`: :\n  :` 及
+       `- : \`\`\`\n    k` 等相对缩进偏移；同步修正 4 处依赖旧每层 1 格缩进假设的 ERT 用例；
+    2. **列表紧密度与嵌套 HTML 渲染栈**（[djot.el](../djot.el) `djot--pass1-handle-blank` +
+       [djot-html.el](../djot-html.el) `djot--render-html-string` / `djot--html-resume`）：空行仅标记
+       当前栈顶 `list-item` 的 `blank-seen`（不再误标祖先列表项，修复 `- -\n\n b` / `- [^m]:\n\n x`）；
+       HTML 渲染器以布尔栈 `tight-stack` 取代整数计数 `tight-item-depth`，修复外层 tight 列表包裹
+       内层 loose 列表（`- - \n\n   b`）时误吞 `<p>` 及错减外层计数的问题；
+    3. **文档序标题自动 ID 与容器内标题前向隐式引用**（[djot.el](../djot.el) `djot--pass1-close-leaf`）：
+       所有标题（含 `blockquote`/`list`/`footnote-def` 内）统一进入 Pass 1 `headings` 列表按出现顺序
+       分配自动 ID 与前向隐式链接，修复 `> # H\n# H` 及 `[Introduction][]\n\n> # Introduction`；
+    4. **fenced div 更宽围栏向上闭合**（[djot.el](../djot.el) `djot--div-closer-colons` /
+       `djot--cstack-matching-div`）：保留同宽度每次仅闭合最内层 div 的合理语义（保持
+       `djot-test-retained-boundaries` 与 `djot-test-deep-divs`），同时允许更宽闭合围栏向上闭合更宽外层
+       div（修复 `::::\n:::\n::::\nb`）；
+    5. **表格分隔行单元格尾部空白**（[djot.el](../djot.el) `djot--table-separator-alignments`）：分隔行每个
+       单元格在判 `:---:` 前剥离尾部水平空白，修复 `|- |` / `|-: |`；
+    6. **未闭合反引号数学**（[djot.el](../djot.el) `djot--read-math`）：与普通 verbatim 对称，未闭合的
+       `` $` `` / `` $$`x `` 延伸至当前行内切片末尾并产出数学节点；
+    7. **行内 `{_` / `{-` 裁决对齐两家（4A）**（[djot.el](../djot.el) `djot--parse-consecutive-attrs` /
+       `djot--pair-open-brace` / `djot--pair-close-bracket`）：行内 `{_` / `{-` 一律视作大括号定界符、
+       不再回退为行内属性（需要 `_`/`-` 前缀键名时用 `{ _k=v}`，块级 `{_k=v}` 不受影响），同时消除
+       `djot--explicit-group-p` 与 `read-verbatim`/`read-math`/`read-delimiter` 中多余的 `new-pairs` 回传；
+    8. **新增回归测试**：在 [djot-tests.el](../test/djot-tests.el) 新增 `djot-test-s2-tri-diff-regressions`
+       锁定全部修复，并同步更新 [architecture.md](architecture.md) 与
+       [conformance.md](../spec/conformance.md)。
+  - **明确保留转入 S3 补漏规范的 6 组 Bucket 1 差异**（全部确认非缺陷）：
+    `0.` 输出合法 `<ol start="0">`（两家踩 JS falsy 坑）；`{start=5}\n3.` 合法去重 `<ol start="5">`（两家吐
+    非法重复属性）；`<a@>` 拒绝无域名邮箱自动链接；`:::\n:::x\n:::\n#` 同宽度单层闭合；孤立 `\r` 字面保留；
+    同一行堆叠块属性 `{}{}` / `{.a}{.b}`。
+  - **验证**（本地 GNU Emacs 32.0.50；未跑远程 CI）：
+    - 严格字节编译 9 文件（0 警告），4 个核心模块 `checkdoc` 全部 0 警告，80 列/LF/`git diff --check` 通过；
+    - 源码与字节码双轨 ERT（`DJOT_GUIDE_STRICT=1`，含 `djot-invariants`）：**374/374 通过**（1 skipped）；
+    - `python -B test/corpus/report.py --previous 86b0e07 --fail-on-regression`：**14,021/14,500、0 回退**；
+    - 4,124 份三方差分复核：`EQ` 2,400 → **2,655（+255）**，`B1_EL_ONLY` 279 → **24**（19 个最小反例，
+      100% 落入上述 6 组已确认保留项，**真缺陷清零**）；`spec/snapshot.py`、`spec/links.py` 通过。
+
+- [x] **S3 建立自维护补漏规范文档与可执行测试套件（Djot Clarified Profile）**（2026-12-19 完成）
+  - **交付与实现**：
+    1. 新建自维护补漏规范文档 [clarifications.md](../spec/clarifications.md)，明确 Djot
+       Clarified Profile 的四项裁决原则、参考基准（`jgm/djot d77f8a0`、`djot.js e495774`、
+       `jotdown 13f17f6`）及与 [compatibility.md](compatibility.md) 的分工边界；首批按 8
+       大语法主题编号收口 **25 条规范规则**（`LIST-01..04`、`DEF-01..02`、`DIV-01`、`ATTR-01..06`、
+       `TABLE-01..03`、`FOOTNOTE-01..03`、`INLINE-01..04`、`HTML-01..02`），涵盖 S2 确认保留的 6 组
+       Bucket 1 差异、4A 裁决、`compatibility.md` 已分诊结论及 S1 第一批高频 Bucket 2 漏洞，
+       并在文末建立 8 项“待裁决追踪表（留待 S4）”；
+    2. 新建可执行测试套件 [spec/clarifications/](../spec/clarifications/)（`list.test`、`def.test`、
+       `div.test`、`attr.test`、`table.test`、`footnote.test`、`inline.test`、`html.test`，共 **67
+       条用例**），沿用上游三反引号 + `.` 格式，并支持 `no-eol` / `cr` 两个轻量测试标志以在纯 LF
+       文本文件中精确覆盖 EOF 与裸 `\r` 边界；
+    3. 在 [djot-spec.el](../test/djot-spec.el) 新增 `djot-spec-clarifications` ERT（逐例校验直接渲染、
+       事件列表渲染与 Pull 解析一致性）；在 [links.py](../spec/links.py) 新增 `check_clarifications()`
+       强制机检规范总览表、GFM 锚点、正文规则节与 `clarifications/*.test` 的双向索引一致性；在
+       [ci.py](../test/ci.py) 将 `spec/*.md` 与 `spec/clarifications/*.test` 纳入纯 LF 检查；
+    4. 同步更新 [compatibility.md](compatibility.md)、[spec/README.md](../spec/README.md)
+       与 [conformance.md](../spec/conformance.md)；顺带修复 [bench-depth.el](../bench/bench-depth.el)
+       中 `list-code` 仍按 S2 前每层 1 格缩进的问题（同步为 `(* 2 n)`，与 `scan-lists` 一致）。
+  - **验证**（本地 GNU Emacs 32.0.50；未跑远程 CI）：
+    - `python -B test/ci.py` 全套离线 CI 一次全绿（exit 0）：`snapshot.py`、`links.py`（25 条规范规则 /
+      8 文件 / 67 用例双向索引全过）、`release.py` 打包安装、29 项 Python 单元测试、历史基线与工作区
+      14,021/14,500（0 回退）、源码与字节码双轨 ERT **375/375**（含 `djot-spec-clarifications` 67 例与
+      `DJOT_GUIDE_STRICT=1` 74/74）、严格字节编译 0 警告、source paths、Font Lock、`depth`、`edits`、
+      纯 LF 检查全部通过；
+    - 4 个核心模块 `checkdoc` 0 警告，80 列与 `git diff --check` 通过。
+
+- [x] **S4 分主题系统化补漏与分支覆盖率收口**（2026-12-19 完成）
+  - **裁决与实现**：
+    1. **紧列表不穿透 `<blockquote>` / `<div>` 的 `<p>`**（[djot-html.el](../djot-html.el)
+       `djot--render-html-string` / `djot--html-resume`）：进入与退出 `blockquote`/`div` 时对
+       `tight-stack` 压入/弹出 `nil`，使 `- > a`、`- :::\n  x\n  :::` 保留内部段落 `<p>`（对齐
+       `djot.js`），并同步 Pull 断点恢复逻辑；
+    2. **清空 S1 全部 8 项 Bucket 2 待裁决项并写入规范**：在 [clarifications.md](../spec/clarifications.md)
+       与 [spec/clarifications/](../spec/clarifications/) 新增 `LIST-05`、`LIST-06`、`DEF-03`、`DIV-02`、
+       `ATTR-07`、`ATTR-08`、`FOOTNOTE-04`、`INLINE-05` 共 8 条规则（累计 **33 条规则 / 96 条可执行用例**，
+       待裁决追踪表清零），同步关闭 [compatibility.md](compatibility.md) 761 号待定项；
+    3. **冷分支覆盖率扫描与边界收口**：使用[离线插桩脚本](../test/coverage.el)扫描 [djot.el](../djot.el) 与
+       [djot-incremental.el](../djot-incremental.el)，加载与 ERT 合计命中 **294/294 个函数**。
+       在 [djot-tests.el](../test/djot-tests.el) 新增 `djot-test-s4-cold-branch-coverage`（覆盖
+       `djot--slice-map-pos` `n > 8` 二分查找、`djot--cstack-matching-div` 跨 `blockquote`/`footnote-def`
+       边界、`djot--events-plain-text` 整页 `<title>` 提取、大写罗马/字母消歧、空词条定义项直开块、
+       `djot--html-resume` 紧列表+引用/div 恢复、自动链接与块内脚注导航回退、空代码块/CRLF 列表/嵌套定义列表
+       增量编辑等），插桩分支命中率从 **94.4%（72 未命中）** 提升至 **97.0%（39 未命中）**。
+    4. 同步更新 [architecture.md](architecture.md) 与 [conformance.md](../spec/conformance.md)。
+  - **验证**（本地 GNU Emacs 32.0.50；未跑远程 CI）：
+    - `python -B test/ci.py` 全套离线 CI 全绿（exit 0）：`snapshot.py`、`links.py`（33 条规范规则 /
+      8 文件 / 96 用例双向索引通过）、`release.py` 打包安装、29 项 Python 单测、14,021/14,500 语料
+      （0 回退）、源码与字节码双轨 ERT **376/376**、严格字节编译 0 警告、source paths、Font Lock、
+      `depth`、`edits`、纯 LF 全部通过；
+    - 4 个核心模块 `checkdoc` 0 警告，80 列与 `git diff --check` 通过；2,664 份正交矩阵+上游 Spec 三方差分
+      复核 `B2C` 58 → **25**，`B1` 保持 0 真缺陷。
+
+- [x] **S4 复现工具入库**（2026-12-19，基于 `51f9408`）
+  - [三方差分与覆盖率复现](../test/corpus/tri_diff.md)记录依赖、命令和统计范围。
+    仅含仓库文件和新工具的目录中，Emacs 30.1 源码与字节码对 2,662 份输入的分类、
+    原始差异和缩减结果一致。历史 2,664 份输入复现 S4 各组计数，另复测 S1 补充组共 4,124 份。
+    用 `ee22bab` 重放首轮扫描，分组计数和 252 条缩减结果（含三方输出）与原报告逐项一致。
+  - Emacs 30.1、32.0.50 插桩运行各通过 376 项 ERT，命中 293 个函数，
+    另有 `djot--make-char-table` 只在加载期命中。两个版本均命中 1,248/1,287 个分支，
+    39 个未命中项与原脚本逐项一致，修正原记载的 38 项。未逐项判定可达性。
+  - 本地 Emacs 30.1 离线 CI 通过，含 34 项 Python 测试、严格编译、双轨 ERT 各 376 项、
+    14,500 份历史语料零回退。未运行远程 CI。
+
+<a id="w-文档测试资产与工作区产物整理当前首要任务"></a>
+
+## W. 文档、测试资产与工作区产物整理（已完成）
+
+四轮质量专项结束后，先整理本机环境、300 余份历史记录以及 `test/corpus/` 下的脚本与样本，方便后续维护和复现。
+
+- [x] **W1 分支、worktree 与本地临时产物清理（2026-12-20）**
+  - **分支与工作区**　核对前三轮精选合入的代码、测试及研究归档，确认第四轮已快进至
+    `38196b0`。移除四个专项工作区与本地分支，执行 `git worktree prune`。
+    本地仅保留 `master` 和 `codex/event-vector` 及其工作区。
+    [第一轮暂缓合入的实验](history/roadmap-special-gpt-20261219.md)与后两轮报告引用的原始基线
+    由本地 `refs/archive/quality-audit`、`refs/archive/quality-audit-2`、`refs/archive/quality-audit-3` 保留。
+  - **本机产物**　`scratch/` 顶层从 134 项减至 13 项。保留参考实现、语料、交接记录、W2 锚点脚本、
+    上游历史缓存及 Windows 实验复现资料。系统临时目录清理 24 项，含 UCRT 对照构建。
+    若重跑本机 `scratch/w32heap-hybrid/extra_tests.py`，需[重建 UCRT 对照](history/emacs-gc/gc-allocator.md#复现)并更新脚本路径。
+  - **仍保留的临时构建**　`%LOCALAPPDATA%\Temp\djot-gc-0ce5e0d` 下的 `classic` 和
+    `mps-build` 是同源码的 Emacs 32.0.50 build 1，合计约 2.25 GiB。用途与脚本见该目录的
+    `README.djot.md`，另有[双构建复现步骤](history/emacs-gc/gc-study.md#复现)。
+    常规 CI 不依赖它们。更换对照版本或停止 GC 实验时，核对本机脚本引用和进程占用后可整组清理。
+  - **本地验证**　`djot.emacs` 定位正常。Windows x64、Emacs 32.0.50 下
+    `python -B test/ci.py` 通过，源码和字节码各 420 项 ERT，14,500 份冻结语料零回退。
+    离线三方差分 4,124 份无执行错误。已清理本次验证产物。未运行远程 CI。
+  - **W3 复核线索**　清理前后 `matklad.py` 均能读取 211 篇文章。隔离编译清单漏带
+    `djot-html.el`，本机验证时仅为该进程将仓库根目录加入 `EMACSLOADPATH`，两次均匹配 211/211。
+
+- [x] **W2 `docs/` 内部梳理与文档链接机检（2026-12-20）**
+  - **技术文档**　对照 `38196b0` 的源码核对[架构指南](architecture.md)与[复杂度说明](complexity.md)。
+    补齐嵌套脚注合并、隐式标签与多字节定位、表格拆格与路径共读、主模式行为和剩余复杂度限制。
+    核对架构指南中 41 个源码行号链接，区分现行验证命令与历史复测条件。
+  - **历史资料**　[历史索引](history/README.md)说明四份总览的适用场景和提交区间，
+    补齐第四轮及其数据入口。沿本地链接可达全部 317 份历史文件。
+    修复旧段落共读锚点，校正错位源码链接。历史实现已变更的链接按对应提交核验。
+  - **机检**　`python -B test/check_docs.py` 检查全仓自维护 Markdown，已与 11 项单测一起接入
+    `test/ci.py`。原型误报的 `url` 位于双反引号代码跨度内，保留原例。已移除两个本机过渡脚本。
+  - **本地验收**　95 份 Markdown 的本地路径与锚点零错误。`spec/snapshot.py`、`spec/links.py`
+    和 `git diff --check` 通过。Windows x64、Emacs 32.0.50 完整离线 CI 通过，
+    源码和字节码各 420 项 ERT，14,500 份语料零回退。未运行远程 CI。
+
+- [x] **W3 测试工具职责分层、文档对齐与测试资产可复现性审计（2026-12-20）**
+  - [x] **文件职责**　按 [测试总览](../test/README.md)、[语料清单](../test/corpus/README.md#文件清单)
+    和[基准索引](../bench/README.md)核对 124 个文件。CI 核心验证 35 个、按需工具 29 个、
+    历史研究与回放 60 个。补入清单一致性测试，修正五处测试入口行号。保留依赖旧接口的历史驱动。
+  - [x] **复现边界**　119 个文件所列检查可完整复现，5 个只能部分复现。
+    [第三轮反馈变异](../test/corpus/tri_diff.md#历史口径)保留的 83 份文本与 S1 合并后实跑
+    4,203 份，无执行错误。原始状态增长轨迹仅保留研究结论。
+    [第四轮拆测](history/quality-audit-4/rebuild.md)可复测方法，原驱动、逐轮日志与本机转换稿未入库。
+    在 `ed53e29` 隔离检出复跑 `guide_history.py` 及 `--phases`，确认旧单文件布局的执行方式。
+  - [x] **长期基准**　[运行方式与测量记录](../bench/README.md#第四轮代表性负载)。
+    Windows x64、Emacs 30.1 经典 GC 字节码，20 组标签输入、384 列表格及三组重建均通过。
+    宽表编辑后查路径的单步中位数为共用 7.46 ms、独立 12.92 ms，合成混合文档重建 6.09 ms。
+    另测官方指南与本机中文稿。局部 64 MiB 阈值，计时窗口内均为 0 GC。
+  - [x] **博客隔离验证**　补齐 [matklad.py](../test/corpus/matklad.py) 的 `djot-html.el`，
+    用内置样文覆盖隔离编译与渲染。不设置 `EMACSLOADPATH` 实跑 211/211，核对 211 次编辑。
+  - **本地验收**　从 `18050a3` 建立仅含完整主线历史的干净克隆，覆盖本次 9 份测试、基准及索引文件。
+    无预置 `scratch/` 或本地归档引用。Emacs 32.0.50 下 `python -B test/ci.py` 通过，
+    47 项 Python 测试、源码和严格字节码各 420 项 ERT 全绿，14,500 份冻结语料零回退。
+    规范快照、索引、全仓 Markdown 和 `git diff --check` 通过。未运行远程 CI。
+
+- [x] **W4 顶层入口收口与全仓库体检（2026-12-20）**
+  - **入口**　同步 [README.md](../README.md)、[AGENTS.md](../AGENTS.md)、
+    [CHANGELOG.md](../CHANGELOG.md) 和 [spec/README.md](../spec/README.md) 的测试计数、命令与索引入口。
+    保留 README 全部中文标题。统一忽略 Python 缓存，Git 检出与 CI 均对自维护 Markdown 要求 LF，上游原件保持原样。
+  - **本地验收**　Windows x64、Emacs 30.1。四个核心模块严格字节编译与 checkdoc 均无警告，最大显示宽度 80 列。
+    规范快照、章节索引及全仓 Markdown 链接检查通过。离线 CI 通过 47 项 Python 单测、
+    源码与字节码各 420 项 ERT，14,500 份冻结语料零回退。222 个文件通过 LF 检查，含 97 份自维护 Markdown。
+    远程工作流入口和报告路径已核对，未运行远程 CI。
+
+## M. `djot-mode` 编辑体验补完与边界收口
+
+在推进上层渲染扩展与实时预览（E 阶段）之前，先补齐并固定 `djot-mode` 的日常写作、导航、补全与诊断能力，便于统一收口文档、快捷键体系与后续模块拆分边界。
+
+- [ ] **M1 导航与实时诊断补齐（`xref` 引用反查、面包屑、Eldoc、Flymake）**
+  - 补齐 `xref-backend-references`（`M-?` 查找定义/标题在全文的所有引用处），以及
+    `add-log-current-defun-function` / `which-function-mode` 章节路径显示。
+  - **Eldoc 提示**（承接第一轮 4.5）：复用定位能力，在光标停留在链接、引用和脚注处时展示目标或定义摘要。
+  - **Flymake 实时诊断**（承接第一轮 4.6）：复用 `djot-lint` 的全文引用与锚点检查，接入 Flymake
+    后端并在补全定义后自动消除诊断。
+
+- [ ] **M2 补全与代码块语言联动（CAPF 与 `major-mode-remap`）**
+  - **CAPF 补全**（`completion-at-point-functions`）：复用 `djot--xref-definitions-table`，支持链接引用
+    `[text][`、脚注 `[^`、文内标题锚点 `(#` 与代码块语言名补全。
+  - 代码块高亮接入 `major-mode-remap-alist`，自动支持用户配置的 `*-ts-mode`。
+
+- [ ] **M3 行内/块级编辑辅助与结构化缩进**
+  - **格式包裹与模板插入**：选中文本一键包裹或切换 `*strong*`、`_emph_`、`` `code` ``、`{=mark=}`、
+    `{-del-}`、`{+ins+}`、`[text](url)`，以及快速插入链接、脚注与代码块模板。
+  - **结构化移动与智能缩进**：列表项缩进/反缩进、列表项与章节子树上下移动，以及面向列表与引用续行的
+    `indent-line-function`。
+
+- [ ] **M4 管道表格编辑辅助**
+  - 管道表格列宽自动对齐、`TAB`/`S-TAB` 单元格跳转以及行列增删。
+
+- [ ] **M5 代码块专用编辑缓冲（`C-c '`）**
+  - 类似 Org 的独立语言缓冲区编辑代码块，保存/退出时自动还原外层 `>` 与缩进。
+
+## E. 渲染扩展性与实时预览（后移，承接自 Roadmap 2）
+
+`djot-mode` 主体编辑能力与模块边界固定后，再推进渲染器扩展接口与实时预览主线。
+
+- [ ] **E1 渲染器扩展接口与公共事件消费抽象**
+  - **问题**：[djot--render-html-string](../djot-html.el#L496-L630) 将所有 HTML 标签、`:symbol:`
+    （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
+    链接改写或接入其他输出后端。
+  - **任务**：提供向后兼容的可选渲染扩展机制（如可选 options plist：`symbol-handler`、
+    `math-handler`、`code-highlighter`、`raw-handler` 等，未传时保持原快速路径）；把图片 alt
+    收集、脚注编号、tight list 深度等公共消费逻辑从 HTML 写入中解耦出来，供 HTML 与 Emacs 预览共用。
+  - **验收**：默认入口输出与性能不变；新增自定义 `:symbol:`、数学公式、代码高亮回调与 raw 处理测试。
+
+- [ ] **E2 实时预览：排版对照**（承接第一轮 4.7a）
+  - 对同一份 Djot 输入在 GUI Emacs 下比较三种渲染路径：(a) 内置 `shr` 渲染 HTML 片段、
+    (b) 直接把事件渲染为带 face 的 Emacs 文本、(c) ETAF 视图（对比 `etaf-doc-markdown-view-block`
+    与直接构造 View）。
+  - 保留 Djot 标题 ID、链接语义与脚注顺序，核对中文混排、嵌套列表、表格、代码块、图片 alt、
+    脚注及宽窄窗口表现。
+
+- [ ] **E3 实时预览：局部更新与基准选型**（承接第一轮 4.7b、4.7c）
+  - 验证编辑单段时复用未变块与阅读状态，覆盖插入、删除、拆合、重复段落、位置平移及全局依赖
+    变化时的回退；复用增量快照且不消费 Font Lock 专用失效范围。
+  - 用真实博客与长列表测首次显示、连续输入、结构变化与窗口改宽的耗时和分配量，选定首版实现与
+    降级策略；若采用 ETAF，严格隔离可选依赖，未安装时核心与主模式仍正常可用。
+
+- [ ] **E4 实时预览：交互刷新与一致性清理**（承接第一轮 4.7d、4.7e）
+  - 旁窗显示且保持源窗口焦点与分屏布局；合并连续修改并在输入繁忙时让出调度，验证中文输入法、
+    未保存缓冲区、多文档并用及预览不可见时的行为；支持按块同步滚动与预览跳回源码。
+  - 停止输入后与完整排版逐项一致；渲染出错时保留上次成功内容并可恢复；关闭预览、切换模式或
+    关闭源缓冲区时彻底清理计时器、钩子与视图资源。
+
+## F. 远期候选（承接自 Roadmap 2）
+
+不自动启动，按实际需求决定是否排入执行。
+
+- [ ] **纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）**：依托 E1 的 `math-handler` 扩展点，
+  以独立可选模块提供零外部依赖的离线公式渲染，使静态 HTML 导出无需依赖 MathJax / KaTeX。
+  - **范围与实现**：词法器 + 递归下降解析器 + MathML Core 序列化器 + 脚本生成的符号与 Unicode
+    数学字母样式表（严格面向 MathML Core，不使用已废弃的 `<mfenced>` 与多数 `mathvariant` 属性）；
+    覆盖常见公式语法（分式、根式、上下标与 `\limits`/`\nolimits`、重音、`\left`/`\right`、`\text`
+    及可选 `\over`/`\choose`）与常用环境（`matrix`/`pmatrix`/`bmatrix`/`vmatrix`/`cases`/
+    `aligned`/`gathered` 统一落到 `<mtable>`），对未知命令与未闭合结构做确定性降级；预留可选文档级
+    上下文以支持两趟 `\tag`/`\label`/`\ref`/`\eqref` 编号与简单宏表。
+  - **边界与验证**：不追求完整 TeX 宏引擎或自绘 SVG/字体度量；借助 `math-core` / `Temml` 的测试样本
+    做差分回归，并保持核心 `djot.el` 与默认 HTML 快速路径零额外开销。
+- [x] **F2 增量解析深化评估（2026-12-20）**　[先导拆测与决策](history/quality-audit-4/rebuild.md)。
+  暂缓通用事件复用与局部扩展。混合长文的 Pass 2 占重建耗时约 37%～40%，保留当前策略。
+  后续若观察到连续容器正文编辑卡顿，先测显式闭合 div 的直接段落。
+  [djot-incremental.el](../djot-incremental.el) 在标题编辑、2 层及以上嵌套容器、`:::` fenced div
+  与容器结构变更时继续回退全量重建。
+  - **候选方向**：
+    1. **两阶段增量（主候选）**：发生结构或嵌套编辑时仅重跑轻量的 Pass 1 块扫描（或单顶层容器块扫描）
+       得到精确的新 `ir-blocks` 与定义表，随后对源码切片、外层属性及依赖的链接/脚注状态均未变化的叶子块
+       （段落、标题、表格单元格）直接复用上次 Pass 2 的不可变事件分片，从根源规避 tight/loose、缩进继承
+       与围栏闭合等脆弱守门；
+    2. **局部补丁（备选）**：仅在现有守门框架下补齐规则简单、收益相对明确的 `:::` fenced div 内部段落切分
+       与混合列表按项切分；
+    3. **暂不采用路线**：Red-Green Tree + Salsa 细粒度依赖图在 Elisp 中对象图与 GC 管理开销过高，除非
+       基准证明 Pass 1 本身成为瓶颈，否则不予考虑。
+  - **重启条件**　仅当实际编辑轨迹中 Pass 2 占比显著，计入依赖校验和索引维护后仍有明确净收益时，
+    再立项做通用复用。实现须通过 `test/djot-invariants.el` 全部增量不变量校验。
+- [ ] **阅读视觉增强**：可选的标记隐藏（Markup hiding / Conceal，光标进入时显露）与本地图片内联预览
+  （`djot-toggle-inline-images`）。
+
+## 常用入口
+
+- [第一轮开发清单（已归档）](roadmap.md) · [第二轮开发清单（已归档）](roadmap2.md)
+- [公开 API 与测试命令](../README.md#运行测试与基准)
+- [维护者架构指南](architecture.md) · [时间与空间复杂度](complexity.md)
+- [兼容策略](compatibility.md) · [差异分诊](triage.md)
+- [规范快照](../spec/README.md) · [章节对应表](../spec/conformance.md) · [自维护补漏规范](../spec/clarifications.md)

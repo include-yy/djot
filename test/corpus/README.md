@@ -172,7 +172,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
 在修改之间穿插事件和源码路径查询。先逐次检查，再重放同一序列，分 2,800 批读取失效范围。
 
 每次检查在独立缓冲区从头建索引，逐字符比较完整路径，包括分隔行和文末位置。
-同时把事件与全量解析对照，检查之前保存的快照。对[失效范围](../../docs/architecture.zh-CN.md#编辑后需要重新着色的范围)
+同时把事件与全量解析对照，检查之前保存的快照。对[失效范围](../../docs/architecture.md#编辑后需要重新着色的范围)
 外的每个字符，核对原文、所有外层容器及开闭标记位置，后缀仅允许整体平移。局部编辑定义列表项时，
 横跨失效区域的列表、列表项和定义保留起点，末尾按长度差移动。若末段尾部空白改变，列表项与定义
 止于最后一个非空白字符之后。另将分项查询的结果逐字符与未拆分的原列表对照。
@@ -206,7 +206,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   --eval '(ert-run-tests-batch-and-exit "djot-mode-test-link")'
 ```
 
-另做整批对照时，使用 [Q0](#q0-源码索引审查) 的固定语料和博客输入。按[导航读取顺序](../../docs/architecture.zh-CN.md#链接与脚注导航)
+另做整批对照时，使用 [Q0](#q0-源码索引审查) 的固定语料和博客输入。按[导航读取顺序](../../docs/architecture.md#链接与脚注导航)
 解析一次，在行内回调中对每个链接和图片调用 `djot--navigation-target`。定义位置按登记的坐标
 换回链接表中的 URL，保留缺失目标的 `nil`。按原顺序与 `djot-parse` 中的 `:href`、`:src` 逐项比较。
 这项检查核对目标值，定义跳转位置由手写用例另行验证。
@@ -233,13 +233,13 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
 **Q0～Q5 的命令都在 `3f0859c` 的独立检出中运行。** 此版已有 Outline，HTML 仍在 `djot.el` 内。
 这些探针访问旧缓存变量 `djot--edit-blocks`、`djot--edit-paths`、`djot--edit-context`
 和旧标题读取器 `djot--block-heading`。当前主线已调整这些内部接口，勿混用新旧代码。
-原始报告的测量版本各见文中记录。运行时的选择见[结构查询的边界](../../docs/architecture.zh-CN.md#结构查询的边界)。
+原始报告的测量版本各见文中记录。运行时的选择见[结构查询的边界](../../docs/architecture.md#结构查询的边界)。
 
 在主线仓库根目录执行以下一次性准备，目标目录须尚不存在。从 Q0 到 Q5 都使用新检出的根目录。
 复测博客时，另在该检出内按[博客缓存](#matklad-真实文档)准备 `scratch/matklad.git`。
 
 [离线探针](query-audit.el)对照顶层块、内部区间、事件和选定位置的公开路径，详见
-[结果与反例](../../docs/history/query/query-index.zh-CN.md)。在根目录运行，选择尚未使用的输出目录。
+[结果与反例](../../docs/history/query/query-index.md)。在根目录运行，选择尚未使用的输出目录。
 
 ```sh
 git clone --no-local --no-tags . ../djot-query-history
@@ -280,11 +280,11 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 
 复测字节码时先严格编译上面四份文件，把加载参数的 `.el` 换成 `.elc`。
 整批入口比较父子、双向兄弟遍历与独立缓冲区的直接枚举，输出文档数和逻辑节点数。
-计数去掉虚拟文档根，每个顶层块只计一次。有效期、坐标及限制见[设计记录](../../docs/history/query/query-nodes.zh-CN.md)。
+计数去掉虚拟文档根，每个顶层块只计一次。有效期、坐标及限制见[设计记录](../../docs/history/query/query-nodes.md)。
 
 ### Q2 查询语义
 
-[实验约定](../../docs/history/query/query-semantics.zh-CN.md)中的查询只用于离线对照。
+[实验约定](../../docs/history/query/query-semantics.md)中的查询只用于离线对照。
 [测试文件](query-semantics.el)复用 Q0 的原始样例和 Q1 的遍历，另有独立的逐字符路径参照。
 在根目录依次加载三个探针。第一条命令执行 Q1 和 Q2 的 ERT，第二条单独枚举所有区间。
 
@@ -339,7 +339,7 @@ DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-
 ```
 
 两种输出都按捕获名、类型和绝对半开坐标核对。基准中 `new_keys` 是本次查询增加的定位单元数，
-三种方法和各缓存状态的定义见[结果与限制](../../docs/history/query/query-execution.zh-CN.md)。
+三种方法和各缓存状态的定义见[结果与限制](../../docs/history/query/query-execution.md)。
 
 ### Q4 Imenu 对照
 
@@ -408,7 +408,7 @@ done
 ```
 
 `direct` 是主线，`capture` 共享回调，`closure` 为每个候选行创建闭包，`table` 预先查好样式。
-博客命令输出 HTML 到本地文件，计时报告写到终端。方法和取舍见[实验记录](../../docs/history/query/query-font-lock.zh-CN.md)。
+博客命令输出 HTML 到本地文件，计时报告写到终端。方法和取舍见[实验记录](../../docs/history/query/query-font-lock.md)。
 
 ### Font Lock 着色回放
 
@@ -449,7 +449,7 @@ python3 -B test/corpus/matklad.py --bench
   和 Node.js 重新验证全部参考值。博客的[自定义渲染器](https://github.com/matklad/matklad.github.io/blob/7ebf762dee4baa9cffd506495021c998fc29a02b/src/djot.ts)
   会加日期、标题链接和代码着色，因此不直接对照网页。
 - `--bench` 额外测量《Why Not Rust?》第 3 行普通段落和第 82 行定义列表中的一次输入。
-  分步计数与整次输入独立测量，详见[位置标记与分配量](../../docs/history/editing/source-allocation.zh-CN.md)。
+  分步计数与整次输入独立测量，详见[位置标记与分配量](../../docs/history/editing/source-allocation.md)。
   默认 CI 严格编译测试入口，使用内置样文复核隔离编译和渲染，并检查清单与差异判定。
   只有显式运行本脚本才检查外部文章。
 
@@ -605,7 +605,7 @@ python3 test/corpus/reduce.py --previous ea18f35 --djot-js ../djot-js-reference/
 
 ## 差异归因
 
-[1.5 分析记录](../../docs/triage.zh-CN.md)列出了 18 类候选机制、代表编号和待查样本。
+[1.5 分析记录](../../docs/triage.md)列出了 18 类候选机制、代表编号和待查样本。
 [triage.py](triage.py) 固定分析 `1fab2fd` 这批缩减结果。离线回放只需 Python 标准库。
 
 ```sh
@@ -653,7 +653,7 @@ python3 test/corpus/triage.py --live ../djot-js-reference/lib --output scratch/r
 
 ## 三方兼容性对照
 
-[兼容策略](../../docs/compatibility.zh-CN.md)逐类解释判定依据。以下两条命令仅用 Python 标准库，
+[兼容策略](../../docs/compatibility.md)逐类解释判定依据。以下两条命令仅用 Python 标准库，
 既可以看一例，也可以导出到新目录。编号沿用原语料，只接受基线有差异的编号。
 
 ```sh
@@ -721,7 +721,7 @@ python3 test/corpus/block_stress.py --djot-js ../djot-js-reference/lib --output 
 
 增加 `--jotdown ../jotdown-reference` 会按[三方对照](#三方兼容性对照)的要求从固定提交提取
 `tests/html-ut/ut/*.test`，检查 Rust 实现自身的 52 例，再分别核对 Elisp 与 JS 的差异清单。
-这一步需要 rustc 和链接器。解释见[块结构复核](../../docs/compatibility.zh-CN.md#块结构复核)。
+这一步需要 rustc 和链接器。解释见[块结构复核](../../docs/compatibility.md#块结构复核)。
 
 ## 首版与后续实现的用例对照
 
@@ -738,7 +738,7 @@ python3 -B test/corpus/origins.py --history --jotdown ../jotdown-reference
 
 输出中的 `js/` 使用输入起始行号，`guide#` 使用指南编号，`jotdown/` 使用文件内样例编号。
 列出相同的输入只能帮助查找线索，不能确认来源。旧版本与样例的差异不计为 CI 回退。
-结果和证据边界见[设计决策记录](../../docs/history/origins/decisions.zh-CN.md#跨版本复测)。
+结果和证据边界见[设计决策记录](../../docs/history/origins/decisions.md#跨版本复测)。
 
 ## 残缺输入与编辑回放
 
@@ -754,12 +754,12 @@ python3 test/corpus/drafts.py --djot-js ../djot-js-reference/lib --output scratc
 - `drafts` 按首次出现顺序保留每份输入的全部前缀和逐个删除一个字符后的不同文本，共 8,530 份。
 - `endings` 枚举 13 种上下文、1 至 4 个反斜杠、6 种水平空白及 7 种结束方式，共 2,184 份。
   保留重复输入，并与前一组连续编号。两组的输入和参考 HTML 都有摘要校验。
-- 脚本另从[缩减归档](reduced-1fab2fd.json.gz)恢复两份争议样本，按[括号归属对照](../../docs/compatibility.zh-CN.md#残缺标签与失效后缀)
+- 脚本另从[缩减归档](reduced-1fab2fd.json.gz)恢复两份争议样本，按[括号归属对照](../../docs/compatibility.md#残缺标签与失效后缀)
   复核原文和短例。编辑回放在 186 个临时缓冲区逐字输入、逐个删除再恢复，最后逐字退格。
   每步对照当前全量事件、Pull、增量快照和 HTML，最后检查旧快照未被改写。
 
 JSONL 的 `family` 区分两组，其他字段沿用[逐例差分](#逐例差分报告)。新增回退会在写完报告后返回非零状态。
-`remaining` 可能包括有意保留的差异，特别是[末尾转义空格](../../docs/compatibility.zh-CN.md#文件结束与实际换行)。
+`remaining` 可能包括有意保留的差异，特别是[末尾转义空格](../../docs/compatibility.md#文件结束与实际换行)。
 
 ## 第一阶段复核
 
@@ -786,7 +786,7 @@ git -C ../djot-stage-one checkout --detach 86b0e07
 `signal` 为当前差异的对照信号。以括号为例，`controls.bracket.actual` 和 `controls.bracket.reference` 分别保留对应改写，
 表示两端对改写后输入的完整输出都等于原来这一方的 HTML。符号对照在渲染后把占位词还原成
 `:x_y:`。多个机制命中计为 `multiple`。`unresolved` 表示这批改写尚未给出证据。
-非 BMP 文本跳过基于 JS 事件偏移的对照。块结构和整篇文档采用[逐例核对](../../docs/history/origins/stage-one.zh-CN.md)。
+非 BMP 文本跳过基于 JS 事件偏移的对照。块结构和整篇文档采用[逐例核对](../../docs/history/origins/stage-one.md)。
 
 `--verify` 同时比较解析器源码、各组紧凑 UTF-8 JSON 的输入与三份输出摘要、分类计数、
 回退编号及回退证据摘要。阶段清单固定不变。在当前主线直接运行上述 Python 命令，

@@ -5,9 +5,9 @@
 需要 **Emacs 30.1 及以上版本**；原生编译（`native-comp`）可选，开启后常见文档解析吞吐可达 40～75 MiB/s。
 
 - **快速入口**：[安装](#安装) · [公开接口](#公开接口) · [运行测试与基准](#运行测试与基准)
-- **规范与兼容**：[规范快照](spec/README.md) · [补漏规范](spec/clarifications.zh-CN.md) · [章节与测试对应表](spec/conformance.zh-CN.md)
-- **架构与历史**：[维护者架构指南](docs/architecture.zh-CN.md) · [演进历史与性能研究](docs/history/README.md)
-- **变更与计划**：[更新日志](CHANGELOG.md) · [开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md)
+- **规范与兼容**：[规范快照](spec/README.md) · [补漏规范](spec/clarifications.md) · [章节与测试对应表](spec/conformance.md)
+- **架构与历史**：[维护者架构指南](docs/architecture.md) · [演进历史与性能研究](docs/history/README.md)
+- **变更与计划**：[更新日志](CHANGELOG.md) · [开发清单（Roadmap 3）](docs/roadmap3.md)
 
 ## 特性概览
 
@@ -15,9 +15,9 @@
 - **HTML5 渲染与整页导出（`djot-html.el`）**：提供纯函数片段渲染、独立 UTF-8 HTML5 页面导出及缓冲区/选区预览与文件导出命令（详见[公开接口](#公开接口)）。
 - **无标记增量缓存（`djot-incremental.el`）**：不依赖 overlay/marker，基于延迟偏移索引在局部编辑时复用未变动块事件，支持块级查询与嵌套源码路径定位。
 - **一体化编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供解析器驱动的高亮与围栏代码块语言着色、Imenu / Outline 导航、`C-c C-o` / `xref` 跳转、`djot-lint` 引用检查，以及列表、标题、注释与折行辅助。
-- **完整 Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等完整规范；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 34 条[自维护补漏规范](spec/clarifications.zh-CN.md)（107 个可执行示例）。
+- **完整 Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等完整规范；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 34 条[自维护补漏规范](spec/clarifications.md)（107 个可执行示例）。
 
-各入口的时间与空间复杂度见[复杂度说明](docs/complexity.zh-CN.md)：Pull 游标在初始化阶段会执行一次全文扫描建立块级 IR、引用定义与标题 ID；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次开销。
+各入口的时间与空间复杂度见[复杂度说明](docs/complexity.md)：Pull 游标在初始化阶段会执行一次全文扫描建立块级 IR、引用定义与标题 ID；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次开销。
 
 ## 安装
 
@@ -316,7 +316,7 @@ flowchart LR
 - 自动标题 ID 按 djot.js 标点规则生成（如 `# A/B` → `A-B`，`# That's all!` → `That's-all`）。标题内的软换行与硬换行在自动 ID 与纯文本隐式引用名中均计为空格（例如 `# a\` 换行 `b` 生成 `a-b`，正文仍渲染 `<br>`，后文 `[a b][]` 命中，前向引用仍按标题原始文本匹配）。需要固定公开锚点时，可在标题上方放置显式 `{#id}`。
 - 同一 HTML 标签内的属性名按 ASCII 大小写无关去重：`class` 按事件顺序拼接，其余键优先保留精确小写拼写，缺少小写时取首个出现项（例如 `[x](u){HREF=v}` 保留生成的 `href="u"`）。公开事件列表及 Djot 显式 ID 自身的大小写敏感规则保持不变。
 - 链接或图片目标中的未转义 `[` 可启动新标签（`[x](a[^n])` 目标为 `a[^n]` 且不创建脚注；`[x](a[b](u))` 内层链接胜出）。URL 中的字面方括号请转义，如 `[local](http://\[::1\]/)`。
-- 更多歧义边界裁决见[自维护补漏规范（34 条规则）](spec/clarifications.zh-CN.md)。
+- 更多歧义边界裁决见[自维护补漏规范（34 条规则）](spec/clarifications.md)。
 
 ### 缓冲区增量解析
 
@@ -332,7 +332,7 @@ flowchart LR
 ```
 
 - 首次整篇查询（包括 HTML 预览）会一并构建可编辑区间与顶层块索引；嵌套源码路径按块惰性计算。
-- 两个索引均存储整型字符偏移（延迟累加偏移，不在缓冲区挂载大量 marker），详见[整型偏移索引测量](docs/history/editing/integer-offsets.zh-CN.md)。
+- 两个索引均存储整型字符偏移（延迟累加偏移，不在缓冲区挂载大量 marker），详见[整型偏移索引测量](docs/history/editing/integer-offsets.md)。
 - 编辑变动会累积到下次查询时一次性处理：独立的普通段落（含附带属性与多段连续替换）、结构稳定的管道表格、闭合围栏代码块正文，以及简单顶层列表/显式引用块内的单行文本编辑，均可局部重解析并复用未变块的事件。
 - 修改对齐行、题注、围栏边界、引用/脚注定义、标题、首次脚注引用顺序，或涉及列表缩进/标记/空行等结构变化时，自动回退全量重建。
 - 缩窄缓冲区的查询按独立文档处理；`M-x djot-render-buffer` 在开启缓存时会直接复用缓存事件。
@@ -416,24 +416,24 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 
 - **14,500 例固定语料**：`python3 -B test/corpus/check.py` 检查当前工作区（加 `--baseline` 仅校验历史基线 `1fab2fd`）；`python3 -B test/corpus/report.py --previous HEAD --output scratch/reports/review` 生成[逐例差分 HTML 报告](test/corpus/README.md#逐例差分报告)。
 - **三方差分与版本逐字节对照**　`python3 -B test/corpus/compare_rev.py HEAD` 对照工作区与当前提交的 11,573 份输入事件流及 HTML。与固定版本的 `djot.js` 和 Rust `jotdown` 比较时，见[三方差分指南](test/corpus/tri_diff.md)。纯 Emacs 分支覆盖率可运行 `emacs -Q --batch -L . -l ./test/coverage.el -f djot-cov-run`。
-- **真实文档与专项回放**：包括 [matklad 211 篇真实博客校验](test/corpus/README.md#matklad-真实文档)（`python3 -B test/corpus/matklad.py`）、[自动缩减回放](test/corpus/README.md#自动缩减失败样本)（`reduce.py --replay`）、[差异归因与兼容性裁决](docs/compatibility.zh-CN.md)（`triage.py`、`compat.py`）、[块结构差分](test/corpus/README.md#块结构差分)与[残缺输入回放](test/corpus/README.md#残缺输入与编辑回放)。
+- **真实文档与专项回放**：包括 [matklad 211 篇真实博客校验](test/corpus/README.md#matklad-真实文档)（`python3 -B test/corpus/matklad.py`）、[自动缩减回放](test/corpus/README.md#自动缩减失败样本)（`reduce.py --replay`）、[差异归因与兼容性裁决](docs/compatibility.md)（`triage.py`、`compat.py`）、[块结构差分](test/corpus/README.md#块结构差分)与[残缺输入回放](test/corpus/README.md#残缺输入与编辑回放)。
 
 ### 性能与复杂度基准
 
 从[基准索引](bench/README.md)选择当前或历史版本的入口。[第四轮代表性负载](bench/README.md#第四轮代表性负载)
 使用 [bench-research.el](bench/bench-research.el) 复测长标签、宽表编辑后查路径及缓存分阶段重建。默认使用合成输入，也可传入真实文档。
 
-- **文档吞吐与缩放曲线**：`emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-documents` 与 `-f djot-bench-scaling`（支持 `djot-bench-events` 对照默认 GC 与局部 64 MiB 阈值，另见[块扫描基准](docs/history/parser/block-scans.zh-CN.md)与[事件分配与 GC 测量](docs/history/parser/event-gc.zh-CN.md)）。
-- **原生编译与多构建实测**：见[第三轮专项 J7 热点与七组合矩阵报告](docs/history/quality-audit-3/profiling.zh-CN.md)（Emacs 30.1 / 32.0.50 Classic GC / MPS × 字节码 / 原生编译）及早期[原生编译研究](docs/history/parser/native-comp.zh-CN.md)。解析器不修改调用者的编译与 GC 设置。
+- **文档吞吐与缩放曲线**：`emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-documents` 与 `-f djot-bench-scaling`（支持 `djot-bench-events` 对照默认 GC 与局部 64 MiB 阈值，另见[块扫描基准](docs/history/parser/block-scans.md)与[事件分配与 GC 测量](docs/history/parser/event-gc.md)）。
+- **原生编译与多构建实测**：见[第三轮专项 J7 热点与七组合矩阵报告](docs/history/quality-audit-3/profiling.md)（Emacs 30.1 / 32.0.50 Classic GC / MPS × 字节码 / 原生编译）及早期[原生编译研究](docs/history/parser/native-comp.md)。解析器不修改调用者的编译与 GC 设置。
 
 ## 后续计划
 
-当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.zh-CN.md)。前两轮已归档于 [roadmap.zh-CN.md](docs/roadmap.zh-CN.md) 与 [roadmap2.zh-CN.md](docs/roadmap2.zh-CN.md)。
+当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
 核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
 
 - **M 阶段（`djot-mode` 体验补完）**　先做 M1 导航与实时诊断，涵盖 `xref` 引用反查、章节面包屑、Eldoc 和 Flymake。后续再做 CAPF 补全、编辑辅助与缩进、表格编辑及代码块独立编辑缓冲（`C-c '`）。
 - **E 阶段（渲染扩展与实时预览）**：渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
-- **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.zh-CN.md)后暂缓。
+- **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
 
 ## 许可
 

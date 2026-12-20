@@ -37,7 +37,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [ci.py](ci.py) | 完整可复现 | 全套离线入口，串联快照、包安装、Python 单测、差分、ERT 和编辑回放。 |
 | [check_docs.py](check_docs.py)、[test_check_docs.py](test_check_docs.py)、[test_inventory.py](test_inventory.py) | 完整可复现 | 自维护 Markdown、临时样本及 Git 文件清单。文档单测不需要 Emacs。 |
 | [release.py](release.py)、[djot-package.el](djot-package.el) | 完整可复现 | CI 在临时目录打包安装，核对四模块与自动加载。单独运行 `python -B test/release.py --output scratch/release-check` 需使用新输出路径。 |
-| [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.zh-CN.md#验证修改)分别验证源码及字节码。 |
+| [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.md#验证修改)分别验证源码及字节码。 |
 | [djot-invariants.el](djot-invariants.el) | 完整可复现 | 同一套 ERT 检查 IR、事件与坐标、快慢路径、旧快照、编辑历史和深度边界。 |
 | [djot-guide.el](djot-guide.el)、[fixtures/guide-differences.json](fixtures/guide-differences.json) | 完整可复现 | [内置指南](../spec/djot/doc/syntax.html)的 74 个示例。CI 设置 `DJOT_GUIDE_STRICT=1`，要求全部匹配。 |
 | [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、107、194 例，另核对七份整篇文档摘要。 |
@@ -74,10 +74,10 @@ DJOT_JS=scratch/djot-ref/node_modules/@djot/djot \
 
 | 实验 | 等级 | 证据与限制 |
 |---|---|---|
-| [第三轮 J3 状态反馈变异](../docs/history/quality-audit-3/feedback.zh-CN.md) | 部分可复现 | [保留样本的重放](corpus/tri_diff.md)可核对 13 对例子、57 份词条输入及当前三方输出。主线 `194f65d` 与原分支 `ed9a199` 的 `djot.el` 相同，可和 `d630fe3` 比较。 |
+| [第三轮 J3 状态反馈变异](../docs/history/quality-audit-3/feedback.md) | 部分可复现 | [保留样本的重放](corpus/tri_diff.md)可核对 13 对例子、57 份词条输入及当前三方输出。主线 `194f65d` 与原分支 `ed9a199` 的 `djot.el` 相同，可和 `d630fe3` 比较。 |
 | J3 原始反馈组与对照组的完整增长轨迹 | 仅保留研究结论 | 原生成器及逐轮选择顺序未入库，无法从种子和摘要恢复全部 131,072 次变异的状态序列。 |
-| [第四轮 J7](../docs/history/quality-audit-4/hotspots.zh-CN.md)和 [F2](../docs/history/quality-audit-4/rebuild.zh-CN.md) 原测量 | 部分可复现 | 报告和 CSV 可核对汇总值。合成构造和分阶段方法已进入基准。原计时驱动与逐轮日志未入库，133 篇 Org 转换稿仅本机保留。新测量不能恢复原批次。 |
-| [第一轮暂缓实验](../docs/history/roadmap-special-gpt-20261219.zh-CN.md) | 部分可复现 | 正式回归在主线。原始实验工具如 `3c80ba5:test/audit/mutate.py` 需要本机归档对象，普通克隆不含该分支。 |
+| [第四轮 J7](../docs/history/quality-audit-4/hotspots.md)和 [F2](../docs/history/quality-audit-4/rebuild.md) 原测量 | 部分可复现 | 报告和 CSV 可核对汇总值。合成构造和分阶段方法已进入基准。原计时驱动与逐轮日志未入库，133 篇 Org 转换稿仅本机保留。新测量不能恢复原批次。 |
+| [第一轮暂缓实验](../docs/history/roadmap-special-gpt-20261219.md) | 部分可复现 | 正式回归在主线。原始实验工具如 `3c80ba5:test/audit/mutate.py` 需要本机归档对象，普通克隆不含该分支。 |
 
 历史文件保留原入口。查询原型依赖旧缓存字段，阶段计时依赖旧解析器布局。
 离线快照、实时三方渲染、历史回放各自检查不同契约。保留其独立入口，避免合并后失去旧版本的对照。
