@@ -172,44 +172,40 @@ once the enclosing label finishes."
   "Return non-nil if CH is valid in a Djot attribute identifier or bare value."
   (aref djot--attr-ident-table ch))
 
-(defsubst djot--trim-ws (str)
-  "Trim leading and trailing ASCII whitespace from STR."
-  (let ((len (length str)))
-    (if (= len 0)
-        str
-      (let ((s 0)
-            (e len))
-        (while (and (< s len) (djot--ws-char-p (aref str s)))
-          (setq s (1+ s)))
-        (while (and (> e s) (djot--ws-char-p (aref str (1- e))))
-          (setq e (1- e)))
-        (if (and (= s 0) (= e len))
-            str
-          (substring str s e))))))
-
-(defun djot--normalize-ref (str)
-  "Normalize reference label STR (trim and collapse internal whitespace)."
-  (let ((trimmed (djot--trim-ws str)))
-    (if (or (string-search "  " trimmed)
-            (string-search "\n" trimmed)
-            (string-search "\t" trimmed)
-            (string-search "\r" trimmed))
-        (let* ((len (length trimmed))
-               (parts nil) (pos 0) (start 0))
-          (while (< pos len)
-            (if (djot--ws-char-p (aref trimmed pos))
-                (progn
-                  (when (> pos start)
-                    (push (substring trimmed start pos) parts))
-                  (push " " parts)
-                  (while (and (< pos len) (djot--ws-char-p (aref trimmed pos)))
-                    (setq pos (1+ pos)))
-                  (setq start pos))
-              (setq pos (1+ pos))))
-          (when (> pos start)
-            (push (substring trimmed start pos) parts))
-          (apply #'concat (nreverse parts)))
-      trimmed)))
+(defun djot--normalize-ref (str &optional beg end)
+  "Trim and collapse ASCII whitespace in STR or its range BEG..END.
+Scan a definition in place.  Indexing a multibyte copy would evict
+the source string from Emacs's character-to-byte position cache."
+  (let* ((start (or beg 0))
+         (limit (or end (length str)))
+         ;; For whole labels, single spaces only need trimming at the
+         ;; edges.  A failed search needs no character index.
+         (scan (or beg end (string-search "  " str)
+                   (string-search "\n" str) (string-search "\t" str)
+                   (string-search "\r" str)))
+         parts)
+    (when (or scan (string-search " " str))
+      (while (and (< start limit) (djot--ws-char-p (aref str start)))
+        (setq start (1+ start)))
+      (while (and (< start limit) (djot--ws-char-p (aref str (1- limit))))
+        (setq limit (1- limit))))
+    (when scan
+      (let ((i start))
+        (while (< i limit)
+          (if (not (djot--ws-char-p (aref str i)))
+              (setq i (1+ i))
+            (let ((stop i))
+              (while (and (< i limit) (djot--ws-char-p (aref str i)))
+                (setq i (1+ i)))
+              (when (or (> (- i stop) 1) (/= (aref str stop) ?\s))
+                (push (substring str start stop) parts)
+                (push " " parts)
+                (setq start i)))))))
+    (cond
+     (parts (push (substring str start limit) parts)
+            (apply #'concat (nreverse parts)))
+     ((and (zerop start) (= limit (length str))) str)
+     (t (substring str start limit)))))
 
 (defsubst djot--raw-format-char-p (ch)
   "Return non-nil if CH is allowed in a raw format name."
@@ -1133,7 +1129,7 @@ Return (LABEL . URL) or nil."
               (while (and (< uend len) (not (djot--hspace-p (aref line uend))))
                 (setq uend (1+ uend)))
               (when (= (djot--scan-hspace line uend len) len)
-                (cons (djot--normalize-ref (substring line (1+ i) close))
+                (cons (djot--normalize-ref line (1+ i) close)
                       (if (= ustart uend) ""
                         (substring line ustart uend)))))))))))
 
@@ -1150,7 +1146,7 @@ Return (LABEL . BODY-START) without copying the body, or nil."
                    (< (1+ close) len) (= (aref line (1+ close)) ?:))
           (let ((body (+ close 2)))
             (when (or (= body len) (djot--hspace-p (aref line body)))
-              (cons (djot--normalize-ref (substring line (+ i 2) close))
+              (cons (djot--normalize-ref line (+ i 2) close)
                     (djot--scan-hspace line body len)))))))))
 
 (defsubst djot--strip-indent-offset (str beg end n)
@@ -4360,7 +4356,7 @@ until a complex case."
         (unless (eq label-kind 'image)
           (djot--obs-inline in-fn smap 'footnote-ref str i
                             (or (cdr group) after) (1+ start) close)
-          (let ((key (djot--normalize-ref (substring str (1+ start) close))))
+          (let ((key (djot--normalize-ref str (1+ start) close)))
             (push (if (car group)
                       (list 'footnote-ref key (car group))
                     (list 'footnote-ref key))

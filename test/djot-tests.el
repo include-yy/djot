@@ -6169,5 +6169,17 @@ and complete source path, allowing for the shift of the suffix."
       (delete-file src)
       (delete-file dst))))
 
+(ert-deftest djot-test-reference-whitespace-slices ()
+  "Definition slices and inline labels must normalize to the same key."
+  (dolist (s '("" " " "\t\n" " 中" "中 " "一 二" "一  二" "一\t \r二"
+               " A\n  乙  C " "a\u00a0b" "A B\t C D "))
+    (let* ((key (mapconcat #'identity (split-string s "[ \t\r\n]+" t) " "))
+           (src (concat "前[" s "]: 后")))
+      (should (equal key (djot--normalize-ref s)))
+      (should (equal key (djot--normalize-ref src 2 (+ 2 (length s)))))))
+  (let ((doc "[中文 名][] [^脚 注]\n\n[ 中文\t 名 ]: /u\n\n[^脚  注]: note"))
+    (should (string-search "href=\"/u\"" (djot-render-html doc)))
+    (should (member '(str "note") (djot-parse doc)))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
