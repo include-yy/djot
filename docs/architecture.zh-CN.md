@@ -386,7 +386,7 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 链接的结尾含目标和附属属性。顶层块的完整范围由原有索引提供，保留附属属性行和末尾换行，
 其标记边界单独保存。返回时才加上当前块起点，并为调用者新建列表和标记区间。
 
-1. 首次查询某块时，`djot--source-index` 通过 `djot--make-observer` 挂载显式 `oclosure` 观察者
+1. 一般路径由 `djot--source-index` 调用 `djot--source-collect`，后者用 `djot--make-observer` 挂载观察者
    （`on-block` 与 `on-inline`），对当前块切片调用 `djot--make-parser` + `djot--emit-ir-range`。
    块级范围直接来自 Pass 1 块 IR 的原生字符偏移；行内逻辑偏移通过 `djot--slice-map-create`、
    `djot--slice-map-pos` 和 `djot--slice-map-end` 换算回原文坐标，不再给文本打私有属性。
@@ -579,10 +579,18 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 `djot--edit-table-sig` 在建索引和局部重读时提取表格结构签名（总行数、表体各行对齐/列数、题注起止及属性与文本），
 使用 `djot--table-row` 识别转义和代码中的竖线。
-`djot--edit-table` 比较前后签名，要求表格结构和题注保持不变，再以当前文本调用 `djot--block-parse` +
-`djot--emit-table-ir` 局部生成表格事件。段落和表格共用 `djot--edit-text-links-safe-p`。
-如果后文标题新增了链接别名，且重读的文本含有 `][`，需按文档顺序重建。脚注首次引用顺序也须与原事件组一致。
-一处检查失败就丢弃整批待替换结果。参见[表格编辑测量](history/editing/table-edit.zh-CN.md)。
+`djot--edit-table` 先以当前文本运行 `djot--block-parse`，确认仍是单张表格，检查表体与题注签名后
+调用 `djot--emit-table-ir`。段落和表格共用 `djot--edit-text-links-safe-p`。后文标题新增链接别名且
+重读文本含有 `][` 时按文档顺序重建。脚注首次引用顺序也须与原事件组一致。
+
+当编辑后的第一次查询直接索取这张表的源码路径，且更新范围从块首开始时，局部读表的
+私有上下文挂载同一个源码观察者。一次展开同时得到事件和源码行，题注排序、坐标转换与
+父序号仍由 `djot--source-collect` 统一处理。重读期间只修改私有的 `(block . data)`，
+整批通过后才把结果存入 `paths`。中断或任何范围失败都不会发布这份路径。
+
+表前存在属性行时，局部更新范围不含属性，仍要从块首重新读取路径。仅预览、先消费重绘区间、
+查询其他块或在 EOF 查询时不提前构造表格路径。
+参见[表格编辑测量](history/editing/table-edit.zh-CN.md)和[重复展开复核](history/quality-audit-4/hotspots.zh-CN.md)。
 
 ### 全局引用依赖
 
@@ -964,16 +972,16 @@ flowchart TD
 
 ### Emacs 多字节字符串缓存约束（维护者必读）
 
-Emacs C 层 `string_char_to_byte` 仅维护全局单槽位置缓存。若输入包含任意非 ASCII 字符
-（`(> (string-bytes src) (length src))`），在顺序遍历大串 `src` 的过程中触碰另一个多字节
-子串（如 `aref`/`string-search`），会立刻冲掉 `src` 的位置缓存，导致下一次对 `src` 的
-`substring`/`string-search` 从字节 0 重新线性计数，使总复杂度退化为 $O(N^2)$。
+在本轮测试的 Emacs 32.0.50（`0ce5e0d`）中，`src/fns.c` 的 `string_char_to_byte`
+与反向换算共享一个字符串位置缓存。字节数等于字符数时直接返回下标。否则可利用同串
+上次的位置，从候选边界中选较近的一端开始扫描。中途按字符访问另一条多字节字符串会
+替换缓存，随后回到长串时可能需要从首端或末端重新计数。反复切换会产生二次增长。
 
-因此解析器维护以下两条不变量：
-
-1. **纯 ASCII 文档（`(= (string-bytes src) (length src))`）**：Emacs 走 $O(1)$ 指针直址，
-   Pass 1 只存合并后的连续切片 `(beg . end)`，Pass 2 按需直切。
-2. **多字节文档（`(> (string-bytes src) (length src))`）**：Pass 1 主循环仅对 `src` 做
-   单调前向扫描与 `(substring src ...)` 切出叶子文本存入 IR，**严禁在主循环内扫描切出的
-   多字节子串**（表格单元格拆分留在 Pass 2，标题去脚注推迟到 Pass 1 主循环结束后的
-   `djot--resolve-pass1-headings`），确保 Pass 1 与 Pass 2 全程严格 $O(N)$。
+- Pass 1 顺序扫描多字节原文时，尽量只复制叶子文本，避免立即按字符扫描子串。
+  表格拆格留在 Pass 2，标题去脚注推迟到 `djot--resolve-pass1-headings`。
+  纯 ASCII 输入可在 Pass 2 按需读取连续切片。
+- 对定义名与行内脚注名，`djot--normalize-ref` 接收原串和半开区间，在原串上裁剪、
+  折叠空白。对已取得的完整标签，先用未指定起点的 `string-search` 搜索 ASCII 空白。
+  搜索未命中时无需换算字符下标，普通单空格也无需逐字重写。
+- 此约束不能推出全程线性。连续多字节块属性和含空白的多字节行内标签仍可能切换索引。
+  见[实测与边界](history/quality-audit-4/hotspots.zh-CN.md)和[复杂度说明](complexity.zh-CN.md)。

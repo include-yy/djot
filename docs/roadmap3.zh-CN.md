@@ -9,6 +9,9 @@
 
 **当前下一项是 [W1 分支、worktree 与本地临时产物清理](#w-文档测试资产与工作区产物整理当前首要任务)。**
 
+- [x] **J7 二次深挖（2026-12-20）**　[热点、对照和限制](history/quality-audit-4/hotspots.zh-CN.md)。
+  修复多字节定义名的重复定位，并在按需查询表格路径时共用本次行内展开。未更改公开接口。
+
 ## 本轮原则
 
 1. **标准补漏先于被动兼容**：区分三类差异——三方共识下的 `djot.el` 实现缺陷直接修复；上游单一实现
@@ -167,10 +170,10 @@
 经过两轮功能开发、标准补漏与三轮独立质量专项后，仓库已沉淀 300 余份历史记录、`test/corpus/` 50 余个脚本与样本，以及本地多个专项分支、worktree 和上百个 `scratch/` 实验目录。在进入 M 阶段前，先集中做一次减负与规整，降低后续维护与检索成本。
 
 - [ ] **W1 分支、worktree 与本地临时产物清理**
-  - **现状**：本地挂有 4 个额外 worktree/分支（`codex/event-vector` 及三轮质量专项 `codex/quality-audit`、`quality-audit-2`、`quality-audit-3`），`scratch/` 下堆积 100+ 历史实验目录与零散脚本，`%LOCALAPPDATA%/Temp/` 亦有大量 `djot-*` 临时目录。
+  - **现状**：专项前本地挂有 4 个额外 worktree/分支（`codex/event-vector` 及三轮质量专项 `codex/quality-audit`、`quality-audit-2`、`quality-audit-3`），`scratch/` 下堆积 100+ 历史实验目录与零散脚本，`%LOCALAPPDATA%/Temp/` 亦有大量 `djot-*` 临时目录。
   - **任务**：
     1. 保留 `codex/event-vector` 及其 worktree（按 `AGENTS.md` 约定用于对照）；对已合入归档的三轮专项分支逐一确认保留策略（移除不再使用的 worktree，确认仅保留轻量 tag / 本地分支或清理）。
-    2. 分类盘点 `scratch/` 与临时目录，保留仍需复用的本机 Emacs 构建与语料缓存（如 `matklad.git`），清理已归档的一次性实验目录、旧 CI 日志与零散脚本。
+    2. 分类盘点 `scratch/` 与临时目录，保留仍需复用的本机 Emacs 构建与语料缓存（如 `matklad.git`），清理已归档的一次性实验目录、旧 CI 日志与零散脚本。第四轮 `codex/quality-audit-4` 独立工作区待复核后再处理。
   - **验收**：`git worktree list` 与 `git branch -a` 清爽无冗余；清理不破坏 `test/ci.py` 与本机 Emacs 定位。
 
 - [ ] **W2 `docs/` 内部梳理与文档链接机检**
@@ -266,9 +269,11 @@
     上下文以支持两趟 `\tag`/`\label`/`\ref`/`\eqref` 编号与简单宏表。
   - **边界与验证**：不追求完整 TeX 宏引擎或自绘 SVG/字体度量；借助 `math-core` / `Temml` 的测试样本
     做差分回归，并保持核心 `djot.el` 与默认 HTML 快速路径零额外开销。
-- [ ] **增量解析深化研究：两阶段 Pass 1 重扫 + Pass 2 事件复用（待评估）**：针对当前
+- [x] **F2 增量解析深化评估（2026-12-20）**　[先导拆测与决策](history/quality-audit-4/rebuild.zh-CN.md)。
+  暂缓通用事件复用与局部扩展。混合长文的 Pass 2 占重建耗时约 37%～40%，保留当前策略。
+  后续若观察到连续容器正文编辑卡顿，先测显式闭合 div 的直接段落。
   [djot-incremental.el](../djot-incremental.el) 在标题编辑、2 层及以上嵌套容器、`:::` fenced div
-  与容器结构变更时回退全量重建的现状，评估比继续堆叠容器守门更通用的增量方案。
+  与容器结构变更时继续回退全量重建。
   - **候选方向**：
     1. **两阶段增量（主候选）**：发生结构或嵌套编辑时仅重跑轻量的 Pass 1 块扫描（或单顶层容器块扫描）
        得到精确的新 `ir-blocks` 与定义表，随后对源码切片、外层属性及依赖的链接/脚注状态均未变化的叶子块
@@ -278,9 +283,8 @@
        与混合列表按项切分；
     3. **暂不采用路线**：Red-Green Tree + Salsa 细粒度依赖图在 Elisp 中对象图与 GC 管理开销过高，除非
        基准证明 Pass 1 本身成为瓶颈，否则不予考虑。
-  - **评估前提**：先在含深层嵌套、div 与频繁结构编辑的长文档上拆分测量 Pass 1 与 Pass 2 的耗时及分配占比；
-    仅当 Pass 2 占比显著且记忆化复用有明确净收益时再立项，并须通过 `test/djot-invariants.el` 全部增量
-    不变量校验。
+  - **重启条件**　仅当实际编辑轨迹中 Pass 2 占比显著，计入依赖校验和索引维护后仍有明确净收益时，
+    再立项做通用复用。实现须通过 `test/djot-invariants.el` 全部增量不变量校验。
 - [ ] **阅读视觉增强**：可选的标记隐藏（Markup hiding / Conceal，光标进入时显露）与本地图片内联预览
   （`djot-toggle-inline-images`）。
 
