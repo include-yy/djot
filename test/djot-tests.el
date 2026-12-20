@@ -6181,5 +6181,45 @@ and complete source path, allowing for the shift of the suffix."
     (should (string-search "href=\"/u\"" (djot-render-html doc)))
     (should (member '(str "note") (djot-parse doc)))))
 
+(ert-deftest djot-test-table-path-on-edit ()
+  "Collect rows on demand, publishing only after the entire edit succeeds."
+  (with-temp-buffer
+    (insert "前文\n\n| a | b |\n|:-|:-|\n| *中* | x\\|y |\n\n^ [cap](u)\n")
+    (djot-incremental-mode 1)
+    (let* ((snapshot (djot-buffer-events))
+           (saved (copy-tree snapshot t))
+           (ctx (djot-t--ctx))
+           (emit (symbol-function 'djot--emit-table-ir))
+           (calls 0))
+      (goto-char 2)
+      (insert "x")
+      (search-forward "中")
+      (insert "文")
+      ;; The dirty table precedes the paragraph in the refresh queue.
+      (djot-test--interrupt-refresh 'djot--edit-reparse 2)
+      (should-not (djot-t--paths))
+      (cl-letf (((symbol-function 'djot--emit-table-ir)
+                 (lambda (&rest args)
+                   (cl-incf calls)
+                   (apply emit args))))
+        (should (memq 'strong (djot-test--path-types
+                               (djot-source-path-at-point))))
+        (should (= 1 calls)))
+      (should (eq ctx (djot-t--ctx)))
+      (let ((beg (plist-get (djot-block-at-point) :beg)))
+        (should (equal (gethash (aref (djot-t--blocks) 1) (djot-t--paths))
+                       (djot--source-index beg (point-max) 'table))))
+      (insert "z")
+      (djot-test--check-buffer-events)
+      (should (zerop (hash-table-count (djot-t--paths))))
+      (should (equal saved snapshot))))
+  (with-temp-buffer
+    (insert "| a |")
+    (djot-incremental-mode 1)
+    (djot-buffer-events)
+    (erase-buffer)
+    (should-not (djot-source-path-at-point))
+    (should-not (djot-buffer-events))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

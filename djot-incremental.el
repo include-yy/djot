@@ -1121,8 +1121,9 @@ for list/definition paragraphs, or `single' for a single-line list item."
                     (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
               (nreverse (djot--emit-ir-range blocks 0 1 pctx nil nil)))))))))
 
-(defun djot--edit-table (ctx beg end attrs rule)
-  "Read a complete table at BEG..END with CTX, unchanged ATTRS and RULE."
+(defun djot--edit-table (ctx beg end attrs rule path)
+  "Read BEG..END as a table with CTX, unchanged ATTRS and RULE.
+If PATH is supplied, save source rows in its cdr during emission."
   (let* ((sig (djot--rule-extra rule))
          (link-count (djot--rule-links rule))
          (stop (if (eq (char-after end) ?\n) (1+ end) end))
@@ -1149,7 +1150,17 @@ for list/definition paragraphs, or `single' for a single-line list item."
                   (djot--ctx-links tctx) (djot--ctx-links ctx)
                   (djot--ctx-footnotes tctx) (djot--ctx-footnotes ctx)
                   (djot--ctx-used-ids tctx) (djot--ctx-used-ids ctx))
-            (nreverse (djot--emit-table-ir text ir tctx nil))))))))
+            (if (not path)
+                (nreverse (djot--emit-table-ir text ir tctx nil))
+              (let (events)
+                (setcdr path
+                        (djot--source-collect
+                         text 'table
+                         (lambda (src obs)
+                           (setf (djot--ctx-observer tctx) obs)
+                           (setq events
+                                 (djot--emit-table-ir src ir tctx nil)))))
+                (nreverse events)))))))))
 
 (defun djot--edit-code (beg end fence attrs)
   "Reparse BEG..END with ATTRS while the original FENCE still closes it."
@@ -1185,8 +1196,9 @@ for list/definition paragraphs, or `single' for a single-line list item."
                   (list start '(end code-block))
                 (list start (list 'str body) '(end code-block))))))))))
 
-(defun djot--edit-reparse (ctx beg end old rule)
-  "Return new events for BEG..END under CTX and RULE if note order matches OLD."
+(defun djot--edit-reparse (ctx beg end old rule &optional path)
+  "Read BEG..END under CTX and RULE if note order matches OLD.
+Pass PATH to the table reader for a pending source query."
   (let* ((links (djot--rule-links rule))
          (events
           (pcase (djot--rule-kind rule)
@@ -1201,7 +1213,7 @@ for list/definition paragraphs, or `single' for a single-line list item."
                                        'single 'indent)))
             ('quote
              (djot--edit-paragraph ctx beg end links nil 'quote))
-            ('table (djot--edit-table ctx beg end (nth 2 (car old)) rule))
+            ('table (djot--edit-table ctx beg end (nth 2 (car old)) rule path))
             ('code (djot--edit-code
                     beg end (djot--rule-extra rule)
                     (and (eq (caar old) 'start)
@@ -1510,14 +1522,24 @@ total edit length, so their deferred suffix shifts stay unchanged."
               (+ (djot--block-end block) (- (1+ cut) limit)))
         cut))))
 
-(defun djot--edit-refresh-ranges (cache)
+(defun djot--edit-table-path (cache beg)
+  "Return a private (BLOCK . nil) for a table starting at BEG in CACHE.
+A table with preceding attribute lines needs the wider source slice."
+  (let* ((blocks (djot--cache-blocks cache))
+         (hit (djot--edit-locate blocks (1+ beg)))
+         (block (aref blocks (car hit))))
+    (when (= beg (+ (cdr hit) (djot--block-beg block)))
+      (list block))))
+
+(defun djot--edit-refresh-ranges (cache &optional path-pos)
   "Refresh dirty ranges in CACHE if every replacement succeeds.
+For a path query at PATH-POS, collect rows while reading the table.
 Return nil on failure, leaving event chunks and dirty queue intact."
   (let ((dirty (djot--cache-dirty cache))
         (index (djot--cache-index cache))
         (chunks (djot--cache-chunks cache))
         (ctx (djot--cache-context cache))
-        replacements failed)
+        replacements prepared failed)
     (while (and dirty (not failed))
       (pcase-let* ((slot (pop dirty))
                    (range (aref index slot))
@@ -1530,8 +1552,12 @@ Return nil on failure, leaving event chunks and dirty queue intact."
                                  (eq (char-before raw-end) ?\n))
                             (djot--edit-trim-tail cache range beg raw-end)
                           raw-end))
+                   (path (and path-pos (eq (djot--rule-kind rule) 'table)
+                              (<= beg path-pos end)
+                              (djot--edit-table-path cache beg)))
                    (events (djot--edit-reparse
-                            ctx beg end (aref chunks cid) rule)))
+                            ctx beg end (aref chunks cid) rule path)))
+        (when path (setq prepared path))
         (if events (push (cons range events) replacements) (setq failed t))))
     (unless failed
       (let ((inhibit-quit t))
@@ -1539,11 +1565,14 @@ Return nil on failure, leaving event chunks and dirty queue intact."
           (let ((range (car replacement)))
             (aset chunks (djot--range-chunk range) (cdr replacement))
             (setf (djot--range-dirty range) nil)))
+        (when prepared
+          (djot--source-store cache (car prepared) (cdr prepared)))
         (setf (djot--cache-dirty cache) nil))
       t)))
 
-(defun djot--edit-refresh ()
-  "Refresh dirty ranges, rebuilding when a dependency or boundary changed."
+(defun djot--edit-refresh (&optional path-pos)
+  "Refresh dirty ranges, optionally for a path query at PATH-POS.
+Rebuild when a dependency or boundary changed."
   (let ((cache (djot--edit-live-cache)))
     (cond
      ((not cache) (djot--edit-rebuild))
@@ -1553,7 +1582,7 @@ Return nil on failure, leaving event chunks and dirty queue intact."
           (djot--edit-commit-prose cache (djot--edit-try-span cache))
         (djot--edit-rebuild)))
      ((djot--cache-dirty cache)
-      (unless (djot--edit-refresh-ranges cache)
+      (unless (djot--edit-refresh-ranges cache path-pos)
         (djot--edit-commit-prose cache (djot--edit-try-repartition cache)))))))
 
 ;;;; Minor mode and public snapshot API
@@ -1632,7 +1661,7 @@ WITH-PATH requests a cached source path in the current full buffer."
 
 (defun djot--cached-block (&optional with-path)
   "Refresh the full buffer and look up point, optionally WITH-PATH."
-  (djot--edit-refresh)
+  (djot--edit-refresh (and with-path (not (eobp)) (point)))
   (djot--block-lookup (point) 0 with-path))
 
 ;;;###autoload
@@ -1691,12 +1720,9 @@ enabled, the first whole-buffer query builds a reusable block index."
     (setq parent i i (1+ i)))
   index)
 
-(defun djot--source-index (beg end type)
-  "Build (ROOT . DESCENDANTS) source tree for BEG..END of TYPE.
-Uses native block offsets and lightweight slice maps through an explicit
-`djot--observer' oclosure without modifying or propertizing any text."
-  (let* ((src (buffer-substring-no-properties beg end))
-         rows
+(defun djot--source-collect (src type emit)
+  "Collect rows for TYPE by calling EMIT with SRC and an observer."
+  (let* (rows
          (on-block
           (lambda (kind b e body close)
             (let* ((start (djot--scan-hspace src b e))
@@ -1719,17 +1745,8 @@ Uses native block offsets and lightweight slice maps through an explicit
                      nil)
                     rows))))
          (obs (djot--make-observer on-block on-inline nil nil))
-         (parser (djot--make-parser src nil obs))
-         (ctx (djot--parser-ctx parser))
-         (blocks (djot-parser--blocks parser))
          root)
-    (djot--emit-ir-range blocks 0 (length blocks) ctx nil
-                         (djot-parser--state parser))
-    ;; Include unreferenced notes, without relying on rendered note order.
-    (maphash (lambda (_ body)
-               (when (> (length body) 0)
-                 (djot--emit-ir-range body 0 (length body) ctx nil nil)))
-             (djot--ctx-footnotes ctx))
+    (funcall emit src obs)
     (setq rows (sort rows #'djot--source-before))
     (let ((scan rows))
       (while (and scan (not root))
@@ -1737,6 +1754,24 @@ Uses native block offsets and lightweight slice maps through an explicit
           (when (eq type (djot--srow-type row)) (setq root row)))))
     (let ((rest (delq root rows)))
       (cons root (djot--source-fill (make-vector (length rest) nil) 0 rest)))))
+
+(defun djot--source-emit (src obs)
+  "Emit blocks of SRC to the source observer OBS."
+  (let* ((parser (djot--make-parser src nil obs))
+         (ctx (djot--parser-ctx parser))
+         (blocks (djot-parser--blocks parser)))
+    (djot--emit-ir-range blocks 0 (length blocks) ctx nil
+                         (djot-parser--state parser))
+    ;; Include unreferenced notes independently of rendered note order.
+    (maphash (lambda (_ body)
+               (when (> (length body) 0)
+                 (djot--emit-ir-range body 0 (length body) ctx nil nil)))
+             (djot--ctx-footnotes ctx))))
+
+(defun djot--source-index (beg end type)
+  "Build (ROOT . DESCENDANTS) source tree for BEG..END of TYPE."
+  (djot--source-collect (buffer-substring-no-properties beg end)
+                        type #'djot--source-emit))
 
 (defun djot--source-describe (row base &optional block)
   "Return a fresh description of ROW relative to BASE, or extend BLOCK."
@@ -1778,6 +1813,14 @@ Uses native block offsets and lightweight slice maps through an explicit
           (setq slot (djot--srow-parent row)))))
     (cons (djot--source-describe (car data) base block) path)))
 
+(defun djot--source-store (cache key data)
+  "Store source DATA under block KEY in CACHE."
+  (let ((paths (djot--cache-paths cache)))
+    (unless paths
+      (setq paths (make-hash-table :test #'eq))
+      (setf (djot--cache-paths cache) paths))
+    (puthash key data paths)))
+
 (defun djot--source-data (beg end type key)
   "Read BEG..END of TYPE, caching by block identity when KEY is non-nil."
   (let* ((cache (and key djot--edit-cache))
@@ -1785,11 +1828,7 @@ Uses native block offsets and lightweight slice maps through an explicit
          (data (and paths (gethash key paths))))
     (unless data
       (setq data (djot--source-index beg end type))
-      (when cache
-        (unless paths
-          (setq paths (make-hash-table :test #'eq))
-          (setf (djot--cache-paths cache) paths))
-        (puthash key data paths)))
+      (when cache (djot--source-store cache key data)))
     data))
 
 (defun djot--source-query (block &optional key)
