@@ -1,0 +1,83 @@
+# 测试入口与可复现性
+
+先从仓库根目录选择检查。以下命令使用 Emacs 30.1+、Python 3.10+ 标准库和 Git。
+Python 脚本的 [Emacs 查找顺序](corpus/README.md#选择-emacs)也适用于 Windows。
+命令中的 `emacs` 表示选定的可执行文件。GC 研究的附加工具见[基准索引](../bench/README.md)。
+
+| 要回答的问题 | 命令 | 预期 |
+|---|---|---|
+| 本次改动符合主线约束吗？ | `python -B test/ci.py` | 末行 `All checks passed.`，退出码 0 |
+| 文档链接与资产清单正确吗？ | `python -B test/check_docs.py` 和 `python -B -m unittest discover -s test -p "test_*.py"` | 无断链，文档与清单测试通过 |
+| 固定语料出现回退了吗？ | `python -B test/corpus/report.py --previous 86b0e07 --fail-on-regression --output scratch/verify` | 使用新目录，14,500 例中回退数为 0 |
+| 纯重构是否改变公开输出？ | `python -B test/corpus/compare_rev.py HEAD` | 工作区对照当前提交，11,573 份事件和 HTML 一致 |
+| 真实文档编辑仍然正确吗？ | `python -B test/corpus/matklad.py` | [准备固定语料](corpus/README.md#matklad-真实文档)后核对 211 篇，不需要设置 `EMACSLOADPATH` |
+| 哪条路径影响性能？ | [J7 与 F2](../bench/README.md#第四轮代表性负载) | 合成输入无需下载，实测时间与分配随构建和机器变化 |
+
+## 清单和分级
+
+[语料清单](corpus/README.md#文件清单)登记 `test/corpus/`，[基准索引](../bench/README.md)
+登记 `bench/`。其余测试文件见下表。每份文件按主要职责登记一次，配套文件共用同一行的
+复现等级和命令。用 `[相对路径](相对路径)` 登记文件，第一列可列多项。CI 中的清单测试核对
+三个索引的文件列，能发现漏登、重复登记和失效路径。
+仅被编译或被某项单测导入的按需工具，仍按主要用途分类。
+
+- **完整可复现**　有对应版本的驱动和输入，可重跑指定检查。外部仓库须先按固定版本取得。
+- **部分可复现**　只能验证已保留的样本、阶段或中间结果。缺口要注明。
+- **仅保留研究结论**　只剩报告或统计，无法重新执行原实验。相同种子不一定能还原原输入。
+
+### CI 核心验证
+
+使用带完整主线历史的新克隆。基线来自 Git 对象 `1fab2fd` 和 `86b0e07`，仅下载源码包会缺失。
+无需预置 `scratch/`、本地 `refs/archive/`、博客原文或外部 JS、Rust 实现。
+CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日志与报告默认写入新的 `scratch/ci-*` 目录。
+
+| 文件 | 级别 | 输入、入口及预期 |
+|---|---|---|
+| [README.md](README.md) | 完整可复现 | 本索引。按上表重跑链接和清单测试。 |
+| [ci.py](ci.py) | 完整可复现 | 全套离线入口，串联快照、包安装、Python 单测、差分、ERT 和编辑回放。 |
+| [check_docs.py](check_docs.py)、[test_check_docs.py](test_check_docs.py)、[test_inventory.py](test_inventory.py) | 完整可复现 | 自维护 Markdown、临时样本及 Git 文件清单。文档单测不需要 Emacs。 |
+| [release.py](release.py)、[djot-package.el](djot-package.el) | 完整可复现 | CI 在临时目录打包安装，核对四模块与自动加载。单独运行 `python -B test/release.py --output scratch/release-check` 需使用新输出路径。 |
+| [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.zh-CN.md#验证修改)分别验证源码及字节码。 |
+| [djot-invariants.el](djot-invariants.el) | 完整可复现 | 同一套 ERT 检查 IR、事件与坐标、快慢路径、旧快照、编辑历史和深度边界。 |
+| [djot-guide.el](djot-guide.el)、[fixtures/guide-differences.json](fixtures/guide-differences.json) | 完整可复现 | [内置指南](../spec/djot/doc/syntax.html)的 74 个示例。CI 设置 `DJOT_GUIDE_STRICT=1`，要求全部匹配。 |
+| [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、107、194 例，另核对七份整篇文档摘要。 |
+
+### 按需差分与压测工具
+
+| 文件 | 级别 | 输入、入口及预期 |
+|---|---|---|
+| [coverage.el](coverage.el) | 完整可复现 | `emacs -Q --batch -l test/coverage.el -f djot-cov-run` 从源码插桩，要求 ERT 无意外失败。见[覆盖口径](corpus/tri_diff.md#源码覆盖率)。 |
+| [differential.cjs](differential.cjs) | 完整可复现 | 由 `djot-spec-differential` 调用 Node.js 生成 HTML 对照，输入由脚本和边界样本构造。常规 CI 排除此项。 |
+
+实时 JS 对照要求 `DJOT_JS` 指向 [djot.js 0.3.2 的本地 CommonJS 入口](corpus/README.md#重新生成参考输出)。
+以下为 Bash 示例，路径可替换。该命令会逐项比较输出并报告首个差异。
+
+```sh
+DJOT_JS=scratch/djot-ref/node_modules/@djot/djot \
+  emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-spec.el \
+  --eval "(ert-run-tests-batch-and-exit 'djot-spec-differential)"
+```
+
+在 `18050a3` 上对照 djot.js 0.3.2 时，此项会以非零状态退出。首个差异为
+`[o ![x]([a][]) z](v)`，Elisp 在图片前保留了 `o `，JS 输出中没有这段文字。
+此入口检查逐例完全一致。离线 CI 则按冻结基线检查是否新增回退。
+
+### 历史研究原型与阶段回放
+
+| 文件 | 级别 | 输入、入口及预期 |
+|---|---|---|
+| [initial.el](initial.el) | 完整可复现 | `emacs -Q --batch -l test/initial.el -f djot-initial-check` 单独读取 `f73ec0e` 的两个旧文件。7 项 ERT 触达 45/46 个函数，补例后为 46/46。 |
+| [replay/handoff.py](replay/handoff.py)、[replay/handoff.el](replay/handoff.el) | 完整可复现 | `python -B test/replay/handoff.py` 要求截至 `d81e236` 的 100 个第一父提交。核对第 4、48、84 项。仅报告本地 event-vector 对象是否可用，单分支克隆缺少它也能完成主线回放。 |
+| [replay/pull.py](replay/pull.py)、[replay/pull.el](replay/pull.el)、[replay/pull.patch](replay/pull.patch) | 完整可复现 | `python -B test/replay/pull.py` 在临时目录比较 `b56a149`、应用补丁后的副本和 `009f1c0`。默认每版源码核对 599 份，字节码 15,099 份。加 `--full-source` 扩至全部源码样本。 |
+
+### 哪些历史数字还能验证
+
+| 实验 | 等级 | 证据与限制 |
+|---|---|---|
+| [第三轮 J3 状态反馈变异](../docs/history/quality-audit-3/feedback.zh-CN.md) | 部分可复现 | [保留样本的重放](corpus/tri_diff.md)可核对 13 对例子、57 份词条输入及当前三方输出。主线 `194f65d` 与原分支 `ed9a199` 的 `djot.el` 相同，可和 `d630fe3` 比较。 |
+| J3 原始反馈组与对照组的完整增长轨迹 | 仅保留研究结论 | 原生成器及逐轮选择顺序未入库，无法从种子和摘要恢复全部 131,072 次变异的状态序列。 |
+| [第四轮 J7](../docs/history/quality-audit-4/hotspots.zh-CN.md)和 [F2](../docs/history/quality-audit-4/rebuild.zh-CN.md) 原测量 | 部分可复现 | 报告和 CSV 可核对汇总值。合成构造和分阶段方法已进入基准。原计时驱动与逐轮日志未入库，133 篇 Org 转换稿仅本机保留。新测量不能恢复原批次。 |
+| [第一轮暂缓实验](../docs/history/roadmap-special-gpt-20261219.zh-CN.md) | 部分可复现 | 正式回归在主线。原始实验工具如 `3c80ba5:test/audit/mutate.py` 需要本机归档对象，普通克隆不含该分支。 |
+
+历史文件保留原入口。查询原型依赖旧缓存字段，阶段计时依赖旧解析器布局。
+离线快照、实时三方渲染、历史回放各自检查不同契约。保留其独立入口，避免合并后失去旧版本的对照。

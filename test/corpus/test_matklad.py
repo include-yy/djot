@@ -10,6 +10,12 @@ import matklad
 
 
 class Matklad(unittest.TestCase):
+    def test_isolated_render(self):
+        """Compile the real driver without the checkout or a cached blog."""
+        docs = {"sample.dj": "A *test*.\n"}
+        html = matklad.run(check.find_emacs(None), docs, bench=False)
+        self.assertEqual(html, ["<p>A <strong>test</strong>.</p>\n"])
+
     def test_snapshot(self):
         manifest = json.loads(matklad.MANIFEST.read_bytes())
         files = manifest["html_sha256"]

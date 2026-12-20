@@ -78,8 +78,8 @@ def main():
 
         run("snapshot", [*python, "spec/snapshot.py"])
         run("links", [*python, "spec/links.py"])
-        run("Markdown tests", [*python, "-m", "unittest", "discover", "-s", "test",
-                               "-p", "test_check_docs.py"])
+        run("Documentation tests", [*python, "-m", "unittest", "discover", "-s", "test",
+                                    "-p", "test_*.py"])
         run("Markdown links", [*python, "test/check_docs.py"])
         with tempfile.TemporaryDirectory(prefix="djot-install-") as package_dir:
             run("installed package", [*python, "test/release.py", "--emacs", env["EMACS"],

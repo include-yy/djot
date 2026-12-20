@@ -1,8 +1,9 @@
 # 三方差分与源码覆盖率复现
 
 从仓库根目录执行。两套工具独立运行，均不改动被测源码。
-[离线 CI](../ci.py) 会校验输入顺序、分类、缩减和工具的字节编译。
-完整的三方比较与插桩扫描按需单独执行。
+[离线 CI](../ci.py) 通过单测校验输入顺序、分类、缩减和错误处理，
+并严格编译 `tri-render.el` 与 `test/coverage.el`。完整的三方比较与插桩扫描按需单独执行。
+各文件的职责、复现级别与其他报告入口见[文件清单](README.md#文件清单)。
 
 ## 三方差分
 
@@ -30,6 +31,10 @@ npm install --prefix scratch/ref --no-save --ignore-scripts --no-audit --no-fund
 | djot.js | `e495774859f6a6a2e21311ece3cdff03b044b379` |
 | jotdown | `13f17f6db0b259c274781ce6b1b1c20d2a5000a3` |
 
+两套上游 Git 对象和编译器需另行准备，仓库中的 `spec/` 只提供测试样本和语法资料。
+冻结差分使用另一个 djot.js 提交 [`f39060e`](README.md#重新生成参考输出)。
+即使版本字符串相同，也要按各自的固定提交复测。
+
 `--djot-js` 和 `--jotdown` 可指定这两个 Git 仓库的路径。
 `--tsc` 指向 `typescript/bin/tsc`，由 Node 执行。
 默认依次查找 `scratch/ref/node_modules/` 和 djot.js 仓库的 `node_modules/`。
@@ -42,7 +47,8 @@ python -B test/corpus/tri_diff.py --with-spec --no-shrink
 python -B test/corpus/tri_diff.py --with-spec --compiled
 ```
 
-默认使用 [M1～M8 组合矩阵](tri_matrix.py)，按输入首次出现的顺序去重。
+首条命令仅用 Python 打印 [M1～M8 组合矩阵](tri_matrix.py)的 2,358 份输入计数。
+后两条比较三方结果，按输入首次出现的顺序去重。
 `--with-spec` 追加快照中 311 条无标志 HTML 用例，其中 7 条与矩阵重复。
 `--with-fuzz FILE` 可再追加 UTF-8 JSON 字符串数组。报告会保留差异原文和渲染结果，
 请按输入的隐私要求保管。新增样本的来源归于首次出现的组。
@@ -72,6 +78,36 @@ EQ 表示三方一致。B1 表示仅 djot.el 不同，B2a 表示仅 jotdown 不�
 B2b 表示仅 djot.js 不同，B2c 表示三方各异。分类只反映输出关系。
 例如 `0.` 在另外两家都丢失了起始值，需结合[补漏规范](../../spec/clarifications.zh-CN.md)
 判断。上游期望值由 [ERT](../djot-spec.el) 独立校验。
+
+### 第三轮反馈变异的复现边界
+
+S1 的 4,124 份公开输入**完整可复现**，固定顺序由单测校验。
+第三轮专项 J3 的[反馈变异](../../docs/history/quality-audit-3/feedback.zh-CN.md)
+**部分可复现**。[归档](../../docs/history/quality-audit-3/feedback.json)含 13 对代表性输入、
+词条修复改变的 57 份原文，以及实验种子和摘要。以下 Bash 命令重放保留下来的文本。
+
+```bash
+python -B - <<'PY'
+import json
+from pathlib import Path
+src = Path("docs/history/quality-audit-3/feedback.json")
+record = json.loads(src.read_bytes())
+docs = [doc for pair in record["examples"].values() for doc in pair]
+docs.extend(record["terms"])
+dest = Path("scratch/j3-examples.json")
+dest.parent.mkdir(exist_ok=True)
+with dest.open("x", encoding="utf-8") as f:
+    json.dump(docs, f, ensure_ascii=False)
+PY
+python -B test/corpus/tri_diff.py --compiled --with-spec --legacy-filters \
+  --s1-fuzz --no-shrink --with-fuzz scratch/j3-examples.json
+```
+
+用新文件名执行，已有同名文件时同步修改两处路径。83 份文本去重后为 79 份，
+合并 S1 后共 4,203 份。报告反映当前实现。原始变异器、全部 131,072 次操作及交接位置
+未随仓库保存，仅靠种子和摘要无法恢复当时的 21,628 份三方对照批次。
+
+### 报告和缩减
 
 默认在 `scratch/tri-diff-*/` 写入 `report.json` 和 `summary.md`。
 `--out-dir` 可指定新目录。JSON 包含两份本地源码的 SHA-256、参考提交、

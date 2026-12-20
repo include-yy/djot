@@ -1,11 +1,12 @@
 # 复现 14,500 例 Djot 差分基线
 
-在仓库根目录运行。日常复测只用 Python 3 标准库、Emacs 和 Git，首次使用也能离线运行。
-基线最初使用 CPython 3.14.8 和 Emacs 32.0.50。请使用包含 `1fab2fd` 的完整检出。
-浅克隆缺少该提交时，可以先执行 `git fetch --unshallow`。
+从仓库根目录运行。日常离线复测使用 Python 3.10+ 标准库、Emacs 30.1+ 和 Git。
+基线最初使用 CPython 3.14.8 和 Emacs 32.0.50。请使用包含 `1fab2fd`、`86b0e07` 的完整检出。
+浅克隆缺少这些提交时，可以先执行 `git fetch --unshallow`。
 
-另见[三方差分与源码覆盖率复现](tri_diff.md)，用于重跑第三轮的组合矩阵、
-S1 补充语料和 S4 插桩扫描。下文的历史语料与快照保持原有顺序和重复项。
+从[测试总览](../README.md)、[本目录文件清单](#文件清单)及[性能基准](../../bench/README.md)查找入口。
+[三方差分与源码覆盖率](tri_diff.md)说明第三轮组合矩阵、S1 补充语料和 S4 插桩扫描。
+先用以下命令验证历史基线。要检查本地修改，请再按[两种工作方式](#两种工作方式)核对工作区。
 
 ```sh
 python3 test/corpus/check.py --baseline
@@ -42,17 +43,82 @@ Differences: 2660 (2660 distinct)
 Verified 1fab2fd HTML and difference IDs.
 ```
 
+## 文件清单
+
+本目录共 49 个文件，以下按主要用途各登记一次。CI 也会编译部分按需工具，并用小样本或
+固定摘要检查其逻辑。完整可复现指能按给定版本和步骤重跑表中明确的检查，外部语料需先准备。
+部分可复现指只能核对保留的样本或中间输出。仅保留研究结论指原实验缺少必要输入或驱动。
+这三个级别描述可核对的证据，不保证不同机器得出相同耗时。
+
+### CI 核心验证
+
+使用仓库内置快照和主线历史，入口为[离线 CI](#持续集成)。单独运行七个 Python 测试文件用
+`python -B -m unittest discover -s test/corpus`，其中隔离编译用例会启动 Emacs，无需博客缓存。
+
+| 文件 | 可复现性 | 运行入口与核对内容 |
+|---|---|---|
+| [README.md](README.md) | 完整可复现 | 本页记录命令和版本边界，`python -B test/check_docs.py` 核对本地链接 |
+| [generate.py](generate.py) | 完整可复现 | [语料与编号](#语料与编号)，固定顺序生成 14,500 份输入并校验摘要 |
+| [check.py](check.py)、[render.el](render.el)、[reference.json.gz](reference.json.gz) | 完整可复现 | [基线与工作区](#两种工作方式)，核对两种 HTML 路径及 djot.js 冻结结果 |
+| [report.py](report.py)、[report.html](report.html) | 完整可复现 | [逐例差分报告](#逐例差分报告)，CI 以 `86b0e07` 为准检查回退，模板只用于生成报告 |
+| [transition.json.gz](transition.json.gz) | 部分可复现 | [历史回退](#重放历史回退)可复原两份未提交的中间输出和分类，无法从 Git 取回两版源码 |
+| [test_report.py](test_report.py) | 完整可复现 | 核对回放输出、差异编号与报告文件，含 11 个历史回退 |
+| [reduced-1fab2fd.json.gz](reduced-1fab2fd.json.gz)、[test_reduce.py](test_reduce.py) | 完整可复现 | [离线缩减回放](#自动缩减失败样本)，还原 2,660 份原文和最小复现 |
+| [controls-1fab2fd.json.gz](controls-1fab2fd.json.gz)、[test_triage.py](test_triage.py) | 完整可复现 | [差异归因](#差异归因)，验证对照输入、见证改写和归因分类 |
+| [jotdown-13f17f6.json.gz](jotdown-13f17f6.json.gz)、[test_compat.py](test_compat.py) | 完整可复现 | [三方兼容性对照](#三方兼容性对照)，验证冻结结果和 57 份边界输入 |
+| [stage-one.json](stage-one.json)、[test_review.py](test_review.py) | 完整可复现 | [第一阶段复核](#第一阶段复核)，检查七组共 57,314 份输入、编号及摘要 |
+| [test_matklad.py](test_matklad.py) | 完整可复现 | [博客入口](#matklad-真实文档)，校验清单、允许差异及临时目录中的单篇编译渲染 |
+| [test_tri_diff.py](test_tri_diff.py) | 完整可复现 | 固定矩阵、上游样例、补充变异的顺序与摘要，检查分类、缩减和错误记录 |
+
+### 按需差分与压测工具
+
+| 文件 | 可复现性 | 运行入口与输入 |
+|---|---|---|
+| [compare_rev.py](compare_rev.py)、[compare-rev.el](compare-rev.el) | 完整可复现 | [版本等价对照](#版本等价对照)，只用内置数据及拆出 HTML 模块后的 Git 版本 |
+| [matklad.py](matklad.py)、[matklad.el](matklad.el)、[matklad.json](matklad.json) | 完整可复现 | [真实文档](#matklad-真实文档)，按内置清单取外部 `7ebf762` 的 211 篇原文 |
+| [reference.cjs](reference.cjs) | 完整可复现 | [重新生成参考输出](#重新生成参考输出)，由 Python 驱动 Node.js，亦支持事件和缩减候选 |
+| [reduce.py](reduce.py) | 完整可复现 | [缩减](#自动缩减失败样本)可离线回放，实时搜索需 djot.js `f39060e` |
+| [triage.py](triage.py)、[causes.py](causes.py)、[probes.py](probes.py) | 完整可复现 | [归因和对照](#差异归因)分别使用归因规则表和局部改写探针，实时模式需 `f39060e` |
+| [compat.py](compat.py)、[jotdown.rs](jotdown.rs) | 完整可复现 | [历史三方对照](#三方兼容性对照)，可由归档还原，实时模式使用 NUL 分隔的 Rust 批次 |
+| [inline_stress.py](inline_stress.py)、[block_stress.py](block_stress.py)、[drafts.py](drafts.py) | 完整可复现 | [行内](#额外行内压力测试)、[块级](#块结构差分)、[残缺与编辑](#残缺输入与编辑回放)各用独立输入和旧版，需 `f39060e` |
+| [review.py](review.py) | 完整可复现 | [第一阶段复核](#第一阶段复核)，用 `86b0e07` 核对已冻结结果，另需两个固定版上游仓库 |
+| [tri_diff.md](tri_diff.md)、[tri_diff.py](tri_diff.py) | 完整可复现 | 三方实时比较与缩减，按同名指南准备 djot.js `e495774` 和 jotdown `13f17f6` |
+| [tri_matrix.py](tri_matrix.py)、[tri_fuzz.py](tri_fuzz.py) | 完整可复现 | `python -B test/corpus/tri_matrix.py` 输出 2,358 份去重输入的计数，`--s1-fuzz` 由三方入口追加 1,500 份 |
+| [tri_render.py](tri_render.py)、[tri-render.el](tri-render.el)、[tri_render.rs](tri_render.rs) | 完整可复现 | 三方入口在临时目录构建参考实现，核对本地两条渲染路径。Rust 按 UTF-8 字节长度收发，支持 NUL |
+
+### 历史研究原型与阶段回放
+
+| 文件 | 可复现性 | 运行入口与适用范围 |
+|---|---|---|
+| [origins.py](origins.py) | 完整可复现 | [首版对照](#首版与后续实现的用例对照)，使用 `f73ec0e` 至 `7cae97c` 的主线历史 |
+| [query-audit.el](query-audit.el) | 完整可复现 | [Q0](#q0-源码索引审查)，对照手写输入、冻结集与归档索引 |
+| [query-nodes.el](query-nodes.el)、[query-semantics.el](query-semantics.el) | 完整可复现 | [Q1](#q1-节点遍历实验) 核对遍历，[Q2](#q2-查询语义) 核对捕获和区间 |
+| [query-execute.el](query-execute.el)、[query-imenu.el](query-imenu.el) | 部分可复现 | [Q3](#q3-查询执行器)、[Q4](#q4-imenu-对照) 可重跑 ERT、固定集和博客。原实验的 133 篇本地 Org 转换稿未入库 |
+| [query-font-lock.el](query-font-lock.el) | 完整可复现 | [Q5](#q5-声明式高亮) 核对着色回放及博客输入上的四种方法 |
+
+Q0～Q5 在 `3f0859c` 的旧布局中运行。保留这些探针以核验历史结论。
+两套 Rust 入口的协议不同，历史归因的固定样本和实时三方矩阵也各有独立编号，不合并。
+第三轮反馈变异与 S1 的生成器不同，能复核的输入见[历史口径](tri_diff.md#历史口径)。
+
 ## 两种工作方式
 
 | 命令 | 使用的源码 | 怎样判定成功 |
 |---|---|---|
 | `python3 test/corpus/check.py --baseline` | 用 `git show` 读取 `1fab2fd:djot.el`，工作区保持原样 | 校验语料、参考 HTML、Elisp 全部 HTML 和差异编号的 SHA-256 |
-| `python3 test/corpus/check.py` | 工作区的 `djot.el`，包括尚未提交的修改 | 校验语料、参考 HTML 以及两条 Elisp 渲染路径，报告当前一致数与差异数 |
+| `python3 test/corpus/check.py` | 工作区的 `djot.el` 和 `djot-html.el`，包括尚未提交的修改 | 校验语料、参考 HTML 以及两条 Elisp 渲染路径，报告当前一致数与差异数 |
 
 两种方式都用 `emacs -Q --batch` 显式加载 `.el`。脚本逐例比较
 `(djot-render-html s)` 和 `(djot-events-to-html (djot-parse s))`，两条路径不一致时
 报告样本编号并以非零状态退出。当前版本允许与 djot.js 有差异，这样可以观察修复后的变化。
 历史版本还要通过输出和差异编号的精确校验，只有总数相同也会报错。
+
+### 版本等价对照
+
+纯重构可用 `python -B test/corpus/compare_rev.py HEAD` 比较工作区与当前提交。
+对照其他提交时把 `HEAD` 换成可信的版本号。两边都须有 `djot-html.el`（从 `720d0ad` 起）。
+脚本分别在临时目录严格编译两版源码。4,124 份 S1 输入与 7,449 份额外输入合计 11,573 份，
+逐篇核对 Pull 与事件列表、直接 HTML 与事件渲染，再比较两版完整事件及 HTML。
+成功时打印 `Events and HTML match` 与摘要。这里不启动 Node.js 或 Rust。
 
 ## 持续集成
 
@@ -71,7 +137,7 @@ python3 -B test/ci.py --expect-version 30.1
 `djot-spec-boundaries`。需要 Node.js 的实时差分另按[测试说明](../../README.md#运行测试与基准)运行。
 
 - `installed package` 在临时目录运行[打包脚本](../release.py)。安装后在两个新进程中
-  [验证加载顺序](../djot-package.el)。激活包时三个模块均未加载。第一条路径检查 13 个自动加载入口
+  [验证加载顺序](../djot-package.el)。激活包时四个模块均未加载。第一条路径检查 16 个自动加载入口
   及其所属文件，先渲染、读取 Pull，再查块、路径和快照，全程不加载主模式。第二条路径直接访问
   `.dj` 和 `.djot`，检查命令、Imenu、Font Lock、Outline 折叠、标题锚点跳转、标题升降级和引用检查。
   CI 只保留日志中的摘要，临时安装包随测试清理。
@@ -80,7 +146,7 @@ python3 -B test/ci.py --expect-version 30.1
 - `djot-test-source-batch` 对三份指南和同一批 14,500 份输入开关源码记录，比较事件和 HTML，
   逐块检查区间和父子边界，并核对公开快照和缓冲区没有附带私有文本属性。
   该步骤使用本轮输出目录的 `sources.json`，复现命令见 `ci.log` 的 `source paths` 项。
-- `report.py --previous 86b0e07 --fail-on-regression` 对比第一阶段验收版本和工作区。
+- `report.py --previous 86b0e07 --fail-on-regression --output scratch/verify` 对比第一阶段验收版本和工作区。
   两边都使用固定的 14,500 份输入和相同的 djot.js 参考输出。原先匹配的 14,021 例中，
   任一例变为不匹配都会导致失败，即使其他例子同时修好。原有 479 项差异本身不阻塞 CI。
   `remaining_changed` 单列两版都与参考不同、但输出有变化的数量。
@@ -97,7 +163,7 @@ GitHub 的 `djot-ci-30.1` 和 `djot-ci-30.2` 附件保留 14 天。先看 `ci.lo
 从仓库根目录显式加载源码即可。
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./test/djot-tests.el -f djot-test-source-edits
 ```
 
@@ -114,12 +180,13 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 
 ### 标题升降级
 
-[主模式测试](../djot-mode-tests.el#L970)检查标题和子树的升降级、相邻标题防合并、一次撤销、
+[主模式测试](../djot-mode-tests.el#L973)检查标题和子树的升降级、相邻标题防合并、一次撤销、
 只读位置回滚，以及 Imenu 和 Outline 的更新。可单独运行以下命令。
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
-  -l ./test/djot-mode-tests.el --eval '(ert-run-tests-batch-and-exit "djot-mode-test-heading")'
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
+  -l ./djot-mode.el -l ./test/djot-mode-tests.el \
+  --eval '(ert-run-tests-batch-and-exit "djot-mode-test-heading")'
 ```
 
 真实文章抽查在临时缓冲区内进行。对每份含标题的原文分别降低首个标题、降低首棵子树，
@@ -129,13 +196,14 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
 
 ### 链接与脚注导航
 
-[主模式用例](../djot-mode-tests.el#L752)覆盖同名定义、嵌套脚注、带格式的隐式引用、标题 ID、
+[主模式用例](../djot-mode-tests.el#L755)覆盖同名定义、嵌套脚注、带格式的隐式引用、标题 ID、
 围栏和未完成的输入。在独立的 xref 历史中连续跳转，修改前文后逐次返回。相对路径用临时目录里的
 Djot 文件验证，测试结束即清理。外部链接由测试函数接收，不启动浏览器。
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
-  -l ./test/djot-mode-tests.el --eval '(ert-run-tests-batch-and-exit "djot-mode-test-link")'
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
+  -l ./djot-mode.el -l ./test/djot-mode-tests.el \
+  --eval '(ert-run-tests-batch-and-exit "djot-mode-test-link")'
 ```
 
 另做整批对照时，使用 [Q0](#q0-源码索引审查) 的固定语料和博客输入。按[导航读取顺序](../../docs/architecture.zh-CN.md#链接与脚注导航)
@@ -145,13 +213,14 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
 
 ### 按需检查引用
 
-[引用检查测试](../djot-mode-tests.el#L1128)覆盖前向引用、覆盖定义、带格式的隐式标签、空目标、
+[引用检查测试](../djot-mode-tests.el#L1131)覆盖前向引用、覆盖定义、带格式的隐式标签、空目标、
 嵌套和未引用的脚注、标题 ID、属性覆盖与围栏。交互测试从缩窄缓冲区打开报告，跳回原文再返回，
 修改正文后拒绝旧坐标，重查后核对位置和问题清除。200 处错误的样例只创建一次私有解析器。
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
-  -l ./test/djot-mode-tests.el --eval '(ert-run-tests-batch-and-exit "djot-mode-test-lint")'
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
+  -l ./djot-mode.el -l ./test/djot-mode-tests.el \
+  --eval '(ert-run-tests-batch-and-exit "djot-mode-test-lint")'
 ```
 
 整批复核使用 [Q0](#q0-源码索引审查) 的 JSON 输入，逐份插入临时缓冲区，调用 `djot--lint-collect`。
@@ -161,21 +230,30 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
 
 ### Q0 源码索引审查
 
-以下 Q0～Q5 探针使用内部接口，按需在独立批处理进程中运行。它们不进入安装包，也不随常规 ERT 加载。
-运行时的选择和回退方式见[结构查询的边界](../../docs/architecture.zh-CN.md#结构查询的边界)。
+**Q0～Q5 的命令都在 `3f0859c` 的独立检出中运行。** 此版已有 Outline，HTML 仍在 `djot.el` 内。
+这些探针访问旧缓存变量 `djot--edit-blocks`、`djot--edit-paths`、`djot--edit-context`
+和旧标题读取器 `djot--block-heading`。当前主线已调整这些内部接口，勿混用新旧代码。
+原始报告的测量版本各见文中记录。运行时的选择见[结构查询的边界](../../docs/architecture.zh-CN.md#结构查询的边界)。
+
+在主线仓库根目录执行以下一次性准备，目标目录须尚不存在。从 Q0 到 Q5 都使用新检出的根目录。
+复测博客时，另在该检出内按[博客缓存](#matklad-真实文档)准备 `scratch/matklad.git`。
 
 [离线探针](query-audit.el)对照顶层块、内部区间、事件和选定位置的公开路径，详见
 [结果与反例](../../docs/history/query/query-index.zh-CN.md)。在根目录运行，选择尚未使用的输出目录。
 
 ```sh
+git clone --no-local --no-tags . ../djot-query-history
+cd ../djot-query-history
+git checkout --detach 3f0859c
 python -B -c "from pathlib import Path; Path('scratch/q0').mkdir(parents=True)"
 python -B test/corpus/generate.py scratch/q0/input.json
 emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
   -l ./test/corpus/query-audit.el -f djot-query-audit \
   scratch/q0/input.json scratch/q0/result.txt
-git diff --no-index -- docs/history/query/query-audit.txt scratch/q0/result.txt
+git diff --no-index -- docs/history/query-audit.txt scratch/q0/result.txt
 ```
 
+旧路径的预期输出与主线[归档结果](../../docs/history/query/query-audit.txt)内容相同。
 第一个参数是按顺序排列的 JSON 字符串数组，第二个是新输出文件。探针只对内置的手写样例打印全文，
 输入文件中的文档只输出汇总。每次先按顶层类型筛选，再展开候选容器，最后与全文定位的标题起点列表比较。
 `keys` 为三个阶段的累计块内索引数，`missing` 为没有内部根行的定位单元数。
@@ -265,9 +343,9 @@ DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-
 
 ### Q4 Imenu 对照
 
-[主模式测试](../djot-mode-tests.el#L532)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
+[主模式测试](../djot-mode-tests.el#L535)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
 多行属性与续行、关闭自动重扫后的真实跳转、缩窄和关闭增量缓存。
-[Outline 用例](../djot-mode-tests.el#L623)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
+[Outline 用例](../djot-mode-tests.el#L626)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
 [查询对照](query-imenu.el)单独运行。沿用 [Q3](#q3-查询执行器) 准备的 JSON 输入和 Bash 数组。
 
 ```bash
@@ -334,15 +412,15 @@ done
 
 ### Font Lock 着色回放
 
-离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。
+以下命令回到当前主线仓库根目录。离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。
 在 12 段输入的每个字符边界插入文字、星号、反引号、换行、空行或围栏，再删除。
 普通 Font Lock 和 JIT Lock 各验证 2,760 次修改。每次只对编辑点附近调用
 `font-lock-ensure`，然后逐字符比较当前缓冲区和独立缓冲区从头着色的 `face`。
 另有 ERT 覆盖从跨行标记中间开始、反向分区、修改围栏后先显示远处标题和切换模式。
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./djot-mode.el \
-  -l ./test/djot-mode-tests.el -f djot-mode-test-font-lock-replay
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
+  -l ./djot-mode.el -l ./test/djot-mode-tests.el -f djot-mode-test-font-lock-replay
 ```
 
 ## matklad 真实文档
@@ -363,7 +441,8 @@ python3 -B test/corpus/matklad.py --bench
 - [驱动脚本](matklad.py)默认读 `scratch/matklad.git`。也可以用 `--repo PATH` 指向已有的普通或裸仓库。
   按提交读取，忽略工作区修改。先检查路径集合，再核对按路径排序的「路径到 UTF-8 原文」对象经
   `check.compact` 编码后的 SHA-256。不运行上游构建脚本。
-- `--emacs PATH` 选择 Emacs。每次都在临时目录严格编译当前工作区的三个模块及测试。
+- `--emacs PATH` 选择 Emacs。脚本在临时目录按 `djot`、`djot-html`、`djot-incremental`、
+  `djot-mode` 的顺序严格编译和加载四个模块，再加载测试及基准。无需设置 `EMACSLOADPATH`。
   [Emacs 端](matklad.el)对照全量事件、Pull 和直接渲染，检查记录源码位置前后的输出和块边界，
   每 197 字符从后往前着色，再在每篇正文中点插入一个汉字，比较快照、全量事件和逐字符 face。
 - 每篇的参考值为默认 HTML 片段的 UTF-8 字节摘要。`--js PATH` 可用本地 djot.js 0.3.2
@@ -371,12 +450,13 @@ python3 -B test/corpus/matklad.py --bench
   会加日期、标题链接和代码着色，因此不直接对照网页。
 - `--bench` 额外测量《Why Not Rust?》第 3 行普通段落和第 82 行定义列表中的一次输入。
   分步计数与整次输入独立测量，详见[位置标记与分配量](../../docs/history/editing/source-allocation.zh-CN.md)。
-  默认 CI 严格编译测试入口，并离线检查清单与差异判定。只有显式运行本脚本才检查外部文章。
+  默认 CI 严格编译测试入口，使用内置样文复核隔离编译和渲染，并检查清单与差异判定。
+  只有显式运行本脚本才检查外部文章。
 
 ### 已知的列表差异
 
 [Basic Things](https://github.com/matklad/matklad.github.io/blob/7ebf762dee4baa9cffd506495021c998fc29a02b/content/posts/2024-03-22-basic-things.dj#L36-L42)
-中两处空行分隔的字母列表在 `c)` 前断开。可用以下短例复现。
+中两处空行分隔的字母列表曾在 `c)` 前断开。可用以下短例复核。
 
 ```djot
 b) x
@@ -384,14 +464,16 @@ b) x
 c) y
 ```
 
-djot.el 把 `c)` 当成罗马数字 100。djot.js 0.3.2 和 jotdown `13f17f6` 在这个例子中延续字母列表。
-参见[列表类型的歧义规则](../../spec/djot/doc/syntax.md#list)。当前 210/211 份 HTML 与参考逐字节相同。
-仅该文的已知输出摘要也允许通过，修正为参考值时报告 211/211。任何其他差异都返回非零状态并给出路径。
+旧版把 `c)` 当成罗马数字 100。当前实现延续字母列表，与 djot.js 0.3.2 和 jotdown
+`13f17f6` 一致，见[列表类型的歧义规则](../../spec/djot/doc/syntax.md#list)。
+当前预期为 `Matched 211/211 HTML fragments`。清单仍接受该文的旧摘要，若退回此值会报告
+210/211 与差异路径。其他差异均以非零状态退出。
 
 ## 逐例差分报告
 
-[report.py](report.py) 比较前一版和工作区的 `djot.el`，两者共用固定的 djot.js
-参考输出。在仓库根目录运行，Windows 下可将 `python3` 换成 `python`。
+[report.py](report.py) 比较前一版与工作区的解析及渲染结果，两者共用固定的 djot.js
+参考输出。脚本分别取各版的 `djot.el` 和当时已存在的 `djot-html.el`，也支持拆分 HTML 前的单文件版本。
+在仓库根目录运行，Windows 下可将 `python3` 换成 `python`。
 使用新的输出目录，避免覆盖以前的证据。生成的报告放在 Git 忽略的 `scratch/` 中。
 
 ```sh
@@ -403,7 +485,7 @@ python3 test/corpus/report.py --previous-report scratch/reports/review --output 
 ```
 
 `--previous` 接受能解析到提交的分支、标签、提交号或 `HEAD~1` 等表达式。
-只选择可信版本，脚本会执行其中的 `djot.el`。脚本以源码字节为准，保存完整提交号
+只选择可信版本，脚本会执行其中的源码。脚本以源码字节为准，保存完整提交号
 和源码 SHA-256。两份源码完全一致时只渲染一次。工作区即使有未提交的修改也会被纳入。
 `--previous-report` 会校验语料、参考版本、每行的编号与输入、参考 HTML 以及整批当前
 输出摘要。它与 `--previous`、`--replay` 互斥。
@@ -476,7 +558,7 @@ python3 test/corpus/reduce.py --replay --output scratch/reports/minima
 `--djot-js`。Emacs 定位顺序与 `check.py` 相同。只指定可信的 Git 提交和本地构建。
 
 ```sh
-# 先复验 13 个回退。也可以把 --regressions-only 换成 --case 11358 --case 12869。
+# 在历史版本复验 13 个回退。也可将 --regressions-only 换成 --case 11358 --case 12869。
 python3 test/corpus/reduce.py --previous ea18f35 --djot-js ../djot-js-reference/lib \
   --regressions-only --output scratch/reports/regression-minima
 
@@ -485,8 +567,9 @@ python3 test/corpus/reduce.py --previous ea18f35 --djot-js ../djot-js-reference/
   --output scratch/reports/all-minima
 ```
 
-省略 `--previous` 时沿用 `1fab2fd`。要复现这次归档，请使用 `djot.el` 内容与
-`1fab2fd` 一致的工作区，并显式选择 `ea18f35` 作为旧版。命令会在生成任何候选前
+省略 `--previous` 时沿用 `1fab2fd`。要复现这次归档，请在 `e169d99` 的独立检出中执行
+以上命令，该版已包含缩减脚本，`djot.el` 与 `1fab2fd` 相同。显式选择 `ea18f35` 作为旧版。
+命令会在生成任何候选前
 用实时 djot.js 渲染 14,500 份原文，校验整批参考输出的摘要。即使指定 `--case`，
 也会先验证基线并重新计算原始差异。
 
@@ -513,7 +596,7 @@ python3 test/corpus/reduce.py --previous ea18f35 --djot-js ../djot-js-reference/
   输入与版本摘要、分类、字符总数、不同复现数、异常候选数。
 - `archive.json.gz` 省去能从语料与固定参考恢复的字段。仓库内的
   [reduced-1fab2fd.json.gz](reduced-1fab2fd.json.gz) 来自上述全量命令，`--replay`
-  验证摘要后恢复报告。CI 运行 `python3 test/corpus/test_reduce.py` 检查算法与归档，
+  验证摘要后恢复报告。CI 通过单测发现机制执行 `test_reduce.py` 检查算法与归档，
   不在每次提交时重新搜索所有候选。
 
 本次归档覆盖 13 个回退和 2,647 个持续差异。2,660 份原文共 205,796 个字符，
@@ -624,6 +707,9 @@ python3 test/corpus/inline_stress.py --djot-js ../djot-js-reference/lib --output
 [block_stress.py](block_stress.py) 用独立种子 111 将段落、列表、引用、定义、围栏、表格和题注组合为
 3,500 份文档。保留重复项和行尾，用 SHA-256 核对输入及 djot.js 输出。默认旧版为 `bebc000`，
 可用 `--previous REV` 更换。输出文件必须是新路径。
+块级、残缺输入和实时缩减脚本对旧版只取 `djot.el`，遇到拆分版会补用工作区的 `djot-html.el`。
+复核这些实验时用各自指定的旧单文件版本。比较两个拆分版请用[逐例差分报告](#逐例差分报告)
+或[版本等价对照](#版本等价对照)。
 
 ```sh
 python3 test/corpus/block_stress.py --djot-js ../djot-js-reference/lib --output scratch/reports/blocks.jsonl
@@ -647,7 +733,7 @@ python3 test/corpus/block_stress.py --djot-js ../djot-js-reference/lib --output 
 ```sh
 python3 -B spec/snapshot.py
 python3 -B test/corpus/origins.py
-python3 -B test/corpus/origins.py --history --jotdown ../jotdown
+python3 -B test/corpus/origins.py --history --jotdown ../jotdown-reference
 ```
 
 输出中的 `js/` 使用输入起始行号，`guide#` 使用指南编号，`jotdown/` 使用文件内样例编号。
@@ -677,14 +763,18 @@ JSONL 的 `family` 区分两组，其他字段沿用[逐例差分](#逐例差分
 
 ## 第一阶段复核
 
-[复核工具](review.py)固定比较 `1fab2fd` 与工作区的 `djot.el`。需要完整 Git 历史、
+[复核工具](review.py)固定比较 `1fab2fd` 与工作区。需要完整 Git 历史、
 上文的 Emacs 和 jotdown 仓库、Rust 编译器与链接器，以及下文的 djot.js 仓库和 CommonJS 构建。
-按[阶段清单](stage-one.json)核对结果时运行以下命令，输出目录须为新路径。
+按[阶段清单](stage-one.json)核对结果时，`actual` 是 `86b0e07` 的单文件 `djot.el` 摘要。
+从主线另建一份独立检出，在其中运行 `--verify`。目标目录和报告目录须为新路径，
+两个上游仓库与新检出位于同一父目录。
 
 ```sh
-python3 test/corpus/review.py --djot-js ../djot-js-reference/lib \
-  --js-repo ../djot-js-reference --jotdown ../jotdown-reference \
-  --verify --output scratch/reports/stage-one
+git clone --no-local --no-tags . ../djot-stage-one
+git -C ../djot-stage-one checkout --detach 86b0e07
+(cd ../djot-stage-one && python3 -B test/corpus/review.py \
+  --djot-js ../djot-js-reference/lib --js-repo ../djot-js-reference \
+  --jotdown ../jotdown-reference --verify --output scratch/reports/stage-one)
 ```
 
 工具读取两个外部仓库的固定 Git 对象，不切换分支。7 个集合和整篇文档分别输出 `index.html` 与
@@ -699,7 +789,8 @@ python3 test/corpus/review.py --djot-js ../djot-js-reference/lib \
 非 BMP 文本跳过基于 JS 事件偏移的对照。块结构和整篇文档采用[逐例核对](../../docs/history/origins/stage-one.zh-CN.md)。
 
 `--verify` 同时比较解析器源码、各组紧凑 UTF-8 JSON 的输入与三份输出摘要、分类计数、
-回退编号及回退证据摘要。阶段清单固定不变。新提交去掉 `--verify` 即可生成候选报告，
+回退编号及回退证据摘要。阶段清单固定不变。在当前主线直接运行上述 Python 命令，
+去掉 `--verify` 即可生成候选报告，
 与旧清单分别核对。`test_review.py` 检查编号、摘要及对照选择，离线运行只需 Python 和完整 Git 历史。
 历史缩减、归因、三方回放及逐字编辑沿用前面的独立命令。
 

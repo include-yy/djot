@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -49,8 +50,9 @@ def compare(names, html, manifest, reference=False):
 
 def run(emacs, docs, bench):
     """Compile and run the current sources outside the checkout."""
-    files = ("djot", "djot-incremental", "djot-mode", "test/djot-tests",
-             "test/djot-mode-tests", "bench/bench-scaling", "test/corpus/matklad")
+    files = ("djot", "djot-html", "djot-incremental", "djot-mode",
+             "test/djot-tests", "test/djot-mode-tests", "bench/bench-scaling",
+             "test/corpus/matklad")
     with tempfile.TemporaryDirectory(prefix="djot-blog-") as tmp:
         work = Path(tmp)
         sources = []
@@ -60,14 +62,17 @@ def run(emacs, docs, bench):
             sources.append(source.name)
         cmd = [emacs, "-Q", "--batch", "-L", ".", "--eval",
                "(setq native-comp-jit-compilation nil)"]
+        # Only the child processes need an isolated Lisp search path.
+        env = os.environ.copy()
+        env.pop("EMACSLOADPATH", None)
         subprocess.run([*cmd, "--eval",
                         "(setq byte-compile-warnings t byte-compile-error-on-warn t)",
-                        "-f", "batch-byte-compile", *sources], cwd=work, check=True)
+                        "-f", "batch-byte-compile", *sources], cwd=work, env=env, check=True)
         (work / "input.json").write_bytes(check.compact(list(docs.items())))
         loads = [arg for name in sources for arg in ("-l", "./" + name + "c")]
         subprocess.run([*cmd, *loads, "-f", "djot-matklad-check",
                         "input.json", "html.json", *(["bench"] if bench else [])],
-                       cwd=work, check=True)
+                       cwd=work, env=env, check=True)
         return json.loads((work / "html.json").read_bytes())
 
 
