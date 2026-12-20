@@ -2285,4 +2285,182 @@
       (kill-buffer buf))
     (should cleaned)))
 
+;;;; M2: CAPF completion and major-mode-remap code blocks
+
+(define-derived-mode djot-mode-test--custom-ts-mode prog-mode "DjotTestTS"
+  "Synthetic mode used to verify `major-mode-remap-alist' fontification."
+  (setq-local font-lock-defaults '((("MARKER" . font-lock-warning-face)))))
+
+(define-derived-mode djot-mode-test--missing-ts-mode fundamental-mode "MissTS"
+  "Synthetic `-ts-mode' without grammar or `font-lock-defaults'.")
+
+(defun djot-mode-test--broken-mode ()
+  "Synthetic mode that signals an error on initialization."
+  (error "Simulated broken mode"))
+
+(ert-deftest djot-mode-test-code-block-remap ()
+  "Follow `major-mode-remap-alist' and fall back cleanly on unavailable modes."
+  (unwind-protect
+      (progn
+        ;; Remapping to a working mode uses its highlighting.
+        (let ((major-mode-remap-alist
+               '((python-mode . djot-mode-test--custom-ts-mode))))
+          (should (eq (djot--code-block-mode "python")
+                      'djot-mode-test--custom-ts-mode))
+          (with-temp-buffer
+            (insert "```python\nMARKER\n```\n")
+            (djot-mode)
+            (font-lock-ensure)
+            (goto-char 1)
+            (search-forward "MARKER")
+            (should (equal (get-text-property (match-beginning 0) 'face)
+                           '(font-lock-warning-face djot-code-block)))))
+        ;; Remapping to a `-ts-mode' without grammar falls back to base mode
+        ;; on the very first fontification pass.
+        (let ((major-mode-remap-alist
+               '((emacs-lisp-mode . djot-mode-test--missing-ts-mode))))
+          (with-temp-buffer
+            (insert "```elisp\n(defun foo () \"hi\")\n```\n")
+            (djot-mode)
+            (font-lock-ensure)
+            (goto-char 1)
+            (search-forward "defun")
+            (should (equal (get-text-property (match-beginning 0) 'face)
+                           '(font-lock-keyword-face djot-code-block)))))
+        ;; Remapping to an erroring mode or `djot-mode' also falls back safely.
+        (dolist (bad '(djot-mode-test--broken-mode djot-mode))
+          (let ((major-mode-remap-alist `((emacs-lisp-mode . ,bad))))
+            (with-temp-buffer
+              (insert "```elisp\n(defun bar () nil)\n```\n")
+              (djot-mode)
+              (font-lock-ensure)
+              (goto-char 1)
+              (search-forward "defun")
+              (should (equal (get-text-property (match-beginning 0) 'face)
+                             '(font-lock-keyword-face djot-code-block)))))))
+    (dolist (m '(djot-mode-test--custom-ts-mode
+                 djot-mode-test--missing-ts-mode
+                 djot-mode-test--broken-mode))
+      (let ((entry (gethash m djot--fontify-buffers)))
+        (when (and (bufferp entry) (buffer-live-p entry))
+          (kill-buffer entry)))
+      (remhash m djot--fontify-buffers))))
+
+(ert-deftest djot-mode-test-capf-completions ()
+  "Complete links, footnotes, anchors and code languages without false hits."
+  (with-temp-buffer
+    (insert "Plain prose\n\n"
+            "[see][re\n\n"
+            "![pic][\n\n"
+            "Note [^fn\n\n"
+            "[text][^r\n\n"
+            "[jump](#In\n\n"
+            "```py\n```\n\n"
+            "> ~~~el\n> ~~~\n\n"
+            "```=ht\n```\n\n"
+            "```python\n[code][re\n```\n\n"
+            "`[inline][re` {% [comment][re %}\n\n"
+            "\\[^fn \\[a\\]\\[re\n\n"
+            "# Intro\n\n# A\n\n# A\n\n{#x}\n## Sub\n\n# 中\n\n"
+            "[ref-one]: https://example.org\n\n"
+            "[^fn1]: First note\n\n```el")
+    (djot-mode)
+    ;; Reference link & image completion.
+    (goto-char 1)
+    (search-forward "[see][re")
+    (let ((res (djot--completion-at-point)))
+      (should res)
+      (should (equal (buffer-substring-no-properties (nth 0 res) (nth 1 res))
+                     "re"))
+      (should (member "ref-one" (nth 2 res)))
+      (should (member "Intro" (nth 2 res)))
+      (should-not (member "#Intro" (nth 2 res)))
+      (should-not (member "[^fn1]" (nth 2 res)))
+      (should (eq (plist-get (nthcdr 3 res) :exclusive) 'no))
+      (let ((ann (plist-get (nthcdr 3 res) :annotation-function)))
+        (should (string-search "example.org" (funcall ann "ref-one")))))
+    (goto-char 1)
+    (search-forward "![pic][")
+    (let ((res (djot--completion-at-point)))
+      (should (member "ref-one" (nth 2 res))))
+    ;; Footnote completion, and `[text][^` stays a link reference context.
+    (goto-char 1)
+    (search-forward "Note [^fn")
+    (let ((res (djot--completion-at-point)))
+      (should res)
+      (should (equal (nth 2 res) '("fn1")))
+      (let ((ann (plist-get (nthcdr 3 res) :annotation-function)))
+        (should (string-search "First note" (funcall ann "fn1")))))
+    (goto-char 1)
+    (search-forward "[text][^r")
+    (let ((res (djot--completion-at-point)))
+      (should res)
+      (should (member "ref-one" (nth 2 res)))
+      (should-not (member "fn1" (nth 2 res))))
+    ;; Document anchor completion (auto, duplicate, explicit, CJK).
+    (goto-char 1)
+    (search-forward "[jump](#In")
+    (let ((res (djot--completion-at-point)))
+      (should res)
+      (should (equal (buffer-substring-no-properties (nth 0 res) (nth 1 res))
+                     "In"))
+      (dolist (id '("Intro" "A" "A-1" "x" "中"))
+        (should (member id (nth 2 res)))))
+    ;; Code block language completion (top-level and inside blockquote).
+    (goto-char 1)
+    (search-forward "```py")
+    (let ((res (djot--completion-at-point)))
+      (should res)
+      (should (equal (buffer-substring-no-properties (nth 0 res) (nth 1 res))
+                     "py"))
+      (should (member "python" (nth 2 res)))
+      (let ((ann (plist-get (nthcdr 3 res) :annotation-function)))
+        (should (string-match-p "python" (funcall ann "python")))))
+    (goto-char 1)
+    (search-forward "> ~~~el")
+    (let ((res (djot--completion-at-point)))
+      (should res)
+      (should (member "elisp" (nth 2 res))))
+    ;; Unclosed code fence at EOF also offers language completion.
+    (goto-char (point-max))
+    (let ((res (djot--completion-at-point)))
+      (should res)
+      (should (equal (buffer-substring-no-properties (nth 0 res) (nth 1 res))
+                     "el"))
+      (should (member "elisp" (nth 2 res))))
+    ;; Blocked contexts: plain text, raw block, code body, inline code,
+    ;; comments, and escaped brackets.
+    (dolist (needle '("Plain" "```=ht" "[code][re" "[inline][re"
+                      "[comment][re" "\\[^fn" "\\[a\\]\\[re"))
+      (goto-char 1)
+      (search-forward needle)
+      (should-not (djot--completion-at-point)))
+    ;; Narrowed buffer still completes definitions outside narrowing, and
+    ;; `completion-at-point' applies the unique completion.
+    (save-restriction
+      (goto-char 1)
+      (search-forward "[see][re")
+      (narrow-to-region (line-beginning-position) (line-end-position))
+      (goto-char (point-max))
+      (completion-at-point)
+      (should (equal (buffer-string) "[see][ref-one")))
+    ;; Mode switch and buffer kill remove the local CAPF hook.
+    (should (memq #'djot--completion-at-point completion-at-point-functions))
+    (text-mode)
+    (should-not
+     (memq #'djot--completion-at-point completion-at-point-functions)))
+  (let ((buf (generate-new-buffer " *djot-m2-kill*"))
+        (cleaned nil))
+    (unwind-protect
+        (with-current-buffer buf
+          (djot-mode)
+          (add-hook 'kill-buffer-hook
+                    (lambda ()
+                      (setq cleaned
+                            (not (memq #'djot--completion-at-point
+                                       completion-at-point-functions))))
+                    90 t))
+      (kill-buffer buf))
+    (should cleaned)))
+
 ;;; djot-mode-tests.el ends here

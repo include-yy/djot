@@ -467,17 +467,33 @@ A value of `failed' caches a mode that errored during initialization.")
 (defvar-local djot--code-fontify-cache nil
   "Per-tick cache `(TICK . TABLE)' of fontified runs for fenced code blocks.")
 
-(defun djot--code-block-mode (lang)
-  "Return the major mode function for code block language LANG, or nil."
+(defun djot--code-block-mode-usable-p (mode)
+  "Return non-nil when MODE is a safe, usable code-block major mode."
+  (and mode
+       (not (eq mode 'djot-mode))
+       (fboundp mode)
+       (not (eq (gethash mode djot--fontify-buffers) 'failed))))
+
+(defun djot--code-block-modes (lang)
+  "Return candidate major modes for code block language LANG.
+Prefer any `major-mode-remap' target, keeping the base mode as fallback."
   (when (and (stringp lang) (not (string-empty-p lang)))
     (let* ((key (downcase lang))
-           (mode (or (cdr (assoc key djot-code-block-mode-alist))
-                     (intern-soft (concat key "-mode")))))
-      (and mode
-           (not (eq mode 'djot-mode))
-           (fboundp mode)
-           (not (eq (gethash mode djot--fontify-buffers) 'failed))
-           mode))))
+           (base (or (cdr (assoc key djot-code-block-mode-alist))
+                     (intern-soft (concat key "-mode"))))
+           (remapped (and base (fboundp 'major-mode-remap)
+                          (major-mode-remap base)))
+           modes)
+      (when (and remapped (not (eq remapped base))
+                 (djot--code-block-mode-usable-p remapped))
+        (push remapped modes))
+      (when (djot--code-block-mode-usable-p base)
+        (push base modes))
+      (nreverse modes))))
+
+(defun djot--code-block-mode (lang)
+  "Return the preferred major mode function for code block language LANG."
+  (car (djot--code-block-modes lang)))
 
 (defun djot--fontify-buffer-for-mode (mode)
   "Return a reusable hidden fontification buffer initialized in MODE, or nil."
@@ -497,6 +513,11 @@ A value of `failed' caches a mode that errored during initialization.")
                     (vc-handled-backends nil)
                     (font-lock-verbose nil))
                 (delay-mode-hooks (funcall mode))
+                (when (and (string-suffix-p "-ts-mode" (symbol-name mode))
+                           (null font-lock-defaults)
+                           (or (not (fboundp 'treesit-parser-list))
+                               (null (treesit-parser-list))))
+                  (error "Tree-sitter grammar unavailable for %s" mode))
                 (font-lock-set-defaults))
               (puthash mode buf djot--fontify-buffers)
               buf)
@@ -670,30 +691,32 @@ container prefix or indentation, or is nil for an unclosed block."
                            djot-fontify-code-block-max-size)))
           (let* ((fence (djot--code-fence-match
                          (buffer-substring-no-properties beg from)))
-                 (mode (and fence (djot--code-block-mode (nth 2 fence)))))
-            (when mode
-              (if (not (and (< body-start limit) (> body-stop start)))
-                  ;; Request touches only fence lines; confirm the mode buffer
-                  ;; is usable without running font-lock on the body.
-                  (when (djot--fontify-buffer-for-mode mode)
-                    (setq handled t))
-                (let ((entry (djot--code-block-cached-runs
-                              mode beg from end close)))
-                  (when (consp entry)
-                    (pcase-let ((`(,runs ,line-map ,body-beg ,body-end) entry))
-                      (if (not line-map)
-                          (djot--font-lock-paint
-                           body-beg body-end 'djot-code-block start limit)
-                        (dotimes (i (length line-map))
-                          (let* ((seg (aref line-map i))
-                                 (b (nth 2 seg))
-                                 (e (+ b (- (cadr seg) (car seg)))))
+                 (modes (and fence (djot--code-block-modes (nth 2 fence)))))
+            (while (and modes (not handled))
+              (let ((mode (pop modes)))
+                (if (not (and (< body-start limit) (> body-stop start)))
+                    ;; Request touches only fence lines; confirm the mode buffer
+                    ;; is usable without running font-lock on the body.
+                    (when (djot--fontify-buffer-for-mode mode)
+                      (setq handled t))
+                  (let ((entry (djot--code-block-cached-runs
+                                mode beg from end close)))
+                    (when (consp entry)
+                      (pcase-let ((`(,runs ,line-map ,body-beg ,body-end)
+                                   entry))
+                        (if (not line-map)
                             (djot--font-lock-paint
-                             b e 'djot-code-block start limit))))
-                      (dolist (run runs)
-                        (djot--font-lock-paint
-                         (car run) (cadr run) (cddr run) start limit))
-                      (setq handled t))))))))))
+                             body-beg body-end 'djot-code-block start limit)
+                          (dotimes (i (length line-map))
+                            (let* ((seg (aref line-map i))
+                                   (b (nth 2 seg))
+                                   (e (+ b (- (cadr seg) (car seg)))))
+                              (djot--font-lock-paint
+                               b e 'djot-code-block start limit))))
+                        (dolist (run runs)
+                          (djot--font-lock-paint
+                           (car run) (cadr run) (cddr run) start limit))
+                        (setq handled t)))))))))))
     (unless handled
       (djot--font-lock-paint (or from beg) (or close end)
                              'djot-code start limit)))
@@ -1169,6 +1192,125 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
                       (format "[%s] -> %s"
                               key (djot--eldoc-trim url)))))))))
     (if callback (funcall callback hint) hint)))
+
+;;;; Completion at point
+
+(defun djot--escaped-at-p (str idx)
+  "Return non-nil if character at IDX in STR is escaped by backslashes."
+  (let ((i (1- idx)) (count 0))
+    (while (and (>= i 0) (eq (aref str i) ?\\))
+      (setq i (1- i) count (1+ count)))
+    (cl-oddp count)))
+
+(defun djot--capf-annotation (text)
+  "Format TEXT as a compact completion annotation."
+  (let ((clean (djot--eldoc-trim text)))
+    (unless (string-empty-p clean)
+      (concat "  "
+              (if (> (length clean) 48)
+                  (concat (substring clean 0 45) "...")
+                clean)))))
+
+(defun djot--capf-code-language (open-beg pos)
+  "Return a CAPF table for a fenced code language between OPEN-BEG and POS."
+  (let ((tail (buffer-substring-no-properties open-beg pos))
+        (re (concat "\\`\\(?:`\\{3,\\}\\|~\\{3,\\}\\)"
+                    "[ \t]*\\([A-Za-z0-9_+.#-]*\\)\\'")))
+    (when (string-match re tail)
+      (let* ((start (+ open-beg (match-beginning 1)))
+             (langs (delete-dups
+                     (sort (mapcar #'car djot-code-block-mode-alist)
+                           #'string<))))
+        (list start pos langs
+              :exclusive 'no
+              :annotation-function
+              (lambda (lang)
+                (when-let* ((mode (djot--code-block-mode lang)))
+                  (format " (%s)" mode))))))))
+
+(defun djot--capf-definitions (kind start end)
+  "Return a CAPF table for KIND (`ref', `footnote' or `anchor') at START..END."
+  (let ((defs (djot--xref-definitions-table))
+        (positions (make-hash-table :test #'equal))
+        cands)
+    (maphash
+     (lambda (key pos)
+       (pcase kind
+         ('footnote
+          (when (and (string-prefix-p "[^" key) (string-suffix-p "]" key)
+                     (> (length key) 3))
+            (let ((name (substring key 2 -1)))
+              (push name cands)
+              (puthash name pos positions))))
+         ('anchor
+          (when (and (string-prefix-p "#" key) (> (length key) 1))
+            (let ((id (substring key 1)))
+              (push id cands)
+              (puthash id pos positions))))
+         ('ref
+          (unless (or (string-prefix-p "#" key)
+                      (and (string-prefix-p "[^" key)
+                           (string-suffix-p "]" key)))
+            (push key cands)
+            (puthash key pos positions)))))
+     defs)
+    (when cands
+      (let ((buf (current-buffer)))
+        (list start end (sort cands #'string<)
+              :exclusive 'no
+              :annotation-function
+              (lambda (cand)
+                (when-let* (((buffer-live-p buf))
+                            (pos (gethash cand positions)))
+                  (with-current-buffer buf
+                    (when (<= 1 pos (point-max))
+                      (djot--capf-annotation
+                       (djot--eldoc-summary pos (eq kind 'footnote))))))))))))
+
+(defun djot--completion-at-point ()
+  "Complete Djot references, footnotes, document anchors and code languages."
+  (let* ((case-fold-search nil)
+         (pos (point))
+         (lbeg (line-beginning-position)))
+    (when (> pos lbeg)
+      (save-match-data
+        (let* ((probe (if (and (> pos (point-min)) (or (eobp) (eolp)))
+                          (1- pos)
+                        pos))
+               (path (save-excursion
+                       (goto-char probe)
+                       (djot-source-path-at-point)))
+               cb raw blocked)
+          (dolist (item path)
+            (let ((type (plist-get item :type)))
+              (cond
+               ((eq type 'code-block) (setq cb item))
+               ((eq type 'raw-block) (setq raw item))
+               ((memq type '(code raw-inline inline-math
+                                  display-math comment))
+                (setq blocked t)))))
+          (cond
+           (raw nil)
+           (cb
+            (let ((open (plist-get cb :open)))
+              (when (and open (<= lbeg (cdr open)) (<= (car open) pos))
+                (djot--capf-code-language (car open) pos))))
+           (blocked nil)
+           (t
+            (let ((line (buffer-substring-no-properties lbeg pos)))
+              (cond
+               ((and (string-match "\\]\\[\\([^]\n]*\\)\\'" line)
+                     (not (djot--escaped-at-p line (match-beginning 0))))
+                (djot--capf-definitions
+                 'ref (+ lbeg (match-beginning 1)) pos))
+               ((and (string-match "\\[\\^\\([^]\n]*\\)\\'" line)
+                     (not (djot--escaped-at-p line (match-beginning 0))))
+                (djot--capf-definitions
+                 'footnote (+ lbeg (match-beginning 1)) pos))
+               ((and (string-match "\\](#\\([^) \t\n]*\\)\\'" line)
+                     (not (djot--escaped-at-p line (match-beginning 0))))
+                (djot--capf-definitions
+                 'anchor (+ lbeg (match-beginning 1)) pos)))))))))))
 
 ;;;; Heading level changes
 
@@ -1741,6 +1883,7 @@ single-letter ordered markers increment automatically."
   (remove-hook 'xref-backend-functions #'djot--xref-backend t)
   (remove-hook 'which-func-functions #'djot--current-heading-path t)
   (remove-hook 'eldoc-documentation-functions #'djot--eldoc-function t)
+  (remove-hook 'completion-at-point-functions #'djot--completion-at-point t)
   (setq djot--code-fontify-cache nil)
   (when djot-incremental-mode
     (djot-incremental-mode -1)))
@@ -1764,6 +1907,7 @@ Enable `outline-minor-mode' to fold sections.
   (setq-local add-log-current-defun-function #'djot--current-heading-path)
   (add-hook 'which-func-functions #'djot--current-heading-path nil t)
   (add-hook 'eldoc-documentation-functions #'djot--eldoc-function nil t)
+  (add-hook 'completion-at-point-functions #'djot--completion-at-point nil t)
   (setq-local outline-search-function #'djot--outline-search)
   (setq-local outline-level #'djot--outline-level)
   (add-hook 'after-change-functions #'djot--imenu-after-change nil t)

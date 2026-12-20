@@ -112,6 +112,7 @@ python3 -B test/release.py
 - `M-,`（`xref-go-back`）可逐级退回位置（不恢复先前的折叠或缩窄；外部浏览器跳转不计入 Emacs 跳转栈）。
 - 缺失定义、未知标题 ID 以及围栏代码中的字面示例不会移动光标。
 - **Eldoc 上下文提示**：启用 Eldoc（Emacs 默认开启 `global-eldoc-mode`）后，光标停留在链接、图片或脚注引用上时会在 echo area 展示目标地址、文内标题摘要或脚注首行摘要，未定义引用给出温和提示；普通正文与代码块静默且不触发全文扫描。
+- **CAPF 补全（`C-M-i` / `M-TAB`）**：局部注册 `completion-at-point-functions`（`:exclusive 'no`，原生兼容 Corfu/Company），在 `[text][` / `![alt][`（链接与标题别名）、`[^`（脚注）、`[text](#`（文内锚点）以及围栏代码块开启行语言标签处自动补全并附目标摘要或对应模式名；自动跳过代码块正文、行内代码、注释与原始块。
 
 ### 引用完整性检查
 
@@ -163,7 +164,7 @@ Outline 与 Imenu 共用同一套章节判定：折叠时保留标题首行 `#`�
 
 - `djot-fontify-code-blocks`（默认 `t`）：设为 `nil` 时所有代码块统一使用 `djot-code` 面。
 - `djot-fontify-code-block-max-size`（默认 `8192` 字符）：超过该长度的代码块自动回退为单一 `djot-code` 面，避免大块代码拖慢编辑；设为 `nil` 表示不限。
-- `djot-code-block-mode-alist`：语言标签（大小写无关）到 major mode 的映射表，内置 `elisp`/`python`/`sh`/`js`/`json`/`c`/`cpp`/`html`/`css`/`sql`/`diff`/`tex`/`org` 等常见语言；未列入的标签会自动尝试 `<lang>-mode`。
+- `djot-code-block-mode-alist`：语言标签（大小写无关）到 major mode 的映射表，内置 `elisp`/`python`/`sh`/`js`/`json`/`c`/`cpp`/`html`/`css`/`sql`/`diff`/`tex`/`org` 等常见语言；未列入的标签会自动尝试 `<lang>-mode`。解析得到的模式会自动遵循 `major-mode-remap`（`major-mode-remap-alist` / `major-mode-remap-defaults`），自动支持用户配置的 `*-ts-mode`，若 Tree-sitter grammar 缺失或模式初始化失败则安全回退至原经典模式或 `djot-code`。
 
 全部 face 均继承自当前主题。编辑影响后续块结构（例如删掉围栏闭合行导致后文标题变成代码）时，重着色区域会自动向后延伸。
 
@@ -385,7 +386,7 @@ python3 -B test/ci.py
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 424 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 426 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 
@@ -433,7 +434,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
 核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
 
-- **M 阶段（`djot-mode` 体验补完）**　M1 导航与上下文提示（`xref` 引用反查、章节面包屑、Eldoc）已完成；后续依次推进 CAPF 补全与代码块语言联动、编辑辅助与缩进、表格编辑及代码块独立编辑缓冲（`C-c '`）。
+- **M 阶段（`djot-mode` 体验补完）**　M1 导航与上下文提示、M2 CAPF 补全与代码块 `major-mode-remap` 联动已完成；后续依次推进 M3 编辑辅助与缩进、M4 表格编辑及 M5 代码块独立编辑缓冲（`C-c '`）。
 - **E 阶段（渲染扩展与实时预览）**：渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
 - **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
 

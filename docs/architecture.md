@@ -645,19 +645,19 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 光标在无末尾换行的文末时，命令向前取一个字符查询，底层接口在 `point-max` 仍返回 `nil`。
 缩窄后预览只解析可访问的正文。快捷键见 [README](../README.md#使用-djot-mode-编辑文档)。
 
-切换主模式和关闭缓冲区共用 `djot--mode-cleanup`，移除本地 `xref`、`which-func` 与 `eldoc` 钩子，清空代码块着色结果并关闭增量缓存。
+切换主模式和关闭缓冲区共用 `djot--mode-cleanup`，移除本地 `xref`、`which-func`、`eldoc` 与 `completion-at-point-functions` 钩子，清空代码块着色结果并关闭增量缓存。
 [主模式测试](../test/djot-mode-tests.el) 用普通缓冲区验证关闭时的状态，
 因为 `with-temp-buffer` 会抑制关闭钩子。
 
 ### 段落、注释与列表编辑
 
 - 主模式设置 `paragraph-start`、`paragraph-separate` 和 `{% … %}` 注释边界。
-  `M-q` 调用 [djot--fill-paragraph](../djot-mode.el#L1599)，按源码路径选取普通段落，
+  `M-q` 调用 [djot--fill-paragraph](../djot-mode.el#L1741)，按源码路径选取普通段落，
   跳过标题、表格、代码块、词条等结构。保留首行前缀和续行缩进，按硬换行分段，
   在临时缓冲区调用 `fill-region-as-paragraph`，最后仅替换去掉公共前后缀的变化范围。
 - 两个列表命令都通过 `djot--innermost-list-item` 取最内层项。围栏代码块和原始块内不操作。
-  [djot-toggle-checkbox](../djot-mode.el#L1667) 还排除行内代码和原始行内标记，只改任务框中间的字符。
-  [djot-insert-item](../djot-mode.el#L1714) 在当前物理行后追加同前缀的标记，
+  [djot-toggle-checkbox](../djot-mode.el#L1809) 还排除行内代码和原始行内标记，只改任务框中间的字符。
+  [djot-insert-item](../djot-mode.el#L1856) 在当前物理行后追加同前缀的标记，
   任务框重置为空，十进制和单字母 `a`～`y`、`A`～`Y` 递增，其他标记原样续写。
 
 ### 链接与脚注导航
@@ -677,10 +677,10 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
    显式定义优先跳到定义行。标题引用按当时链接表里的目标查找，避免后登记的别名改变先前的解析结果。
 3. 生成标题时记录实际 ID 和首个 `#` 的位置。对重复的显式 ID 取首次输出，自动编号沿用解析器。
    正文之后按引用顺序读取脚注。未引用的脚注里也可以跟随链接，其中的标题不向页面提供锚点。
-4. [djot-follow-link](../djot-mode.el#L905) 确认目标后才将内部跳转的出发点交给 xref。
+4. [djot-follow-link](../djot-mode.el#L928) 确认目标后才将内部跳转的出发点交给 xref。
    访问其他 Djot 文件时在目标缓冲区查找标题。HTTP、HTTPS 与邮件链接交给 `browse-url`。
 
-主模式在缓冲区局部注册 [xref 后端](../djot-mode.el#L923)。`M-.` 与 `M-?` 从光标源码路径提取标识符：
+主模式在缓冲区局部注册 [xref 后端](../djot-mode.el#L946)。`M-.` 与 `M-?` 从光标源码路径提取标识符：
 引用处优先取最内层链接、图片或脚注（折叠引用如 `![a *word*][]` 按可见文本归一化），在字符串属性中记录
 缓冲区、位置和修改计数；非引用处若位于链接定义、标题或脚注定义标记上，则由
 [djot--definition-at-point](../djot-incremental.el#L2162) 提取权威定义名（正文 prose 不误触）。
@@ -693,26 +693,33 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 见[链接跳转测试](../test/djot-mode-tests.el#L755)、[xref 测试](../test/djot-mode-tests.el#L1769)
 与[引用反查测试](../test/djot-mode-tests.el#L2038)。
 
-**Eldoc 上下文提示。** 主模式局部注册 [djot--eldoc-function](../djot-mode.el#L1131)（支持同步回调与直接返回），
+**Eldoc 上下文提示。** 主模式局部注册 [djot--eldoc-function](../djot-mode.el#L1154)（支持同步回调与直接返回），
 通过 [djot--eldoc-at-point](../djot-incremental.el#L2335) 复用源码路径与单块快路径：普通正文、标题、
 代码块与文末立刻返回 `nil` 不触发全文解析；行内链接与自动链接仅在当前块内解析；参考式链接、文内锚点与脚注
 放宽全文解析目标并输出截断后的单行摘要（脚注标记行空时顺延首条缩进正文）。
 见[Eldoc 测试](../test/djot-mode-tests.el#L2165)。
 
+**CAPF 补全。** 主模式局部注册 [djot--completion-at-point](../djot-mode.el#L1270)（`:exclusive 'no`）。
+先用 `djot-source-path-at-point` 排除原始块、代码块正文、行内代码、数学与注释：在围栏代码块开启行提供
+`djot-code-block-mode-alist` 语言标签补全（附 `major-mode-remap` 后的模式名注释）；在正文语境下按
+`][`、`[^`、`](#` 顺序识别未转义触发符，复用 `djot--xref-definitions-table` 补全链接定义/标题别名、
+脚注名与文档锚点 ID（附目标行摘要，缩窄下自动放宽读取全文定义）。
+见[CAPF 测试](../test/djot-mode-tests.el#L2349)。
+
 ### 按需检查引用
 
-[交互命令](../djot-mode.el#L1393)临时放宽限制，读取当前缓冲区的未保存内容。
+[交互命令](../djot-mode.el#L1535)临时放宽限制，读取当前缓冲区的未保存内容。
 它复用导航的源码标记、定义表和未引用脚注读取逻辑。没有为每个引用重新调用全文导航，
 也不消费编辑缓存的失效范围。
 
-1. [收集引用](../djot-mode.el#L1304)时，先将带 `on-ref` 的观察者传给 `djot--edit-parser`，
+1. [收集引用](../djot-mode.el#L1446)时，先将带 `on-ref` 的观察者传给 `djot--edit-parser`，
    在行内展开时由[观察宏](../djot.el#L111)分派。
    它把逻辑文本中的半开范围换成原文的绝对位置，同时临时保存事件所在的列表单元。
    对 `[a *word*][]` 这样的隐式引用，开始事件等到标签闭合才填入，因此不能在看到左括号时判定缺失。
    普通解析不创建检查记录，公开事件格式不变。
 2. 按 Pull 顺序读取正文和脚注，收集标题、显式属性及脚注产生的 ID。图片描述只贡献替代文字。
    未引用的脚注也检查其正文，但其中的标题不提供页面锚点。原始 HTML 内的 ID 不在检查范围内。
-3. [判定问题](../djot-mode.el#L1284)时沿用事件中的目标。链接和图片的 `nil` 表示未解析，空字符串表示
+3. [判定问题](../djot-mode.el#L1426)时沿用事件中的目标。链接和图片的 `nil` 表示未解析，空字符串表示
    合法空目标。脚注查定义表，不能凭渲染器生成的空脚注项认定已有定义。文内片段在全部锚点收集后
    再核对，考虑 `href` 属性覆盖和百分号编码。按原文位置排序，保留同一问题的多处引用。
 4. 每份源码有独立的只读报告。按钮保存引用起止位置。跳转前核对源缓冲区及正文修改计数，
@@ -742,12 +749,12 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 `outline-minor-mode`，也不主动改变 `TAB`。折叠保留标题的第一个物理行，续行随正文折叠。
 属性行不作为标题起点，相邻章节之间的属性行可能随前一节隐藏。
 
-[首次搜索](../djot-mode.el#L818)临时放宽限制，沿用 Imenu 的顶层标题读取器，
+[首次搜索](../djot-mode.el#L841)临时放宽限制，沿用 Imenu 的顶层标题读取器，
 防止从围栏或容器内部开始缩窄时误认标题。只保留按源码排序的整数区间
 `(行首 . 最后一个 # 之后的位置)`。同一正文版本内重复搜索复用向量，着色和折叠不会使它失效。
 关闭增量模式时，构造向量所需的解析索引是临时的，Outline 仍按正文修改计数复用前缀。
 
-[双向搜索](../djot-mode.el#L837)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
+[双向搜索](../djot-mode.el#L860)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
 命中从行首算起，级别只数缩进后的 `#`。光标处匹配只设置匹配数据，不移动光标。
 见[命令和边界测试](../test/djot-mode-tests.el#L626)及[批量对照](../test/corpus/README.md#q4-imenu-对照)。
 
@@ -758,10 +765,10 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 从第一个 `#` 所在行到块尾都可以发起修改，属性行除外。指定前缀参数时按修改前的级别划定子树，
 保留内部的级别差。任何待改标题不完整可见时拒绝整次操作。
 
-[编辑计划](../djot-mode.el#L1199)只对确认为标题前缀的行增删一个 `#`。
+[编辑计划](../djot-mode.el#L1341)只对确认为标题前缀的行增删一个 `#`。
 在 `# A` 和紧邻的 `## B` 之间没有空行时，提升 B 会让两行变成同一标题。
 因此检查改动范围的两端，仅在相邻标题将同级且没有分隔时，按原行尾补一个空行。
-[按位置倒序应用](../djot-mode.el#L1233)使后续修改不影响尚未使用的坐标。
+[按位置倒序应用](../djot-mode.el#L1375)使后续修改不影响尚未使用的坐标。
 用 `atomic-change-group` 保证中途失败可回滚。完成后展开原来遮住当前标题正文的折叠，
 避免把新的同级章节继续藏在其中。其他章节的折叠保持原样。见[回归测试](../test/djot-mode-tests.el#L973)。
 
@@ -788,15 +795,18 @@ Font Lock 默认先放宽限制，因此缩窄到围栏内部时仍然能识别�
    首次请求只建立跟踪状态，按需着色。发生修改后，将请求扩展到同时包含编辑影响范围的连续区间。
    Font Lock 清除这个区间里的旧 face，再应用新的样式。
 
-**围栏代码块。** [djot--font-lock-code-block](../djot-mode.el#L651) 先检查 `djot-fontify-code-blocks`
+**围栏代码块。** [djot--font-lock-code-block](../djot-mode.el#L672) 先检查 `djot-fontify-code-blocks`
 和正文大小。默认上限 `djot-fontify-code-block-max-size` 为 8,192 个字符，设为 `nil` 则不限。
-从 `djot-code-block-mode-alist` 查找小写语言名，也可回退到已定义的 `<lang>-mode`。
-禁用、超限、无匹配模式或着色失败时，正文使用 `djot-code`。
+[djot--code-block-modes](../djot-mode.el#L477) 从 `djot-code-block-mode-alist` 查找小写语言名（或回退
+`<lang>-mode`），并优先查询 `major-mode-remap`（支持 `*-ts-mode`）同时保留基础模式作回退；
+若 `-ts-mode` 缺少 Tree-sitter grammar（无 `treesit-parser-list` 且无 `font-lock-defaults`）或初始化报错，
+则在首次着色时即自动回退基础模式，全部不可用时使用 `djot-code`。
 
 隐藏缓冲区按语言模式复用，初始化时使用 `delay-mode-hooks`。正文着色前去掉引用前缀及围栏缩进，
 再把语言模式的 face 区间映回原文，叠加到 `djot-code-block` 上。结果保存在源缓冲区局部的
 `djot--code-fontify-cache`，同一正文修改计数下按模式和块边界复用。
-见[围栏测试](../test/djot-mode-tests.el#L1686)、[着色回放](../test/corpus/README.md#font-lock-着色回放)
+见[围栏测试](../test/djot-mode-tests.el#L1686)、[重映射测试](../test/djot-mode-tests.el#L2301)、
+[着色回放](../test/corpus/README.md#font-lock-着色回放)
 和[主题配置](../README.md#语法高亮与代码块着色)。
 
 ## 验证修改

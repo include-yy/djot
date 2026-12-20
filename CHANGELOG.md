@@ -19,9 +19,9 @@
   - 提供 `djot-block-at-point` 与惰性按块计算的 `djot-source-path-at-point`（含 `:open` / `:close` 标记边界）。
 - **编辑主模式（[`djot-mode.el`](README.md#使用-djot-mode-编辑文档)）**：
   - 打开 `.dj` / `.djot` 文件自动激活，共享增量缓存，提供块选中（`C-c C-SPC`）、缩窄（`C-c C-n`）、HTML 片段预览（`C-c C-p`）与整页导出（`C-c C-e`）。
-  - [语法高亮与代码块着色](README.md#语法高亮与代码块着色)：解析器驱动的 Font Lock，支持围栏代码块按语言标签委派原生 major mode 着色（可配置 `djot-fontify-code-blocks`、`djot-fontify-code-block-max-size` 与 `djot-code-block-mode-alist`）。
+  - [语法高亮与代码块着色](README.md#语法高亮与代码块着色)：解析器驱动的 Font Lock，支持围栏代码块按语言标签委派原生 major mode 着色（可配置 `djot-fontify-code-blocks`、`djot-fontify-code-block-max-size` 与 `djot-code-block-mode-alist`，并遵循 `major-mode-remap` 自动支持 `*-ts-mode` 与缺失 grammar 回退）。
   - 写作辅助：任务列表复选框切换（`C-c C-c`）、列表项智能续写（`M-RET`）、原生 `{% ... %}` 注释（`M-;`）、块结构感知折行（`M-q`）。
-  - 导航与诊断：[Imenu](README.md#章节导航与-imenu)与章节面包屑（`add-log` / `which-function-mode`）、[Outline 折叠](README.md#章节折叠)、[标题升降级](README.md#标题升降级)（`C-c <` / `C-c >`，支持 `C-u` 子树）、[链接与脚注跳转、`xref` 后端（定义跳转 `M-.`、引用反查 `M-?`、返回 `M-,`）与 Eldoc 上下文提示](README.md#链接跳转与-xref)、[按需引用检查](README.md#引用完整性检查)（`M-x djot-lint`）。
+  - 导航与诊断：[Imenu](README.md#章节导航与-imenu)与章节面包屑（`add-log` / `which-function-mode`）、[Outline 折叠](README.md#章节折叠)、[标题升降级](README.md#标题升降级)（`C-c <` / `C-c >`，支持 `C-u` 子树）、[链接与脚注跳转、`xref` 后端（定义跳转 `M-.`、引用反查 `M-?`、返回 `M-,`）、Eldoc 上下文提示与 CAPF 补全](README.md#链接跳转与-xref)（链接/脚注/锚点/代码块语言）、[按需引用检查](README.md#引用完整性检查)（`M-x djot-lint`）。
 - **标准补漏与质量保障**：
   - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 34 条显式边界裁决与 107 个可执行 `.test` 示例（含标题换行 `HEADING-01`、块属性预留 `ATTR-08` 等）。
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。

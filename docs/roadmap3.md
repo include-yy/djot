@@ -10,7 +10,7 @@
 主线转入 **`djot-mode` 编辑体验补完（M 阶段）**，随后推进**渲染扩展性与实时预览（E 阶段）**，
 再按实际需求评估 F 阶段的远期候选。
 
-**当前下一项是 [M2 补全与代码块语言联动（CAPF 与 `major-mode-remap`）](#m-djot-mode-编辑体验补完与边界收口)。**
+**当前下一项是 [M3 行内/块级编辑辅助与结构化缩进](#m-djot-mode-编辑体验补完与边界收口)。**
 
 - [x] **J7 二次深挖（2026-12-20）**　[热点、对照和限制](history/quality-audit-4/hotspots.md)。
   修复多字节定义名的重复定位，并在按需查询表格路径时共用本次行内展开。未更改公开接口。
@@ -256,10 +256,19 @@
     14,500 份冻结语料零回退、97 份 Markdown 零断链、222 文件纯 LF），Emacs 32 严格编译零警告，
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
-- [ ] **M2 补全与代码块语言联动（CAPF 与 `major-mode-remap`）**
-  - **CAPF 补全**（`completion-at-point-functions`）：复用 `djot--xref-definitions-table`，支持链接引用
-    `[text][`、脚注 `[^`、文内标题锚点 `(#` 与代码块语言名补全。
-  - 代码块高亮接入 `major-mode-remap-alist`，自动支持用户配置的 `*-ts-mode`。
+- [x] **M2 补全与代码块语言联动（CAPF 与 `major-mode-remap`）（2026-12-21）**
+  - **CAPF 补全**（[djot--completion-at-point](../djot-mode.el#L1270)）：在 `djot-mode` 局部注册
+    `completion-at-point-functions`（`:exclusive 'no`，切换/关闭时清理），借助 `djot-source-path-at-point`
+    跳过原始块、代码块正文、行内代码、数学与注释；在围栏开启行补全 `djot-code-block-mode-alist` 语言名（附重映射后模式名），
+    在 `][`、`[^`、`](#` 处复用 `djot--xref-definitions-table` 补全链接定义/标题别名、脚注名与文内锚点 ID（附目标摘要，缩窄下自动放宽读取全文定义）。
+  - **代码块语言联动**（[djot--code-block-modes](../djot-mode.el#L477)）：接入 `major-mode-remap`
+    （`major-mode-remap-alist` / `major-mode-remap-defaults`）自动支持 `*-ts-mode`，并在 `-ts-mode` 缺少
+    Tree-sitter grammar（无 `treesit-parser-list` 且无 `font-lock-defaults`）或初始化异常时首次着色即安全回退原基础模式。
+  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L2301)），同步
+    [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
+    Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 426 项 ERT、
+    14,500 份冻结语料零回退、97 份 Markdown 零断链、222 文件纯 LF），Emacs 32 双轨主模式测试与严格编译全绿，
+    四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [ ] **M3 行内/块级编辑辅助与结构化缩进**
   - **格式包裹与模板插入**：选中文本一键包裹或切换 `*strong*`、`_emph_`、`` `code` ``、`{=mark=}`、
