@@ -88,8 +88,14 @@ python3 -B test/release.py
 | `C-c C-SPC`     | `djot-mark-block`      | 选中光标所在的顶层块（含前置属性与末尾换行）。                             |
 | `C-c C-n`       | `djot-narrow-to-block` | 缩窄至当前顶层块（用 `C-x n w` 恢复）。                                    |
 | `C-c C-o`       | `djot-follow-link`     | 跟随光标处最内层的链接、图片或脚注；`M-,` 返回。                           |
+| `C-c C-l`       | `djot-insert-link`     | 插入 `[text](url)` 链接模板，或对选区包裹、改链、剥离链接。                |
+| `C-c C-s b/e/c` | `djot-toggle-strong` 等 | 对选区或光标处包裹/切换 `*strong*`、`_emph_`、`` `code` ``（自动选反引号长度）。 |
+| `C-c C-s m/d/i` | `djot-toggle-mark` 等  | 对选区或光标处包裹/切换 `{=mark=}`、`{-del-}`、`{+ins+}`。                 |
+| `C-c C-s f / C` | `djot-insert-footnote` / `djot-insert-code-block` | 插入自动编号脚注并跳至文末定义（`M-,` 返回），或插入/包裹围栏代码块。 |
 | `C-c C-c`       | `djot-toggle-checkbox` | 切换当前最内层任务列表项的 `[ ]` / `[x]`（清除 `[X]` 为 `[ ]`）。          |
 | `M-RET`         | `djot-insert-item`     | 在当前行后续写同类列表项（任务项续为 `[ ]`，数字与单字母有序项自动递增）。 |
+| `C-c <right>` / `C-c <left>` | `djot-indent-item` / `djot-dedent-item` | 缩进/反缩进当前列表项及子项（紧邻兄项时自动补空行以符合 Djot 嵌套规则）。 |
+| `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 上下移动当前章节子树（含前置属性）或同级列表项（不改写 `M-<left>/<right>` 词移动）。 |
 | `C-c <`         | `djot-promote-heading` | 当前标题升一级；带 `C-u` 连同子树一起升级。                                |
 | `C-c >`         | `djot-demote-heading`  | 当前标题降一级；带 `C-u` 连同子树一起降级。                                |
 | `C-c C-p`       | `djot-render-buffer`   | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。                          |
@@ -98,7 +104,8 @@ python3 -B test/release.py
 
 常用内置编辑集成：
 - **注释（`M-;`）**：`comment-dwim` 原生使用 Djot 注释语法 `{% ... %}`。
-- **结构感知折行（`M-q`）**：`fill-paragraph` 感知块与容器边界，保护代码块、表格与列表/引用前缀。
+- **结构感知折行与续行缩进（`M-q` / `TAB`）**：`fill-paragraph` 感知块与容器边界，保护代码块、表格与列表/引用前缀；局部 `indent-line-function` 对齐列表续行与引用续行（含 `>` 前缀与 `RET` 后的新行），连按空行自动退出，代码块、标题与普通段落保持原样。列表项缩进步长可通过 `djot-list-indent-width`（默认 `2`）定制。
+- **独立移动命令**：除上下文分派的 `M-<up>` / `M-<down>` 外，也可直接调用 `djot-move-subtree-up`/`down` 与 `djot-move-item-up`/`down`。
 - **块边界细节**：在列表项内选中块会选中整个列表；在分隔空行上执行块命令会提示用户错误；缩窄状态下预览与导出仅视可见文本为独立文档。
 
 ### 链接跳转与 xref
@@ -386,7 +393,7 @@ python3 -B test/ci.py
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 426 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 431 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 
@@ -434,7 +441,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
 核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
 
-- **M 阶段（`djot-mode` 体验补完）**　M1 导航与上下文提示、M2 CAPF 补全与代码块 `major-mode-remap` 联动已完成；后续依次推进 M3 编辑辅助与缩进、M4 表格编辑及 M5 代码块独立编辑缓冲（`C-c '`）。
+- **M 阶段（`djot-mode` 体验补完）**　M1 导航与上下文提示、M2 CAPF 补全与代码块 `major-mode-remap` 联动、M3 行内/块级编辑辅助与结构化缩进已完成；后续依次推进 M4 表格编辑及 M5 代码块独立编辑缓冲（`C-c '`）。
 - **E 阶段（渲染扩展与实时预览）**：渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
 - **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
 
