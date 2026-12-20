@@ -5,9 +5,11 @@
 独立 HTML5 渲染与页面导出、`djot-mode` 写作辅助与 `xref` 后端，以及无 Oracle 不变量测试套件
 （`test/djot-invariants.el`）。
 
-本轮已完成**Djot 标准补漏与自维护一致性规范（Djot Clarified Profile）**（S1～S4）及三轮独立质量审查与热点研究（含 J7 表格单遍优化）。现将**文档、测试资产与工作区产物整理（W 阶段）**列为当前首要任务，先把分支、worktree、`docs/`（319 个文件）、`test/` 与本地 `scratch/` 临时产物理清收口；随后优先推进 **`djot-mode` 编辑体验补完（M 阶段）**以固定主模式能力与模块边界，再进入**渲染扩展性与实时预览（E 阶段）**。
+本轮已完成**Djot 标准补漏与自维护一致性规范（Djot Clarified Profile）**（S1～S4）及四轮独立质量审查与热点研究。
+**W 阶段**已清理本地工作区和临时产物，接下来整理文档与测试资产。
+随后推进 **`djot-mode` 编辑体验补完（M 阶段）**，再进入**渲染扩展性与实时预览（E 阶段）**。
 
-**当前下一项是 [W1 分支、worktree 与本地临时产物清理](#w-文档测试资产与工作区产物整理当前首要任务)。**
+**当前下一项是 [W2 `docs/` 内部梳理与文档链接机检](#w-文档测试资产与工作区产物整理当前首要任务)。**
 
 - [x] **J7 二次深挖（2026-12-20）**　[热点、对照和限制](history/quality-audit-4/hotspots.zh-CN.md)。
   修复多字节定义名的重复定位，并在按需查询表格路径时共用本次行内展开。未更改公开接口。
@@ -168,29 +170,53 @@
 
 ## W. 文档、测试资产与工作区产物整理（当前首要任务）
 
-经过两轮功能开发、标准补漏与三轮独立质量专项后，仓库已沉淀 300 余份历史记录、`test/corpus/` 50 余个脚本与样本，以及本地多个专项分支、worktree 和上百个 `scratch/` 实验目录。在进入 M 阶段前，先集中做一次减负与规整，降低后续维护与检索成本。
+四轮质量专项结束后，先整理本机环境、300 余份历史记录以及 `test/corpus/` 下的脚本与样本，方便后续维护和复现。
 
-- [ ] **W1 分支、worktree 与本地临时产物清理**
-  - **现状**：专项前本地挂有 4 个额外 worktree/分支（`codex/event-vector` 及三轮质量专项 `codex/quality-audit`、`quality-audit-2`、`quality-audit-3`），`scratch/` 下堆积 100+ 历史实验目录与零散脚本，`%LOCALAPPDATA%/Temp/` 亦有大量 `djot-*` 临时目录。
-  - **任务**：
-    1. 保留 `codex/event-vector` 及其 worktree（按 `AGENTS.md` 约定用于对照）；对已合入归档的三轮专项分支逐一确认保留策略（移除不再使用的 worktree，确认仅保留轻量 tag / 本地分支或清理）。
-    2. 分类盘点 `scratch/` 与临时目录，保留仍需复用的本机 Emacs 构建与语料缓存（如 `matklad.git`），清理已归档的一次性实验目录、旧 CI 日志与零散脚本。第四轮 `codex/quality-audit-4` 独立工作区待复核后再处理。
-  - **验收**：`git worktree list` 与 `git branch -a` 清爽无冗余；清理不破坏 `test/ci.py` 与本机 Emacs 定位。
+- [x] **W1 分支、worktree 与本地临时产物清理（2026-12-20）**
+  - **分支与工作区**　核对前三轮精选合入的代码、测试及研究归档，确认第四轮已快进至
+    `38196b0`。移除四个专项工作区与本地分支，执行 `git worktree prune`。
+    本地仅保留 `master` 和 `codex/event-vector` 及其工作区。
+    [第一轮暂缓合入的实验](history/roadmap-special-gpt-20261219.zh-CN.md)与后两轮报告引用的原始基线
+    由本地 `refs/archive/quality-audit`、`refs/archive/quality-audit-2`、`refs/archive/quality-audit-3` 保留。
+  - **本机产物**　`scratch/` 顶层从 134 项减至 13 项。保留参考实现、语料、交接记录、W2 锚点脚本、
+    上游历史缓存及 Windows 实验复现资料。系统临时目录清理 24 项，含 UCRT 对照构建。
+    若重跑本机 `scratch/w32heap-hybrid/extra_tests.py`，需[重建 UCRT 对照](history/emacs-gc/gc-allocator.zh-CN.md#复现)并更新脚本路径。
+  - **仍保留的临时构建**　`%LOCALAPPDATA%\Temp\djot-gc-0ce5e0d` 下的 `classic` 和
+    `mps-build` 是同源码的 Emacs 32.0.50 build 1，合计约 2.25 GiB。用途与脚本见该目录的
+    `README.djot.md`，另有[双构建复现步骤](history/emacs-gc/gc-study.zh-CN.md#复现)。
+    常规 CI 不依赖它们。更换对照版本或停止 GC 实验时，核对本机脚本引用和进程占用后可整组清理。
+  - **本地验证**　`djot.emacs` 定位正常。Windows x64、Emacs 32.0.50 下
+    `python -B test/ci.py` 通过，源码和字节码各 420 项 ERT，14,500 份冻结语料零回退。
+    离线三方差分 4,124 份无执行错误。已清理本次验证产物。未运行远程 CI。
+  - **W3 复核线索**　清理前后 `matklad.py` 均能读取 211 篇文章。隔离编译清单漏带
+    `djot-html.el`，本机验证时仅为该进程将仓库根目录加入 `EMACSLOADPATH`，两次均匹配 211/211。
 
 - [ ] **W2 `docs/` 内部梳理与文档链接机检**
-  - **现状**：`docs/` 含 7 份顶层文档与 `docs/history/` 下 312 个历史文件；三轮专项与 J7 之后 [architecture.zh-CN.md](architecture.zh-CN.md) 需核对最新实现；全仓扫描已发现历史文档存在旧锚点失效（如 `docs/history/editing/shared-reads.zh-CN.md:110`）。
+  - **现状**　W1 收尾时，`docs/` 含 7 份顶层文档与 `docs/history/` 下 317 个历史文件。
+    四轮专项后需对照最新实现复核 [architecture.zh-CN.md](architecture.zh-CN.md)。
+    全仓扫描已发现历史文档存在旧锚点失效（如 `docs/history/editing/shared-reads.zh-CN.md:110`）。
   - **任务**：
     1. 核对并同步 [architecture.zh-CN.md](architecture.zh-CN.md) 与 [complexity.zh-CN.md](complexity.zh-CN.md) 中关于脚注一次性合并、深层隐式引用区间规范化、表格单遍扫描及 `djot-mode` 新能力的描述与行号。
     2. 梳理 `docs/history/` 目录层次与各总览索引（`README.md`、`chronicle.zh-CN.md`、`provenance.zh-CN.md`、`commit-history.zh-CN.md`）的分工边界，修复现存断链与失效锚点，统一中文文档风格。
     3. 将全仓 Markdown 相对路径与标题锚点校验固化为可重复运行的检查脚本（并评估是否接入 `test/ci.py`）。
   - **验收**：全仓 Markdown 相对路径与 `#anchor` 校验 0 断链；`architecture.zh-CN.md` 关键符号与实现一致；纯文档核查通过 `git diff --check`。
 
-- [ ] **W3 `test/` 与 `test/corpus/` 职责分层与文档对齐**
-  - **现状**：`test/corpus/` 混杂 CI 必需验证工具（`check.py`、`report.py`、`compare_rev.py`、`tri_diff.py` 等）、7 个 Python 单测、固定压缩语料，以及早期一次性研究原型（如 `query-*.el`、`origins.py` 等）。
-  - **任务**：
-    1. 按「CI 核心验证」「按需差分/压测工具」「历史研究原型」给 `test/`、`test/corpus/`、`test/replay/` 与 `bench/` 分类建账。
-    2. 更新 `test/corpus/README.md` 与 `test/corpus/tri_diff.md`，消除过期路径、重复说明或未登记文件；评估可归档、合并或移除的冗余脚本（不破坏历史复现与 CI 依赖）。
-  - **验收**：`python -B test/ci.py` 全部通过（含 34+ 项 Python 测试与全部 ERT），`test/corpus/README.md` 与目录实际文件一一对应。
+- [ ] **W3 测试工具职责分层、文档对齐与测试资产可复现性审计**
+  - **基线**　`38196b0` 的干净完整克隆已通过离线 CI，无需已有的 `scratch/` 或本地归档引用。
+    部分历史实验只保存了构造方法、代表性输入或汇总数据。
+  - [ ] 将 `test/`（含 `test/corpus/`、`test/replay/`）与 `bench/` 的文件按 CI 核心验证、
+    按需差分与压测、历史研究原型分类。更新[语料复现指南](../test/corpus/README.md)与
+    [三方差分说明](../test/corpus/tri_diff.md)，核对路径和文件清单，评估冗余脚本的归档、合并或移除。
+  - [ ] 逐项标注「完整可复现」「部分可复现」或「仅保留研究结论」。记录命令、预期结果、
+    所需 Git 历史、工具版本和输入来源。区分仓库快照、可按固定版本获取的外部资源和仅本机保留的资料。
+    对缺少原始输入或驱动的实验，写明还能验证什么，重点核对[第三轮变异](history/quality-audit-3/feedback.zh-CN.md)
+    与[第四轮重建拆测](history/quality-audit-4/rebuild.zh-CN.md)。
+  - [ ] 将[长标签、宽表编辑后查路径](history/quality-audit-4/hotspots.zh-CN.md)和分阶段重建
+    的代表性负载纳入 `bench/`，提供可直接运行的合成输入，保留真实文档的可选复测方法。
+  - [ ] 修复 [matklad.py](../test/corpus/matklad.py) 隔离编译漏带 `djot-html.el` 的问题。
+    准备固定语料后，不额外设置 `EMACSLOADPATH` 即可核对 211 篇文章。
+  - **验收**　在含完整历史的干净克隆中运行 `python -B test/ci.py`，至少 34 项 Python 单测和全部 ERT 通过。
+    核对目录与清单一一对应，按文档重跑三类基准和博客验证，记录结果及仍无法复现的部分。
 
 - [ ] **W4 顶层入口收口与全仓库体检**
   - **任务**：统一复核 [AGENTS.md](../AGENTS.md)、[README.md](../README.md)、[CHANGELOG.md](../CHANGELOG.md)、[spec/README.md](../spec/README.md) 的目录约定与跳转入口；确认 `.gitignore`、纯 LF 行尾、核心模块 `checkdoc` 与 80 列规范全绿。
