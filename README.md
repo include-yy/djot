@@ -92,6 +92,10 @@ python3 -B test/release.py
 | `C-c C-s b/e/c` | `djot-toggle-strong` 等 | 对选区或光标处包裹/切换 `*strong*`、`_emph_`、`` `code` ``（自动选反引号长度）。 |
 | `C-c C-s m/d/i` | `djot-toggle-mark` 等  | 对选区或光标处包裹/切换 `{=mark=}`、`{-del-}`、`{+ins+}`。                 |
 | `C-c C-s f / C` | `djot-insert-footnote` / `djot-insert-code-block` | 插入自动编号脚注并跳至文末定义（`M-,` 返回），或插入/包裹围栏代码块。 |
+| `C-c C-t a`     | `djot-table-align`     | 按显示宽度对齐管道表格各列与分隔行（兼容中文宽字符、转义与对齐冒号）。   |
+| `TAB` / `S-TAB` | `djot-table-next-cell` / `djot-table-previous-cell` | 在管道表格行内自动对齐并跳转单元格（跳过分隔行，末格按 `TAB` 追加新行；非表格行仍走原缩进/折叠）。 |
+| `C-c C-t r / R` | `djot-table-insert-row` / `djot-table-delete-row` | 在当前表格行下方插入空行（`C-u` 插上方）或删除当前行并重对齐。           |
+| `C-c C-t c / C` | `djot-table-insert-column` / `djot-table-delete-column` | 在当前列右侧插入空列（`C-u` 插左侧）或删除当前列并同步更新分隔行。         |
 | `C-c C-c`       | `djot-toggle-checkbox` | 切换当前最内层任务列表项的 `[ ]` / `[x]`（清除 `[X]` 为 `[ ]`）。          |
 | `M-RET`         | `djot-insert-item`     | 在当前行后续写同类列表项（任务项续为 `[ ]`，数字与单字母有序项自动递增）。 |
 | `C-c <right>` / `C-c <left>` | `djot-indent-item` / `djot-dedent-item` | 缩进/反缩进当前列表项及子项（紧邻兄项时自动补空行以符合 Djot 嵌套规则）。 |
@@ -393,7 +397,7 @@ python3 -B test/ci.py
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 431 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 434 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 
@@ -441,7 +445,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
 核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
 
-- **M 阶段（`djot-mode` 体验补完）**　M1 导航与上下文提示、M2 CAPF 补全与代码块 `major-mode-remap` 联动、M3 行内/块级编辑辅助与结构化缩进已完成；后续依次推进 M4 表格编辑及 M5 代码块独立编辑缓冲（`C-c '`）。
+- **M 阶段（`djot-mode` 体验补完）**　M1～M4（导航与上下文提示、CAPF 补全与代码块 `major-mode-remap` 联动、行内/块级编辑辅助与缩进、管道表格编辑）均已完成；下一步推进 M5 代码块独立编辑缓冲（`C-c '`）。
 - **E 阶段（渲染扩展与实时预览）**：渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
 - **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
 

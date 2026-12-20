@@ -2879,4 +2879,188 @@
     (let ((buffer-read-only t))
       (should-error (funcall indent-line-function) :type 'buffer-read-only))))
 
+(ert-deftest djot-mode-test-table-align ()
+  "Align Djot pipe tables, preserving CJK widths, escapes and attributes."
+  (with-temp-buffer
+    (djot-mode)
+    (buffer-enable-undo)
+    ;; Keybindings on C-c C-t and conditional TAB/S-TAB.
+    (should (eq (key-binding (kbd "C-c C-t a")) #'djot-table-align))
+    (should (eq (key-binding (kbd "C-c C-t r")) #'djot-table-insert-row))
+    (should (eq (key-binding (kbd "C-c C-t R")) #'djot-table-delete-row))
+    (should (eq (key-binding (kbd "C-c C-t c")) #'djot-table-insert-column))
+    (should (eq (key-binding (kbd "C-c C-t C")) #'djot-table-delete-column))
+    (should (eq (key-binding (kbd "C-c C-t n")) #'djot-table-next-cell))
+    (should (eq (key-binding (kbd "C-c C-t p")) #'djot-table-previous-cell))
+    ;; CJK display width, all 4 alignments, code/escaped pipes, attrs & caption.
+    (let ((src (concat "{.tbl}\n"
+                       "| 名称 | 数值 | 说明 | 居中 |\n"
+                       "|:---|---:|---|:-:|\n"
+                       "| 甲 | 100 | `a|b` \\| c | x |\n\n"
+                       "^ Table cap\n")))
+      (insert src)
+      (undo-boundary)
+      (let ((html-before (djot-render-html (buffer-string))))
+        (goto-char 1)
+        (search-forward "10")
+        (djot-table-align)
+        (undo-boundary)
+        (should (equal (djot-render-html (buffer-string)) html-before))
+        (should (looking-at "0"))
+        (should
+         (equal (buffer-string)
+                (concat "{.tbl}\n"
+                        "| 名称 | 数值 | 说明       | 居中 |\n"
+                        "|:-----|-----:|------------|:----:|\n"
+                        "| 甲   |  100 | `a|b` \\| c |  x   |\n\n"
+                        "^ Table cap\n")))
+        ;; Single-step undo restores exact unaligned text.
+        (undo 1)
+        (should (equal (buffer-string) src))))
+    ;; Ragged rows and blockquote prefix are normalized cleanly.
+    (erase-buffer)
+    (insert "> | a | b |\n> |---|\n> | 1 |\n")
+    (goto-char 5)
+    (djot-table-align)
+    (should (equal (buffer-string)
+                   "> | a | b |\n> |---|---|\n> | 1 |   |\n"))
+    ;; Escaped trailing space stays valid and semantically unchanged.
+    (erase-buffer)
+    (insert "| long | x |\n|---|---|\n| a\\  | y |\n")
+    (let ((html-before (djot-render-html (buffer-string))))
+      (goto-char 3)
+      (djot-table-align)
+      (should (equal (djot-render-html (buffer-string)) html-before)))
+    ;; Refuses outside tables and in read-only buffers.
+    (erase-buffer)
+    (insert "```\n| a | b |\n```\n")
+    (goto-char 7)
+    (should-error (djot-table-align) :type 'user-error)
+    (erase-buffer)
+    (insert "| a | b |\n")
+    (goto-char 3)
+    (let ((buffer-read-only t))
+      (should-error (djot-table-align) :type 'buffer-read-only))))
+
+(ert-deftest djot-mode-test-table-navigation ()
+  "Navigate Djot table cells with TAB/S-TAB without hijacking other blocks."
+  (with-temp-buffer
+    (djot-mode)
+    (buffer-enable-undo)
+    (insert "Prose\n\n"
+            "| a | bb |\n"
+            "|---|---|\n"
+            "| 1 | 2 |\n\n"
+            "^ Cap\n\n"
+            "```\n| code | pipe |\n```\n")
+    (undo-boundary)
+    ;; Outside table rows, TAB stays `indent-for-tab-command'.
+    (dolist (needle '("Prose" "^ Cap" "| code"))
+      (goto-char 1)
+      (search-forward needle)
+      (should (eq (key-binding (kbd "TAB")) #'indent-for-tab-command))
+      (should-not (key-binding (kbd "<backtab>"))))
+    ;; On a table row, TAB and S-TAB bind to cell navigation.
+    (goto-char 1)
+    (search-forward "| a")
+    (should (eq (key-binding (kbd "TAB")) #'djot-table-next-cell))
+    (should (eq (key-binding (kbd "<backtab>")) #'djot-table-previous-cell))
+    ;; TAB aligns, skips separator row, and appends a row past the last cell.
+    (djot-table-next-cell)
+    (should (looking-at "bb"))
+    (djot-table-next-cell)
+    (should (looking-at "1"))
+    (djot-table-next-cell)
+    (should (looking-at "2"))
+    (undo-boundary)
+    (djot-table-next-cell)
+    (undo-boundary)
+    (should (string-search "| 1 | 2  |\n|   |    |\n\n^ Cap" (buffer-string)))
+    ;; S-TAB walks backward, skipping separator row, and stops at first cell.
+    (djot-table-previous-cell)
+    (should (looking-at "2"))
+    (djot-table-previous-cell)
+    (should (looking-at "1"))
+    (djot-table-previous-cell)
+    (should (looking-at "bb"))
+    (djot-table-previous-cell)
+    (should (looking-at "a"))
+    (should-error (djot-table-previous-cell) :type 'user-error)
+    ;; Single-step undo removes the auto-appended row.
+    (undo 1)
+    (should-not (string-search "|   |    |" (buffer-string)))
+    ;; Read-only buffer still allows cell navigation without editing.
+    (let ((buffer-read-only t))
+      (goto-char 1)
+      (search-forward "| a")
+      (djot-table-next-cell)
+      (should (looking-at "bb"))
+      (djot-table-next-cell)
+      (should (looking-at "1"))
+      (djot-table-next-cell)
+      (should (looking-at "2"))
+      (should-error (djot-table-next-cell) :type 'user-error))))
+
+(ert-deftest djot-mode-test-table-rows-and-columns ()
+  "Insert and delete rows and columns in Djot pipe tables."
+  (with-temp-buffer
+    (djot-mode)
+    (buffer-enable-undo)
+    (insert "> | A | B |\n> |:---|---:|\n> | 1 | 22 |\n")
+    (undo-boundary)
+    ;; Insert row below, then above with prefix arg.
+    (goto-char 1)
+    (search-forward "1")
+    (djot-table-insert-row)
+    (undo-boundary)
+    (should (equal (buffer-string)
+                   (concat "> | A |  B |\n"
+                           "> |:--|---:|\n"
+                           "> | 1 | 22 |\n"
+                           "> |   |    |\n")))
+    (djot-table-insert-row t)
+    (should (equal (buffer-string)
+                   (concat "> | A |  B |\n"
+                           "> |:--|---:|\n"
+                           "> | 1 | 22 |\n"
+                           "> |   |    |\n"
+                           "> |   |    |\n")))
+    ;; Delete the two blank rows and verify alignment shrinks cleanly.
+    (djot-table-delete-row)
+    (djot-table-delete-row)
+    (should (equal (buffer-string)
+                   "> | A |  B |\n> |:--|---:|\n> | 1 | 22 |\n"))
+    ;; Insert column right, then left with prefix arg, then delete column.
+    (goto-char 1)
+    (search-forward "A")
+    (djot-table-insert-column)
+    (should (equal (buffer-string)
+                   (concat "> | A |   |  B |\n"
+                           "> |:--|---|---:|\n"
+                           "> | 1 |   | 22 |\n")))
+    (djot-table-insert-column t)
+    (should (equal (buffer-string)
+                   (concat "> | A |   |   |  B |\n"
+                           "> |:--|---|---|---:|\n"
+                           "> | 1 |   |   | 22 |\n")))
+    (djot-table-delete-column)
+    (djot-table-delete-column)
+    (should (equal (buffer-string)
+                   "> | A |  B |\n> |:--|---:|\n> | 1 | 22 |\n"))
+    ;; Deleting last remaining row or column is refused.
+    (erase-buffer)
+    (insert "| only |\n")
+    (goto-char 3)
+    (should-error (djot-table-delete-row) :type 'user-error)
+    (should-error (djot-table-delete-column) :type 'user-error)
+    ;; Read-only guard.
+    (erase-buffer)
+    (insert "| a | b |\n| 1 | 2 |\n")
+    (goto-char 3)
+    (let ((buffer-read-only t))
+      (should-error (djot-table-insert-row) :type 'buffer-read-only)
+      (should-error (djot-table-delete-row) :type 'buffer-read-only)
+      (should-error (djot-table-insert-column) :type 'buffer-read-only)
+      (should-error (djot-table-delete-column) :type 'buffer-read-only))))
+
 ;;; djot-mode-tests.el ends here

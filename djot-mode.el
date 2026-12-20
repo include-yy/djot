@@ -51,6 +51,16 @@ Use \\[widen] to restore access to the whole buffer."
   "f" #'djot-insert-footnote
   "C" #'djot-insert-code-block)
 
+(defvar-keymap djot-table-map
+  :doc "Keymap for Djot pipe table editing."
+  "a" #'djot-table-align
+  "r" #'djot-table-insert-row
+  "R" #'djot-table-delete-row
+  "c" #'djot-table-insert-column
+  "C" #'djot-table-delete-column
+  "n" #'djot-table-next-cell
+  "p" #'djot-table-previous-cell)
+
 (defvar-keymap djot-mode-map
   :doc "Keymap for `djot-mode'."
   "C-c C-SPC"   #'djot-mark-block
@@ -59,6 +69,7 @@ Use \\[widen] to restore access to the whole buffer."
   "C-c C-o"     #'djot-follow-link
   "C-c C-l"     #'djot-insert-link
   "C-c C-s"     djot-style-map
+  "C-c C-t"     djot-table-map
   "C-c C-c"     #'djot-toggle-checkbox
   "M-RET"       #'djot-insert-item
   "C-c <left>"  #'djot-dedent-item
@@ -68,7 +79,11 @@ Use \\[widen] to restore access to the whole buffer."
   "C-c <"       #'djot-promote-heading
   "C-c >"       #'djot-demote-heading
   "C-c C-p"     #'djot-render-buffer
-  "C-c C-e"     #'djot-export)
+  "C-c C-e"     #'djot-export
+  "TAB"         '(menu-item "" djot-table-next-cell
+                            :filter djot--table-key-filter)
+  "<backtab>"   '(menu-item "" djot-table-previous-cell
+                            :filter djot--table-key-filter))
 
 ;;;; Section navigation
 
@@ -2838,6 +2853,464 @@ single-letter ordered markers increment automatically."
              (next (djot--next-list-marker marker lm)))
         (end-of-line)
         (insert "\n" lead next)))))
+
+;;;; Pipe table editing
+
+(cl-defstruct (djot--trow (:constructor djot--make-trow))
+  "One physical pipe row in a Djot table."
+  bol eol prefix kind pipes cells)
+
+(defun djot--table-pipe-positions (line start end)
+  "Return pipe offsets from opening pipe at (1- START) through END in LINE.
+Skip escaped characters and verbatim backtick spans using
+`djot--table-code-end'.  Return nil if the pipe at END is not visible."
+  (let ((i start)
+        (pipes (list (1- start))))
+    (while (and i (<= i end))
+      (let* ((hit (string-match-p "[\\`|]" line i))
+             (ch (aref line hit)))
+        (cond
+         ((= ch ?|)
+          (push hit pipes)
+          (setq i (1+ hit)))
+         ((= ch ?`)
+          (setq i (djot--table-code-end line hit end)))
+         ((= (1+ hit) end) (setq i nil))
+         (t (setq i (+ hit 2))))))
+    (and i (nreverse pipes))))
+
+(defun djot--table-parse-line (bol eol qdepth)
+  "Parse physical line BOL..EOL under QDEPTH blockquotes as a `djot--trow'."
+  (save-excursion
+    (goto-char bol)
+    (djot--skip-quote-prefixes qdepth eol)
+    (skip-chars-forward " \t" eol)
+    (when (and (< (point) eol) (eq (char-after) ?|))
+      (let* ((pipe-beg (point))
+             (prefix (buffer-substring-no-properties bol pipe-beg))
+             (line (buffer-substring-no-properties pipe-beg eol))
+             (len (length line))
+             (end (djot--table-final-pipe line 1 len)))
+        (when end
+          (let ((sep (and (< 1 end)
+                          (memq (aref line 1) '(?- ?:))
+                          (djot--table-separator-alignments line 1 end)))
+                (rel-pipes (djot--table-pipe-positions line 1 end)))
+            (when rel-pipes
+              (let ((abs-pipes (mapcar (lambda (p) (+ pipe-beg p)) rel-pipes)))
+                (if sep
+                    (djot--make-trow :bol bol :eol eol :prefix prefix
+                                     :kind 'sep :pipes abs-pipes :cells sep)
+                  (let ((p rel-pipes) cells)
+                    (while (cdr p)
+                      (push (djot--slice-table-cell line (1+ (car p)) (cadr p))
+                            cells)
+                      (setq p (cdr p)))
+                    (djot--make-trow :bol bol :eol eol :prefix prefix
+                                     :kind 'row :pipes abs-pipes
+                                     :cells (nreverse cells))))))))))))
+
+(defun djot--table-col-at (pos pipes ncols)
+  "Return the 0-based column index of POS relative to PIPES within NCOLS."
+  (let ((col 0)
+        (p pipes))
+    (while (and (cdr p) (> pos (cadr p)))
+      (setq col (1+ col)
+            p (cdr p)))
+    (min col (max 0 (1- ncols)))))
+
+(defun djot--table-context (&optional require-row)
+  "Return table context at point, or nil if not inside a Djot pipe table.
+With REQUIRE-ROW, return nil unless point lies on an actual pipe row.
+Return (ROWS CUR-ROW CUR-COL NCOLS FIRST-BOL LAST-EOL PREFIX)."
+  (save-match-data
+    (let* ((bol (line-beginning-position))
+           (eol (line-end-position))
+           (path (save-excursion
+                   (goto-char (djot--line-probe-pos bol eol))
+                   (djot-source-path-at-point)))
+           blocked tbl (qdepth 0))
+      (dolist (entry path)
+        (let ((type (plist-get entry :type)))
+          (cond
+           ((memq type '(code-block raw-block)) (setq blocked t))
+           ((eq type 'blockquote) (setq qdepth (1+ qdepth)))
+           ((eq type 'table) (setq tbl entry)))))
+      (when (and tbl (not blocked))
+        (let ((tbeg (plist-get tbl :beg))
+              (tend (plist-get tbl :end))
+              (pt (point))
+              rows cur-idx)
+          (save-excursion
+            (goto-char tbeg)
+            (beginning-of-line)
+            (let ((done nil))
+              (while (and (not done) (< (point) tend))
+                (let* ((lbol (point))
+                       (leol (line-end-position))
+                       (row (djot--table-parse-line lbol leol qdepth)))
+                  (when row
+                    (when (and (<= lbol pt) (<= pt leol))
+                      (setq cur-idx (length rows)))
+                    (push row rows))
+                  (setq done (>= leol (1- tend)))
+                  (unless done
+                    (forward-line 1)
+                    (when (= (point) lbol) (setq done t)))))))
+          (when (and rows (or (not require-row) cur-idx))
+            (let* ((vec (vconcat (nreverse rows)))
+                   (n (length vec))
+                   (ncols 1))
+              (dotimes (i n)
+                (setq ncols (max ncols (length (djot--trow-cells
+                                                (aref vec i))))))
+              (let* ((cur-row (and cur-idx (aref vec cur-idx)))
+                     (cur-col (and cur-row
+                                   (djot--table-col-at
+                                    pt (djot--trow-pipes cur-row) ncols)))
+                     (first-bol (djot--trow-bol (aref vec 0)))
+                     (last-eol (djot--trow-eol (aref vec (1- n))))
+                     (prefix (djot--trow-prefix (aref vec 0))))
+                (list vec cur-idx cur-col ncols
+                      first-bol last-eol prefix)))))))))
+
+(defun djot--table-row-at-point-p ()
+  "Return non-nil when point is on a Djot pipe table row."
+  (save-excursion
+    (let ((eol (line-end-position)))
+      (beginning-of-line)
+      (skip-chars-forward " \t>" eol)
+      (and (< (point) eol)
+           (eq (char-after) ?|)
+           (not (null (djot--table-context t)))))))
+
+(defun djot--table-key-filter (cmd)
+  "Return CMD when point is on a Djot pipe table row, else nil."
+  (and (djot--table-row-at-point-p) cmd))
+
+(defun djot--table-pad-cells (cells ncols fill)
+  "Return a fresh list of length NCOLS from CELLS padded with FILL."
+  (let (out)
+    (dotimes (c ncols)
+      (push (if (< c (length cells)) (nth c cells) fill) out))
+    (nreverse out)))
+
+(defun djot--table-format-sep-cell (align width)
+  "Format a Djot separator cell for ALIGN and content display WIDTH."
+  (pcase align
+    ('left   (concat ":" (make-string (1+ width) ?-)))
+    ('right  (concat (make-string (1+ width) ?-) ":"))
+    ('center (concat ":" (make-string width ?-) ":"))
+    (_       (make-string (+ width 2) ?-))))
+
+(defun djot--table-format-data-cell (text align width)
+  "Format a Djot data cell TEXT for ALIGN and column display WIDTH."
+  (let ((pad (max 0 (- width (string-width text)))))
+    (pcase align
+      ('right (concat " " (make-string pad ?\s) text " "))
+      ('center (let* ((lp (/ pad 2))
+                      (rp (- pad lp)))
+                 (concat " " (make-string lp ?\s) text
+                         (make-string rp ?\s) " ")))
+      (_ (concat " " text (make-string pad ?\s) " ")))))
+
+(defun djot--table-render (rows ncols prefix newline)
+  "Render table ROWS with NCOLS, line PREFIX and NEWLINE separator."
+  (let ((widths (make-vector ncols 1))
+        (first-sep nil)
+        (n (length rows)))
+    (dotimes (i n)
+      (let ((row (aref rows i)))
+        (if (eq (djot--trow-kind row) 'sep)
+            (unless first-sep
+              (setq first-sep (djot--table-pad-cells
+                               (djot--trow-cells row) ncols 'default)))
+          (let ((cells (djot--trow-cells row))
+                (c 0))
+            (while (and cells (< c ncols))
+              (let ((w (string-width (car cells))))
+                (when (> w (aref widths c))
+                  (setf (aref widths c) w)))
+              (setq cells (cdr cells)
+                    c (1+ c)))))))
+    (let ((aligns (or first-sep (make-list ncols 'default)))
+          lines)
+      (dotimes (i n)
+        (let* ((row (aref rows i))
+               (kind (djot--trow-kind row))
+               parts)
+          (if (eq kind 'sep)
+              (progn
+                (setq aligns (djot--table-pad-cells
+                              (djot--trow-cells row) ncols 'default))
+                (dotimes (c ncols)
+                  (push (djot--table-format-sep-cell
+                         (nth c aligns) (aref widths c))
+                        parts)))
+            (let ((cells (djot--table-pad-cells
+                          (djot--trow-cells row) ncols "")))
+              (dotimes (c ncols)
+                (push (djot--table-format-data-cell
+                       (nth c cells) (nth c aligns) (aref widths c))
+                      parts))))
+          (push (concat prefix "|" (mapconcat #'identity (nreverse parts) "|")
+                        "|")
+                lines)))
+      (mapconcat #'identity (nreverse lines) newline))))
+
+(defun djot--table-cell-offset (row col pos)
+  "Return POS's offset inside trimmed content of COL in ROW, or 0."
+  (let ((pipes (djot--trow-pipes row)))
+    (if (or (eq (djot--trow-kind row) 'sep)
+            (>= (1+ col) (length pipes)))
+        0
+      (let* ((p0 (nth col pipes))
+             (p1 (nth (1+ col) pipes))
+             (text (or (nth col (djot--trow-cells row)) ""))
+             (tbeg (save-excursion
+                     (goto-char (1+ p0))
+                     (skip-chars-forward " \t" p1)
+                     (point))))
+        (max 0 (min (length text) (- pos tbeg)))))))
+
+(defun djot--table-goto-cell (first-bol row-idx col-idx &optional offset)
+  "Move point to cell (ROW-IDX, COL-IDX) starting from table FIRST-BOL.
+When OFFSET is non-nil, advance OFFSET characters into the cell text."
+  (goto-char first-bol)
+  (forward-line row-idx)
+  (let* ((bol (line-beginning-position))
+         (eol (line-end-position))
+         (qdepth (save-excursion
+                   (goto-char bol)
+                   (let ((n 0))
+                     (while (and (< (point) eol)
+                                 (progn (skip-chars-forward " \t" eol)
+                                        (and (< (point) eol)
+                                             (eq (char-after) ?>))))
+                       (forward-char 1)
+                       (setq n (1+ n)))
+                     n)))
+         (row (djot--table-parse-line bol eol qdepth)))
+    (when row
+      (let* ((pipes (djot--trow-pipes row))
+             (c (min col-idx (max 0 (- (length pipes) 2))))
+             (p0 (nth c pipes))
+             (p1 (nth (1+ c) pipes)))
+        (if (eq (djot--trow-kind row) 'sep)
+            (goto-char (1+ p0))
+          (goto-char (1+ p0))
+          (skip-chars-forward " \t" p1)
+          (if (< (point) p1)
+              (when (and offset (> offset 0))
+                (goto-char (min p1 (+ (point) offset))))
+            (goto-char (min (+ p0 2) p1))))))))
+
+(defun djot--table-newline (first-bol last-eol)
+  "Return the line ending style used in FIRST-BOL..LAST-EOL."
+  (save-excursion
+    (goto-char first-bol)
+    (end-of-line)
+    (if (and (< (point) last-eol) (eq (char-before) ?\r))
+        "\r\n" "\n")))
+
+(defun djot--table-apply (first-bol last-eol new-text)
+  "Replace FIRST-BOL..LAST-EOL with NEW-TEXT when different."
+  (let ((old-text (buffer-substring-no-properties first-bol last-eol)))
+    (unless (equal old-text new-text)
+      (barf-if-buffer-read-only)
+      (atomic-change-group
+        (goto-char first-bol)
+        (delete-region first-bol last-eol)
+        (insert new-text)))))
+
+(defun djot-table-align ()
+  "Align columns and separator rows of the Djot pipe table at point."
+  (interactive "*")
+  (barf-if-buffer-read-only)
+  (let ((ctx (djot--table-context)))
+    (unless ctx
+      (user-error "No Djot pipe table at point"))
+    (pcase-let* ((`(,rows ,cur-row ,cur-col ,ncols
+                    ,first-bol ,last-eol ,prefix) ctx)
+                 (nl (djot--table-newline first-bol last-eol))
+                 (offset (and cur-row cur-col
+                              (djot--table-cell-offset
+                               (aref rows cur-row) cur-col (point))))
+                 (rendered (djot--table-render rows ncols prefix nl)))
+      (djot--table-apply first-bol last-eol rendered)
+      (when (and cur-row cur-col)
+        (djot--table-goto-cell first-bol cur-row cur-col offset)))))
+
+(defun djot-table-next-cell ()
+  "Move to the next data cell in the Djot pipe table at point.
+Align the table first when writable, skip separator rows, and append a
+new row when advancing past the last cell."
+  (interactive)
+  (let ((ctx (djot--table-context t)))
+    (unless ctx
+      (user-error "Point is not on a Djot table row"))
+    (pcase-let* ((`(,rows ,cur-row ,cur-col ,ncols
+                    ,first-bol ,last-eol ,prefix) ctx)
+                 (nrows (length rows))
+                 (nr cur-row)
+                 (nc (1+ cur-col))
+                 (nl (djot--table-newline first-bol last-eol)))
+      (when (>= nc ncols)
+        (setq nr (1+ nr) nc 0))
+      (while (and (< nr nrows)
+                  (eq (djot--trow-kind (aref rows nr)) 'sep))
+        (setq nr (1+ nr) nc 0))
+      (if (< nr nrows)
+          (progn
+            (unless buffer-read-only
+              (djot--table-apply
+               first-bol last-eol
+               (djot--table-render rows ncols prefix nl)))
+            (djot--table-goto-cell first-bol nr nc))
+        (when buffer-read-only
+          (user-error "End of Djot table"))
+        (let* ((blank (djot--make-trow
+                       :prefix prefix :kind 'row
+                       :cells (make-list ncols "")))
+               (extended (vconcat rows (vector blank)))
+               (rendered (djot--table-render extended ncols prefix nl)))
+          (djot--table-apply first-bol last-eol rendered)
+          (djot--table-goto-cell first-bol nrows 0))))))
+
+(defun djot-table-previous-cell ()
+  "Move to the previous data cell in the Djot pipe table at point.
+Align the table first when writable and skip separator rows."
+  (interactive)
+  (let ((ctx (djot--table-context t)))
+    (unless ctx
+      (user-error "Point is not on a Djot table row"))
+    (pcase-let* ((`(,rows ,cur-row ,cur-col ,ncols
+                    ,first-bol ,last-eol ,prefix) ctx)
+                 (pr cur-row)
+                 (pc (1- cur-col))
+                 (nl (djot--table-newline first-bol last-eol)))
+      (when (< pc 0)
+        (setq pr (1- pr) pc (1- ncols)))
+      (while (and (>= pr 0)
+                  (eq (djot--trow-kind (aref rows pr)) 'sep))
+        (setq pr (1- pr) pc (1- ncols)))
+      (when (< pr 0)
+        (user-error "Beginning of Djot table"))
+      (unless buffer-read-only
+        (djot--table-apply
+         first-bol last-eol
+         (djot--table-render rows ncols prefix nl)))
+      (djot--table-goto-cell first-bol pr pc))))
+
+(defun djot-table-insert-row (&optional above)
+  "Insert an empty row below the current Djot pipe table row.
+With prefix argument ABOVE, insert the new row above the current row."
+  (interactive "*P")
+  (barf-if-buffer-read-only)
+  (let ((ctx (djot--table-context t)))
+    (unless ctx
+      (user-error "Point is not on a Djot table row"))
+    (pcase-let* ((`(,rows ,cur-row ,_cur-col ,ncols
+                    ,first-bol ,last-eol ,prefix) ctx)
+                 (idx (if above cur-row (1+ cur-row)))
+                 (blank (djot--make-trow
+                         :prefix prefix :kind 'row
+                         :cells (make-list ncols "")))
+                 (new-rows (vconcat (cl-subseq rows 0 idx)
+                                    (vector blank)
+                                    (cl-subseq rows idx)))
+                 (nl (djot--table-newline first-bol last-eol)))
+      (djot--table-apply
+       first-bol last-eol
+       (djot--table-render new-rows ncols prefix nl))
+      (djot--table-goto-cell first-bol idx 0))))
+
+(defun djot-table-delete-row ()
+  "Delete the current row of the Djot pipe table at point."
+  (interactive "*")
+  (barf-if-buffer-read-only)
+  (let ((ctx (djot--table-context t)))
+    (unless ctx
+      (user-error "Point is not on a Djot table row"))
+    (pcase-let* ((`(,rows ,cur-row ,cur-col ,ncols
+                    ,first-bol ,last-eol ,prefix) ctx)
+                 (nrows (length rows)))
+      (when (<= nrows 1)
+        (user-error "Cannot delete the only row of a table"))
+      (let* ((new-rows (vconcat (cl-subseq rows 0 cur-row)
+                                (cl-subseq rows (1+ cur-row))))
+             (nl (djot--table-newline first-bol last-eol))
+             (target-row (min cur-row (- nrows 2))))
+        (djot--table-apply
+         first-bol last-eol
+         (djot--table-render new-rows ncols prefix nl))
+        (djot--table-goto-cell first-bol target-row cur-col)))))
+
+(defun djot-table-insert-column (&optional before)
+  "Insert an empty column to the right of the current Djot table column.
+With prefix argument BEFORE, insert the new column to the left."
+  (interactive "*P")
+  (barf-if-buffer-read-only)
+  (let ((ctx (djot--table-context t)))
+    (unless ctx
+      (user-error "Point is not on a Djot table row"))
+    (pcase-let* ((`(,rows ,cur-row ,cur-col ,ncols
+                    ,first-bol ,last-eol ,prefix) ctx)
+                 (idx (if before cur-col (1+ cur-col)))
+                 (new-ncols (1+ ncols))
+                 (new-rows
+                  (vconcat
+                   (mapcar
+                    (lambda (row)
+                      (let* ((sep (eq (djot--trow-kind row) 'sep))
+                             (fill (if sep 'default ""))
+                             (padded (djot--table-pad-cells
+                                      (djot--trow-cells row) ncols fill))
+                             (spliced (append (cl-subseq padded 0 idx)
+                                              (list fill)
+                                              (cl-subseq padded idx))))
+                        (djot--make-trow :prefix (djot--trow-prefix row)
+                                         :kind (djot--trow-kind row)
+                                         :cells spliced)))
+                    rows)))
+                 (nl (djot--table-newline first-bol last-eol)))
+      (djot--table-apply
+       first-bol last-eol
+       (djot--table-render new-rows new-ncols prefix nl))
+      (djot--table-goto-cell first-bol cur-row idx))))
+
+(defun djot-table-delete-column ()
+  "Delete the current column from the Djot pipe table at point."
+  (interactive "*")
+  (barf-if-buffer-read-only)
+  (let ((ctx (djot--table-context t)))
+    (unless ctx
+      (user-error "Point is not on a Djot table row"))
+    (pcase-let* ((`(,rows ,cur-row ,cur-col ,ncols
+                    ,first-bol ,last-eol ,prefix) ctx))
+      (when (<= ncols 1)
+        (user-error "Cannot delete the only column of a table"))
+      (let* ((new-ncols (1- ncols))
+             (new-rows
+              (vconcat
+               (mapcar
+                (lambda (row)
+                  (let* ((sep (eq (djot--trow-kind row) 'sep))
+                         (fill (if sep 'default ""))
+                         (padded (djot--table-pad-cells
+                                  (djot--trow-cells row) ncols fill))
+                         (trimmed (append (cl-subseq padded 0 cur-col)
+                                          (cl-subseq padded (1+ cur-col)))))
+                    (djot--make-trow :prefix (djot--trow-prefix row)
+                                     :kind (djot--trow-kind row)
+                                     :cells trimmed)))
+                rows)))
+             (nl (djot--table-newline first-bol last-eol))
+             (target-col (min cur-col (1- new-ncols))))
+        (djot--table-apply
+         first-bol last-eol
+         (djot--table-render new-rows new-ncols prefix nl))
+        (djot--table-goto-cell first-bol cur-row target-col)))))
 
 (defun djot--mode-cleanup ()
   "Release the local Djot cache when leaving the mode."
