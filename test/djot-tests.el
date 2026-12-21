@@ -2061,6 +2061,123 @@
         (djot-test--check-buffer-events)
         (should-not (eq index (djot-t--index)))))))
 
+(ert-deftest djot-test-incremental-heading-edits ()
+  "Safe single-line heading edits stay local; conflicts rebuild cleanly."
+  ;; 1. Auto-ID, explicit-ID (incl. CJK), attributed, indented, CRLF & EOF.
+  (with-temp-buffer
+    (insert "{#什么是-gv}\n# 什么是 `setq`\n\n"
+            "{.cls}\n## Alpha\n\n"
+            "  ## Indented\r\n\r\n"
+            "Body.\n\n"
+            "# Tail")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((index (djot-t--index)))
+      ;; Explicit CJK ID heading keeps section ID across edits.
+      (goto-char 1)
+      (search-forward "setq`")
+      (insert " 到 `setf`")
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))
+      ;; Auto-ID heading updates ID, supports formatting, and recycles old ID.
+      (goto-char 1)
+      (search-forward "## Alpha")
+      (insert " *Beta*")
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))
+      (delete-char -7)
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))
+      ;; Indented CRLF heading stays local.
+      (goto-char 1)
+      (search-forward "Indented")
+      (insert "2")
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))
+      ;; EOF heading without trailing LF (including trailing backslash).
+      (goto-char (point-max))
+      (insert "\\")
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))))
+  ;; 2. Structural, ID collision, footnote and reference-link fallbacks.
+  (dolist (edit
+           (list
+            ;; Changing heading level alters section nesting.
+            (cons "# One\n\n## Two\n\nBody\n"
+                  (lambda () (goto-char 8) (insert "#")))
+            ;; Adding indentation can absorb into preceding list.
+            (cons "- item\n# Title\n\nBody\n"
+                  (lambda () (goto-char 8) (insert "  ")))
+            ;; Inserting a newline turns it into multiline or splits block.
+            (cons "# Title\n\nBody\n"
+                  (lambda () (goto-char 5) (insert "\n")))
+            ;; Auto-ID colliding with an existing heading ID.
+            (cons "# Alpha\n\n# Beta\n\nBody\n"
+                  (lambda () (goto-char 3) (delete-char 5) (insert "Beta")))
+            ;; Auto-ID colliding with an explicit block ID.
+            (cons "{#Taken}\nBody\n\n# Alpha\n"
+                  (lambda () (goto-char 18) (delete-char 5) (insert "Taken")))
+            ;; Editing a heading that already has a `-1' duplicate.
+            (cons "# Dup\n\n# Dup\n"
+                  (lambda () (goto-char 6) (insert "2")))
+            ;; Editing the `-1' duplicate itself.
+            (cons "# Dup\n\n# Dup\n"
+                  (lambda () (goto-char 13) (insert "2")))
+            ;; Turning heading text into punctuation-only (empty slug -> s-1).
+            (cons "# Alpha\n\nBody\n"
+                  (lambda () (goto-char 3) (delete-char 5) (insert "!!!")))
+            ;; Adding a footnote reference inside the heading.
+            (cons "# Alpha\n\n[^n]: note\n"
+                  (lambda () (goto-char 8) (insert "[^n]")))
+            ;; Document already contains reference links `]['.
+            (cons "# Alpha\n\nSee [Alpha][].\n"
+                  (lambda () (goto-char 8) (insert "2")))
+            ;; Editing two distinct auto-ID headings in one batch.
+            (cons "# One\n\n# Two\n"
+                  (lambda ()
+                    (goto-char 6) (insert "X")
+                    (goto-char 14) (insert "Y")))))
+    (with-temp-buffer
+      (insert (car edit))
+      (djot-incremental-mode 1)
+      (djot-test--check-buffer-events)
+      (let ((index (djot-t--index)))
+        (funcall (cdr edit))
+        (djot-test--check-buffer-events)
+        (should-not (eq index (djot-t--index))))))
+  ;; 3. Cross-block `][' introduction guards both orderings.
+  ;; (a) Paragraph introduces `][' first, then heading edit must rebuild.
+  (with-temp-buffer
+    (insert "# Intro\n\nBody.\n")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((index (djot-t--index)))
+      (goto-char 14)
+      (insert " [Intro][]")
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))
+      (goto-char 8)
+      (insert "2")
+      (djot-test--check-buffer-events)
+      (should-not (eq index (djot-t--index)))))
+  ;; (b) Heading edits locally first, then paragraph introduces `][' -> rebuild.
+  (with-temp-buffer
+    (insert "# Intro\n\nBody.\n")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((index (djot-t--index)))
+      (goto-char 8)
+      (insert "2")
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))
+      (goto-char (point-max))
+      (backward-char 1)
+      (insert " [Intro2][]")
+      (djot-test--check-buffer-events)
+      (should-not (eq index (djot-t--index)))
+      (should (string-search "href=\"#Intro2\""
+                             (djot-events-to-html (djot-buffer-events)))))))
+
 (ert-deftest djot-test-incremental-undo-and-narrowing ()
   "Handle undo, narrowing, missed notifications and disabling the mode."
   (with-temp-buffer

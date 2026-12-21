@@ -258,8 +258,8 @@ the source string from Emacs's character-to-byte position cache."
              (eq ch #x202f) (eq ch #x205f)
              (eq ch #x3000) (eq ch #xfeff)))))
 
-(defun djot--slugify (text used-ids)
-  "Generate a unique Djot heading ID from plain TEXT, recording in USED-IDS."
+(defun djot--slug-base (text)
+  "Collapse separator spans in plain heading TEXT into a base slug."
   (let* ((len (length text))
          (s 0)
          (e len))
@@ -267,38 +267,41 @@ the source string from Emacs's character-to-byte position cache."
       (setq s (1+ s)))
     (while (and (> e s) (djot--id-sep-p (aref text (1- e))))
       (setq e (1- e)))
-    (let* ((collapsed
-            (if (>= s e)
-                ""
-              (let ((i s) (parts nil) (start s))
-                (while (< i e)
-                  (if (djot--id-sep-p (aref text i))
-                      (progn
-                        (when (> i start)
-                          (push (substring text start i) parts))
-                        (push "-" parts)
-                        (setq i (1+ i))
-                        (while (and (< i e) (djot--id-sep-p (aref text i)))
-                          (setq i (1+ i)))
-                        (setq start i))
-                    (setq i (1+ i))))
-                (if (null parts)
-                    (if (and (eq s 0) (eq e len)) text (substring text s e))
-                  (when (> i start)
-                    (push (substring text start i) parts))
-                  (apply #'concat (nreverse parts))))))
-           (empty (string-empty-p collapsed))
-           (n (gethash collapsed used-ids (and empty 1)))
-           (candidate collapsed))
-      ;; Resume at the next suffix, skipping any explicitly reserved IDs.
-      ;; An empty slug starts at s-1 without reserving the bare ID "s".
-      (when n
-        (let ((base (if empty "s" collapsed)))
-          (while (gethash (setq candidate (format "%s-%d" base n)) used-ids)
-            (setq n (1+ n)))
-          (puthash collapsed (1+ n) used-ids)))
-      (puthash candidate 1 used-ids)
-      candidate)))
+    (if (>= s e)
+        ""
+      (let ((i s) (parts nil) (start s))
+        (while (< i e)
+          (if (djot--id-sep-p (aref text i))
+              (progn
+                (when (> i start)
+                  (push (substring text start i) parts))
+                (push "-" parts)
+                (setq i (1+ i))
+                (while (and (< i e) (djot--id-sep-p (aref text i)))
+                  (setq i (1+ i)))
+                (setq start i))
+            (setq i (1+ i))))
+        (if (null parts)
+            (if (and (eq s 0) (eq e len)) text (substring text s e))
+          (when (> i start)
+            (push (substring text start i) parts))
+          (apply #'concat (nreverse parts)))))))
+
+(defun djot--slugify (text used-ids)
+  "Generate a unique Djot heading ID from plain TEXT, recording in USED-IDS."
+  (let* ((collapsed (djot--slug-base text))
+         (empty (string-empty-p collapsed))
+         (n (gethash collapsed used-ids (and empty 1)))
+         (candidate collapsed))
+    ;; Resume at the next suffix, skipping any explicitly reserved IDs.
+    ;; An empty slug starts at s-1 without reserving the bare ID "s".
+    (when n
+      (let ((base (if empty "s" collapsed)))
+        (while (gethash (setq candidate (format "%s-%d" base n)) used-ids)
+          (setq n (1+ n)))
+        (puthash collapsed (1+ n) used-ids)))
+    (puthash candidate 1 used-ids)
+    candidate))
 
 ;;;; Attributes Parser
 

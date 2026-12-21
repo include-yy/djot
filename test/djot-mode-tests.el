@@ -3546,4 +3546,72 @@
       (should-error (djot-ctrl-c-ctrl-c) :type 'user-error)
       (should-error (djot-meta-return) :type 'user-error))))
 
+(ert-deftest djot-mode-test-heading-local-repaint ()
+  "Editing a safe single-line heading stays local for incremental and JIT."
+  (with-temp-buffer
+    (insert "{#id-one}\n# Title One\n\n"
+            "```elisp\n(defun keep () 1)\n```\n\n"
+            "## Auto Heading\n\nBody.\n")
+    (djot-mode)
+    (setq-local font-lock-mode t)
+    (font-lock-mode-internal t)
+    (unwind-protect
+        (progn
+          (font-lock-ensure)
+          (let* ((src (current-buffer))
+                 (index (djot-mt--index))
+                 (rebuilds 0)
+                 (fontify-calls 0)
+                 (count-rebuild
+                  (lambda (&rest _)
+                    (when (eq (current-buffer) src)
+                      (setq rebuilds (1+ rebuilds)))))
+                 (count-fontify
+                  (lambda (&rest _)
+                    (when (eq (current-buffer) src)
+                      (setq fontify-calls (1+ fontify-calls))))))
+            (unwind-protect
+                (progn
+                  (advice-add 'djot--edit-rebuild :before count-rebuild)
+                  (advice-add 'djot--code-block-fontify-runs :before
+                              count-fontify)
+                  ;; Editing explicit-ID and auto-ID headings stays local.
+                  (goto-char 1)
+                  (search-forward "Title One")
+                  (insert " *bold*")
+                  (let ((damage (djot--edit-provisional-damage
+                                 (- (point) 7) (point))))
+                    (should (consp damage))
+                    (should (< (cdr damage) (point-max))))
+                  (font-lock-ensure)
+                  (should (= rebuilds 0))
+                  (should (= fontify-calls 0))
+                  (should (eq index (djot-mt--index)))
+                  (should (equal (djot-mode-test--faces)
+                                 (djot-mode-test--fresh-faces)))
+                  (goto-char 1)
+                  (search-forward "Auto Heading")
+                  (insert " 2")
+                  (should (consp (djot--edit-provisional-damage
+                                  (- (point) 2) (point))))
+                  (font-lock-ensure)
+                  (should (= rebuilds 0))
+                  (should (= fontify-calls 0))
+                  (should (equal (djot-mode-test--faces)
+                                 (djot-mode-test--fresh-faces)))
+                  ;; Changing heading level falls back conservatively to nil.
+                  (goto-char 1)
+                  (search-forward "## Auto")
+                  (goto-char (match-beginning 0))
+                  (insert "#")
+                  (should-not (djot--edit-provisional-damage
+                               (1- (point)) (point)))
+                  (font-lock-ensure)
+                  (should (> rebuilds 0))
+                  (should (equal (djot-mode-test--faces)
+                                 (djot-mode-test--fresh-faces))))
+              (advice-remove 'djot--edit-rebuild count-rebuild)
+              (advice-remove 'djot--code-block-fontify-runs count-fontify))))
+      (font-lock-mode -1))))
+
 ;;; djot-mode-tests.el ends here

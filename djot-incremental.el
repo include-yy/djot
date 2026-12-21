@@ -83,7 +83,7 @@ applies to the right half of a binary search below that pivot.
 DAMAGE is [tick beg end shift] in post-edit coordinates, tracking length
 changes not yet applied to the old block index."
   owner tick context blocks index chunks tail result paths
-  dirty pending span damage)
+  dirty pending span damage refs)
 
 (defsubst djot--block-has-items-p (block)
   "Return non-nil when top-level BLOCK carries a per-item index."
@@ -173,6 +173,26 @@ RULE carries the original code fence specification."
                       (forward-line 1))
                     ok))))))))))
 
+(defun djot--edit-heading-safe-p (cache slot rule)
+  "Return non-nil if edited heading SLOT in CACHE stays single-line with RULE."
+  (when (not (eq (djot--cache-refs cache) t))
+    (let* ((index (djot--cache-index cache))
+           (range (aref index slot))
+           (shift (cdr (djot--edit-locate index slot t)))
+           (rbeg (+ shift (djot--range-beg range)))
+           (rend (+ shift (djot--range-end range))))
+      (when (< rbeg rend)
+        (let* ((raw (buffer-substring-no-properties rbeg rend))
+               (rlen (length raw))
+               (cr (and (> rlen 0) (= (aref raw (1- rlen)) ?\r)))
+               (line (if cr (substring raw 0 (1- rlen)) raw))
+               (state (djot--rule-extra rule)))
+          (and (not (string-search "\n" line))
+               (not (string-search "][" line))
+               (= (djot--scan-hspace line 0 (length line)) (aref state 1))
+               (let ((match (djot--heading-match line)))
+                 (and match (= (car match) (aref state 0))))))))))
+
 (defun djot--edit-provisional-damage (beg end)
   "Return a safe local repaint interval for BEG..END, or nil if uncertain.
 Called after the change hook in the widened buffer.  Do not refresh or
@@ -184,12 +204,14 @@ consume damage here.  The next fontification checks the final extent."
               (slot (car dirty))
               (_ (and (djot--cache-tick cache) (not (cdr dirty))))
               (rule (djot--range-rule (aref (djot--cache-index cache) slot))))
-    ;; Definition edits passed both line checks.  Code ranges verify the
-    ;; opener and touched body lines; ordinary paragraphs trust single-line
+    ;; Definition edits passed both line checks.  Code and heading ranges
+    ;; verify their opener lines; ordinary paragraphs trust single-line
     ;; edits past the first word on lines that cannot open another block.
     (when (or (memq (djot--rule-kind rule) '(definition item quote))
               (and (eq (djot--rule-kind rule) 'code)
                    (djot--edit-code-safe-p cache slot beg end rule))
+              (and (eq (djot--rule-kind rule) 'heading)
+                   (djot--edit-heading-safe-p cache slot rule))
               (and (eq (djot--rule-kind rule) 'paragraph)
                    (save-excursion
                      (goto-char beg)
@@ -397,14 +419,45 @@ A discarded attribute can reserve a heading ID without emitting a block."
         rule
       (djot--make-rule 'paragraph links))))
 
-(defun djot--edit-range (ir blk-beg blk-end chunk opener links previous)
+(defun djot--edit-range (ir blk-beg blk-end chunk opener links previous
+                            &optional ctx)
   "Index top-level IR at BLK-BEG..BLK-END in buffer with event CHUNK.
 OPENER is the first event in CHUNK.  LINKS is the link-table count at
-block entry.  PREVIOUS is the previous editable range, if any."
+block entry.  PREVIOUS is the previous editable range, if any.
+CTX provides heading plain-text resolution for unique auto-IDs."
   (let* ((kind (djot--ir-kind ir))
          (body-beg (djot--buf-line-beg (1+ (djot--ir-beg ir))))
          beg finish rule)
     (cond
+     ((and (eq kind 'heading)
+           (let ((hm (djot--ir-meta ir)))
+             (and (not (djot--heading-meta-nested-p hm))
+                  (null (cdr (djot--heading-meta-slices hm)))))
+           (or (= blk-end (point-max)) (djot--buf-blank-at-p blk-end))
+           (< body-beg blk-end))
+      (let* ((hm (djot--ir-meta ir))
+             (level (djot--heading-meta-level hm))
+             (explicit-id (djot--heading-meta-explicit-id hm))
+             (sec-id (or explicit-id (djot--heading-meta-id hm)))
+             (unique (or explicit-id
+                         (and ctx
+                              (let ((base (djot--slug-base
+                                           (djot--heading-plain-text
+                                            (djot--heading-meta-text hm)
+                                            ctx))))
+                                (and (not (string-empty-p base))
+                                     (equal sec-id base)))))))
+        (when unique
+          (let ((indent (save-excursion
+                          (goto-char body-beg)
+                          (skip-chars-forward " \t" blk-end)
+                          (- (point) body-beg))))
+            (setq beg body-beg
+                  finish blk-end
+                  rule (djot--make-rule
+                        'heading links nil
+                        (vector level indent
+                                (not (null explicit-id)) sec-id)))))))
      ((and (eq kind 'code)
            (djot--code-meta-closed-p (djot--ir-meta ir))
            (djot--ir-close-beg ir)
@@ -789,7 +842,7 @@ keeping nested source positions lazy."
                     (setq chunk-count (1+ chunk-count))
                     (when-let* ((range (djot--edit-range
                                         ir blk-beg blk-end cid opener
-                                        link-count (car ranges))))
+                                        link-count (car ranges) ctx)))
                       (push range ranges)))))))
           (setq cursor next))))
     (setf (djot--pstate-cursor pstate) ir-count)
@@ -814,7 +867,8 @@ keeping nested source positions lazy."
                :index (vconcat (nreverse ranges))
                :chunks (vconcat (nreverse chunks-rev))
                :tail tail
-               :damage damage))))))
+               :damage damage
+               :refs (and (string-search "][" src) t)))))))
 
 ;;;; Deferred-offset interval index
 
@@ -991,7 +1045,13 @@ with a blank line after the edited text, or end after at most one LF."
                    (rule (and range (djot--range-rule range)))
                    (body (and rule (memq (djot--rule-kind rule)
                                          '(definition item quote))))
-                   (item (and body (djot--rule-slot rule))))
+                   (item (and body (djot--rule-slot rule)))
+                   (introduced-ref
+                    (and matched slot (not (eq (djot--cache-refs cache) t))
+                         (save-excursion
+                           (goto-char (max (point-min) (1- beg)))
+                           (search-forward
+                            "][" (min (point-max) (1+ end)) t)))))
         (setf (djot--cache-pending cache) nil)
         (cond
          ;; A paired property change (e.g., before undoing a yank) leaves
@@ -999,10 +1059,12 @@ with a blank line after the edited text, or end after at most one LF."
          ((and matched (zerop delta) (eq tick ctick))
           (when-let* ((damage (djot--cache-damage cache)))
             (setf (djot--damage-tick damage) tick)))
-         ((not (and matched slot
-                    (or (not body)
-                        (djot--edit-body-safe-p
-                         old-beg (+ old-beg size delta) rule))))
+         ((or (not (and matched slot
+                        (or (not body)
+                            (djot--edit-body-safe-p
+                             old-beg (+ old-beg size delta) rule))))
+              (and introduced-ref
+                   (eq (djot--cache-refs cache) 'stale-links)))
           (let ((span (djot--cache-span cache)))
             (setf (djot--cache-span cache)
                   (when (and matched (not slot))
@@ -1019,6 +1081,8 @@ with a blank line after the edited text, or end after at most one LF."
                 (setf (djot--cache-damage cache) nil)
               (djot--edit-note-change cache beg end delta nil nil))))
          (t
+          (when introduced-ref
+            (setf (djot--cache-refs cache) t))
           (setf (djot--cache-result cache) nil)
           (unless (djot--range-dirty range)
             (setf (djot--range-dirty range) t)
@@ -1262,9 +1326,70 @@ If PATH is supplied, save source rows in its cdr during emission."
                       (list start '(end code-block))
                     (list start (list 'str body) '(end code-block))))))))))))
 
-(defun djot--edit-reparse (ctx beg end old rule &optional path)
+(defun djot--edit-reparse-heading (ctx beg end old rule cache id-slot)
+  "Reparse single-line heading BEG..END with CTX, OLD, RULE and CACHE.
+Store any deferred `(STATE OLD-ID NEW-ID)' auto-ID swap in ID-SLOT."
+  (when (and (not (eq (djot--cache-refs cache) t))
+             (< beg end))
+    (let* ((raw (buffer-substring-no-properties beg end))
+           (rlen (length raw))
+           (cr (and (> rlen 0) (= (aref raw (1- rlen)) ?\r)))
+           (line (if cr (substring raw 0 (1- rlen)) raw)))
+      (when (and (not (string-search "\n" line))
+                 (not (string-search "][" line)))
+        (let* ((state (djot--rule-extra rule))
+               (level (aref state 0))
+               (indent (aref state 1))
+               (explicit-p (aref state 2))
+               (cur-id (aref state 3))
+               (actual-indent (djot--scan-hspace line 0 (length line)))
+               (match (and (= actual-indent indent)
+                           (djot--heading-match line))))
+          (when (and match (= (car match) level))
+            (let* ((text (cdr match))
+                   (used-ids (djot--ctx-used-ids ctx))
+                   (id-change nil)
+                   (new-id cur-id)
+                   (id-ok t))
+              (unless explicit-p
+                (let* ((plain (djot--heading-plain-text text ctx))
+                       (base (djot--slug-base plain)))
+                  (cond
+                   ((equal base cur-id) nil)
+                   ((and (null (car id-slot))
+                         (not (string-empty-p base))
+                         (eq (gethash cur-id used-ids) 1)
+                         (not (gethash base used-ids)))
+                    (setq new-id base
+                          id-change (list state cur-id base)))
+                   (t (setq id-ok nil)))))
+              (when id-ok
+                (let ((tail old)
+                      (rev nil))
+                  (while (and tail (equal (car tail) '(end section)))
+                    (push (pop tail) rev))
+                  (when (and (eq (caar tail) 'start)
+                             (eq (cadar tail) 'section)
+                             (consp (cdr tail))
+                             (eq (car (cadr tail)) 'start)
+                             (eq (cadr (cadr tail)) 'heading))
+                    (let ((sec-ev (if id-change
+                                      (list 'start 'section
+                                            (list (cons "id" new-id)))
+                                    (car tail)))
+                          (hd-ev (cadr tail)))
+                      (push sec-ev rev)
+                      (push hd-ev rev)
+                      (setq rev (djot--push-inlines
+                                 text ctx rev (not (= end (point-max)))))
+                      (when id-change (setcar id-slot id-change))
+                      (nreverse (cons '(end heading) rev)))))))))))))
+
+(defun djot--edit-reparse (ctx beg end old rule
+                               &optional path cache id-slot)
   "Read BEG..END under CTX and RULE if note order matches OLD.
-Pass PATH to the table reader for a pending source query."
+Pass PATH to the table reader for a pending source query.  CACHE and
+ID-SLOT support safe local single-line heading reparsing."
   (let* ((links (djot--rule-links rule))
          (events
           (pcase (djot--rule-kind rule)
@@ -1280,6 +1405,10 @@ Pass PATH to the table reader for a pending source query."
             ('quote
              (djot--edit-paragraph ctx beg end links nil 'quote))
             ('table (djot--edit-table ctx beg end (nth 2 (car old)) rule path))
+            ('heading
+             (and cache
+                  (djot--edit-reparse-heading
+                   ctx beg end old rule cache id-slot)))
             ('code (djot--edit-code
                     beg end (djot--rule-extra rule)
                     (and (eq (caar old) 'start)
@@ -1605,7 +1734,8 @@ Return nil on failure, leaving event chunks and dirty queue intact."
         (index (djot--cache-index cache))
         (chunks (djot--cache-chunks cache))
         (ctx (djot--cache-context cache))
-        replacements prepared failed)
+        (id-slot (list nil))
+        replacements prepared heading-hit failed)
     (while (and dirty (not failed))
       (pcase-let* ((slot (pop dirty))
                    (range (aref index slot))
@@ -1622,8 +1752,11 @@ Return nil on failure, leaving event chunks and dirty queue intact."
                               (<= beg path-pos end)
                               (djot--edit-table-path cache beg)))
                    (events (djot--edit-reparse
-                            ctx beg end (aref chunks cid) rule path)))
+                            ctx beg end (aref chunks cid) rule
+                            path cache id-slot)))
         (when path (setq prepared path))
+        (when (eq (djot--rule-kind rule) 'heading)
+          (setq heading-hit t))
         (if events (push (cons range events) replacements) (setq failed t))))
     (unless failed
       (let ((inhibit-quit t))
@@ -1631,6 +1764,14 @@ Return nil on failure, leaving event chunks and dirty queue intact."
           (let ((range (car replacement)))
             (aset chunks (djot--range-chunk range) (cdr replacement))
             (setf (djot--range-dirty range) nil)))
+        (when-let* ((change (car id-slot)))
+          (pcase-let ((`(,state ,old-id ,new-id) change)
+                      (used-ids (djot--ctx-used-ids ctx)))
+            (remhash old-id used-ids)
+            (puthash new-id 1 used-ids)
+            (aset state 3 new-id)))
+        (when (and heading-hit (null (djot--cache-refs cache)))
+          (setf (djot--cache-refs cache) 'stale-links))
         (when prepared
           (djot--source-store cache (car prepared) (cdr prepared)))
         (setf (djot--cache-dirty cache) nil))
