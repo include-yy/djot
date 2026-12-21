@@ -47,7 +47,7 @@
 | [ATTR-03](#attr-03-同行连续堆叠的块属性) | 属性 | 同一行连续的块属性（`{.a}{.b}`、`{}{}`）作为块属性序列消费 | [attr.test](clarifications/attr.test) |
 | [ATTR-04](#attr-04-容器边界内的孤立块属性不向外泄漏) | 属性 | 引用与定义列表末尾的孤立块属性随容器闭合丢弃 | [attr.test](clarifications/attr.test) |
 | [ATTR-05](#attr-05-显式定界符词边界与失败属性中的符号保护) | 属性 | `[a]{*b*}` 不确认 span；`!{*{.x}` 按整词附着；失败属性不撕裂符号 | [attr.test](clarifications/attr.test) |
-| [ATTR-06](#attr-06-非-ascii-属性标识符与属性值边界) | 属性 | 键名、类名、ID 与无引号值仅接受 ASCII 标识符，非 ASCII 须加引号 | [attr.test](clarifications/attr.test) |
+| [ATTR-06](#attr-06-非-ascii-属性标识符与属性值边界) | 属性 | `#id` 接受非 ASCII 非空白字符；键名、`.class` 与无引号值仅限 ASCII | [attr.test](clarifications/attr.test) |
 | [ATTR-07](#attr-07-未缩进多行引号块属性回退为行内属性) | 属性 | 未缩进的多行引号属性退出块属性，在段落内作为行内属性消费 | [attr.test](clarifications/attr.test) |
 | [ATTR-08](#attr-08-块级显式-id-全局参与标题自动-id-去重) | 属性 | 块级 `#id`（含前向与后向）参与标题自动 ID 去重；行内 `#id` 不预扫描 | [attr.test](clarifications/attr.test) |
 | [HEADING-01](#heading-01-标题换行在自动-id-和纯文本引用名中按空格处理) | 标题 | 软换行与硬换行在自动 ID 和纯文本引用名中均分隔文字 | [heading.test](clarifications/heading.test) |
@@ -240,12 +240,12 @@
 
 ### ATTR-06 非 ASCII 属性标识符与属性值边界
 
-- **模糊点与最小反例**：`{.中文 #标题 键=值}\np`、`{#id_中文}\np`、`{title="中文"}\np`、`中文{.cls}`、`# 标题 测试`。
+- **模糊点与最小反例**：`{.中文 #标题 键=值}\np`、`{#id_中文}\np`、`{#什么是-gv}\n# 标题`、`{#标题　坏}\np`、`{title="中文"}\np`、`中文{.cls}`、`# 标题 测试`。
 - **三方对照**：
   - `syntax.md`：说明标识符由字母数字、`_`、`-`、`:` 组成，但未显式区分 ASCII 与 Unicode 字符类；`attributes.test` 测试了非 ASCII 目标词 `foo привет{.ru}`。
-  - `djot.js e495774`：仅在 `#id` 放行非 ASCII（`{#id_中文}` 生成 `id="id_中文"`），但在 `.class`、键名与无引号值上拒绝非 ASCII。
+  - `djot.js e495774`（及 Pandoc Djot writer）：在 `#id` 放行非 ASCII 字符（`{#id_中文}` 生成 `id="id_中文"`，Pandoc 导出中文标题时直接输出 `{#中文-id}`），在 `.class`、键名与无引号值上拒绝非 ASCII。
   - `jotdown 13f17f6`：键名、`.class`、`#id` 与无引号值统一要求 ASCII 标识符，引号属性值、目标词与标题自动 ID 接受 Unicode。
-- **本标准裁决与理由**：采用 `djot.el == jotdown`。属性键名、类名、ID 与无引号属性值统一仅接受 ASCII 标识符字符，规则正交无特例；非 ASCII 属性值须放入引号（如 `{title="中文"}`）；行内属性附着目标词（`中文{.cls}`）与标题自动 ID（`# 标题 测试`）支持 Unicode。
+- **本标准裁决与理由**：采用 `djot.el == djot.js`（并收紧 ASCII 标点与 Unicode 空白边界）。`#id` 接受 ASCII `A-Za-z0-9_:-` 与非 ASCII 非空白字符（排除 Unicode `Zs`/`Zl`/`Zp` 与 `U+FEFF`），使显式 `{#中文}` 与标题自动中文 ID 及 Pandoc 导出保持一致，避免非 ASCII 块属性失败进而吞并紧邻的 `# 标题`；键名、`.class` 与无引号属性值仍严格限定 ASCII 标识符字符，非 ASCII 属性值须放入引号（如 `{title="中文"}`）；行内属性附着目标词（`中文{.cls}`）与标题自动 ID（`# 标题 测试`）支持 Unicode。
 - **锁定测试**：[attr.test](clarifications/attr.test)（`ATTR-06`）。
 
 ### ATTR-07 未缩进多行引号块属性回退为行内属性

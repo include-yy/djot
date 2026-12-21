@@ -507,8 +507,10 @@
                           (djot-render-html "[x]: /one\n\n# x\n\n[x][]"))))
 
 (ert-deftest djot-test-retained-boundaries ()
-  "Keep non-ASCII IDs literal and close one nested div per fence."
-  (should (equal (djot-render-html "word{#中文}") "<p>word{#中文}</p>\n"))
+  "Accept non-ASCII IDs, keep non-ASCII classes literal, close one div."
+  (should (equal (djot-render-html "word{#中文}")
+                 "<p><span id=\"中文\">word</span></p>\n"))
+  (should (equal (djot-render-html "word{.中文}") "<p>word{.中文}</p>\n"))
   (should (equal (djot-render-html "::: a\n::: b\nx\n:::\ny")
                  (concat "<div class=\"a\">\n<div class=\"b\">\n"
                          "<p>x</p>\n</div>\n<p>y</p>\n</div>\n")))

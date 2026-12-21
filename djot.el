@@ -141,7 +141,21 @@ once the enclosing label finishes."
 
 (defconst djot--attr-ident-table
   (djot--make-char-table '((?a . ?z) (?A . ?Z) (?0 . ?9)) '(?- ?_ ?:))
-  "Lookup char-table for Djot attribute identifiers and bare values.")
+  "Lookup char-table for Djot attribute keys, classes and bare values.")
+
+(defconst djot--attr-id-table
+  (let ((ct (make-char-table 'djot--char-table nil)))
+    (dolist (r (list '(?a . ?z) '(?A . ?Z) '(?0 . ?9)
+                     (cons #x80 (max-char))))
+      (set-char-table-range ct r t))
+    (dolist (c '(?- ?_ ?:))
+      (aset ct c t))
+    ;; Reject Unicode whitespace (Zs/Zl/Zp) and BOM in `#id' tokens.
+    (set-char-table-range ct '(#x2000 . #x200A) nil)
+    (dolist (c '(#x00A0 #x1680 #x2028 #x2029 #x202F #x205F #x3000 #xFEFF))
+      (aset ct c nil))
+    ct)
+  "Lookup char-table for Djot `#id' attribute identifiers.")
 
 (defconst djot--raw-format-table
   (djot--make-char-table '((?a . ?z) (?A . ?Z) (?0 . ?9)) '(?- ?_))
@@ -437,6 +451,12 @@ with POS after the closing quote in the final line, or nil on failure."
     (setq pos (1+ pos)))
   pos)
 
+(defsubst djot--attr-id-end (str pos end)
+  "Skip `#id' identifier characters in STR from POS up to END."
+  (while (and (< pos end) (aref djot--attr-id-table (aref str pos)))
+    (setq pos (1+ pos)))
+  pos)
+
 (defun djot--parse-attrs-at (str pos &optional lim source replay)
   "Parse one attribute group at POS in STR, bounded by LIM.
 For block attributes SOURCE supplies continuation lines.  For inline
@@ -474,7 +494,9 @@ Return (ATTRS . END-POS) on success or nil on failure."
             (let* ((ch (aref str i))
                    (short (or (= ch ?#) (= ch ?.)))
                    (start (if short (1+ i) i))
-                   (stop (djot--attr-ident-end str start len))
+                   (stop (if (= ch ?#)
+                             (djot--attr-id-end str start len)
+                           (djot--attr-ident-end str start len)))
                    key value)
               (cond
                ((= start stop) nil)

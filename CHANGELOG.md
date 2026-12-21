@@ -23,7 +23,7 @@
   - 写作辅助：行内格式包裹/切换（`C-c C-s b/e/c/m/d/i`）与链接/脚注/代码块模板插入（`C-c C-l`、`C-c C-s f/C`）、代码块专用语言编辑缓冲（`C-c '`）、管道表格列宽对齐/单元格跳转与行列增删（`C-c C-t`、`C-c C-c` 及表格内 `TAB`/`S-TAB`）、上下文 `C-c C-c`（表格对齐 / 复选框切换）、`M-RET`（列表项续写 / 同级新标题）、条件 `M-<left>` / `M-<right>`（标题升降级 / 列表缩进，正文保留词移动）、列表项缩进/反缩进（`C-c <right>` / `C-c <left>`）、章节子树与列表项上下移动（`M-<up>` / `M-<down>`）、列表与引用续行缩进（`indent-line-function`）、原生 `{% ... %}` 注释（`M-;`）及块结构感知折行（`M-q`）。
   - 导航、折叠与诊断：[Imenu](README.md#章节导航与-imenu)与章节面包屑（`add-log` / `which-function-mode`）、[原生章节与块级折叠](README.md#章节折叠)（开箱 `TAB`/`S-TAB` 循环折叠标题子树与代码块/div/引用/多行列表/脚注，同时保留 `outline-minor-mode` 兼容）、[标题升降级](README.md#标题升降级)（`C-c <` / `C-c >`，支持 `C-u` 子树）、[链接与脚注跳转、`xref` 后端（定义跳转 `M-.`、引用反查 `M-?`、返回 `M-,`）、Eldoc 上下文提示与 CAPF 补全](README.md#链接跳转与-xref)（链接/脚注/锚点/代码块语言）、[按需引用检查](README.md#引用完整性检查)（`M-x djot-lint`）。
 - **标准补漏与质量保障**：
-  - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 34 条显式边界裁决与 107 个可执行 `.test` 示例（含标题换行 `HEADING-01`、块属性预留 `ATTR-08` 等）。
+  - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 34 条显式边界裁决与 109 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
   - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。现有 47 项 Python 单测，源码和字节码各运行 420 项 ERT。
@@ -38,7 +38,7 @@
 
 ### 兼容性与已知限制
 
-- 固定上游基线见 [spec/versions.json](spec/versions.json)（Djot 语法指南 `d77f8a0`、djot.js `0.3.2` / `f39060e`）。离线套件校验 311 条上游 HTML 用例、74 条严格指南例、107 条补漏规范例与 194 条边界用例；[14,500 例固定压力语料](test/corpus/README.md#持续集成)当前保持 14,021 份匹配、479 份差异（主要为残缺输入与已裁决的旧版 djot.js 差异，不代表常见文档兼容率）。
+- 固定上游基线见 [spec/versions.json](spec/versions.json)（Djot 语法指南 `d77f8a0`、djot.js `0.3.2` / `f39060e`）。离线套件校验 311 条上游 HTML 用例、74 条严格指南例、109 条补漏规范例与 194 条边界用例；[14,500 例固定压力语料](test/corpus/README.md#持续集成)当前保持 14,021 份匹配、479 份差异（主要为残缺输入与已裁决的旧版 djot.js 差异，不代表常见文档兼容率）。
 - [公开接口](README.md#公开接口)会原样透传原始 HTML；嵌入不可信内容前请自行做安全清洗。
 - 在容器内部交接 Pull 游标可能产出未配对的闭合标签或独立段落中的脚注回链。
 - Pull 游标初始化仍需扫描全文；极端深层容器与多链全命中嵌套引用仍存在[超线性边界](docs/complexity.md)。
