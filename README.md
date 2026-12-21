@@ -172,6 +172,11 @@ Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部�
 - `djot-fontify-code-block-max-size`（默认 `8192` 字符）：超过该长度的代码块自动回退为单一 `djot-code` 面，避免大块代码拖慢编辑；设为 `nil` 表示不限。
 - `djot-code-block-mode-alist`：语言标签（大小写无关）到 major mode 的映射表，内置 `elisp`/`python`/`sh`/`js`/`json`/`c`/`cpp`/`html`/`css`/`sql`/`diff`/`tex`/`org` 等常见语言；未列入的标签会自动尝试 `<lang>-mode`。解析得到的模式会自动遵循 `major-mode-remap`（`major-mode-remap-alist` / `major-mode-remap-defaults`），自动支持用户配置的 `*-ts-mode`，若 Tree-sitter grammar 缺失或模式初始化失败则安全回退至原经典模式或 `djot-code`。
 
+**可选行内标记隐藏与光标自动展开**：默认保持原始标记可见；可运行 `M-x djot-toggle-markup-hiding` 在当前缓冲区局部开关，或在配置中设置定制项：
+
+- `djot-hide-markup`（默认 `nil`）：启用后隐藏行内富文本定界符（`*strong*`、`_emph_`、`` `code` ``、`` `raw`{=fmt} ``、`{=mark=}`、`{+ins+}`、`{-del-}`、`^sup^`、`~sub~`、`[span]{...}` 及附带行内属性如 `` `setf`{.verbatim} ``）与含非空白标签的链接/图片起止标记及目标后缀（`[label](url)`、`[ref][id]`、`<url>`、`![alt](img)`）；空标签链接/图片（如 `![](./2.png)`）、标题 `#`、代码块围栏、脚注引用、数学与注释始终保留可见。
+- `djot-hide-markup-auto-reveal`（默认 `t`）：启用隐藏时，光标移入可隐藏元素（含嵌套链接与行内样式）自动显露当前祖先路径的标记，移出后自动重新隐藏；只读缓冲区可用且不污染撤销栈或修改状态。
+
 全部 face 均继承自当前主题。编辑影响后续块结构（例如删掉围栏闭合行导致后文标题变成代码）时，重着色区域会自动向后延伸。
 
 ## 公开接口

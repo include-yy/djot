@@ -3614,4 +3614,280 @@
               (advice-remove 'djot--code-block-fontify-runs count-fontify))))
       (font-lock-mode -1))))
 
+(ert-deftest djot-mode-test-markup-hiding-basic ()
+  "Markup hiding conceals inline delimiters and targets while sparing edges."
+  (let ((buf (generate-new-buffer " *djot-hide-basic*"))
+        (other (generate-new-buffer " *djot-hide-other*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer other
+            (insert "*other*\n")
+            (djot-mode)
+            (setq-local font-lock-mode t)
+            (font-lock-mode-internal t)
+            (font-lock-ensure))
+          (with-current-buffer buf
+            (insert "# Heading\n\n"
+                    "Text *strong* _emph_ `setf`{.verbatim} `<b>`{=html} "
+                    "{=mark=} {+ins+} {-del-} ^2^ ~0~ [note]{.cls}.\n\n"
+                    "[label](https://example.com) [ref][r1] "
+                    "<https://auto.test> ![alt](./a.png) "
+                    "[*bold* and text](https://nest.test).\n\n"
+                    "Keep ![](./2.png) [](https://empty.test) "
+                    "[  ](https://ws.test) `[raw](url)` [^1] $`x+1` "
+                    ":smile: \\*lit\\*.\n\n"
+                    "```elisp\n*code-star*\n```\n\n"
+                    "[r1]: https://ref.test\n\n"
+                    "[^1]: note\n")
+            (djot-mode)
+            (setq-local font-lock-mode t)
+            (font-lock-mode-internal t)
+            (font-lock-ensure)
+            ;; Disabled by default.
+            (should-not djot-hide-markup)
+            (should-not (and (listp buffer-invisibility-spec)
+                             (member 'djot-markup buffer-invisibility-spec)))
+            (should-not (memq #'djot--markup-reveal-update post-command-hook))
+            (goto-char 1)
+            (search-forward "*strong*")
+            (should-not (get-text-property (match-beginning 0) 'invisible))
+            ;; Enable in current buffer only.
+            (goto-char 1)
+            (djot-toggle-markup-hiding)
+            (font-lock-ensure)
+            (should djot-hide-markup)
+            (should (member 'djot-markup buffer-invisibility-spec))
+            (should (memq #'djot--markup-reveal-update post-command-hook))
+            (with-current-buffer other
+              (should-not djot-hide-markup)
+              (should-not (get-text-property 1 'invisible)))
+            ;; Inline formatting delimiters and trailing attributes hide.
+            (dolist (sample '(("*strong*" 1 1)
+                              ("_emph_" 1 1)
+                              ("`setf`{.verbatim}" 1 12)
+                              ("`<b>`{=html}" 1 8)
+                              ("{=mark=}" 2 2)
+                              ("{+ins+}" 2 2)
+                              ("{-del-}" 2 2)
+                              ("^2^" 1 1)
+                              ("~0~" 1 1)
+                              ("[note]{.cls}" 1 7)))
+              (goto-char 1)
+              (search-forward (nth 0 sample))
+              (let ((b (match-beginning 0))
+                    (e (match-end 0))
+                    (ol (nth 1 sample))
+                    (cl (nth 2 sample)))
+                (should (eq (get-text-property b 'invisible) 'djot-markup))
+                (should (eq (get-text-property (- e cl) 'invisible)
+                            'djot-markup))
+                (should (eq (get-text-property (1- e) 'invisible) 'djot-markup))
+                (should-not (get-text-property (+ b ol) 'invisible))))
+            ;; Links and images with non-empty labels hide brackets and targets.
+            (dolist (sample '(("[label](https://example.com)" 1 22)
+                              ("[ref][r1]" 1 5)
+                              ("<https://auto.test>" 1 1)
+                              ("![alt](./a.png)" 2 9)))
+              (goto-char 1)
+              (search-forward (nth 0 sample))
+              (let ((b (match-beginning 0))
+                    (e (match-end 0))
+                    (ol (nth 1 sample))
+                    (cl (nth 2 sample)))
+                (should (eq (get-text-property b 'invisible) 'djot-markup))
+                (should (eq (get-text-property (- e cl) 'invisible)
+                            'djot-markup))
+                (should-not (get-text-property (+ b ol) 'invisible))))
+            ;; Nested link + strong hides both layers when point is outside.
+            (goto-char 1)
+            (search-forward "[*bold* and text](https://nest.test)")
+            (let ((b (match-beginning 0))
+                  (e (match-end 0)))
+              (should (eq (get-text-property b 'invisible) 'djot-markup))
+              (should (eq (get-text-property (1+ b) 'invisible) 'djot-markup))
+              (should-not (get-text-property (+ b 2) 'invisible))
+              (should (eq (get-text-property (+ b 6) 'invisible) 'djot-markup))
+              (should (eq (get-text-property (- e 1) 'invisible) 'djot-markup)))
+            ;; Empty/whitespace labels, headings, code blocks, math, footnotes,
+            ;; symbols and escapes stay visible.
+            (dolist (keep '("# Heading"
+                            "![](./2.png)"
+                            "[](https://empty.test)"
+                            "[  ](https://ws.test)"
+                            "[^1]"
+                            "$`x+1`"
+                            ":smile:"
+                            "\\*lit\\*"
+                            "*code-star*"))
+              (goto-char 1)
+              (search-forward keep)
+              (let ((b (match-beginning 0))
+                    (e (match-end 0)))
+                (should-not (text-property-any b e 'invisible 'djot-markup))))
+            ;; Inline code containing link syntax only hides its backticks.
+            (goto-char 1)
+            (search-forward "`[raw](url)`")
+            (let ((b (match-beginning 0))
+                  (e (match-end 0)))
+              (should (eq (get-text-property b 'invisible) 'djot-markup))
+              (should (eq (get-text-property (1- e) 'invisible) 'djot-markup))
+              (should-not (text-property-any (1+ b) (1- e)
+                                             'invisible 'djot-markup)))
+            ;; Orthogonal to native folding.
+            (goto-char 1)
+            (djot-cycle)
+            (should (cl-some (lambda (ov) (overlay-get ov 'djot-fold))
+                             (overlays-in (point-min) (point-max))))
+            (djot-toggle-markup-hiding -1)
+            (should-not djot-hide-markup)
+            (should-not (member 'djot-markup buffer-invisibility-spec))
+            (should (member '(djot-fold . t) buffer-invisibility-spec))
+            (should (cl-some (lambda (ov) (overlay-get ov 'djot-fold))
+                             (overlays-in (point-min) (point-max))))
+            (should-not (text-property-any (point-min) (point-max)
+                                           'invisible 'djot-markup))
+            (should-not (text-property-any (point-min) (point-max)
+                                           'djot-conceal t))
+            ;; Enabling again then switching major mode cleans up everything.
+            (djot-toggle-markup-hiding 1)
+            (should (member 'djot-markup buffer-invisibility-spec))
+            (text-mode)
+            (should-not (and (listp buffer-invisibility-spec)
+                             (member 'djot-markup buffer-invisibility-spec)))
+            (should-not (memq #'djot--markup-reveal-update post-command-hook))
+            (should-not (text-property-any (point-min) (point-max)
+                                           'invisible 'djot-markup))))
+      (when (buffer-live-p buf) (kill-buffer buf))
+      (when (buffer-live-p other) (kill-buffer other)))))
+
+(ert-deftest djot-mode-test-markup-hiding-auto-reveal ()
+  "Auto-reveal exposes markers at point cleanly across nesting, edits and RO."
+  (with-temp-buffer
+    (insert "Intro *world* and [*a* mid *b*](https://nest.test) tail.\n")
+    (djot-mode)
+    (setq-local font-lock-mode t)
+    (font-lock-mode-internal t)
+    (font-lock-ensure)
+    ;; Preserve third-party invisible properties on "Intro".
+    (put-text-property 1 6 'invisible 'custom-hidden)
+    (set-buffer-modified-p nil)
+    (setq buffer-undo-list nil)
+    (goto-char 1)
+    (djot-toggle-markup-hiding 1)
+    (font-lock-ensure)
+    (should (eq (get-text-property 1 'invisible) 'custom-hidden))
+    (should-not (buffer-modified-p))
+    (should (null buffer-undo-list))
+    ;; Enter *world*: markers reveal without dirtying buffer or undo list.
+    (goto-char 1)
+    (search-forward "*world*")
+    (let ((wb (match-beginning 0))
+          (we (match-end 0)))
+      (should (eq (get-text-property wb 'invisible) 'djot-markup))
+      (goto-char (+ wb 2))
+      (djot--markup-reveal-update)
+      (should-not (get-text-property wb 'invisible))
+      (should-not (get-text-property (1- we) 'invisible))
+      (should-not (buffer-modified-p))
+      (should (null buffer-undo-list))
+      ;; Leaving re-hides cleanly.
+      (goto-char 1)
+      (djot--markup-reveal-update)
+      (should (eq (get-text-property wb 'invisible) 'djot-markup))
+      (should (eq (get-text-property (1- we) 'invisible) 'djot-markup))
+      ;; Auto-reveal disabled keeps markers hidden at point.
+      (let ((djot-hide-markup-auto-reveal nil))
+        (goto-char (+ wb 2))
+        (djot--markup-reveal-update)
+        (should (eq (get-text-property wb 'invisible) 'djot-markup)))
+      ;; Read-only buffer still auto-reveals and re-hides.
+      (setq buffer-read-only t)
+      (goto-char (+ wb 2))
+      (djot--markup-reveal-update)
+      (should-not (get-text-property wb 'invisible))
+      (goto-char 1)
+      (djot--markup-reveal-update)
+      (should (eq (get-text-property wb 'invisible) 'djot-markup))
+      (setq buffer-read-only nil))
+    ;; Nested link + two strong spans reveal per active ancestor path.
+    (goto-char 1)
+    (search-forward "[*a* mid *b*](https://nest.test)")
+    (let* ((lb (match-beginning 0))
+           (le (match-end 0))
+           (ab (+ lb 1))
+           (bb (+ lb 9)))
+      ;; On "mid": only outer link markers open; *a* and *b* stay hidden.
+      (goto-char (+ lb 6))
+      (djot--markup-reveal-update)
+      (should-not (get-text-property lb 'invisible))
+      (should-not (get-text-property (1- le) 'invisible))
+      (should (eq (get-text-property ab 'invisible) 'djot-markup))
+      (should (eq (get-text-property bb 'invisible) 'djot-markup))
+      ;; Move into *a*: both link and *a* open, *b* stays hidden.
+      (goto-char (1+ ab))
+      (djot--markup-reveal-update)
+      (should-not (get-text-property lb 'invisible))
+      (should-not (get-text-property ab 'invisible))
+      (should-not (get-text-property (+ ab 2) 'invisible))
+      (should (eq (get-text-property bb 'invisible) 'djot-markup))
+      ;; Move back to "mid": *a* re-hides while link stays open.
+      (goto-char (+ lb 6))
+      (djot--markup-reveal-update)
+      (should-not (get-text-property lb 'invisible))
+      (should (eq (get-text-property ab 'invisible) 'djot-markup))
+      ;; Leave link entirely: everything re-hides.
+      (goto-char 1)
+      (djot--markup-reveal-update)
+      (should (eq (get-text-property lb 'invisible) 'djot-markup))
+      (should (eq (get-text-property (1- le) 'invisible) 'djot-markup)))
+    ;; Editing inside revealed *world* keeps it revealed across refontify,
+    ;; and leaving re-hides the updated span.
+    (goto-char 1)
+    (search-forward "*world*")
+    (let ((wb (match-beginning 0)))
+      (goto-char (+ wb 2))
+      (djot--markup-reveal-update)
+      (insert "X")
+      (djot--markup-reveal-update)
+      (font-lock-fontify-region (point-min) (point-max))
+      (should-not (get-text-property wb 'invisible))
+      (should-not (get-text-property (+ wb 7) 'invisible))
+      (goto-char 1)
+      (djot--markup-reveal-update)
+      (should (eq (get-text-property wb 'invisible) 'djot-markup))
+      (should (eq (get-text-property (+ wb 7) 'invisible) 'djot-markup))
+      ;; Breaking the delimiter cleans stale hiding properties.
+      (goto-char wb)
+      (delete-char 1)
+      (djot--markup-reveal-update)
+      (font-lock-ensure)
+      (should-not (text-property-any wb (+ wb 8) 'invisible 'djot-markup)))
+    ;; Editing elsewhere while a span is revealed still restores hiding via
+    ;; tracked markers when leaving.
+    (goto-char 1)
+    (search-forward "[*a* mid *b*](https://nest.test)")
+    (let ((lb (match-beginning 0))
+          (le (match-end 0)))
+      (goto-char (+ lb 6))
+      (djot--markup-reveal-update)
+      (should-not (get-text-property lb 'invisible))
+      (save-excursion
+        (goto-char (point-max))
+        (insert "More.\n"))
+      (goto-char 1)
+      (djot--markup-reveal-update)
+      (font-lock-ensure)
+      (should (eq (get-text-property lb 'invisible) 'djot-markup))
+      (should (eq (get-text-property (1- le) 'invisible) 'djot-markup)))
+    ;; Narrowed region stays safe and disabling widens to clean all text.
+    (narrow-to-region 7 (min 30 (point-max)))
+    (goto-char (point-min))
+    (djot--markup-reveal-update)
+    (djot-toggle-markup-hiding -1)
+    (widen)
+    (should (eq (get-text-property 1 'invisible) 'custom-hidden))
+    (should-not (text-property-any (point-min) (point-max)
+                                   'invisible 'djot-markup))
+    (font-lock-mode -1)))
+
 ;;; djot-mode-tests.el ends here

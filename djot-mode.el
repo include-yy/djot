@@ -175,6 +175,19 @@ Set to nil to render all fenced code blocks uniformly with `djot-code'."
   :type 'boolean
   :group 'djot)
 
+(defcustom djot-hide-markup nil
+  "When non-nil, hide inline Djot delimiters and link destination suffixes.
+Links and images with empty or whitespace-only labels stay visible.
+Use `djot-toggle-markup-hiding' to toggle this in the current buffer."
+  :type 'boolean
+  :group 'djot)
+
+(defcustom djot-hide-markup-auto-reveal t
+  "When non-nil, reveal concealed inline markup while point is inside it.
+This takes effect only when `djot-hide-markup' is enabled."
+  :type 'boolean
+  :group 'djot)
+
 (defcustom djot-fontify-code-block-max-size 8192
   "Maximum body size in characters for language-specific code fontification.
 Fenced code blocks larger than this fall back to `djot-code'.
@@ -769,6 +782,274 @@ container prefix or indentation, or is nil for an unclosed block."
   (when close
     (djot--font-lock-paint close end 'djot-markup start limit)))
 
+(defconst djot--concealable-types
+  '(strong emphasis code raw-inline mark insert delete
+    superscript subscript span link image)
+  "Inline element types whose opening and closing markers can be hidden.")
+
+(defvar-local djot--markup-concealed-p nil
+  "Non-nil when `djot-markup' invisibility has been applied in this buffer.")
+
+(defvar-local djot--revealed-spans nil
+  "Sorted list of (BEG . END) marker spans temporarily revealed around point.")
+
+(defvar-local djot--revealed-tick nil
+  "Buffer modification tick when `djot--revealed-spans' was recorded.")
+
+(defvar-local djot--reveal-beg nil
+  "Reusable start marker bounding the currently revealed markup range.")
+
+(defvar-local djot--reveal-end nil
+  "Reusable end marker bounding the currently revealed markup range.")
+
+(defvar-local djot--reveal-point nil
+  "Reusable marker holding point for non-windowed reveal updates.")
+
+(defun djot--markup-has-visible-content-p (from to)
+  "Return non-nil if FROM..TO has at least one non-whitespace char."
+  (and (< from to)
+       (save-excursion
+         (goto-char from)
+         (< (skip-chars-forward " \t\r\n" to) (- to from)))))
+
+(defun djot--markup-concealable-p (type open close from to)
+  "Return non-nil when element TYPE with OPEN/CLOSE and body FROM..TO hides."
+  (and (memq type djot--concealable-types)
+       (or open close)
+       (djot--markup-has-visible-content-p from to)))
+
+(defun djot--markup-clear-invisible (beg end)
+  "Remove `djot-markup' invisibility in BEG..END without touching others."
+  (let ((pos beg))
+    (while (< pos end)
+      (let ((next (next-single-property-change pos 'invisible nil end)))
+        (when (eq (get-text-property pos 'invisible) 'djot-markup)
+          (remove-text-properties pos next '(invisible nil)))
+        (setq pos next)))))
+
+(defun djot--markup-clear-range (beg end)
+  "Clear Djot markup hiding properties in BEG..END."
+  (when (< beg end)
+    (djot--markup-clear-invisible beg end)
+    (remove-text-properties beg end '(djot-conceal nil))))
+
+(defun djot--markup-hide-span (beg end start limit)
+  "Hide BEG..END clipped to START..LIMIT with `djot-markup' invisibility."
+  (let ((a (max beg start))
+        (b (min end limit)))
+    (when (< a b)
+      (put-text-property a b 'invisible 'djot-markup))))
+
+(defun djot--markup-set-bounds (beg end)
+  "Track revealed outer bounds BEG..END with reusable markers."
+  (if (and beg end (< beg end))
+      (progn
+        (unless (markerp djot--reveal-beg)
+          (setq djot--reveal-beg (make-marker)))
+        (unless (markerp djot--reveal-end)
+          (setq djot--reveal-end (make-marker)))
+        (set-marker djot--reveal-beg beg)
+        (set-marker djot--reveal-end end))
+    (when (markerp djot--reveal-beg) (set-marker djot--reveal-beg nil))
+    (when (markerp djot--reveal-end) (set-marker djot--reveal-end nil))))
+
+(defun djot--markup-insert-span (span spans)
+  "Return SPANS with SPAN inserted in ascending start order without duplicates."
+  (cond
+   ((null spans) (list span))
+   ((equal span (car spans)) spans)
+   ((or (< (car span) (caar spans))
+        (and (= (car span) (caar spans))
+             (< (cdr span) (cdar spans))))
+    (cons span spans))
+   (t (cons (car spans) (djot--markup-insert-span span (cdr spans))))))
+
+(defun djot--markup-note-revealed (beg end open-span close-span)
+  "Record BEG..END and its OPEN-SPAN / CLOSE-SPAN as currently revealed."
+  (let ((tick (buffer-chars-modified-tick)))
+    (unless (eq tick djot--revealed-tick)
+      (setq djot--revealed-spans nil
+            djot--revealed-tick tick)
+      (djot--markup-set-bounds nil nil))
+    (when open-span
+      (setq djot--revealed-spans
+            (djot--markup-insert-span open-span djot--revealed-spans)))
+    (when close-span
+      (setq djot--revealed-spans
+            (djot--markup-insert-span close-span djot--revealed-spans)))
+    (let* ((old-beg (and (markerp djot--reveal-beg)
+                         (marker-position djot--reveal-beg)))
+           (old-end (and (markerp djot--reveal-end)
+                         (marker-position djot--reveal-end)))
+           (nbeg (if old-beg (min old-beg beg) beg))
+           (nend (if old-end (max old-end end) end)))
+      (djot--markup-set-bounds nbeg nend))))
+
+(defun djot--markup-active-point ()
+  "Return the active cursor position for markup auto-reveal, or nil."
+  (let ((win (if (eq (current-buffer) (window-buffer (selected-window)))
+                 (selected-window)
+               (get-buffer-window (current-buffer) t))))
+    (cond
+     (win (window-point win))
+     ((and (markerp djot--reveal-point)
+           (eq (marker-buffer djot--reveal-point) (current-buffer)))
+      (marker-position djot--reveal-point)))))
+
+(defun djot--font-lock-conceal (beg end from to start limit)
+  "Hide markers BEG..FROM and TO..END of BEG..END within START..LIMIT."
+  (let ((a (max beg start))
+        (b (min end limit))
+        (pt (and djot-hide-markup-auto-reveal (djot--markup-active-point))))
+    (setq djot--markup-concealed-p t)
+    (when (< a b)
+      (put-text-property a b 'djot-conceal t))
+    (if (and pt (<= beg pt) (< pt end))
+        (djot--markup-note-revealed
+         beg end
+         (and from (< beg from) (cons beg from))
+         (and to (< to end) (cons to end)))
+      (when from
+        (djot--markup-hide-span beg from start limit))
+      (when to
+        (djot--markup-hide-span to end start limit)))))
+
+(defun djot--markup-target-at-point ()
+  "Return (OUTER-BEG OUTER-END SPANS) for concealable markup at point, or nil."
+  (when (and (not (eobp)) (get-text-property (point) 'djot-conceal))
+    (let (outer-beg outer-end spans)
+      (dolist (node (djot-source-path-at-point))
+        (let* ((type (plist-get node :type))
+               (beg (plist-get node :beg))
+               (end (plist-get node :end))
+               (open (plist-get node :open))
+               (close (plist-get node :close))
+               (from (if open (cdr open) beg))
+               (to (if close (car close) end)))
+          (when (djot--markup-concealable-p type open close from to)
+            (setq outer-beg (if outer-beg (min outer-beg beg) beg)
+                  outer-end (if outer-end (max outer-end end) end))
+            (when (and open (< (car open) (cdr open)))
+              (setq spans (djot--markup-insert-span open spans)))
+            (when (and close (< (car close) (cdr close)))
+              (setq spans (djot--markup-insert-span close spans))))))
+      (when spans
+        (list outer-beg outer-end spans)))))
+
+(defun djot--markup-restore-revealed (keep)
+  "Re-hide previously revealed spans except those present in KEEP."
+  (if (eq djot--revealed-tick (buffer-chars-modified-tick))
+      (with-silent-modifications
+        (let ((pmin (point-min))
+              (pmax (point-max)))
+          (dolist (span djot--revealed-spans)
+            (unless (member span keep)
+              (let ((a (max pmin (car span)))
+                    (b (min pmax (cdr span))))
+                (when (and (< a b) (get-text-property a 'djot-conceal))
+                  (put-text-property a b 'invisible 'djot-markup)))))))
+    (let ((mbeg (and (markerp djot--reveal-beg)
+                     (marker-position djot--reveal-beg)))
+          (mend (and (markerp djot--reveal-end)
+                     (marker-position djot--reveal-end))))
+      (when (and mbeg mend (< mbeg mend) font-lock-mode)
+        (save-restriction
+          (widen)
+          (let ((a (max (point-min) mbeg))
+                (b (min (point-max) mend)))
+            (when (< a b)
+              (if (bound-and-true-p jit-lock-mode)
+                  (font-lock-flush a b)
+                (font-lock-fontify-region a b)))))))))
+
+(defun djot--markup-reveal-update ()
+  "Reveal concealed inline markup around point and re-hide left spans."
+  (when (and djot-hide-markup djot-hide-markup-auto-reveal)
+    (unless (or (eq (current-buffer) (window-buffer (selected-window)))
+                (get-buffer-window (current-buffer) t))
+      (unless (markerp djot--reveal-point)
+        (setq djot--reveal-point (make-marker)))
+      (set-marker djot--reveal-point (point)))
+    (let* ((tick (buffer-chars-modified-tick))
+           (same-tick (eq tick djot--revealed-tick))
+           (has-old (or djot--revealed-spans
+                        (and (markerp djot--reveal-beg)
+                             (marker-position djot--reveal-beg))))
+           (at-conceal (and (not (eobp))
+                            (get-text-property (point) 'djot-conceal))))
+      (if (not at-conceal)
+          (when has-old
+            (djot--markup-restore-revealed nil)
+            (setq djot--revealed-spans nil
+                  djot--revealed-tick nil)
+            (djot--markup-set-bounds nil nil))
+        (let* ((target (djot--markup-target-at-point))
+               (outer-beg (nth 0 target))
+               (outer-end (nth 1 target))
+               (new-spans (nth 2 target)))
+          (unless (and same-tick (equal new-spans djot--revealed-spans))
+            (when has-old
+              (djot--markup-restore-revealed new-spans))
+            (if (not new-spans)
+                (progn
+                  (setq djot--revealed-spans nil
+                        djot--revealed-tick nil)
+                  (djot--markup-set-bounds nil nil))
+              (with-silent-modifications
+                (let ((pmin (point-min))
+                      (pmax (point-max)))
+                  (dolist (span new-spans)
+                    (let ((a (max pmin (car span)))
+                          (b (min pmax (cdr span))))
+                      (when (< a b)
+                        (djot--markup-clear-invisible a b))))))
+              (setq djot--revealed-spans new-spans
+                    djot--revealed-tick tick)
+              (djot--markup-set-bounds outer-beg outer-end))))))))
+
+(defun djot--markup-apply-state (enable &optional flush)
+  "Configure buffer-local markup hiding according to ENABLE.
+When FLUSH is non-nil and ENABLE is non-nil, refontify the buffer."
+  (if enable
+      (progn
+        (add-to-invisibility-spec 'djot-markup)
+        (setq djot--markup-concealed-p t)
+        (add-hook 'post-command-hook #'djot--markup-reveal-update nil t)
+        (when (and flush font-lock-mode)
+          (save-restriction
+            (widen)
+            (font-lock-flush)
+            (unless (bound-and-true-p jit-lock-mode)
+              (font-lock-ensure)))))
+    (remove-hook 'post-command-hook #'djot--markup-reveal-update t)
+    (when djot--markup-concealed-p
+      (save-restriction
+        (widen)
+        (with-silent-modifications
+          (djot--markup-clear-range (point-min) (point-max))))
+      (setq djot--markup-concealed-p nil))
+    (remove-from-invisibility-spec 'djot-markup)
+    (setq djot--revealed-spans nil
+          djot--revealed-tick nil)
+    (djot--markup-set-bounds nil nil)
+    (when (markerp djot--reveal-point)
+      (set-marker djot--reveal-point nil))))
+
+(defun djot-toggle-markup-hiding (&optional arg)
+  "Toggle hiding of inline Djot delimiters and link targets in this buffer.
+With prefix ARG, enable hiding when positive and disable otherwise."
+  (interactive "P")
+  (unless (derived-mode-p 'djot-mode)
+    (user-error "Not in a Djot buffer"))
+  (let ((enable (if arg
+                    (> (prefix-numeric-value arg) 0)
+                  (not djot-hide-markup))))
+    (setq-local djot-hide-markup enable)
+    (djot--markup-apply-state enable t)
+    (when enable
+      (djot--markup-reveal-update))
+    (message "Djot markup hiding %s" (if enable "enabled" "disabled"))))
+
 (defun djot--font-lock-row (row base start limit)
   "Apply the relative ROW at BASE within START..LIMIT.
 The closing suffix includes the destination of a link or image."
@@ -802,7 +1083,11 @@ The closing suffix includes the destination of a link or image."
          (when close
            (djot--font-lock-paint
             to end (if (memq type '(link image)) 'djot-link-target 'djot-markup)
-            start limit)))))))
+            start limit))
+         (when (and djot-hide-markup
+                    (djot--markup-concealable-p type open close from to))
+           (djot--font-lock-conceal beg end (and open from) (and close to)
+                                    start limit)))))))
 
 (defun djot--font-lock-block (base data start limit)
   "Paint DATA at BASE in source order so inner styles take precedence."
@@ -830,6 +1115,14 @@ The closing suffix includes the destination of a link or image."
 (defun djot--font-lock-match (limit)
   "Fontify all Djot markup from point to LIMIT in one matcher pass."
   (let ((start (point)))
+    (when (or djot-hide-markup djot--markup-concealed-p)
+      (djot--markup-clear-range start limit)
+      (when-let* ((_ (and djot-hide-markup djot-hide-markup-auto-reveal))
+                  (pt (djot--markup-active-point))
+                  (_ (and (<= start pt) (< pt limit))))
+        (setq djot--revealed-spans nil
+              djot--revealed-tick nil)
+        (djot--markup-set-bounds nil nil)))
     (save-match-data
       (if (and djot-incremental-mode (not (buffer-narrowed-p)))
           (djot--map-source-blocks
@@ -4212,6 +4505,7 @@ Return the updated body start position in the source buffer."
     (djot--fold-clear (point-min) (point-max)))
   (remove-from-invisibility-spec '(djot-fold . t))
   (setq djot--fold-global-state nil)
+  (djot--markup-apply-state nil)
   (when djot-incremental-mode
     (djot-incremental-mode -1)))
 
@@ -4249,6 +4543,8 @@ blocks; `outline-minor-mode' also remains supported.
   (add-hook 'xref-backend-functions #'djot--xref-backend nil t)
   (add-hook 'change-major-mode-hook #'djot--mode-cleanup nil t)
   (add-hook 'kill-buffer-hook #'djot--mode-cleanup nil t)
+  (when djot-hide-markup
+    (djot--markup-apply-state t))
   (djot-incremental-mode 1))
 
 ;;;###autoload
