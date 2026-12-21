@@ -94,13 +94,14 @@ python3 -B test/release.py
 | `C-c C-s m/d/i` | `djot-toggle-mark` 等  | 对选区或光标处包裹/切换 `{=mark=}`、`{-del-}`、`{+ins+}`。                 |
 | `C-c C-s f / C` | `djot-insert-footnote` / `djot-insert-code-block` | 插入自动编号脚注并跳至文末定义（`M-,` 返回），或插入/包裹围栏代码块。 |
 | `C-c C-t a`     | `djot-table-align`     | 按显示宽度对齐管道表格各列与分隔行（兼容中文宽字符、转义与对齐冒号）。   |
-| `TAB` / `S-TAB` | `djot-table-next-cell` / `djot-table-previous-cell` | 在管道表格行内自动对齐并跳转单元格（跳过分隔行，末格按 `TAB` 追加新行；非表格行仍走原缩进/折叠）。 |
+| `TAB` / `S-TAB` | `djot-cycle` / `djot-global-cycle` 等 | 上下文分发：管道表格行跳转单元格（末格 `TAB` 追加新行）；标题与代码块/div/引用/多行列表/脚注首行循环折叠；`S-TAB`（或 `C-u TAB`）在非表格行全局循环 `OVERVIEW → CONTENTS → SHOW ALL`；普通正文与空行回退正常缩进。 |
 | `C-c C-t r / R` | `djot-table-insert-row` / `djot-table-delete-row` | 在当前表格行下方插入空行（`C-u` 插上方）或删除当前行并重对齐。           |
 | `C-c C-t c / C` | `djot-table-insert-column` / `djot-table-delete-column` | 在当前列右侧插入空列（`C-u` 插左侧）或删除当前列并同步更新分隔行。         |
-| `C-c C-c`       | `djot-toggle-checkbox` | 切换当前最内层任务列表项的 `[ ]` / `[x]`（清除 `[X]` 为 `[ ]`）。          |
-| `M-RET`         | `djot-insert-item`     | 在当前行后续写同类列表项（任务项续为 `[ ]`，数字与单字母有序项自动递增）。 |
+| `C-c C-c`       | `djot-ctrl-c-ctrl-c`   | 上下文快捷操作：在管道表格行对齐表格，其余位置切换最内层任务列表复选框 `[ ]` / `[x]`。 |
+| `M-RET`         | `djot-meta-return`     | 上下文插入：在列表项后续写同类列表项（任务项续为 `[ ]`，有序项自动递增），在标题行后插入同级新标题。 |
+| `M-<left>` / `M-<right>` | `djot-promote-or-dedent` / `djot-demote-or-indent` | 在标题行升降级（支持 `C-u` 子树）、在列表项反缩进/缩进；正文、表格与代码块内保留 `text-mode` 按词移动。 |
 | `C-c <right>` / `C-c <left>` | `djot-indent-item` / `djot-dedent-item` | 缩进/反缩进当前列表项及子项（紧邻兄项时自动补空行以符合 Djot 嵌套规则）。 |
-| `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 上下移动当前章节子树（含前置属性）或同级列表项（不改写 `M-<left>/<right>` 词移动）。 |
+| `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 上下移动当前章节子树（含前置属性）或同级列表项。                           |
 | `C-c <`         | `djot-promote-heading` | 当前标题升一级；带 `C-u` 连同子树一起升级。                                |
 | `C-c >`         | `djot-demote-heading`  | 当前标题降一级；带 `C-u` 连同子树一起降级。                                |
 | `C-c C-p`       | `djot-render-buffer`   | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。                          |
@@ -153,20 +154,13 @@ Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部�
 
 ### 章节折叠
 
-在 Djot 缓冲区启用 `M-x outline-minor-mode` 即可折叠章节，也可写入配置自动开启（开启 `outline-minor-mode-cycle` 后可直接在标题上用 `TAB` / `S-TAB` 循环折叠）：
+`djot-mode` 开箱内置原生章节与块级折叠（无需额外启用 `outline-minor-mode`），与增量搜索（`C-s`）、链接跳转、标题升降级、子树移动及缩窄自动联动：
 
-```elisp
-(add-hook 'djot-mode-hook #'outline-minor-mode)
-(setq outline-minor-mode-cycle t)
-```
+- **章节标题行按 `TAB`（`djot-cycle`）**：在 `FOLDED`（隐藏整节）→ `CHILDREN`（仅露直接子标题，支持跳级）→ `SUBTREE`（全部展开）间循环，下一标题前的属性行保持可见。
+- **块级首行按 `TAB`**：在围栏代码块、原始块、fenced div（`:::`）、多行引用块、多行列表项（保留项间空行）与多行脚注定义首行直接切换折叠/展开；单行块与普通正文继续回退到正常缩进。
+- **全局循环 `S-TAB` / `C-u TAB`（`djot-global-cycle`）**：在 `OVERVIEW`（仅露最浅级标题，无标题时折叠全部顶层多行块）→ `CONTENTS`（仅露全部标题）→ `SHOW ALL` 间循环；也可运行 `M-x djot-fold-show-all` 全部展开。
 
-| 默认快捷键                | 功能                            |
-|---------------------------|---------------------------------|
-| `C-c @ C-d` / `C-c @ C-s` | 折叠 / 展开当前章节及子章节。   |
-| `C-c @ C-t` / `C-c @ C-a` | 折叠全部正文 / 展开整篇缓冲区。 |
-| `C-c @ C-n` / `C-c @ C-p` | 跳至下一个 / 上一个可见标题。   |
-
-Outline 与 Imenu 共用同一套章节判定：折叠时保留标题首行 `#`，多行标题续行随正文折叠，下一标题前的属性行可随前节折叠；缩窄状态下导航限于可见区域，但仍借助上下文识别围栏代码与嵌套容器。
+同时继续保留 `outline-search-function` 与 `outline-level`，如需 `consult-outline` 等外部工具或手开 `M-x outline-minor-mode` 依然完全兼容。
 
 ### 语法高亮与代码块着色
 
@@ -398,7 +392,7 @@ python3 -B test/ci.py
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 436 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 441 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 

@@ -1466,7 +1466,7 @@
   "Toggle checkboxes on plain, indented, nested, multiline and quoted items."
   (with-temp-buffer
     (djot-mode)
-    (should (eq (key-binding (kbd "C-c C-c")) #'djot-toggle-checkbox))
+    (should (eq (key-binding (kbd "C-c C-c")) #'djot-ctrl-c-ctrl-c))
     (insert (concat "- [ ] plain\n"
                     "+ [X] upper\n"
                     "* [ ] multi\n  second line\n\n"
@@ -1562,7 +1562,7 @@
   "Insert matching next items for bullet, task, ordered, definition and quotes."
   (with-temp-buffer
     (djot-mode)
-    (should (eq (key-binding (kbd "M-RET")) #'djot-insert-item))
+    (should (eq (key-binding (kbd "M-RET")) #'djot-meta-return))
     (insert (concat "- [x] done\n\n"
                     "1. first\n\n"
                     "(3) paren\n\n"
@@ -2954,12 +2954,12 @@
             "^ Cap\n\n"
             "```\n| code | pipe |\n```\n")
     (undo-boundary)
-    ;; Outside table rows, TAB stays `indent-for-tab-command'.
+    ;; Outside table rows, TAB stays `indent-for-tab-command' and S-TAB cycles.
     (dolist (needle '("Prose" "^ Cap" "| code"))
       (goto-char 1)
       (search-forward needle)
       (should (eq (key-binding (kbd "TAB")) #'indent-for-tab-command))
-      (should-not (key-binding (kbd "<backtab>"))))
+      (should (eq (key-binding (kbd "<backtab>")) #'djot-global-cycle)))
     ;; On a table row, TAB and S-TAB bind to cell navigation.
     (goto-char 1)
     (search-forward "| a")
@@ -3312,5 +3312,238 @@
               (advice-remove 'djot--edit-rebuild count-rebuild)
               (advice-remove 'djot--code-block-fontify-runs count-fontify))))
       (font-lock-mode -1))))
+
+(defun djot-mode-test--hidden-p (needle)
+  "Return non-nil if NEEDLE in the current buffer is hidden by `djot-fold'."
+  (save-excursion
+    (goto-char (point-min))
+    (search-forward needle)
+    (eq (get-char-property (match-beginning 0) 'invisible) 'djot-fold)))
+
+(ert-deftest djot-mode-test-native-folding-headings ()
+  "Cycle heading folds, reveal on jumps/edits/isearch, and clean up on exit."
+  (with-temp-buffer
+    (insert "# Root\n\n"
+            "Intro [jump](#leaf).\n\n"
+            "### Skipped\n\n"
+            "Skip body.\n\n"
+            "#### Deep\n\n"
+            "Deep body.\n\n"
+            "{#leaf}\n"
+            "## Direct\n\n"
+            "Direct body.\n\n"
+            "{#peer}\n"
+            "# Peer\n\n"
+            "Peer [jump](#leaf) body.\n")
+    (djot-mode)
+    (should (member '(djot-fold . t) buffer-invisibility-spec))
+    ;; On Root heading, TAB binds to `djot-cycle'.
+    (goto-char 1)
+    (should (eq (key-binding (kbd "TAB")) #'djot-cycle))
+    ;; 1. FOLDED: hides Root body and children, keeps Peer attribute & heading.
+    (djot-cycle)
+    (should-not (djot-mode-test--hidden-p "# Root"))
+    (should (djot-mode-test--hidden-p "Intro"))
+    (should (djot-mode-test--hidden-p "### Skipped"))
+    (should (djot-mode-test--hidden-p "## Direct"))
+    (should-not (djot-mode-test--hidden-p "{#peer}"))
+    (should-not (djot-mode-test--hidden-p "# Peer"))
+    ;; 2. CHILDREN: shows direct children (Skipped and Direct), hides bodies.
+    (djot-cycle)
+    (should-not (djot-mode-test--hidden-p "Intro"))
+    (should-not (djot-mode-test--hidden-p "### Skipped"))
+    (should (djot-mode-test--hidden-p "Skip body"))
+    (should (djot-mode-test--hidden-p "#### Deep"))
+    (should-not (djot-mode-test--hidden-p "## Direct"))
+    (should (djot-mode-test--hidden-p "Direct body"))
+    ;; 3. SUBTREE: expands everything inside Root.
+    (djot-cycle)
+    (should-not (djot-mode-test--hidden-p "Skip body"))
+    (should-not (djot-mode-test--hidden-p "Deep body"))
+    (should-not (djot-mode-test--hidden-p "Direct body"))
+    ;; Leaf heading toggles FOLDED -> SUBTREE directly.
+    (goto-char 1)
+    (search-forward "# Peer")
+    (djot-cycle)
+    (should (djot-mode-test--hidden-p "Peer [jump"))
+    (djot-cycle)
+    (should-not (djot-mode-test--hidden-p "Peer [jump"))
+    ;; isearch temporary reveal/re-hide and permanent open callbacks.
+    (djot-cycle)
+    (let ((ov (car (djot--fold-overlays-in (point-min) (point-max)))))
+      (should ov)
+      (funcall (overlay-get ov 'isearch-open-invisible-temporary) ov nil)
+      (should-not (djot-mode-test--hidden-p "Peer [jump"))
+      (funcall (overlay-get ov 'isearch-open-invisible-temporary) ov t)
+      (should (djot-mode-test--hidden-p "Peer [jump"))
+      (funcall (overlay-get ov 'isearch-open-invisible) ov)
+      (should-not (djot-mode-test--hidden-p "Peer [jump")))
+    ;; Following a link into a folded subtree reveals the target heading.
+    (goto-char 1)
+    (djot-cycle)
+    (should (djot-mode-test--hidden-p "## Direct"))
+    (goto-char 1)
+    (search-forward "Peer [jump")
+    (djot-follow-link)
+    (should-not (djot-mode-test--hidden-p "## Direct"))
+    ;; Demoting and moving a folded subtree reveals affected folds.
+    (goto-char 1)
+    (djot-cycle)
+    (should (djot-mode-test--hidden-p "Intro"))
+    (djot-demote-heading)
+    (should-not (djot-mode-test--hidden-p "Intro"))
+    (djot-promote-heading)
+    (goto-char 1)
+    (djot-cycle)
+    (should (djot-mode-test--hidden-p "Intro"))
+    (djot-move-subtree-down)
+    (should-not (djot-mode-test--hidden-p "Intro"))
+    ;; Narrowing respects accessible bounds.
+    (goto-char 1)
+    (let ((p-beg (save-excursion (search-forward "# Peer")
+                                 (line-beginning-position)))
+          (p-end (save-excursion (search-forward "Peer [jump](#leaf) body.\n")
+                                 (point))))
+      (save-restriction
+        (narrow-to-region p-beg p-end)
+        (goto-char (point-min))
+        (djot-cycle)
+        (should (djot-mode-test--hidden-p "Peer [jump")))
+      (should-not (djot-mode-test--hidden-p "Intro")))
+    ;; Leaving djot-mode cleans folds and invisibility spec.
+    (text-mode)
+    (should-not (djot--fold-overlays-in (point-min) (point-max)))
+    (should-not (and (listp buffer-invisibility-spec)
+                     (member '(djot-fold . t) buffer-invisibility-spec)))))
+
+(ert-deftest djot-mode-test-native-folding-blocks-and-global ()
+  "Fold blocks on opener lines and cycle global visibility with S-TAB."
+  (with-temp-buffer
+    (insert "Plain prose.\n\n"
+            "```elisp\n(defun f () 1)\n```\n\n"
+            "::: note\nInside div.\n:::\n\n"
+            "> ```elisp\n> (+ 1 2)\n> ```\n> After quote.\n\n"
+            "- item one\n  cont line\n\n- single item\n\n"
+            "[^fn]: first line\n  second line\n")
+    (djot-mode)
+    ;; Prose and single-line list item keep `indent-for-tab-command'.
+    (dolist (needle '("Plain prose" "- single item"))
+      (goto-char 1)
+      (search-forward needle)
+      (should (eq (key-binding (kbd "TAB")) #'indent-for-tab-command)))
+    ;; Fenced code block, div, nested code inside quote, multi-line list
+    ;; item (keeping blank separator visible) and footnote definition fold.
+    (dolist (spec '(("```elisp" "(defun f () 1)" "::: note")
+                    ("::: note" "Inside div." "> ```elisp")
+                    ("> ```elisp" "(+ 1 2)" "After quote.")
+                    ("- item one" "cont line" "- single item")
+                    ("[^fn]:" "second line" nil)))
+      (goto-char 1)
+      (search-forward (car spec))
+      (should (eq (key-binding (kbd "TAB")) #'djot-cycle))
+      (djot-cycle)
+      (should (djot-mode-test--hidden-p (nth 1 spec)))
+      (when (nth 2 spec)
+        (should-not (djot-mode-test--hidden-p (nth 2 spec))))
+      (djot-cycle)
+      (should-not (djot-mode-test--hidden-p (nth 1 spec))))
+    ;; Global cycle on a heading-less document folds/unfolds top-level blocks.
+    (djot-global-cycle)
+    (should (djot-mode-test--hidden-p "(defun f () 1)"))
+    (should (djot-mode-test--hidden-p "Inside div."))
+    (djot-global-cycle)
+    (should-not (djot-mode-test--hidden-p "(defun f () 1)"))
+    (should-not (djot-mode-test--hidden-p "Inside div.")))
+  ;; Global cycle on a multi-level heading document: OVERVIEW -> CONTENTS -> ALL.
+  (with-temp-buffer
+    (insert "# One\n\nBody 1.\n\n## Sub\n\nBody sub.\n\n# Two\n\nBody 2.\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-cycle '(4))
+    (should (djot-mode-test--hidden-p "Body 1."))
+    (should (djot-mode-test--hidden-p "## Sub"))
+    (should (djot-mode-test--hidden-p "Body 2."))
+    (djot-global-cycle)
+    (should (djot-mode-test--hidden-p "Body 1."))
+    (should-not (djot-mode-test--hidden-p "## Sub"))
+    (should (djot-mode-test--hidden-p "Body sub."))
+    (should (djot-mode-test--hidden-p "Body 2."))
+    (djot-global-cycle)
+    (should-not (djot-mode-test--hidden-p "Body 1."))
+    (should-not (djot-mode-test--hidden-p "Body sub."))
+    (should-not (djot-mode-test--hidden-p "Body 2."))
+    ;; Single-level headings skip duplicate CONTENTS straight to SHOW ALL.
+    (erase-buffer)
+    (insert "# A\n\nAlpha.\n\n# B\n\nBeta.\n")
+    (djot-global-cycle)
+    (should (djot-mode-test--hidden-p "Alpha."))
+    (djot-global-cycle)
+    (should-not (djot-mode-test--hidden-p "Alpha."))
+    ;; `djot-fold-show-all' clears partial folds.
+    (goto-char 1)
+    (djot-cycle)
+    (should (djot-mode-test--hidden-p "Alpha."))
+    (djot-fold-show-all)
+    (should-not (djot-mode-test--hidden-p "Alpha."))))
+
+(ert-deftest djot-mode-test-org-dwim-bindings ()
+  "Support Org-aligned C-c C-c, M-<left>/<right> and M-RET without conflicts."
+  (let (word-left word-right)
+    (with-temp-buffer
+      (text-mode)
+      (setq word-left (key-binding (kbd "M-<left>"))
+            word-right (key-binding (kbd "M-<right>"))))
+    (with-temp-buffer
+      (insert "Plain prose.\n\n"
+              "## Heading\n\n"
+              "- [ ] task\n\n"
+              "|a|bb|\n"
+              "|---|---|\n"
+              "|1|2|\n")
+      (djot-mode)
+      ;; In prose and table, M-<left>/<right> keep text-mode word motion.
+      (dolist (needle '("Plain" "|1|"))
+        (goto-char 1)
+        (search-forward needle)
+        (should (eq (key-binding (kbd "M-<left>")) word-left))
+        (should (eq (key-binding (kbd "M-<right>")) word-right)))
+      ;; On a heading, M-<left>/<right> promote/demote and M-RET inserts sibling.
+      (goto-char 1)
+      (search-forward "## Heading")
+      (should (eq (key-binding (kbd "M-<left>")) #'djot-promote-or-dedent))
+      (should (eq (key-binding (kbd "M-<right>")) #'djot-demote-or-indent))
+      (djot-demote-or-indent)
+      (should (string-search "### Heading" (buffer-string)))
+      (djot-promote-or-dedent)
+      (should (string-search "## Heading" (buffer-string)))
+      (djot-meta-return)
+      (insert "Sibling")
+      (should (string-search "## Heading\n\n## Sibling\n\n- [ ] task"
+                             (buffer-string)))
+      ;; On a list item, M-<right>/<left> indent/dedent, C-c C-c toggles box,
+      ;; and M-RET inserts a matching unchecked item.
+      (goto-char 1)
+      (search-forward "- [ ] task")
+      (should (eq (key-binding (kbd "M-<left>")) #'djot-promote-or-dedent))
+      (should (eq (key-binding (kbd "M-<right>")) #'djot-demote-or-indent))
+      (djot-ctrl-c-ctrl-c)
+      (should (string-search "- [x] task" (buffer-string)))
+      (djot-meta-return)
+      (insert "next")
+      (should (string-search "- [x] task\n- [ ] next" (buffer-string)))
+      (djot-demote-or-indent)
+      (should (string-search "- [x] task\n\n  - [ ] next" (buffer-string)))
+      (djot-promote-or-dedent)
+      (should (string-search "- [x] task\n\n- [ ] next" (buffer-string)))
+      ;; On a pipe table row, C-c C-c aligns the table.
+      (goto-char 1)
+      (search-forward "|a|bb|")
+      (djot-ctrl-c-ctrl-c)
+      (should (string-search "| a | bb |\n|---|----|\n| 1 | 2  |"
+                             (buffer-string)))
+      ;; In prose, C-c C-c and M-RET signal user-error cleanly.
+      (goto-char 1)
+      (should-error (djot-ctrl-c-ctrl-c) :type 'user-error)
+      (should-error (djot-meta-return) :type 'user-error))))
 
 ;;; djot-mode-tests.el ends here
