@@ -1984,6 +1984,81 @@
       (djot-test--check-buffer-events)
       (should-not (eq index (djot-t--index))))))
 
+(ert-deftest djot-test-incremental-code-opener-edits ()
+  "Editing a code fence language stays local; structural changes rebuild."
+  ;; 1. Typing/replacing language on empty, attributed, indented & CRLF fences.
+  (dolist (case '(("```\n```\n\nAfter" "```" "elisp")
+                  ("{.cls}\n```\n(+ 1 2)\n```\n\nAfter" "```" "elisp")
+                  ("  ```\n  (+ 1 2)\n  ```\n\nAfter" "```" "python")
+                  ("```\r\nx\r\n```\r\n\r\nAfter" "```" "rust")))
+    (with-temp-buffer
+      (insert (car case))
+      (djot-incremental-mode 1)
+      (djot-test--check-buffer-events)
+      (let ((index (djot-t--index)))
+        (goto-char (point-min))
+        (search-forward (nth 1 case))
+        (dolist (ch (string-to-list (nth 2 case)))
+          (insert ch)
+          (djot-test--check-buffer-events)
+          (should (eq index (djot-t--index))))
+        ;; Subsequent body edit keeps the updated language without rebuilding.
+        (forward-line 1)
+        (insert "  y\n")
+        (djot-test--check-buffer-events)
+        (should (eq index (djot-t--index)))
+        ;; Clearing language back to empty or "=" stays local.
+        (goto-char (point-min))
+        (search-forward (nth 1 case))
+        (delete-region (point) (+ (point) (length (nth 2 case))))
+        (djot-test--check-buffer-events)
+        (should (eq index (djot-t--index)))
+        (insert "=")
+        (djot-test--check-buffer-events)
+        (should (eq index (djot-t--index))))))
+  ;; 2. Editing raw-block format stays local.
+  (with-temp-buffer
+    (insert "~~~ =html\n<b>x</b>\n~~~\n\nAfter")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((index (djot-t--index)))
+      (goto-char (point-min))
+      (search-forward "=html")
+      (replace-match "=tex")
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))))
+  ;; 3. Structural changes on opener fall back to full rebuild accurately.
+  (dolist (edit
+           (list
+            ;; Longer fence changes closing condition.
+            (cons "```\na\n```\n\nNext"
+                  (lambda () (goto-char 4) (insert "`")))
+            ;; Shorter fence stops being a fence.
+            (cons "```\na\n```\n\nNext"
+                  (lambda () (goto-char 4) (delete-char -1)))
+            ;; Space in info string invalidates fence opener.
+            (cons "```py\na\n```\n\nNext"
+                  (lambda () (goto-char 6) (insert " extra")))
+            ;; Switching code-block <-> raw-block changes block type.
+            (cons "{.cls}\n```\na\n```\n\nNext"
+                  (lambda () (goto-char 11) (insert "=html")))
+            (cons "~~~ =html\na\n~~~\n\nNext"
+                  (lambda () (goto-char 5) (delete-char 1)))
+            ;; Indenting a fence after a list absorbs it into the list item.
+            (cons "- item\n```\na\n```\n\nNext"
+                  (lambda () (goto-char 8) (insert "  ")))
+            ;; Blank line between attributes and fence detaches attributes.
+            (cons "{.cls}\n```\na\n```\n\nNext"
+                  (lambda () (goto-char 8) (insert "\n")))))
+    (with-temp-buffer
+      (insert (car edit))
+      (djot-incremental-mode 1)
+      (djot-test--check-buffer-events)
+      (let ((index (djot-t--index)))
+        (funcall (cdr edit))
+        (djot-test--check-buffer-events)
+        (should-not (eq index (djot-t--index)))))))
+
 (ert-deftest djot-test-incremental-undo-and-narrowing ()
   "Handle undo, narrowing, missed notifications and disabling the mode."
   (with-temp-buffer

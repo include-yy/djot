@@ -3224,4 +3224,93 @@
               (kill-buffer (djot--src-session-edit-buf s)))))
         (kill-buffer src)))))
 
+(ert-deftest djot-mode-test-code-fence-local-repaint ()
+  "Editing a code fence language stays local and reuses other blocks' cache."
+  (with-temp-buffer
+    (insert "intro\n\n"
+            "```\n(defun first () 1)\n```\n\n"
+            "middle\n\n"
+            "> ~~~elisp\n> (defun second () \"keep\")\n> ~~~\n")
+    (djot-mode)
+    (setq-local font-lock-mode t)
+    (font-lock-mode-internal t)
+    (unwind-protect
+        (progn
+          (font-lock-ensure)
+          (let* ((src (current-buffer))
+                 (index (djot-mt--index))
+                 (first-beg (save-excursion
+                              (goto-char 1)
+                              (search-forward "```\n")
+                              (match-beginning 0)))
+                 (first-end (save-excursion
+                              (goto-char first-beg)
+                              (forward-line 3)
+                              (point)))
+                 (rebuilds 0)
+                 (fontify-calls 0)
+                 (count-rebuild
+                  (lambda (&rest _)
+                    (when (eq (current-buffer) src)
+                      (setq rebuilds (1+ rebuilds)))))
+                 (count-fontify
+                  (lambda (&rest _)
+                    (when (eq (current-buffer) src)
+                      (setq fontify-calls (1+ fontify-calls))))))
+            (unwind-protect
+                (progn
+                  (advice-add 'djot--edit-rebuild :before count-rebuild)
+                  (advice-add 'djot--code-block-fontify-runs :before
+                              count-fontify)
+                  ;; 1. Typing language on the opener stays local in both
+                  ;; incremental parsing and provisional JIT damage.
+                  (goto-char (+ first-beg 3))
+                  (insert "elisp")
+                  (let* ((beg (+ first-beg 3))
+                         (end (point))
+                         (bounds (cons first-beg (+ first-end 5))))
+                    (should (equal bounds
+                                   (djot--edit-provisional-damage beg end)))
+                    (should (equal bounds
+                                   (djot--font-lock-after-change beg end 0))))
+                  (font-lock-ensure)
+                  (should (= rebuilds 0))
+                  (should (eq index (djot-mt--index)))
+                  ;; Only the newly-tagged first block needed fontification.
+                  (should (= fontify-calls 1))
+                  (should (equal (djot-mode-test--face "defun first")
+                                 '(font-lock-keyword-face djot-code-block)))
+                  (should (equal (djot-mode-test--faces)
+                                 (djot-mode-test--fresh-faces)))
+                  ;; 2. Full repaint after shifting offsets elsewhere reuses
+                  ;; cached relative runs for unchanged blocks (incl. quoted).
+                  (goto-char 1)
+                  (insert "lead ")
+                  (font-lock-unfontify-region (point-min) (point-max))
+                  (font-lock-ensure)
+                  (should (= fontify-calls 1))
+                  (should (equal (djot-mode-test--faces)
+                                 (djot-mode-test--fresh-faces)))
+                  ;; 3. Safe body edit stays local; early closer or broken
+                  ;; opener falls back conservatively to nil provisional damage.
+                  (goto-char 1)
+                  (search-forward "first")
+                  (insert "2")
+                  (should (consp (djot--edit-provisional-damage
+                                  (1- (point)) (point))))
+                  (font-lock-ensure)
+                  (should (= rebuilds 0))
+                  (goto-char 1)
+                  (search-forward "first2 () 1)\n")
+                  (insert "```\n")
+                  (should-not (djot--edit-provisional-damage
+                               (- (point) 4) (point)))
+                  (font-lock-ensure)
+                  (should (> rebuilds 0))
+                  (should (equal (djot-mode-test--faces)
+                                 (djot-mode-test--fresh-faces))))
+              (advice-remove 'djot--edit-rebuild count-rebuild)
+              (advice-remove 'djot--code-block-fontify-runs count-fontify))))
+      (font-lock-mode -1))))
+
 ;;; djot-mode-tests.el ends here

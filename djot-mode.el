@@ -502,8 +502,11 @@ A value of `failed' caches a mode that errored during initialization.")
 (defvar djot--fontifying-code-block nil
   "Non-nil while fontifying an embedded code block to prevent recursion.")
 
+(defconst djot--code-fontify-cache-limit 128
+  "Maximum cached code-block fontification entries per buffer.")
+
 (defvar-local djot--code-fontify-cache nil
-  "Per-tick cache `(TICK . TABLE)' of fontified runs for fenced code blocks.")
+  "Hash table mapping `(MODE . TEXT)' to relative fontified runs.")
 
 (defun djot--code-block-mode-usable-p (mode)
   "Return non-nil when MODE is a safe, usable code-block major mode."
@@ -625,9 +628,9 @@ or (TEXT LINE-MAP BODY-BEG BODY-END)."
                       (vconcat (nreverse map))
                       body-beg body-end))))))))))
 
-(defun djot--code-block-fontify-runs (mode text line-map body-beg)
-  "Fontify TEXT in MODE and return face intervals or `fallback'.
-Each run is `(BEG END . FACE)' in the source buffer's coordinates."
+(defun djot--code-block-fontify-runs (mode text)
+  "Fontify TEXT in MODE and return relative face spans or `fallback'.
+Each span is `(BEG END . FACE)' using 1-based positions in TEXT."
   (let ((buf (djot--fontify-buffer-for-mode mode))
         (djot--fontifying-code-block t))
     (if (not buf)
@@ -647,8 +650,6 @@ Each run is `(BEG END . FACE)' in the source buffer's coordinates."
                 (font-lock-fontify-region (point-min) (point-max))))
             (let ((pos (point-min))
                   (end (point-max))
-                  (idx 0)
-                  (mlen (and line-map (length line-map)))
                   runs)
               (while (< pos end)
                 (let* ((face (or (get-text-property pos 'face)
@@ -658,54 +659,55 @@ Each run is `(BEG END . FACE)' in the source buffer's coordinates."
                                   (next-single-property-change
                                    pos 'font-lock-face nil end))))
                   (when face
-                    (if (not line-map)
-                        (push (cons (+ body-beg (1- pos))
-                                    (cons (+ body-beg (1- next)) face))
-                              runs)
-                      (while (and (< idx mlen)
-                                  (<= (cadr (aref line-map idx)) pos))
-                        (setq idx (1+ idx)))
-                      (let ((j idx))
-                        (while (and (< j mlen)
-                                    (< (car (aref line-map j)) next))
-                          (let* ((seg (aref line-map j))
-                                 (s (max pos (car seg)))
-                                 (e (min next (cadr seg)))
-                                 (b (nth 2 seg)))
-                            (when (< s e)
-                              (push (cons (+ b (- s (car seg)))
-                                          (cons (+ b (- e (car seg))) face))
-                                    runs)))
-                          (setq j (1+ j))))))
+                    (push (cons pos (cons next face)) runs))
                   (setq pos next)))
               (nreverse runs)))
         (error 'fallback)))))
 
-(defun djot--code-block-cached-runs (mode beg from end close)
-  "Return highlighting in MODE for BEG..END (opener to FROM, closer CLOSE).
-Cache `(RUNS LINE-MAP BODY-BEG BODY-END)' or `fallback' per buffer tick."
-  (let* ((tick (buffer-chars-modified-tick))
-         (table (if (eq tick (car djot--code-fontify-cache))
-                    (cdr djot--code-fontify-cache)
-                  (let ((fresh (make-hash-table :test #'equal)))
-                    (setq djot--code-fontify-cache (cons tick fresh))
-                    fresh)))
-         (key (list mode beg end))
-         (cached (gethash key table 'miss)))
+(defun djot--code-block-cached-runs (mode text)
+  "Return cached relative fontification spans for MODE and TEXT, or `fallback'."
+  (unless (hash-table-p djot--code-fontify-cache)
+    (setq djot--code-fontify-cache (make-hash-table :test #'equal)))
+  (let* ((key (cons mode text))
+         (cached (gethash key djot--code-fontify-cache 'miss)))
     (if (not (eq cached 'miss))
         cached
-      (let* ((ext (djot--code-block-extract beg from end close))
-             (result
-              (if (or (null ext) (eq ext 'too-large))
-                  'fallback
-                (pcase-let ((`(,text ,line-map ,body-beg ,body-end) ext))
-                  (let ((runs (djot--code-block-fontify-runs
-                               mode text line-map body-beg)))
-                    (if (eq runs 'fallback)
-                        'fallback
-                      (list runs line-map body-beg body-end)))))))
-        (puthash key result table)
-        result))))
+      (when (>= (hash-table-count djot--code-fontify-cache)
+                djot--code-fontify-cache-limit)
+        (clrhash djot--code-fontify-cache))
+      (let ((runs (djot--code-block-fontify-runs mode text)))
+        (puthash key runs djot--code-fontify-cache)
+        runs))))
+
+(defun djot--paint-code-runs (spans line-map body-beg start limit)
+  "Paint relative SPANS at BODY-BEG (or via LINE-MAP) within START..LIMIT."
+  (if (not line-map)
+      (let ((delta (1- body-beg)))
+        (dolist (span spans)
+          (djot--font-lock-paint
+           (+ delta (car span)) (+ delta (cadr span)) (cddr span)
+           start limit)))
+    (let ((idx 0)
+          (mlen (length line-map)))
+      (dolist (span spans)
+        (let ((pos (car span))
+              (next (cadr span))
+              (face (cddr span)))
+          (while (and (< idx mlen)
+                      (<= (cadr (aref line-map idx)) pos))
+            (setq idx (1+ idx)))
+          (let ((j idx))
+            (while (and (< j mlen)
+                        (< (car (aref line-map j)) next))
+              (let* ((seg (aref line-map j))
+                     (s (max pos (car seg)))
+                     (e (min next (cadr seg)))
+                     (b (nth 2 seg)))
+                (when (< s e)
+                  (djot--font-lock-paint
+                   (+ b (- s (car seg))) (+ b (- e (car seg))) face
+                   start limit)))
+              (setq j (1+ j)))))))))
 
 (defun djot--font-lock-code-block (beg end from close start limit)
   "Paint code block BEG..END within START..LIMIT.
@@ -729,19 +731,22 @@ container prefix or indentation, or is nil for an unclosed block."
                            djot-fontify-code-block-max-size)))
           (let* ((fence (djot--code-fence-match
                          (buffer-substring-no-properties beg from)))
-                 (modes (and fence (djot--code-block-modes (nth 2 fence)))))
+                 (modes (and fence (djot--code-block-modes (nth 2 fence))))
+                 (need-body (and (< body-start limit) (> body-stop start)))
+                 (ext (and modes need-body
+                           (djot--code-block-extract beg from end close))))
             (while (and modes (not handled))
               (let ((mode (pop modes)))
-                (if (not (and (< body-start limit) (> body-stop start)))
+                (if (not need-body)
                     ;; Request touches only fence lines; confirm the mode buffer
                     ;; is usable without running font-lock on the body.
                     (when (djot--fontify-buffer-for-mode mode)
                       (setq handled t))
-                  (let ((entry (djot--code-block-cached-runs
-                                mode beg from end close)))
-                    (when (consp entry)
-                      (pcase-let ((`(,runs ,line-map ,body-beg ,body-end)
-                                   entry))
+                  (when (consp ext)
+                    (pcase-let* ((`(,text ,line-map ,body-beg ,body-end) ext)
+                                 (runs (djot--code-block-cached-runs
+                                        mode text)))
+                      (unless (eq runs 'fallback)
                         (if (not line-map)
                             (djot--font-lock-paint
                              body-beg body-end 'djot-code-block start limit)
@@ -751,9 +756,8 @@ container prefix or indentation, or is nil for an unclosed block."
                                    (e (+ b (- (cadr seg) (car seg)))))
                               (djot--font-lock-paint
                                b e 'djot-code-block start limit))))
-                        (dolist (run runs)
-                          (djot--font-lock-paint
-                           (car run) (cadr run) (cddr run) start limit))
+                        (djot--paint-code-runs
+                         runs line-map body-beg start limit)
                         (setq handled t)))))))))))
     (unless handled
       (djot--font-lock-paint (or from beg) (or close end)

@@ -119,6 +119,60 @@ Include the shifted block or definition paragraph at SLOT in INDEX."
         (setf (djot--damage-shift state)
               (+ (djot--damage-shift state) delta))))))
 
+(defsubst djot--code-raw-p (info)
+  "Return non-nil when code fence INFO designates a raw block."
+  (and (> (length info) 1) (= (aref info 0) ?=)))
+
+(defun djot--edit-code-fence-compatible-p (old new)
+  "Return non-nil when NEW fence matches OLD delimiter, indent and kind."
+  (and new
+       (eq (car old) (car new))
+       (= (cadr old) (cadr new))
+       (= (nth 3 old) (nth 3 new))
+       (eq (djot--code-raw-p (nth 2 old))
+           (djot--code-raw-p (nth 2 new)))))
+
+(defun djot--edit-code-safe-p (cache slot beg end rule)
+  "Return non-nil if edited BEG..END in CACHE code SLOT has stable bounds.
+RULE carries the original code fence specification."
+  (let* ((index (djot--cache-index cache))
+         (range (aref index slot))
+         (shift (cdr (djot--edit-locate index slot t)))
+         (rbeg (+ shift (djot--range-beg range)))
+         (rend (+ shift (djot--range-end range)))
+         (fence (djot--rule-extra rule)))
+    (when (and (< rbeg rend) (eq (char-before rend) ?\n))
+      (save-excursion
+        (goto-char rbeg)
+        (let* ((olend (line-end-position))
+               (open-end (1+ olend)))
+          (when (<= open-end rend)
+            (let* ((cr (and (> olend rbeg) (eq (char-before olend) ?\r)))
+                   (open-line (buffer-substring-no-properties
+                               rbeg (if cr (1- olend) olend)))
+                   (new-fence (djot--code-fence-match open-line)))
+              (when (djot--edit-code-fence-compatible-p fence new-fence)
+                (if (< end open-end)
+                    t
+                  (let ((ch (car fence))
+                        (cnt (cadr fence))
+                        (ok t))
+                    (goto-char (max open-end beg))
+                    (beginning-of-line)
+                    (while (and ok (< (point) rend)
+                                (or (<= (point) end)
+                                    (= (point) (max open-end beg))))
+                      (let* ((lb (point))
+                             (le (min (line-end-position) rend))
+                             (lcr (and (> le lb) (eq (char-before le) ?\r)))
+                             (line (buffer-substring-no-properties
+                                    lb (if lcr (1- le) le))))
+                        (when (djot--code-fence-close-p
+                               line ch cnt 0 (length line))
+                          (setq ok nil)))
+                      (forward-line 1))
+                    ok))))))))))
+
 (defun djot--edit-provisional-damage (beg end)
   "Return a safe local repaint interval for BEG..END, or nil if uncertain.
 Called after the change hook in the widened buffer.  Do not refresh or
@@ -130,10 +184,12 @@ consume damage here.  The next fontification checks the final extent."
               (slot (car dirty))
               (_ (and (djot--cache-tick cache) (not (cdr dirty))))
               (rule (djot--range-rule (aref (djot--cache-index cache) slot))))
-    ;; Definition edits passed both line checks.  For ordinary paragraphs
-    ;; trust single-line edits past the first word on any line whose opener
-    ;; cannot start a fence, div, block attribute, or link/footnote definition.
+    ;; Definition edits passed both line checks.  Code ranges verify the
+    ;; opener and touched body lines; ordinary paragraphs trust single-line
+    ;; edits past the first word on lines that cannot open another block.
     (when (or (memq (djot--rule-kind rule) '(definition item quote))
+              (and (eq (djot--rule-kind rule) 'code)
+                   (djot--edit-code-safe-p cache slot beg end rule))
               (and (eq (djot--rule-kind rule) 'paragraph)
                    (save-excursion
                      (goto-char beg)
@@ -364,7 +420,7 @@ block entry.  PREVIOUS is the previous editable range, if any."
                           open-end))
              (fence-line (buffer-substring-no-properties body-beg fence-end)))
         (when (<= open-end close-beg)
-          (setq beg open-end
+          (setq beg body-beg
                 finish close-beg
                 rule (djot--make-rule
                       'code links nil (djot--code-fence-match fence-line))))))
@@ -411,7 +467,7 @@ block entry.  PREVIOUS is the previous editable range, if any."
     ('open-div 'div)
     ('open-blockquote 'blockquote)
     ('open-list 'list)
-    ('code (if (string-prefix-p "=" (djot--code-meta-info (djot--ir-meta ir)))
+    ('code (if (djot--code-raw-p (djot--code-meta-info (djot--ir-meta ir)))
                'raw-block 'code-block))
     ('link-def 'link-definition)
     ('footnote-def 'footnote-definition)
@@ -1163,38 +1219,48 @@ If PATH is supplied, save source rows in its cdr during emission."
                 (nreverse events)))))))))
 
 (defun djot--edit-code (beg end fence attrs)
-  "Reparse BEG..END with ATTRS while the original FENCE still closes it."
-  (when (or (= beg end) (eq (char-before end) ?\n))
-    (let* ((ch (car fence))
-           (cnt (cadr fence))
-           (info (nth 2 fence))
-           (indent (nth 3 fence))
-           (text (if (= beg end) "" (buffer-substring-no-properties beg end)))
+  "Reparse BEG..END with ATTRS while FENCE preserves its closing syntax."
+  (when (and (< beg end) (eq (char-before end) ?\n))
+    (let* ((text (buffer-substring-no-properties beg end))
            (len (length text))
-           (pos 0)
-           (closed nil)
-           slices)
-      (while (and (< pos len) (not closed))
-        (let* ((nl (string-search "\n" text pos))
-               (raw-end (or nl len))
-               (lend (if (and nl (> raw-end pos)
-                              (= (aref text (1- raw-end)) ?\r))
-                         (1- raw-end) raw-end)))
-          (if (djot--code-fence-close-p text ch cnt pos lend)
-              (setq closed t)
-            (push (cons pos lend) slices)
-            (setq pos (if nl (1+ nl) len)))))
-      (unless closed
-        (let ((body (djot--code-slices-text text (nreverse slices) indent nil)))
-          (if (string-prefix-p "=" info)
-              (list (list 'raw-block (substring info 1) body))
-            (let ((start (if (and (null attrs) (string-empty-p info))
-                             '(start code-block (:lang "" :attrs nil))
-                           (list 'start 'code-block
-                                 (list :lang info :attrs attrs)))))
-              (if (string-empty-p body)
-                  (list start '(end code-block))
-                (list start (list 'str body) '(end code-block))))))))))
+           (first-nl (string-search "\n" text 0))
+           (open-end (and first-nl
+                          (if (and (> first-nl 0)
+                                   (= (aref text (1- first-nl)) ?\r))
+                              (1- first-nl)
+                            first-nl)))
+           (new-fence (and open-end
+                           (djot--code-fence-match text 0 open-end))))
+      (when (djot--edit-code-fence-compatible-p fence new-fence)
+        (let* ((ch (car new-fence))
+               (cnt (cadr new-fence))
+               (info (nth 2 new-fence))
+               (indent (nth 3 new-fence))
+               (pos (1+ first-nl))
+               (closed nil)
+               slices)
+          (while (and (< pos len) (not closed))
+            (let* ((nl (string-search "\n" text pos))
+                   (raw-end (or nl len))
+                   (lend (if (and nl (> raw-end pos)
+                                  (= (aref text (1- raw-end)) ?\r))
+                             (1- raw-end) raw-end)))
+              (if (djot--code-fence-close-p text ch cnt pos lend)
+                  (setq closed t)
+                (push (cons pos lend) slices)
+                (setq pos (if nl (1+ nl) len)))))
+          (unless closed
+            (let ((body (djot--code-slices-text
+                         text (nreverse slices) indent nil)))
+              (if (djot--code-raw-p info)
+                  (list (list 'raw-block (substring info 1) body))
+                (let ((start (if (and (null attrs) (string-empty-p info))
+                                 '(start code-block (:lang "" :attrs nil))
+                               (list 'start 'code-block
+                                     (list :lang info :attrs attrs)))))
+                  (if (string-empty-p body)
+                      (list start '(end code-block))
+                    (list start (list 'str body) '(end code-block))))))))))))
 
 (defun djot--edit-reparse (ctx beg end old rule &optional path)
   "Read BEG..END under CTX and RULE if note order matches OLD.
