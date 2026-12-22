@@ -1055,12 +1055,13 @@ container prefix or indentation, or is nil for an unclosed block."
     (djot--markup-clear-invisible beg end)
     (remove-text-properties beg end '(djot-conceal nil))))
 
-(defun djot--markup-hide-span (beg end start limit)
-  "Hide BEG..END clipped to START..LIMIT with `djot-markup' invisibility."
-  (let ((a (max beg start))
-        (b (min end limit)))
-    (when (< a b)
-      (put-text-property a b 'invisible 'djot-markup))))
+(defun djot--markup-hide-span (beg end)
+  "Hide BEG..END without replacing another owner's invisibility."
+  (while (< beg end)
+    (let ((next (next-single-property-change beg 'invisible nil end)))
+      (unless (get-text-property beg 'invisible)
+        (put-text-property beg next 'invisible 'djot-markup))
+      (setq beg next))))
 
 (defun djot--markup-set-bounds (beg end)
   "Track revealed outer bounds BEG..END with reusable markers."
@@ -1075,16 +1076,10 @@ container prefix or indentation, or is nil for an unclosed block."
     (when (markerp djot--reveal-beg) (set-marker djot--reveal-beg nil))
     (when (markerp djot--reveal-end) (set-marker djot--reveal-end nil))))
 
-(defun djot--markup-insert-span (span spans)
-  "Return SPANS with SPAN inserted in ascending start order without duplicates."
-  (cond
-   ((null spans) (list span))
-   ((equal span (car spans)) spans)
-   ((or (< (car span) (caar spans))
-        (and (= (car span) (caar spans))
-             (< (cdr span) (cdar spans))))
-    (cons span spans))
-   (t (cons (car spans) (djot--markup-insert-span span (cdr spans))))))
+(defun djot--markup-span-before-p (a b)
+  "Return non-nil when span A precedes B by start and then end."
+  (or (< (car a) (car b))
+      (and (= (car a) (car b)) (< (cdr a) (cdr b)))))
 
 (defun djot--markup-note-revealed (beg end open-span close-span)
   "Record BEG..END and its OPEN-SPAN / CLOSE-SPAN as currently revealed."
@@ -1093,12 +1088,10 @@ container prefix or indentation, or is nil for an unclosed block."
       (setq djot--revealed-spans nil
             djot--revealed-tick tick)
       (djot--markup-set-bounds nil nil))
-    (when open-span
-      (setq djot--revealed-spans
-            (djot--markup-insert-span open-span djot--revealed-spans)))
-    (when close-span
-      (setq djot--revealed-spans
-            (djot--markup-insert-span close-span djot--revealed-spans)))
+    ;; Font Lock can revisit ancestors in multiple chunks.  Order and
+    ;; deduplicate the private list once at the end of the matcher pass.
+    (when open-span (push open-span djot--revealed-spans))
+    (when close-span (push close-span djot--revealed-spans))
     (let* ((old-beg (and (markerp djot--reveal-beg)
                          (marker-position djot--reveal-beg)))
            (old-end (and (markerp djot--reveal-end)
@@ -1132,14 +1125,14 @@ container prefix or indentation, or is nil for an unclosed block."
          (and from (< beg from) (cons beg from))
          (and to (< to end) (cons to end)))
       (when from
-        (djot--markup-hide-span beg from start limit))
+        (djot--markup-hide-span a (min from limit)))
       (when to
-        (djot--markup-hide-span to end start limit)))))
+        (djot--markup-hide-span (max to start) b)))))
 
 (defun djot--markup-target-at-point ()
   "Return (OUTER-BEG OUTER-END SPANS) for concealable markup at point, or nil."
   (when (and (not (eobp)) (get-text-property (point) 'djot-conceal))
-    (let (outer-beg outer-end spans)
+    (let (outer-beg outer-end opens closes)
       (dolist (node (djot-source-path-at-point))
         (let* ((type (plist-get node :type))
                (beg (plist-get node :beg))
@@ -1152,11 +1145,13 @@ container prefix or indentation, or is nil for an unclosed block."
             (setq outer-beg (if outer-beg (min outer-beg beg) beg)
                   outer-end (if outer-end (max outer-end end) end))
             (when (and open (< (car open) (cdr open)))
-              (setq spans (djot--markup-insert-span open spans)))
+              (push open opens))
             (when (and close (< (car close) (cdr close)))
-              (setq spans (djot--markup-insert-span close spans))))))
-      (when spans
-        (list outer-beg outer-end spans)))))
+              (push close closes)))))
+      ;; The path is outermost first: openers are in source order,
+      ;; closers in reverse order.  Only our list spines are mutable.
+      (when (or opens closes)
+        (list outer-beg outer-end (nconc (nreverse opens) closes))))))
 
 (defun djot--markup-restore-revealed (keep)
   "Re-hide previously revealed spans except those present in KEEP."
@@ -1165,11 +1160,13 @@ container prefix or indentation, or is nil for an unclosed block."
         (let ((pmin (point-min))
               (pmax (point-max)))
           (dolist (span djot--revealed-spans)
-            (unless (member span keep)
+            (while (and keep (djot--markup-span-before-p (car keep) span))
+              (setq keep (cdr keep)))
+            (unless (equal span (car keep))
               (let ((a (max pmin (car span)))
                     (b (min pmax (cdr span))))
                 (when (and (< a b) (get-text-property a 'djot-conceal))
-                  (put-text-property a b 'invisible 'djot-markup)))))))
+                  (djot--markup-hide-span a b)))))))
     (let ((mbeg (and (markerp djot--reveal-beg)
                      (marker-position djot--reveal-beg)))
           (mend (and (markerp djot--reveal-end)
@@ -1345,10 +1342,15 @@ The closing suffix includes the destination of a link or image."
         (setq djot--revealed-spans nil
               djot--revealed-tick nil)
         (djot--markup-set-bounds nil nil)))
-    (djot--map-buffer-source-blocks
-     start limit
-     (lambda (base data)
-       (djot--font-lock-block base data start limit))))
+    (let ((previous djot--revealed-spans))
+      (djot--map-buffer-source-blocks
+       start limit
+       (lambda (base data)
+         (djot--font-lock-block base data start limit)))
+      (unless (eq previous djot--revealed-spans)
+        (setq djot--revealed-spans
+              (delete-consecutive-dups
+               (sort djot--revealed-spans #'djot--markup-span-before-p))))))
   ;; Faces have already been applied.  Let Font Lock run other keywords.
   nil)
 
