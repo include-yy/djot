@@ -215,7 +215,7 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 ### 读懂反向累积的事件
 
 [`djot--emit-ir-range`](../djot.el#L2803) 按下标递增遍历 IR。遇到段落，看 [`djot--push-paragraph-slices`](../djot.el#L2630)，
-它先 `push` 开头，再让 [`djot--push-inlines`](../djot.el#L4239) 把行内事件压在同一条链表上，最后压入结尾。
+它先 `push` 开头，再让 [`djot--push-inlines`](../djot.el#L4223) 把行内事件压在同一条链表上，最后压入结尾。
 所以读完 `*茶*` 后，临时列表的头部依次是 `end strong`、`str`、`start strong`。
 交付前一次 `nreverse` 就恢复了阅读顺序。
 
@@ -229,11 +229,11 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 列表的两段正文分别是 `[喝 *茶*][r][^n]` 和 `[*茶*][]`。
 前者从后缀直接取键 `r`。后者后缀为空，必须先读出粗体里的文字，才知道要查哪个键。
 
-[`djot--push-inlines`](../djot.el#L4239) 先用 `djot--inline-special-re` 跳过普通文字。
+[`djot--push-inlines`](../djot.el#L4223) 先用 `djot--inline-special-re` 跳过普通文字。
 主循环的 `beg` 和 `len` 分别是当前切片的起点和排他终点，`len` 在子层也用绝对偏移。
 `i` 指向下一个触发字符，`run-start` 记住尚未输出的文字从哪里开始。
 单独解析 `*茶*` 时可以直接找到闭合符。当链接、引号、定界符彼此竞争时，
-[`djot--inline-pairs`](../djot.el#L3755) 才建立这段输入的配对索引。先单独观察一次索引。
+[`djot--inline-pairs`](../djot.el#L3758) 才建立这段输入的配对索引。先单独观察一次索引。
 
 ```elisp
 (let* ((text "[*茶*][]")
@@ -253,24 +253,24 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 “读完这段子串后，回到哪里继续”。
 
 1. **确定配对。** `heads` 保存各类最近的候选开头，`stack` 保存它们的打开次序。
-   [`djot--pair-delimiter`](../djot.el#L3681) 和 [`djot--pair-close-bracket`](../djot.el#L3592) 确认配对后，
-   [`djot--pop-through`](../djot.el#L3541) 撤掉不能跨越本次闭合的候选。试读 `_[bar_](url)`，
+   [`djot--pair-delimiter`](../djot.el#L3684) 和 [`djot--pair-close-bracket`](../djot.el#L3595) 确认配对后，
+   [`djot--pop-through`](../djot.el#L3544) 撤掉不能跨越本次闭合的候选。试读 `_[bar_](url)`，
    第二个下划线先关闭强调，内层 `[` 就失去了与后面 `]` 配对的资格。
-2. **生成事件。** [`djot--inline-read-label`](../djot.el#L3975) 先为链接开头留一个链表单元，
-   [`djot--inline-enter-child`](../djot.el#L4171) 把父层的结束事件、恢复位置和标签上下文压入 `frames`。
+2. **生成事件。** [`djot--inline-read-label`](../djot.el#L3978) 先为链接开头留一个链表单元，
+   [`djot--inline-enter-child`](../djot.el#L4155) 把父层的结束事件、恢复位置和标签上下文压入 `frames`。
    子层只读 `[1,4)`，也就是 `*茶*`，复用同一份索引。
-   [`djot--inline-exit-frame`](../djot.el#L4199) 关闭标签时调用 [`djot--finish-reference`](../djot.el#L3422)，
+   [`djot--inline-exit-frame`](../djot.el#L4183) 关闭标签时调用 [`djot--finish-reference`](../djot.el#L3425)，
    由子事件得到 `茶`，查到 `#茶`，把预留位置填为 `(start link (:href "#茶" :attrs nil))`。
    父层在偏移 7 恢复，跳过整个 `[]` 后缀。
 
 这里的 `nil` 占位只存在于构造中的批次。外部第一次读到这个链接时，地址已经确定。
-想继续追深层嵌套，可看 [`djot--label-text`](../djot.el#L3352) 与 [`djot--resolve-labels`](../djot.el#L3383) 如何让多个
+想继续追深层嵌套，可看 [`djot--label-text`](../djot.el#L3355) 与 [`djot--resolve-labels`](../djot.el#L3386) 如何让多个
 待解析的引用共用一份规范化文字，避免每层都重新拼接。
 
-如果跟读时找不到 `i` 的赋值，展开 [`djot--inline-call-reader`](../djot.el#L4230)。
+如果跟读时找不到 `i` 的赋值，展开 [`djot--inline-call-reader`](../djot.el#L4214)。
 它在首次需要时创建 `djot--istate`。读取器把新位置和待输出的文字写回该对象，
 宏再把它们同步到主循环的局部变量。进入子层则另存一帧
-[`djot--iframe`](../djot.el#L3831)，这样嵌套深度不会变成 Lisp 函数递归深度。
+[`djot--iframe`](../djot.el#L3834)，这样嵌套深度不会变成 Lisp 函数递归深度。
 
 ## 脚注　何时登记，何时输出
 

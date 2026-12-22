@@ -6482,5 +6482,33 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "*[<s:a*]x>")
                  "<p>*[<a href=\"s:a*]x\">s:a*]x</a></p>\n")))
 
+(ert-deftest djot-test-inline-resume-after-closers ()
+  "Resume at the next trigger even across nested slices and a prefix."
+  (let* ((ctx (cdr (djot--block-parse "")))
+         (s "前{-{-a b-} c-} *d*后"))
+    (should (equal (djot-t--parse-inlines s ctx 1 (1- (length s)))
+                   '((start delete nil) (start delete nil)
+                     (str "a b") (end delete) (str " c") (end delete)
+                     (str " ") (start strong nil) (str "d") (end strong)))))
+  (let* ((s "[[x]((a))]((b))")
+         (ctx (cdr (djot--block-parse ""))))
+    (should (equal (djot-t--parse-inlines s ctx 0 (length s))
+                   '((start link (:href "(b)" :attrs nil))
+                     (start link (:href "(a)" :attrs nil)) (str "x")
+                     (end link) (end link))))))
+
+(ert-deftest djot-test-autolink-attribute-spans ()
+  "Keep separate source ranges when attributes attach to an autolink."
+  (let* (spans
+         (obs (djot--make-observer
+               nil (lambda (kind _text _map beg end &rest _)
+                     (push (list kind beg end) spans))))
+         (ctx (cdr (djot--block-parse "" obs)))
+         (events (djot--push-inlines "<s:a>{.x}" ctx nil nil nil nil nil 0)))
+    (should (equal (nreverse spans) '((link 0 5) (attributes 5 9))))
+    (should (equal (nreverse events)
+                   '((start link (:href "s:a" :attrs (("class" . "x"))))
+                     (str "s:a") (end link))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

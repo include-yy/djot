@@ -44,6 +44,9 @@
     (brackets         80 djot--inline-pairs)
     (link-drafts      80 djot--inline-pairs)
     (nested-targets  500 djot--inline-pairs)
+    (nested-deletes  512 djot--push-inlines)
+    (nested-links   1024 djot--push-inlines)
+    (nested-urls    1024 djot--scan-destination)
     (target-labels   250 djot--scan-destination)
     (target-parens   500 djot--scan-destination)
     (nested-spans    250 djot--inline-pairs)
@@ -121,6 +124,12 @@
      (concat "[x](" (make-string n ?\() "[a][]" (make-string (1+ n) ?\))))
     ('nested-targets
      (concat (djot-bench--repeat n "[a](") "b" (make-string n ?\))))
+    ('nested-deletes
+     (concat (djot-bench--repeat n "{-") "a" (djot-bench--repeat n " b-}")))
+    ('nested-links
+     (concat (make-string n ?\[) "a" (djot-bench--repeat n "](u) b")))
+    ('nested-urls
+     (concat (make-string n ?\[) "x" (djot-bench--repeat n "]((a))")))
     ('nested-spans
      (concat (make-string n ?\[) "text" (djot-bench--repeat n "]{.note}")))
     ('nested-braces

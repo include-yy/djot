@@ -1249,6 +1249,41 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
             (should (equal (nreverse events) (list (list 'str text))))))
         (should (<= calls 3))))))
 
+(ert-deftest djot-invariants-inline-search-distance ()
+  "Returning to outer slices must not rescan the same long suffix."
+  (let ((search (symbol-function 'string-match-p))
+        (ctx (cdr (djot--block-parse "")))
+        (n 64))
+    (dolist (pair '(("{-" " b-}") ("[" "](u) b") ("[" "]((a))")))
+      (let* ((text (concat (apply #'concat (make-list n (car pair))) "x"
+                           (apply #'concat (make-list n (cadr pair)))))
+             (distance 0))
+        ;; Count skipped characters on the input, independent of timing.
+        (cl-letf (((symbol-function 'string-match-p)
+                   (lambda (re str &optional start)
+                     (let ((hit (funcall search re str start)))
+                       (when (eq str text)
+                         (cl-incf distance (- (or hit (length str))
+                                              (or start 0))))
+                       hit))))
+          (djot--push-inlines text ctx nil))
+        (ert-info ((format "Nested %S" pair))
+          (should (<= distance (* 4 (length text)))))))))
+
+(ert-deftest djot-invariants-missing-attribute-closer ()
+  "Stop trying attribute groups after ruling out a closing brace."
+  (let* ((text (apply #'concat (make-list 64 "{a=x ")))
+         (ctx (cdr (djot--block-parse "")))
+         (parse (symbol-function 'djot--parse-attrs-at))
+         (calls 0))
+    (cl-letf (((symbol-function 'djot--parse-attrs-at)
+               (lambda (&rest args)
+                 (cl-incf calls)
+                 (apply parse args))))
+      (should (equal (djot--push-inlines text ctx nil)
+                     (list (list 'str text)))))
+    (should (<= calls 1))))
+
 (ert-deftest djot-invariants-unused-label-text ()
   "Without lookup keys, an unresolved link needs no temporary label."
   (let* ((n 32)

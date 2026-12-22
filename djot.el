@@ -3220,11 +3220,14 @@ Reject trailing whitespace and leave explicit closers to the index."
 Use PAIRS to keep note labels literal, including their escapes.
 Other inline markup stays in the URL and does not emit events."
   (let ((i start) parts hit)
+    ;; The confirmed closing ) at END bounds the search.  Inner
+    ;; parentheses stay in the target like any other literal character.
     (while (and i (< i end)
-                (setq hit (string-match-p "[\\`<{[]" str i))
+                (setq hit (string-match-p "[\\`)<{[]" str i))
                 (< hit end))
       (setq i (1+ hit))
       (pcase (aref str hit)
+        (?\) (setq i (djot--run-end str i end ?\))))
         (?\[
          (when (and (< i end) (= (aref str i) ?^))
            ;; A reference key can also start with [^.  Only a
@@ -4064,6 +4067,7 @@ NESTED, LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry scanner state."
          (marker (and (< (1+ i) len) (aref str (1+ i))))
          (pair (djot--delimiter-event-pair marker))
          (entry (or (and (not (djot--istate-pairs st)) (not pair)
+                         (not (djot--istate-no-rbrace st))
                          (djot--parse-consecutive-attrs str i len))
                     (and (or (djot--istate-pairs st)
                              (memq marker '(?' ?\"))
@@ -4145,26 +4149,6 @@ NESTED, LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry scanner state."
       (djot--obs-inline (djot--istate-in-fn st) (djot--istate-smap st)
                         (caar events) str i resume)
       (djot--inline-save-state st resume run-start chunks events))))
-
-(defun djot--inline-read-autolink (st i run-start chunks events)
-  "Handle autolink `<https://...>' or `<a@b.c>' at I in ST."
-  (let ((str (djot--istate-str st))
-        (len (djot--istate-len st)))
-    (if (djot--match-autolink str i len)
-        (let* ((target (match-string 1 str))
-               (next-i (match-end 0))
-               (is-email (not (string-search ":" target)))
-               (href (if is-email (concat "mailto:" target) target)))
-          (djot--flush-text run-start i str chunks events)
-          (djot--obs-inline (djot--istate-in-fn st) (djot--istate-smap st)
-                            'link str i next-i (1+ i) (1- next-i))
-          (push (list 'start 'link (list :href href :attrs nil)) events)
-          (push (list 'str target) events)
-          (push '(end link) events)
-          (setq i next-i))
-      (unless run-start (setq run-start i))
-      (setq i (1+ i)))
-    (djot--inline-save-state st i run-start chunks events)))
 
 ;;;; Inline parser: Nested slices and dispatch
 
@@ -4249,18 +4233,18 @@ Nested slices share one delimiter index and an explicit stack of frames."
          ;; Each frame uses absolute offsets in STR for [beg, len).
          (len (or end full-len))
          (special-re djot--inline-special-re)
-         first-hit)
+         next-hit)
     (cond
      ((>= beg len) events)
-     ((or (null (setq first-hit (string-match-p special-re str beg)))
-          (>= first-hit len))
+     ((or (null (setq next-hit (string-match-p special-re str beg)))
+          (>= next-hit len))
       (cons (list 'str (if (and (eq beg 0) (eq len full-len))
                            str
                          (substring str beg len)))
             events))
      (t
-      (let* ((i first-hit)
-             (run-start (and (> first-hit beg) beg))
+      (let* ((i next-hit)
+             (run-start (and (> next-hit beg) beg))
              (chunks nil)
              (obs (and smap (djot--ctx-observer ctx)))
              (in-fn (and obs (djot--observer--on-inline obs)))
@@ -4370,9 +4354,21 @@ Nested slices share one delimiter index and an explicit stack of frames."
                    (unless run-start (setq run-start i))
                    (setq i (1+ i)))))
               (?<
-               (djot--inline-call-reader
-                st (djot--make-istate str ctx beg len in-fn ref-fn smap)
-                djot--inline-read-autolink i run-start chunks events))
+               (if (djot--match-autolink str i len)
+                   (let* ((target (match-string 1 str))
+                          (after (match-end 0))
+                          (href (if (string-search ":" target) target
+                                  (concat "mailto:" target))))
+                     (djot--flush-text run-start i str chunks events)
+                     (djot--obs-inline in-fn smap 'link str i after
+                                       (1+ i) (1- after))
+                     (push (list 'start 'link (list :href href :attrs nil))
+                           events)
+                     (push (list 'str target) events)
+                     (push '(end link) events)
+                     (setq i after))
+                 (unless run-start (setq run-start i))
+                 (setq i (1+ i))))
               (_
                (unless run-start (setq run-start i))
                (setq i (1+ i)))))
@@ -4382,10 +4378,14 @@ Nested slices share one delimiter index and an explicit stack of frames."
           ;; Skip plain text, finishing as many enclosing slices as end here.
           (while (progn
                    (when (< i len)
-                     (let ((hit (string-match-p special-re str i)))
-                       (unless (and hit (eq hit i))
-                         (unless run-start (setq run-start i))
-                         (setq i (if (and hit (< hit len)) hit len)))))
+                     ;; The cursor only moves forward.  Reuse a hit beyond
+                     ;; this slice when resuming its parent or a run gap.
+                     (when (< next-hit i)
+                       (setq next-hit (or (string-match-p special-re str i)
+                                          full-len)))
+                     (when (< i next-hit)
+                       (unless run-start (setq run-start i))
+                       (setq i (min next-hit len))))
                    (and frames (>= i len)))
             (djot--flush-text run-start len str chunks events)
             (djot--inline-exit-frame
