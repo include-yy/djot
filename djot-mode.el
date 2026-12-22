@@ -2498,23 +2498,25 @@ NODE is a source-path entry of type `link-definition',
                          (pcase type
                            ('heading (concat "#" key))
                            ('footnote-definition (concat "[^" key "]"))
-                           (_ key)))))
+                           (_ (propertize key 'djot--xref-kind 'reference))))))
        :stop-fn (lambda () found)
        :unused-notes t)
       found)))
 
 (defun djot--xref-ref-mode (identifier)
-  "Return `(MODE . WANT)' describing xref reference search for IDENTIFIER."
-  (cond
-   ((and (string-prefix-p "[^" identifier)
-         (string-suffix-p "]" identifier)
-         (> (length identifier) 3))
-    (cons 'footnote (djot--normalize-ref (substring identifier 2 -1))))
-   ((and (string-prefix-p "#" identifier)
-         (> (length identifier) 1))
-    (cons 'anchor (djot--decode-link (substring identifier 1))))
-   (t
-    (cons 'link (djot--normalize-ref identifier)))))
+  "Return (MODE . WANT) describing a reference search for IDENTIFIER."
+  (let ((kind (get-text-property 0 'djot--xref-kind identifier)))
+    (cond
+     ((eq kind 'reference) (cons 'link identifier))
+     ((and (not (eq kind 'inline))
+           (string-prefix-p "[^" identifier)
+           (string-suffix-p "]" identifier)
+           (> (length identifier) 3))
+      (cons 'footnote (djot--normalize-ref (substring identifier 2 -1))))
+     ((and (string-prefix-p "#" identifier) (> (length identifier) 1))
+      (cons 'anchor (djot--decode-link (substring identifier 1))))
+     ((eq kind 'inline) (cons 'url identifier))
+     (t (cons 'link (djot--normalize-ref identifier))))))
 
 (defun djot--xref-event-url (ev)
   "Return the effective link or image destination URL of opener event EV."
@@ -2525,19 +2527,21 @@ NODE is a source-path entry of type `link-definition',
         (or (cdr (assoc "href" (plist-get meta :attrs)))
             (plist-get meta :href))))))
 
-(defun djot--xref-inline-key (type text beg end from to ctx)
-  "Return normalized reference key for TYPE in TEXT[BEG..END) or nil.
-FROM..TO bounds the label text; CTX supplies heading-ID normalization."
-  (when (and (memq type '(link image)) (< beg end) (/= (aref text beg) ?<))
-    (let* ((pairs (djot--inline-pairs text beg end))
-           (suffix (djot--label-suffix text (1+ to) end pairs
-                                       (eq type 'image))))
-      (when (and suffix (eq (djot--suffix-kind suffix) 'reference))
-        (let* ((label (or (djot--suffix-target suffix)
-                          (djot--heading-id-text
-                           (substring text from to) ctx)))
-               (key (djot--normalize-ref label)))
-          (unless (string-empty-p key) key))))))
+(defun djot--xref-inline-name (type text beg end from to ctx)
+  "Read an autolink or reference name from an inline observer callback.
+TYPE spans BEG..END of TEXT with label FROM..TO.  CTX supplies the
+visible text of a collapsed reference, or nil to skip reference keys.
+Direct URLs and footnotes come from the reference observer."
+  (when (memq type '(link image))
+    (cond
+     ((eq (aref text beg) ?<)
+      (djot--link-extract-suffix type text beg end from to))
+     ((and ctx (eq (aref text (1+ to)) ?\[))
+      (pcase (djot--link-extract-suffix type text beg end from to)
+        (`(reference . ,target)
+         (let ((label (or target (djot--heading-id-text
+                                  (substring text from to) ctx))))
+           (cons 'reference (djot--normalize-ref label)))))))))
 
 (defun djot--xref-references (identifier)
   "Return sorted buffer positions referencing IDENTIFIER in the full buffer.
@@ -2545,45 +2549,51 @@ IDENTIFIER uses `[^name]' for footnotes, `#id' for document anchors, a
 normalized label for reference links and images, or a direct URL."
   (when (and (stringp identifier) (not (string-empty-p identifier)))
     (pcase-let* ((`(,mode . ,want) (djot--xref-ref-mode identifier))
-                 (ctx nil)
-                 (ref-hits nil)
-                 (url-hits nil))
-      (djot--scan-document
-       :init-ctx (lambda (c) (setq ctx c))
-       :on-inline
-       (when (eq mode 'link)
-         (lambda (type text smap beg end from to)
-           (when (equal (djot--xref-inline-key type text beg end from to ctx)
-                        want)
-             (when-let* ((a (djot--slice-map-pos smap beg)))
-               (push (1+ a) ref-hits)))))
-       :on-ref
-       (lambda (_text smap beg end cell)
-         (when-let* ((a (and (< beg end) (djot--slice-map-pos smap beg)))
-                     (ev (car cell)))
-           (pcase mode
-             ('footnote
-              (when (and (eq (car ev) 'footnote-ref)
-                         (equal (cadr ev) want))
-                (push (1+ a) ref-hits)))
-             ('anchor
-              (when-let* (((eq (cadr ev) 'link))
-                          (url (djot--xref-event-url ev))
-                          ((stringp url))
-                          ((> (length url) 1))
-                          ((eq (aref url 0) ?#))
-                          ((equal (djot--decode-link (substring url 1)) want)))
-                (push (1+ a) ref-hits)))
-             ('link
-              (when (equal (djot--xref-event-url ev) identifier)
-                (push (1+ a) url-hits))))))
-       :unused-notes t)
-      (let ((hits (if (or (not (eq mode 'link))
-                          ref-hits
-                          (gethash want (djot--ctx-links ctx)))
-                      ref-hits
-                    url-hits)))
-        (cl-delete-duplicates (sort hits #'<))))))
+                 (ctx nil) (ref-hits nil) (url-hits nil) (pending nil))
+      (cl-labels
+          ((record (pos ev)
+             (pcase mode
+               ('footnote
+                (when (and (eq (car ev) 'footnote-ref) (equal (cadr ev) want))
+                  (push pos ref-hits)))
+               ('anchor
+                (when-let* ((_ (eq (cadr ev) 'link))
+                            (url (djot--xref-event-url ev))
+                            (_ (string-prefix-p "#" url))
+                            (_ (equal (djot--decode-link (substring url 1))
+                                      want)))
+                  (push pos ref-hits)))
+               (_
+                (when (equal (djot--xref-event-url ev) identifier)
+                  (push pos url-hits))))))
+        (djot--scan-document
+         :init-ctx (when (eq mode 'link) (lambda (c) (setq ctx c)))
+         :on-inline
+         (when (memq mode '(link url))
+           (lambda (type text smap beg end from to)
+             (pcase (djot--xref-inline-name type text beg end from to ctx)
+               (`(reference . ,key)
+                (when (equal key want)
+                  (push (1+ (djot--slice-map-pos smap beg)) ref-hits)))
+               (`(inline . ,url)
+                (when (equal url identifier)
+                  (push (1+ (djot--slice-map-pos smap beg)) url-hits))))))
+         :on-ref
+         (lambda (_text smap beg _end cell)
+           (let ((pos (1+ (djot--slice-map-pos smap beg))))
+             (if (car cell)
+                 (record pos (car cell))
+               ;; A formatted implicit label fills its opener on exit.
+               (push (cons pos cell) pending))))
+         :unused-notes t)
+        (dolist (item pending) (record (car item) (cadr item))))
+      (let ((hits (cond
+                   ((eq mode 'url) url-hits)
+                   ((or (not (eq mode 'link)) ref-hits
+                        (gethash want (djot--ctx-links ctx)))
+                    ref-hits)
+                   (t url-hits))))
+        (delete-consecutive-dups (sort hits #'<))))))
 
 (defun djot--xref-backend ()
   "Return the Djot xref backend in `djot-mode' and derived modes."
@@ -2638,36 +2648,34 @@ normalized label for reference links and images, or a direct URL."
                              summary)
                            (xref-make-file-location file line col)))))))))))))
 
-(defun djot--xref-identifier-from-node (node)
-  "Extract a readable identifier string for link/image/footnote NODE."
-  (save-match-data
-    (let* ((type (plist-get node :type))
-           (beg (plist-get node :beg))
-           (end (plist-get node :end))
-           (open (plist-get node :open))
-           (close (plist-get node :close))
-           (label (and open close (<= (cdr open) (car close))
-                       (buffer-substring-no-properties (cdr open) (car close))))
-           (suffix (and close (buffer-substring-no-properties
-                               (car close) (cdr close)))))
-      (cond
-       ((and (eq type 'footnote-ref) label)
-        (concat "[^" label "]"))
-       ((and open (eq (char-after beg) ?<) label)
-        label)
-       ((and suffix
-             (string-match "\\`\\](\\(\\(?:\\\\.\\|[^)\n]\\)*\\))" suffix)
-             (not (string-empty-p (match-string 1 suffix))))
-        (match-string 1 suffix))
-       ((and suffix (string-match "\\`\\]\\[\\([^]\n]+\\)\\]" suffix))
-        (match-string 1 suffix))
-       ((and suffix (string-prefix-p "][]" suffix) label)
-        (let* ((ctx (djot--make-ctx :links (make-hash-table :test #'equal)))
-               (plain (djot--normalize-ref (djot--heading-id-text label ctx))))
-          (if (string-empty-p plain) (string-trim label) plain)))
-       ((and label (not (string-empty-p (string-trim label))))
-        (string-trim label))
-       (t (buffer-substring-no-properties beg end))))))
+(defun djot--xref-identifier-from-node (node block)
+  "Read the kind and identifier of NODE from its enclosing BLOCK.
+Use the logical text and raw position map, including in a quoted
+continuation or an escaped table cell."
+  (let* ((base (plist-get block :beg))
+         (pos (- (plist-get node :beg) base))
+         (type (plist-get node :type))
+         ctx name
+         (on-inline
+          (lambda (kind text smap beg end from to)
+            (when (and (eq kind type) (= pos (djot--slice-map-pos smap beg)))
+              (setq name (djot--xref-inline-name
+                          kind text beg end from to ctx)))))
+         (on-ref
+          (lambda (_text smap beg _end cell)
+            ;; An explicit or collapsed key takes priority over its URL.
+            (when (and (not name) (= pos (djot--slice-map-pos smap beg)))
+              (let ((ev (car cell)))
+                (setq name
+                      (if (eq (car ev) 'footnote-ref)
+                          (cons 'footnote (concat "[^" (cadr ev) "]"))
+                        (cons 'inline (djot--xref-event-url ev))))))))
+         (obs (djot--make-observer nil on-inline nil on-ref))
+         (parser (djot--edit-parser base (plist-get block :end) obs)))
+    (setq ctx (djot-parser--ctx parser))
+    (while (and (not name) (djot-parser-next parser)))
+    (unless name (djot--navigation-unused-notes parser obs))
+    name))
 
 (cl-defmethod xref-backend-identifier-at-point ((_backend (eql djot)))
   "Return the Djot link, footnote or definition identifier at point, or nil."
@@ -2683,11 +2691,13 @@ normalized label for reference links and images, or a direct URL."
            ((memq type '(link-definition heading)) (setq def-node item)))))
       (cond
        (node
-        (let ((id (djot--xref-identifier-from-node node)))
-          (when (and id (not (string-empty-p id)))
-            (propertize id 'djot--xref
-                        (list (current-buffer) pos
-                              (buffer-chars-modified-tick))))))
+        (when-let* ((name (save-match-data
+                            (djot--xref-identifier-from-node node (car path))))
+                    (id (cdr name))
+                    (_ (not (string-empty-p id))))
+          (propertize id 'djot--xref-kind (car name)
+                      'djot--xref (list (current-buffer) pos
+                                        (buffer-chars-modified-tick)))))
        (t
         (let ((tail (car (last path))))
           (when (and (null def-node)

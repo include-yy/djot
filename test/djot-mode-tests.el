@@ -2143,6 +2143,75 @@
           (should (= (length refs) 3))))
       (should (equal events saved)))))
 
+(ert-deftest djot-mode-test-xref-target-syntax ()
+  "Use the parsed name or destination from either end of a link."
+  (dolist (case '(("[x](a(b)c)" "[y](a(b)c)" "a(b)c")
+                  ("[x](a\\)b)" "![y](a\\)b)" "a)b")
+                  ("[x](a\nb)" "[y](ab)" "ab")
+                  ("[x][a\nb]" "[y][a b]" "a b")
+                  ("> [x][a\n> b]" "[y][a b]" "a b")
+                  ("> [a\n> *b*][]" "![y][a b]" "a b")
+                  ("<user@example.org>" "<user@example.org>"
+                   "mailto:user@example.org")
+                  ("<https://e.org/a>" "[y](https://e.org/a)"
+                   "https://e.org/a")
+                  ("|[x](a\\|b)|" "[y](a|b)" "a|b")
+                  ("[x](a){href=b}" "[y](b)" "b")))
+    (with-temp-buffer
+      (let* ((first (car case)) (second (cadr case)) (want (nth 2 case))
+             (a (1+ (string-match-p "[<[]" first)))
+             (b (+ (length first) 3)))
+        (insert first "\n\n" second "\n\n`" second "`\n\n[a b]: /url\n")
+        (djot-mode)
+        (dolist (pos (list (1+ a) (1+ b) (+ b (length second) -1)))
+          (goto-char pos)
+          (string-match "a" "ab")
+          (let ((id (xref-backend-identifier-at-point 'djot)))
+            (should (equal (match-data) '(0 1)))
+            (should (equal id want))
+            (should (equal (djot-mode-test--xref-positions
+                            (xref-backend-references 'djot id))
+                           (list a b)))))))))
+
+(ert-deftest djot-mode-test-xref-deferred-and-direct ()
+  "Resolve deferred openers after the label and keep URL and key distinct."
+  (with-temp-buffer
+    (insert "# A\n\n[*A*][] [A][] [x](#A)\n\n"
+            "[direct](target) [named][target]\n\n[target]: /u\n")
+    (djot-mode)
+    (goto-char 1)
+    (let* ((heading (xref-backend-identifier-at-point 'djot))
+           (refs (xref-backend-references 'djot heading)))
+      (should (equal heading "#A"))
+      (should (equal (djot-mode-test--xref-positions refs) '(6 14 20))))
+    (dolist (word '("direct" "named"))
+      (goto-char 1)
+      (search-forward word)
+      (let* ((beg (1- (match-beginning 0)))
+             (id (xref-backend-identifier-at-point 'djot))
+             (refs (xref-backend-references 'djot id)))
+        (should (equal id "target"))
+        (should (equal (djot-mode-test--xref-positions refs) (list beg)))))
+    (goto-char 1)
+    (search-forward "[named]")
+    (let ((beg (match-beginning 0)))
+      (should (equal (djot--xref-references "target") (list beg))))))
+
+(ert-deftest djot-mode-test-xref-anchor-shaped-key ()
+  "A link definition named #A and the heading anchor #A have distinct uses."
+  (with-temp-buffer
+    (insert "# A\n\n[x][#A] [y](#A) [z][A]\n\n[#A]: /url\n")
+    (djot-mode)
+    (dolist (case '(("# A" 14 22) ("[x]" 6) ("[y]" 14 22) ("[#A]:" 6)))
+      (goto-char 1)
+      (search-forward (car case))
+      (backward-char)
+      (let ((id (xref-backend-identifier-at-point 'djot)))
+        (should (equal id "#A"))
+        (should (equal (djot-mode-test--xref-positions
+                        (xref-backend-references 'djot id))
+                       (cdr case)))))))
+
 (ert-deftest djot-mode-test-heading-breadcrumbs ()
   "Report nested section paths via add-log and which-function."
   (require 'add-log)
