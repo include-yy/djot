@@ -1,0 +1,151 @@
+;;; djot-fv-prefix.el --- Check attribute prefixes -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: MIT
+
+;;; Commentary:
+
+;; FV1.2 and FV1.3.  Include stacks that cannot arise from a document.
+;; Feed each stack to the real continuation reader with caching disabled.
+;; A second reader strips one frame at a time from an isolated line and
+;; tests individual visible fences.  Compare the final decision because
+;; a blank line can be rejected either during or after prefix matching.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'ert)
+(require 'djot)
+
+(defconst djot-fv--prefix-frames
+  '((div . 3) (div . 5) (list) (list-item . 1) (list-item . 2)
+    (blockquote) (footnote-def . 1))
+  "Frame kinds with fence widths or required indentation.")
+
+(defun djot-fv--prefix-words (alphabet limit visit)
+  "Call VISIT for every list of up to LIMIT elements of ALPHABET."
+  (cl-labels ((walk (word n)
+                (funcall visit word)
+                (when (> n 0)
+                  (dolist (letter alphabet)
+                    (walk (cons letter word) (1- n))))))
+    (walk nil limit)))
+
+(defun djot-fv--prefix-visible (frames)
+  "Collect widths visible after entering FRAMES from outside in."
+  (let (widths)
+    (dolist (frame frames widths)
+      (pcase (car frame)
+        ('div (push (cdr frame) widths))
+        ((or 'blockquote 'footnote-def) (setq widths nil))))))
+
+(defun djot-fv--prefix-model (frames widths line)
+  "Return the body offset on LINE under FRAMES and WIDTHS, or nil."
+  (let ((rest line))
+    (while (and rest frames)
+      (let ((frame (pop frames)))
+        (pcase (car frame)
+          ('blockquote
+           ;; A bare marker has no body and cannot start a continuation.
+           (setq rest (and (string-match "\\`[ \t]*>[ \t]" rest)
+                           (substring rest (match-end 0)))))
+          ((or 'list-item 'footnote-def)
+           (let ((spaces (string-match-p "[^ \t]" rest)))
+             (setq rest (and spaces (>= spaces (cdr frame))
+                             (substring rest (cdr frame)))))))))
+    (when (and rest (string-prefix-p " " rest) (string-match-p "[^ \t]" rest))
+      (let ((width (and (string-match "\\`[ \t]*\\(:\\{3,\\}\\)[ \t]*\\'" rest)
+                        (- (match-end 1) (match-beginning 1)))))
+        (unless (and width (cl-some (lambda (w) (<= w width)) widths))
+          (- (length line) (length rest)))))))
+
+(defun djot-fv--prefix-stack (frames)
+  "Build a document stack with FRAMES and an unmatched inner quote."
+  ;; Case D passes only the matching prefix of the open stack.
+  (vconcat (list (djot--make-cframe :kind 'doc))
+           (mapcar (lambda (f)
+                     (djot--make-cframe :kind (car f)
+                                        :extra (and (eq (car f) 'div) (cdr f))
+                                        :min-indent (unless (eq (car f) 'div)
+                                                      (cdr f))))
+                   frames)
+           (list (djot--make-cframe :kind 'blockquote))))
+
+(defun djot-fv--prefix-witness (frames)
+  "Construct a matching prefix for FRAMES, including the deepest stacks."
+  (mapconcat (lambda (f)
+               (pcase (car f)
+                 ('blockquote "\t>\t")
+                 ((or 'list-item 'footnote-def)
+                  (if (= (cdr f) 1) "\t" " \t"))
+                 (_ "")))
+             frames ""))
+
+(defun djot-fv--prefix-line (stack depth frames line eol offset)
+  "Compare STACK up to DEPTH with OFFSET for FRAMES on LINE with EOL."
+  (let* ((lead "前\n {\n")
+         (beg (length lead))
+         (end (+ beg (length line)))
+         (src (concat lead line eol (unless (equal eol "") " x")))
+         (bs (djot--make-bstate :src src :cstack stack :cdepth (length stack)))
+         (cursor (djot--make-attr-src bs beg (1- beg) depth))
+         (col (djot--next-attr-line cursor nil))
+         (got (list col (djot--attr-src-line-end cursor)
+                    (djot--attr-src-next-pos cursor)))
+         (want (if offset
+                   (list (+ beg offset) end (+ end (length eol)))
+                 (list nil (1- beg) beg))))
+    (unless (equal got want)
+      (error "FV1.2 frames=%S src=%S expected=%S got=%S" frames src want got))))
+
+(defun djot-fv--prefix-check (height length-limit)
+  "Check stacks up to HEIGHT and prefix words up to LENGTH-LIMIT.
+Return counts of stacks, fence comparisons and continuation calls."
+  (let (lines (stacks 0) (fences 0) (calls 0))
+    (djot-fv--prefix-words
+     '(" " "\t" ">") length-limit
+     (lambda (word)
+       (let ((prefix (apply #'concat word)))
+         (push prefix lines)
+         (push (concat prefix " x") lines))))
+    (djot-fv--prefix-words
+     djot-fv--prefix-frames height
+     (lambda (frames)
+       (cl-incf stacks)
+       (let* ((stack (djot-fv--prefix-stack frames))
+              (depth (1+ (length frames)))
+              (widths (djot-fv--prefix-visible frames))
+              (minimum (car (djot--attr-context stack depth)))
+              (prefix (djot-fv--prefix-witness frames))
+              (rows lines))
+         (unless (equal minimum (and widths (apply #'min widths)))
+           (error "FV1.3 frames=%S visible=%S min=%S" frames widths minimum))
+         (dolist (w '(3 4 5 6))
+           (let ((expected (cl-some (lambda (n) (<= n w)) widths))
+                 (index (djot--cstack-matching-div stack depth w)))
+             (unless (and (eq expected (>= index 0))
+                          (eq expected (and minimum (<= minimum w))))
+               (error "FV1.3 frames=%S width=%d visible=%S min=%S index=%S"
+                      frames w widths minimum index))
+             (cl-incf fences)))
+         (dolist (tail '(" 中" "\t中" " ::" " :::" " :::: " " :::::\t"
+                         " ::::::" " ::: a"))
+           (push (concat prefix tail) rows))
+         (dolist (line rows)
+           (let ((offset (djot-fv--prefix-model frames widths line)))
+             (dolist (eol '("" "\n" "\r\n"))
+               (djot-fv--prefix-line stack depth frames line eol offset)
+               (cl-incf calls)))))))
+    (list stacks fences calls)))
+
+(ert-deftest djot-fv-prefix-equivalence ()
+  "Check all stacks through depth three, with EOF, LF and CRLF."
+  (should (equal (djot-fv--prefix-check 3 2) '(400 1600 40800))))
+
+(defun djot-fv-prefix-check-full ()
+  "Extend FV1.2 and FV1.3 to four frames and three prefix characters."
+  (let ((counts (djot-fv--prefix-check 4 3)))
+    (should (equal counts '(2801 11204 739464)))
+    (princ (apply #'format "FV1.2/3 stacks=%d fences=%d lines=%d\n" counts))))
+
+(provide 'djot-fv-prefix)
+;;; djot-fv-prefix.el ends here

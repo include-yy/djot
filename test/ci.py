@@ -19,7 +19,8 @@ import check
 REVIEW = "86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1"
 SUITES = ("djot", "djot-html", "djot-incremental", "djot-mode",
           "test/djot-tests", "test/djot-mode-tests", "test/djot-spec",
-          "test/djot-guide", "test/djot-invariants")
+          "test/djot-guide", "test/djot-invariants", "test/djot-fv",
+          "test/djot-fv-prefix", "test/djot-fv-attrs")
 
 
 def lf_files(root):
@@ -28,7 +29,8 @@ def lf_files(root):
     for pattern in ("*.el", "bench/*.el", "bench/*.py", "test/*.el", "test/*.cjs",
                     "test/fixtures/*.json", "test/corpus/*.py", "test/corpus/*.el",
                     "test/corpus/*.cjs", "test/corpus/*.rs", "test/corpus/*.html",
-                    "test/*.py", "spec/*.py", "spec/clarifications/*.test",
+                    "test/*.py", "test/lean/*.lean", "test/lean/lean-toolchain",
+                    "spec/*.py", "spec/clarifications/*.test",
                     ".github/workflows/ci.yml", "LICENSE"):
         yield from root.glob(pattern)
 
@@ -114,7 +116,7 @@ def main():
                       "test/corpus/render.el", "test/corpus/tri-render.el",
                       "test/corpus/matklad.el"])
         files += sorted(str(f.relative_to(ROOT)) for f in (ROOT / "bench").glob("*.el"))
-        if run("strict compilation", [*emacs, "--eval",
+        if run("strict compilation", [*emacs, "-L", "test", "--eval",
                "(setq byte-compile-warnings t byte-compile-error-on-warn t)",
                "-f", "batch-byte-compile", *files]):
             ert("elc")

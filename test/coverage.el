@@ -164,7 +164,8 @@
     (load-file "djot-html.el")
     (djot-cov--load "djot-incremental.el")
     (load-file "djot-mode.el")
-    (dolist (suite '("tests" "mode-tests" "spec" "guide" "invariants"))
+    (dolist (suite '("tests" "mode-tests" "spec" "guide" "invariants"
+                     "fv" "fv-prefix" "fv-attrs"))
       (load-file (format "test/djot-%s.el" suite)))
     (setq djot-cov--sites (nreverse djot-cov--sites))
     (let* ((loaded djot-cov--hits)

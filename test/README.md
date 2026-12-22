@@ -39,6 +39,9 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [release.py](release.py)、[djot-package.el](djot-package.el) | 完整可复现 | CI 在临时目录先核对源码直载与主模式快捷键，再打包安装，检查生成的自动加载入口。单独运行 `python -B test/release.py --output scratch/release-check` 需使用新输出路径。 |
 | [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.md#验证修改)分别验证源码及字节码。 |
 | [djot-invariants.el](djot-invariants.el) | 完整可复现 | 同一套 ERT 检查 IR、事件与坐标、快慢路径、旧快照、编辑历史和深度边界。 |
+| [djot-fv.el](djot-fv.el) | 完整可复现 | FV0 的独立种子流、重放、按失败类别缩减及自测。 |
+| [djot-fv-prefix.el](djot-fv-prefix.el) | 完整可复现 | FV1 逐帧与压缩前缀对照。扩展运行 `djot-fv-prefix-check-full`。 |
+| [djot-fv-attrs.el](djot-fv-attrs.el) | 完整可复现 | FV1 续行历史穷举、启用与禁用失败缓存的差分。扩展运行 `djot-fv-attr-check-full`。 |
 | [djot-guide.el](djot-guide.el)、[fixtures/guide-differences.json](fixtures/guide-differences.json) | 完整可复现 | [内置指南](../spec/djot/doc/syntax.html)的 74 个示例。CI 设置 `DJOT_GUIDE_STRICT=1`，要求全部匹配。 |
 | [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、107、194 例，另核对七份整篇文档摘要。 |
 
@@ -46,6 +49,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 
 | 文件 | 级别 | 输入、入口及预期 |
 |---|---|---|
+| [lean/AttrCache.lean](lean/AttrCache.lean)、[lean/lean-toolchain](lean/lean-toolchain) | 完整可复现 | FV1 的可选 Lean 4 证明和版本。见[模型前提与复现](../docs/formal-verification.md#lean-模型的前提与复现)。常规离线 CI 无需 Lean。 |
 | [coverage.el](coverage.el) | 完整可复现 | `emacs -Q --batch -l test/coverage.el -f djot-cov-run` 从源码插桩，要求 ERT 无意外失败。见[覆盖口径](corpus/tri_diff.md#源码覆盖率)。 |
 | [differential.cjs](differential.cjs) | 完整可复现 | 由 `djot-spec-differential` 调用 Node.js 生成 HTML 对照，输入由脚本和边界样本构造。常规 CI 排除此项。 |
 
