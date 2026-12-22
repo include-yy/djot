@@ -239,7 +239,7 @@ Full `defsubst' interception applies when `djot.el' is interpreted."
          (cstack (make-vector 16 nil))
          (bs (djot--make-bstate
               :src src :len len :cstack cstack :cdepth 1
-              :line-no 0 :next-pos 0 :used-ids used-ids :note-depth 0
+              :next-pos 0 :used-ids used-ids :note-depth 0
               :multibyte-p mb :no-lf no-lf :observer nil))
          (pos 0))
     (aset cstack 0 doc)
@@ -252,8 +252,7 @@ Full `defsubst' interception applies when `djot.el' is interpreted."
              (next-pos (if nl (1+ nl) len)))
         (setf (djot--bstate-next-pos bs) next-pos)
         (djot--pass1-process-line bs pos line-end)
-        (setq pos (djot--bstate-next-pos bs))
-        (setf (djot--bstate-line-no bs) (1+ (djot--bstate-line-no bs)))))
+        (setq pos (djot--bstate-next-pos bs))))
     (djot--pass1-unwind-to bs 1)
     (when-let* ((nested (djot--fn-scope-nested doc-scope)))
       (djot--pass1-merge-notes nested notes nil))
