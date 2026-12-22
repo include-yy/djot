@@ -1111,6 +1111,82 @@ Return `(ok . LOCAL-HITS)' on success or an error string."
              collect (cons (djot-block-at-point)
                            (djot-source-path-at-point)))))
 
+(defun djot-inv--edit-snapshot ()
+  "Check a small document against a cold buffer and retain its events."
+  (let* ((source (buffer-substring-no-properties (point-min) (point-max)))
+         (events (djot-buffer-events))
+         (print-level nil) (print-length nil)
+         (saved (prin1-to-string events))
+         (paths (djot-inv--all-positions)))
+    (with-temp-buffer
+      (insert source)
+      (should (equal events (djot-parse source)))
+      (should (equal (djot-events-to-html events) (djot-render-html source)))
+      (djot-incremental-mode 1)
+      (should (equal paths (djot-inv--all-positions))))
+    (cons events saved)))
+
+(defun djot-inv--check-snapshots (history)
+  "Verify that later edits have not changed the event snapshots in HISTORY."
+  (let ((print-level nil) (print-length nil))
+    (dolist (old history)
+      (should (equal (prin1-to-string (car old)) (cdr old))))))
+
+(ert-deftest djot-invariants-heading-release-id ()
+  "A unique heading ID may have been skipped by a different slug counter."
+  (dolist (doc '("# a-1\n\n# a\n\n# a\n"
+                 "# s-1\n\n# !\n\n# !\n"
+                 "# a-2\n\n{#a-1}\n\n# a\n\n# a\n"
+                 "# a-1\n\n{#a}\nBody\n\n# a\n"
+                 "{#fixed}\n# a-1\n\n# a\n\n# a\n"
+                 "# a-1\n\n{#a-1}\n\n# a\n\n# a\n"
+                 "# Section-12\n\n# Other\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-incremental-mode 1)
+      (let* ((old (djot-inv--edit-snapshot)) (cache djot--edit-cache))
+        (goto-char 1)
+        (search-forward "# ")
+        (end-of-line)
+        (insert "b")
+        (djot-inv--check-snapshots (list old (djot-inv--edit-snapshot)))
+        (when (string-prefix-p "# Section" doc)
+          (should (eq cache djot--edit-cache)))))))
+
+(ert-deftest djot-invariants-heading-join-reference ()
+  "Introducing ][ across paragraphs must honor any earlier alias changes."
+  (dolist (prefix '("" "{#fixed}\n"))
+    (dolist (first '(join rename))
+      (dolist (middle '(nil t))
+        (with-temp-buffer
+          (insert prefix "# A\n\n[A]\n\n[]")
+          (djot-incremental-mode 1)
+          (let ((history (list (djot-inv--edit-snapshot))))
+            (dolist (step (if (eq first 'join) '(join rename) '(rename join)))
+              (goto-char 1)
+              (if (eq step 'join)
+                  (progn (search-forward "[A]") (delete-char 2))
+                (search-forward "# A")
+                (insert "B"))
+              ;; Do not refresh the pending edit on the delayed path.
+              (when (or middle (not (eq step first)))
+                (push (djot-inv--edit-snapshot) history)))
+            (should (equal (buffer-string) (concat prefix "# AB\n\n[A][]")))
+            (djot-inv--check-snapshots history)))))))
+
+(ert-deftest djot-invariants-heading-line-end ()
+  "A carriage return is heading text unless followed by a line feed."
+  (dolist (suffix '("\r" "\n" "\r\n"))
+    (with-temp-buffer
+      (insert "# A")
+      (djot-incremental-mode 1)
+      (let ((history (list (djot-inv--edit-snapshot))))
+        (insert suffix)
+        (push (djot-inv--edit-snapshot) history)
+        (delete-char -1)
+        (push (djot-inv--edit-snapshot) history)
+        (djot-inv--check-snapshots history)))))
+
 (ert-deftest djot-invariants-edit-history ()
   "Compare a mixed edit history with independent fresh parses at each step."
   (with-temp-buffer
@@ -1121,29 +1197,15 @@ Return `(ok . LOCAL-HITS)' on success or an error string."
           (this-command nil) (last-command nil)
           history previous local rebuilt)
       (cl-labels
-          ((check-history ()
-             (dolist (old history)
-               (should (equal (prin1-to-string (car old)) (cdr old)))))
-           (check (step)
+          ((check (step)
              (ert-info ((format "After %s: %S" step (buffer-string)))
-               (let* ((source (buffer-substring-no-properties
-                               (point-min) (point-max)))
-                      (events (djot-buffer-events))
-                      (cache djot--edit-cache)
-                      (saved (prin1-to-string events))
-                      (paths (djot-inv--all-positions)))
-                 (when previous
-                   (if (eq previous cache) (setq local t) (setq rebuilt t)))
-                 (setq previous cache)
-                 (push (cons events saved) history)
-                 (with-temp-buffer
-                   (insert source)
-                   (should (equal events (djot-parse source)))
-                   (should (equal (djot-events-to-html events)
-                                  (djot-render-html source)))
-                   (djot-incremental-mode 1)
-                   (should (equal paths (djot-inv--all-positions))))
-                 (check-history))))
+               (push (djot-inv--edit-snapshot) history)
+               (when previous
+                 (if (eq previous djot--edit-cache)
+                     (setq local t)
+                   (setq rebuilt t)))
+               (setq previous djot--edit-cache)
+               (djot-inv--check-snapshots history)))
            (find-text (text)
              (goto-char (point-min))
              (search-forward text)))
@@ -1178,7 +1240,7 @@ Return `(ok . LOCAL-HITS)' on success or an error string."
         (check 'redo)
         (should (and local rebuilt))
         (djot-incremental-mode -1)
-        (check-history)))))
+        (djot-inv--check-snapshots history)))))
 
 (ert-deftest djot-invariants-retained-endnotes ()
   "Keep shared references and queued note bodies stable after buffer death."

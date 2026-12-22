@@ -170,13 +170,6 @@ edit may have changed heading link aliases while no `][' existed), or t
   "Return 0-based offset after the line ending [BEG, END) in SRC of SLEN."
   (djot--str-line-after src (max beg (1- end)) slen))
 
-(defsubst djot--str-trim-cr (str)
-  "Return STR without a single trailing carriage return."
-  (let ((len (length str)))
-    (if (and (> len 0) (= (aref str (1- len)) ?\r))
-        (substring str 0 (1- len))
-      str)))
-
 (defsubst djot--buf-trim-cr (beg end)
   "Return END minus 1 if BEG..END ends with CR, else END."
   (if (and (> end beg) (eq (char-before end) ?\r)) (1- end) end))
@@ -963,13 +956,13 @@ Callers must update `djot--cache-tick' before calling this function."
               (+ (djot--damage-shift state) delta))))))
 
 (defun djot--edit-after-invalidate
-    (cache pending beg end old-length delta tick matched)
-  "Invalidate CACHE after a non-local replacement BEG..END of OLD-LENGTH.
-PENDING, DELTA, TICK and MATCHED come from `djot--edit-after'."
-  (let ((span (djot--cache-span cache))
-        (slot (and pending (djot--edit-pending-slot pending))))
+    (cache beg end old-length delta tick keep-span inconsistent)
+  "Invalidate CACHE after a change of OLD-LENGTH at BEG..END.
+KEEP-SPAN allows a prose retry with DELTA and TICK.  INCONSISTENT
+notifications also invalidate the accumulated repaint bounds."
+  (let ((span (djot--cache-span cache)))
     (setf (djot--cache-span cache)
-          (when (and matched (not slot))
+          (when keep-span
             (if span
                 (djot--make-span
                  tick (djot--span-beg span) (djot--span-end span)
@@ -979,13 +972,12 @@ PENDING, DELTA, TICK and MATCHED come from `djot--edit-after'."
           (djot--cache-result cache) nil))
   (when (djot--cache-damage cache)
     ;; A contradictory pair cannot bound the affected text either.
-    (if (and pending (not matched))
+    (if inconsistent
         (setf (djot--cache-damage cache) nil)
       (djot--edit-note-change cache beg end delta nil nil))))
 
-(defun djot--edit-after-local (cache pending beg end delta tick introduced-ref)
-  "Apply a validated local edit in CACHE for PENDING at BEG..END.
-DELTA, TICK and INTRODUCED-REF describe the edit."
+(defun djot--edit-after-local (cache pending beg end delta tick)
+  "Apply the local edit in CACHE for PENDING at BEG..END with DELTA and TICK."
   (let* ((index (djot--cache-index cache))
          (blocks (djot--cache-blocks cache))
          (slot (djot--edit-pending-slot pending))
@@ -995,8 +987,6 @@ DELTA, TICK and INTRODUCED-REF describe the edit."
          (rule (djot--range-rule range))
          (body (memq (djot--rule-kind rule) '(definition item quote)))
          (item-slot (and body (djot--rule-slot rule))))
-    (when introduced-ref
-      (setf (djot--cache-refs cache) t))
     (setf (djot--cache-result cache) nil)
     (unless (djot--range-dirty range)
       (setf (djot--range-dirty range) t)
@@ -1043,6 +1033,17 @@ OLD-LENGTH, DELTA, TICK and CTICK validate size accounting and bounds."
                     (<= old-beg beg end) (>= old-length 0)
                     (<= (+ beg old-length) (+ old-beg size))))))))
 
+(defun djot--edit-track-refs (cache beg end)
+  "Track new references at BEG..END in CACHE.  Return nil for stale aliases.
+A deletion may join ] and [ across a paragraph boundary.  Check both
+edges before choosing between a single slot and a cross-range edit."
+  (or (eq (djot--cache-refs cache) t)
+      (save-excursion
+        (goto-char (max (point-min) (1- beg)))
+        (not (search-forward "][" (min (point-max) (1+ end)) t)))
+      (and (null (djot--cache-refs cache))
+           (setf (djot--cache-refs cache) t))))
+
 (defun djot--edit-after (beg end old-length)
   "Update both position indexes for a replacement of OLD-LENGTH at BEG..END."
   (when-let* ((cache (djot--edit-live-cache)))
@@ -1059,22 +1060,7 @@ OLD-LENGTH, DELTA, TICK and CTICK validate size accounting and bounds."
                               (aref (djot--cache-index cache) slot))))
              (body (and rule (memq (djot--rule-kind rule)
                                    '(definition item quote))))
-             (introduced-ref
-              (and matched slot (not (eq (djot--cache-refs cache) t))
-                   (save-excursion
-                     (goto-char (max (point-min) (1- beg)))
-                     (search-forward
-                      "][" (min (point-max) (1+ end)) t))))
-             (local-ok
-              (and matched slot
-                   (or (not body)
-                       (djot--edit-body-safe-p
-                        (djot--edit-pending-beg pending)
-                        (+ (djot--edit-pending-beg pending)
-                           (djot--edit-pending-size pending) delta)
-                        rule))
-                   (not (and introduced-ref
-                             (eq (djot--cache-refs cache) 'stale-links))))))
+             (reuse (and matched (djot--edit-track-refs cache beg end))))
         (setf (djot--cache-pending cache) nil)
         (cond
          ;; A paired property change (e.g., before undoing a yank) leaves
@@ -1082,12 +1068,18 @@ OLD-LENGTH, DELTA, TICK and CTICK validate size accounting and bounds."
          ((and matched (zerop delta) (eq tick ctick))
           (when-let* ((damage (djot--cache-damage cache)))
             (setf (djot--damage-tick damage) tick)))
-         (local-ok
-          (djot--edit-after-local
-           cache pending beg end delta tick introduced-ref))
+         ((and reuse slot
+               (or (not body)
+                   (djot--edit-body-safe-p
+                    (djot--edit-pending-beg pending)
+                    (+ (djot--edit-pending-beg pending)
+                       (djot--edit-pending-size pending) delta)
+                    rule)))
+          (djot--edit-after-local cache pending beg end delta tick))
          (t
           (djot--edit-after-invalidate
-           cache pending beg end old-length delta tick matched)))))))
+           cache beg end old-length delta tick (and reuse (not slot))
+           (and pending (not matched)))))))))
 
 (defun djot--edit-code-fence-compatible-p (old new)
   "Return non-nil when NEW fence matches OLD delimiter, indent and kind."
@@ -1150,7 +1142,10 @@ Keep an escaped trailing space as in the block parser."
 (defun djot--edit-heading-match-line (beg end state)
   "Return heading text for single-line BEG..END matching STATE, or nil."
   (when (< beg end)
-    (let ((line (djot--str-trim-cr (buffer-substring-no-properties beg end))))
+    (let* ((stop (if (eq (char-after end) ?\n)
+                     (djot--buf-trim-cr beg end)
+                   end))
+           (line (buffer-substring-no-properties beg stop)))
       (when-let* (((not (string-search "\n" line)))
                   ((not (string-search "][" line)))
                   ((= (djot--scan-hspace line 0 (length line))
@@ -1546,6 +1541,15 @@ Return `(CLOSED . SLICES)' where CLOSED is non-nil on an interior fence."
                          text (cdr res) (nth 3 new-fence) nil)))
               (djot--edit-code-events (nth 2 new-fence) body attrs))))))))
 
+(defun djot--edit-heading-suffix-used-p (id used-ids)
+  "Could another heading have skipped ID while allocating a suffix?
+An ID like a-1 can be unique yet affect the counter for a.  Empty
+slugs use the same suffixes as s, advancing the empty key in USED-IDS."
+  (when-let* ((dash (string-match-p "-[1-9][0-9]*\\'" id))
+              (stem (substring id 0 dash)))
+    (or (> (gethash stem used-ids 1) 1)
+        (and (equal stem "s") (> (gethash "" used-ids 1) 1)))))
+
 (defun djot--edit-heading-id-change (ctx text state id-slot)
   "Check auto-ID update for heading TEXT with CTX, STATE and ID-SLOT.
 Return `unchanged', a `(STATE OLD-ID NEW-ID)' swap list, or nil on conflict."
@@ -1559,6 +1563,7 @@ Return `unchanged', a `(STATE OLD-ID NEW-ID)' swap list, or nil on conflict."
        ((and (null (car id-slot))
              (not (string-empty-p base))
              (eq (gethash cur-id used-ids) 1)
+             (not (djot--edit-heading-suffix-used-p cur-id used-ids))
              (not (gethash base used-ids)))
         (list state cur-id base))
        (t nil)))))
