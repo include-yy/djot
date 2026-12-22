@@ -1996,28 +1996,47 @@ Insert a blank line if two adjacent headings would otherwise merge."
             (match-string 1 text))
     (cons text "")))
 
-(defun djot--ensure-heading-gap (sep end-heading next-heading)
-  "Return SEP, adding a blank line if END-HEADING and NEXT-HEADING would merge."
-  (if (and end-heading next-heading
-           (= (car end-heading) (car next-heading))
-           (string-match-p "\\`\r?\n\\'" sep)
-           (= (djot--heading-block-beg next-heading)
-              (save-excursion
-                (goto-char (cadr next-heading))
-                (line-beginning-position))))
-      (concat sep sep)
-    sep))
+(defun djot--separate-heading-p (left sep right)
+  "Can RIGHT still open its own section after LEFT and SEP?
+Ask Pass 1 about just the two adjacent blocks.  The final IR must be
+a top-level heading owning its original attributes, if any."
+  (let* ((text (concat left sep right))
+         (start (+ (length left) (length sep)))
+         (blocks (car (djot--block-parse text)))
+         (last (and (> (length blocks) 0) (aref blocks (1- (length blocks))))))
+    (and last (eq (djot--ir-kind last) 'heading)
+         (= (djot--ir-attr-beg last)
+            (djot--scan-hspace text start (length text))))))
 
-(defun djot--subtree-last-heading (headings idx end-idx content-end)
-  "Return the heading in HEADINGS[IDX..END-IDX) ending at CONTENT-END, or nil."
-  (when (> end-idx idx)
-    (let* ((last (aref headings (1- end-idx)))
-           (hend (nth 3 last)))
-      (when (and (> hend 1) (eq (char-before hend) ?\n))
-        (setq hend (1- hend))
-        (when (and (> hend 1) (eq (char-before hend) ?\r))
-          (setq hend (1- hend))))
-      (and (= hend content-end) last))))
+(defun djot--extra-heading-gap (end sep next)
+  "Return the extra line break, if any, between END and NEXT after SEP."
+  (if (or (not next) (= end (point-min)))
+      ""
+    (let* ((block (save-excursion (goto-char (1- end)) (djot-block-at-point)))
+           (nl (if (string-suffix-p "\r\n" sep) "\r\n" "\n"))
+           (extra (if (string-match-p "\n.*\n" sep) "" nl)))
+      (if (memq (plist-get block :type) '(paragraph caption nil))
+          ;; A paragraph absorbs any nonblank line.  A discarded attribute
+          ;; has no block, but would attach to the following heading.
+          extra
+        (let ((left (buffer-substring-no-properties (plist-get block :beg)
+                                                    end))
+              (right (buffer-substring-no-properties
+                      (djot--heading-block-beg next) (nth 3 next))))
+          (cond
+           ((djot--separate-heading-p left sep right) "")
+           ((and (not (string-empty-p extra))
+                 (djot--separate-heading-p left (concat sep extra) right))
+            extra)
+           (t (user-error "Moving would put a heading inside a block"))))))))
+
+(defun djot--subtree-leading-gap (beg next)
+  "Check the join just before BEG when NEXT becomes the first subtree."
+  (save-excursion
+    (goto-char beg)
+    (skip-chars-backward " \t\r\n")
+    (djot--extra-heading-gap
+     (point) (buffer-substring-no-properties (point) beg) next)))
 
 (defun djot--subtree-swap-plan (direction orig lower upper)
   "Compute `(A-BEG B-END REPLACEMENT NEW-POS)' to move subtree in DIRECTION.
@@ -2046,19 +2065,18 @@ ORIG is original point; LOWER..UPPER is the active buffer restriction."
                       (unless (and (>= p 0) (= (car (aref headings p)) level))
                         (user-error
                          "Cannot move subtree past parent or top of document"))
-                      (list p idx idx cur-end-idx))
+                      (list p idx cur-end-idx))
                   (unless (and (< cur-end-idx n)
                                (= (car (aref headings cur-end-idx)) level))
                     (user-error
                      "Cannot move subtree past parent or end of document"))
-                  (list idx cur-end-idx cur-end-idx
+                  (list idx cur-end-idx
                         (djot--fold-subtree-end-idx headings cur-end-idx)))))
-          (pcase-let* ((`(,first-idx ,first-end-idx
-                          ,second-idx ,second-end-idx) pair)
-                       (a-beg (djot--heading-block-beg
-                               (aref headings first-idx)))
-                       (b-beg (djot--heading-block-beg
-                               (aref headings second-idx)))
+          (pcase-let* ((`(,first-idx ,second-idx ,second-end-idx) pair)
+                       (a (aref headings first-idx))
+                       (b (aref headings second-idx))
+                       (a-beg (djot--heading-block-beg a))
+                       (b-beg (djot--heading-block-beg b))
                        (next-h (and (< second-end-idx n)
                                     (aref headings second-end-idx)))
                        (b-end (if next-h
@@ -2070,24 +2088,23 @@ ORIG is original point; LOWER..UPPER is the active buffer restriction."
                                  (buffer-substring-no-properties b-beg b-end)))
                        (a-body (car a-parts))
                        (b-body (car b-parts))
-                       (a-last (djot--subtree-last-heading
-                                headings first-idx first-end-idx
-                                (+ a-beg (length a-body))))
-                       (b-last (djot--subtree-last-heading
-                                headings second-idx second-end-idx
-                                (+ b-beg (length b-body))))
-                       (sep (djot--ensure-heading-gap
-                             (cdr a-parts) b-last (aref headings first-idx)))
-                       (tail (djot--ensure-heading-gap
-                              (cdr b-parts) a-last next-h))
+                       (lead (djot--subtree-leading-gap a-beg b))
+                       (sep (concat (cdr a-parts)
+                                    (djot--extra-heading-gap
+                                     (+ b-beg (length b-body))
+                                     (cdr a-parts) a)))
+                       (tail (concat (cdr b-parts)
+                                     (djot--extra-heading-gap
+                                      (+ a-beg (length a-body))
+                                      (cdr b-parts) next-h)))
                        (rel (- orig (if (< direction 0) b-beg a-beg)))
-                       (new-pos (+ (if (< direction 0)
-                                       a-beg
-                                     (+ a-beg (length b-body) (length sep)))
-                                   rel)))
+                       (new-pos (+ a-beg (length lead) rel
+                                   (if (< direction 0) 0
+                                     (+ (length b-body) (length sep))))))
             (unless (and (<= lower a-beg) (<= b-end upper))
               (user-error "Subtree extends outside the restriction"))
-            (list a-beg b-end (concat b-body sep a-body tail) new-pos)))))))
+            (list a-beg b-end
+                  (concat lead b-body sep a-body tail) new-pos)))))))
 
 (defun djot--move-subtree (direction)
   "Move the current Djot section subtree in DIRECTION (-1 up, 1 down)."

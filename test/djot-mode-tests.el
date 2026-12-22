@@ -2810,6 +2810,61 @@
       (goto-char 1)
       (should-error (djot-move-subtree-down) :type 'buffer-read-only))))
 
+(ert-deftest djot-mode-test-move-subtree-joins ()
+  "Keep headings at all three joins, including siblings outside the move."
+  (dolist (case
+           '(("# A\n## A1\n# B\n\nB body\n"
+              "# B\n\nB body\n\n# A\n## A1\n")
+             ("# A\n\nA body\n\n# B\n## B1\n# C\n"
+              "# B\n## B1\n\n# A\n\nA body\n\n# C\n")
+             ("# P\n{#a}\n# A\n### A1\n# B\n\nB body"
+              "# P\n\n# B\n\nB body\n\n{#a}\n# A\n### A1")
+             ("# A\n## A1\n# B\n## B1\n"
+              "# B\n## B1\n# A\n## A1\n")
+             ("# A\r\n## A1\r\n# B\r\n\r\n|x|\r\n^ cap\r\n"
+              "# B\r\n\r\n|x|\r\n^ cap\r\n\r\n# A\r\n## A1\r\n")
+             ("# A\n## A1\n# B\n\n|x|\n"
+              "# B\n\n|x|\n# A\n## A1\n")
+             ("# A\n## A1\n# B\n\n{#unused}\n"
+              "# B\n\n{#unused}\n\n# A\n## A1\n")))
+    (dolist (up '(nil t))
+      (with-temp-buffer
+        (insert (car case))
+        (djot-mode)
+        (buffer-enable-undo)
+        (let ((name (if up "B" "A")))
+          (goto-char 1)
+          (search-forward (concat "# " name))
+          (backward-char)
+          (if up (djot-move-subtree-up) (djot-move-subtree-down))
+          (should (looking-at name)))
+        (should (equal (buffer-string) (cadr case)))
+        (let ((titles (mapcar #'caddr (djot--headings))))
+          (should (equal titles
+                         (with-temp-buffer
+                           (insert (cadr case))
+                           (mapcar #'caddr (djot--headings))))))
+        (should (equal (djot-buffer-events) (djot-parse (cadr case))))
+        (undo-boundary)
+        (undo 1)
+        (should (equal (buffer-string) (car case)))))))
+
+(ert-deftest djot-mode-test-move-subtree-unclosed ()
+  "Reject moves that would put a heading inside an open container."
+  (dolist (doc '("# A\n\n# B\n\n~~~\ncode\n"
+                 "# A\n\n# B\n\n::: warning\nbody\n"
+                 "  # A\n## A1\n# B\n\n- item\n"
+                 "  {.a}\n{#a}\n# A\n## A1\n# B\n\n- item\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char 1)
+      (search-forward "# A")
+      (set-buffer-modified-p nil)
+      (should-error (djot-move-subtree-down) :type 'user-error)
+      (should-not (buffer-modified-p))
+      (should (equal (buffer-string) doc)))))
+
 (ert-deftest djot-mode-test-indent-line ()
   "Indent list and blockquote continuations without disturbing other blocks."
   (with-temp-buffer
