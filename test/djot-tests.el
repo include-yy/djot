@@ -6612,6 +6612,7 @@ and complete source path, allowing for the shift of the suffix."
       (should (member (list 'start 'image
                             (list :src nil :reference key :attrs nil))
                       events))))
+  (should (equal (djot--join-lines "中\r\n文" t) "中\r 文"))
   ;; A raw eight-bit character is distinct from its unibyte counterpart.
   (dolist (raw (list (string #x3ffff0) (unibyte-string 240) "😀"))
     (let ((key (concat raw " " raw)))
