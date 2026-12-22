@@ -24,11 +24,12 @@
   - 导航、折叠与诊断：Org 风格章节导航（`C-c C-n/p/f/b/u/j` 可见标题、同级标题、父标题与面包屑补全跳转）、[Imenu](README.md#章节导航与-imenu)与章节面包屑（`add-log` / `which-function-mode`）、[原生章节与块级折叠](README.md#章节折叠)（开箱 `TAB`/`S-TAB` 循环折叠标题子树与代码块/div/引用/多行列表/脚注，同时保留 `outline-minor-mode` 兼容）、[标题升降级](README.md#标题升降级)（`C-c <` / `C-c >`，支持 `C-u` 子树）、[链接与脚注跳转、`xref` 后端（定义跳转 `M-.`、引用反查 `M-?`、返回 `M-,`）、Eldoc 上下文提示与 CAPF 补全](README.md#链接跳转与-xref)（链接/脚注/锚点/代码块语言）、[按需引用检查](README.md#引用完整性检查)（`M-x djot-lint`）。
   - 修复专用代码缓冲缩窄写回截断、列表前缀重复、表格命令覆盖题注和章节移动吞并相邻标题的问题。数字脚注重排识别跨行和带空白的标签，保护同行块的缩进。
   - 修复标题改名释放自动编号、合段引入参考式链接以及文件末尾单独 CR 导致的增量结果偏差。
+  - 本地图片预览跳过网络共享路径。`xref` 反查支持嵌套括号、跨行引用与自动邮箱链接。修复深层标记显露时的递归溢出，保留其他包设置的不可见属性。复用代码着色缓冲时允许语言模式清除旧状态。
 - **标准补漏与质量保障**：
   - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 34 条显式边界裁决与 109 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
-  - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。现有 48 项 Python 单测，源码和字节码各运行 482 项 ERT。
+  - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。现有 48 项 Python 单测，源码和字节码各运行 493 项 ERT。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 
 ### 升级注意事项
