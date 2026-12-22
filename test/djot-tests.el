@@ -6510,5 +6510,43 @@ and complete source path, allowing for the shift of the suffix."
                    '((start link (:href "s:a" :attrs (("class" . "x"))))
                      (str "s:a") (end link))))))
 
+(ert-deftest djot-test-attribute-lookahead-context ()
+  "A rejected continuation leaves other states and container prefixes valid."
+  (dolist (doc '("# H\n {k=\"\n {.ok}{\n .extra}\np"
+                 "> # H\n {%\n >  {.ok}{\n >  .extra}\n> p"))
+    (should (member '(start paragraph (("class" . "ok extra")))
+                    (djot-parse doc))))
+  ;; Reading through a quote prefix preserves indentation on a line join.
+  (let ((doc "> # H\n>  {title=\"x\\\r\n>    中文\"}{.ok}\r\n> body"))
+    (should (member '(start paragraph (("title" . "x   中文")
+                                       ("class" . "ok")))
+                    (djot-parse doc)))))
+
+(ert-deftest djot-test-multibyte-inline-boundaries ()
+  "Keep URL, email, word and reference boundaries in the original string."
+  (should (equal (djot-render-html "<s:中文> <a@b.co> <s:文> 文{}字{.c}")
+                 (concat "<p><a href=\"s:中文\">s:中文</a> "
+                         "<a href=\"mailto:a@b.co\">a@b.co</a> "
+                         "<a href=\"s:文\">s:文</a> 文"
+                         "<span class=\"c\">字</span></p>\n")))
+  (let ((doc (concat "[甲  乙][] [中][ 甲\t乙 ] ![中][甲  乙] "
+                     "[甲  乙][ ]\n\n[甲 乙]: /u")))
+    (should (equal (djot-render-html doc)
+                   (concat "<p><a href=\"/u\">甲  乙</a> "
+                           "<a href=\"/u\">中</a> <img alt=\"中\" src=\"/u\"> "
+                           "<a>甲  乙</a></p>\n")))))
+
+(ert-deftest djot-test-escaped-pipe-trim-offsets ()
+  "Trim cell edges without moving an escaped pipe or escaped final space."
+  (let* ((line "|  \\|  | 中\\|文\\  |")
+         (cells (cdr (djot--table-row line 0 nil t 10))))
+    (should (equal (mapcar #'car cells) '("|" "中|文\\ ")))
+    (should (equal (mapcar #'car cells) (cdr (djot--table-row line))))
+    (should (= 14 (cdar cells)))
+    (let ((map (cdr (cadr cells))))
+      (should (equal (djot-t--slice-map-span map 0 1) '(19 . 20)))
+      (should (equal (djot-t--slice-map-span map 1 2) '(21 . 22)))
+      (should (equal (djot-t--slice-map-span map 2 5) '(22 . 25))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
