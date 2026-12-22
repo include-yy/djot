@@ -86,10 +86,15 @@ python3 -B test/release.py
 | 快捷键          | 命令                   | 功能                                                                       |
 |-----------------|------------------------|----------------------------------------------------------------------------|
 | `C-c C-SPC`     | `djot-mark-block`      | 选中光标所在的顶层块（含前置属性与末尾换行）。                             |
-| `C-c C-n`       | `djot-narrow-to-block` | 缩窄至当前顶层块（用 `C-x n w` 恢复）。                                    |
+| `C-c @`         | `djot-mark-subtree`    | 选中当前章节子树（含前置属性与全部子节）。                                 |
+| `C-x n b` / `s` | `djot-narrow-to-block` / `djot-narrow-to-subtree` | 缩窄至当前顶层块或当前章节子树（用 `C-x n w` 恢复）。 |
+| `C-c C-n` / `p` | `djot-next-visible-heading` / `djot-previous-visible-heading` | 跳到下一个/上一个可见章节标题（自动跳过折叠隐藏的子标题）。 |
+| `C-c C-f` / `b` | `djot-forward-heading-same-level` / `djot-backward-heading-same-level` | 在当前父节内跳到下一个/上一个同级标题。 |
+| `C-c C-u` / `j` | `djot-up-heading` / `djot-goto` | 跳到父级标题，或交互式面包屑补全跳转到任意章节（`M-,` 返回）。 |
 | `C-c C-o`       | `djot-follow-link`     | 跟随光标处最内层的链接、图片或脚注；`M-,` 返回。                           |
 | `C-c C-l`       | `djot-insert-link`     | 插入 `[text](url)` 链接模板，或对选区包裹、改链、剥离链接。                |
 | `C-c '`         | `djot-edit-code-block` | 在对应语言的独立缓冲中编辑围栏代码块或原始块（`C-c '` / `C-c C-c` 写回关闭、`C-x C-s` 写回、`C-c C-k` 放弃）。 |
+| `C-c C-,`       | `djot-insert-structure-template` | 单键插入或包裹选区为结构块模板：`s` 代码块、`d` `:::` div、`q` 引用、`h` `=html`、`c` 注释、`t` 表格骨架。 |
 | `C-c C-s b/e/c` | `djot-toggle-strong` 等 | 对选区或光标处包裹/切换 `*strong*`、`_emph_`、`` `code` ``（自动选反引号长度）。 |
 | `C-c C-s m/d/i` | `djot-toggle-mark` 等  | 对选区或光标处包裹/切换 `{=mark=}`、`{-del-}`、`{+ins+}`。                 |
 | `C-c C-s f / C` | `djot-insert-footnote` / `djot-insert-code-block` | 插入自动编号脚注并跳至文末定义（`M-,` 返回），或插入/包裹围栏代码块。 |
@@ -99,12 +104,14 @@ python3 -B test/release.py
 | `C-c C-t c / C` | `djot-table-insert-column` / `djot-table-delete-column` | 在当前列右侧插入空列（`C-u` 插左侧）或删除当前列并同步更新分隔行。         |
 | `C-c C-c`       | `djot-ctrl-c-ctrl-c`   | 上下文快捷操作：在管道表格行对齐表格，其余位置切换最内层任务列表复选框 `[ ]` / `[x]`。 |
 | `M-RET`         | `djot-meta-return`     | 上下文插入：在列表项后续写同类列表项（任务项续为 `[ ]`，有序项自动递增），在标题行后插入同级新标题。 |
+| `C-RET`         | `djot-insert-heading-respect-content` | 在当前章节子树末尾（自动跳过全部子节与内容）插入同级新标题并展开必要折叠。 |
 | `M-<left>` / `M-<right>` | `djot-promote-or-dedent` / `djot-demote-or-indent` | 在标题行升降级（支持 `C-u` 子树）、在列表项反缩进/缩进；正文、表格与代码块内保留 `text-mode` 按词移动。 |
+| `M-S-<left>` / `M-S-<right>` | `djot-promote-subtree-or-dedent` / `djot-demote-subtree-or-indent` | 在标题行一键升降整棵章节子树、在列表项反缩进/缩进；正文与代码块内不拦截。 |
 | `C-c <right>` / `C-c <left>` | `djot-indent-item` / `djot-dedent-item` | 缩进/反缩进当前列表项及子项（紧邻兄项时自动补空行以符合 Djot 嵌套规则）。 |
 | `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 上下移动当前章节子树（含前置属性）或同级列表项。                           |
 | `C-c <`         | `djot-promote-heading` | 当前标题升一级；带 `C-u` 连同子树一起升级。                                |
 | `C-c >`         | `djot-demote-heading`  | 当前标题降一级；带 `C-u` 连同子树一起降级。                                |
-| `C-c C-p`       | `djot-render-buffer`   | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。                          |
+| `C-c C-v`       | `djot-render-buffer`   | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。                          |
 | `C-c C-e`       | `djot-export`          | 将当前可见区域（含未保存编辑）导出为独立 UTF-8 HTML5 页面。                |
 | `M-x djot-lint` | `djot-lint`            | 检查全文缺失引用、脚注与本地锚点，生成 `*Djot Lint*` 报告。                |
 
@@ -142,7 +149,9 @@ python3 -B test/release.py
 
 ### 章节导航与 Imenu
 
-使用 `M-x imenu` 跳转到章节标题：含子章节的标题展开为子菜单，选择其中的 `..` 可跳到父标题本身；跳转落点始终在首个 `#`（即使标题上方有属性）。编辑缓冲区后会清空旧菜单以保证位置实时准确。
+`djot-mode` 提供 Org 风格的章节跳转与子树操作：`C-c C-n` / `C-c C-p` 在可见章节标题间移动（自动跳过折叠隐藏的子标题），`C-c C-f` / `C-c C-b` 在当前父节内沿同级标题前后移动，`C-c C-u` 跳到父级标题，`C-c C-j`（`djot-goto`）通过面包屑补全跳转到任意章节并自动展开折叠、压入 `xref` 返回栈（`M-,` 返回）。同时提供 `C-x n s`（缩窄至当前章节子树）、`C-c @`（选中当前章节子树含前置属性）与 `C-RET`（在当前节末尾插入同级新标题）。
+
+也可使用 `M-x imenu` 跳转到章节标题：含子章节的标题展开为子菜单，选择其中的 `..` 可跳到父标题本身；跳转落点始终在首个 `#`（即使标题上方有属性）。编辑缓冲区后会清空旧菜单以保证位置实时准确。
 
 Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部的标题不构成顶层章节，代码块中的 `#` 示例会被忽略；多行标题合并为单行显示并保留行内标记，同级重名标题自动追加 `(2)`、`(3)` 后缀。同时已接入 `add-log-current-defun-function` 与 `which-func-functions`，启用 `which-function-mode` 或生成变更日志时可自动显示当前嵌套章节路径（如 `Intro > Setup > Windows`）。
 

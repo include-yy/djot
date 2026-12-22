@@ -49,9 +49,24 @@
       (should (eq tab (key-binding (kbd "TAB")))))
     (should (eq (key-binding (kbd "C-c C-SPC")) #'djot-mark-block))
     (should (eq (key-binding (kbd "C-c C-@")) #'djot-mark-block))
-    (should (eq (key-binding (kbd "C-c C-n")) #'djot-narrow-to-block))
+    (should (eq (key-binding (kbd "C-c @")) #'djot-mark-subtree))
+    (should (eq (key-binding (kbd "C-x n b")) #'djot-narrow-to-block))
+    (should (eq (key-binding (kbd "C-x n s")) #'djot-narrow-to-subtree))
+    (should (eq (key-binding (kbd "C-x n w")) #'widen))
+    (should (eq (key-binding (kbd "C-c C-n")) #'djot-next-visible-heading))
+    (should (eq (key-binding (kbd "C-c C-p")) #'djot-previous-visible-heading))
+    (should (eq (key-binding (kbd "C-c C-f"))
+                #'djot-forward-heading-same-level))
+    (should (eq (key-binding (kbd "C-c C-b"))
+                #'djot-backward-heading-same-level))
+    (should (eq (key-binding (kbd "C-c C-u")) #'djot-up-heading))
+    (should (eq (key-binding (kbd "C-c C-j")) #'djot-goto))
+    (should (eq (key-binding (kbd "C-c C-,"))
+                #'djot-insert-structure-template))
+    (should (eq (key-binding (kbd "C-<return>"))
+                #'djot-insert-heading-respect-content))
     (should (eq (key-binding (kbd "C-c C-o")) #'djot-follow-link))
-    (should (eq (key-binding (kbd "C-c C-p")) #'djot-render-buffer))
+    (should (eq (key-binding (kbd "C-c C-v")) #'djot-render-buffer))
     (should (eq (key-binding (kbd "C-c C-e")) #'djot-export))))
 
 (ert-deftest djot-mode-test-mark-and-narrow ()
@@ -3889,5 +3904,211 @@
     (should-not (text-property-any (point-min) (point-max)
                                    'invisible 'djot-markup))
     (font-lock-mode -1)))
+
+(ert-deftest djot-mode-test-heading-motion-and-goto ()
+  "Navigate visible, sibling, parent and breadcrumb Djot headings."
+  (with-temp-buffer
+    (insert "Preface.\n\n"
+            "{#one}\n"
+            "# One\n\n"
+            "Body 1.\n\n"
+            "## Child A\n\n"
+            "### Deep\n\n"
+            "Deep body.\n\n"
+            "## Child B\n\n"
+            "{#two}\n"
+            "# Two\n\n"
+            "## Child A\n\n"
+            "Tail.\n")
+    (djot-mode)
+    ;; Visible next/previous navigation skips folded descendants.
+    (goto-char 1)
+    (djot-next-visible-heading 1)
+    (should (looking-at-p "# One"))
+    (djot-cycle)
+    (djot-next-visible-heading 1)
+    (should (looking-at-p "# Two"))
+    (djot-previous-visible-heading 1)
+    (should (looking-at-p "# One"))
+    ;; Expand all and verify body -> own heading -> previous heading.
+    (djot-fold-show-all)
+    (search-forward "Deep body.")
+    (djot-previous-visible-heading 1)
+    (should (looking-at-p "### Deep"))
+    (djot-previous-visible-heading 1)
+    (should (looking-at-p "## Child A"))
+    ;; Same-level forward/backward stays within parent section.
+    (djot-forward-heading-same-level 1)
+    (should (looking-at-p "## Child B"))
+    (should-error (djot-forward-heading-same-level 1) :type 'user-error)
+    (djot-backward-heading-same-level 1)
+    (should (looking-at-p "## Child A"))
+    (should-error (djot-backward-heading-same-level 1) :type 'user-error)
+    ;; Up-heading climbs multiple levels and errors at top level.
+    (search-forward "Deep body.")
+    (djot-up-heading 2)
+    (should (looking-at-p "# One"))
+    (should-error (djot-up-heading 1) :type 'user-error)
+    ;; Breadcrumb djot-goto reveals folded target and pushes xref history.
+    (djot-cycle)
+    (let* ((cands (djot--goto-candidates))
+           (labels (mapcar #'car cands)))
+      (should (member "### One > Child A > Deep" labels))
+      (should (member "## Two > Child A" labels))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_p _c &rest _) "### One > Child A > Deep")))
+        (djot-goto)
+        (should (looking-at-p "### Deep"))
+        (should-not (invisible-p (point)))))
+    ;; Before first heading errors cleanly on sibling/up commands.
+    (goto-char 1)
+    (should-error (djot-forward-heading-same-level 1) :type 'user-error)
+    (should-error (djot-up-heading 1) :type 'user-error))
+  ;; Headingless buffer errors cleanly in djot-goto.
+  (with-temp-buffer
+    (insert "Plain text.\n")
+    (djot-mode)
+    (should-error (djot-goto) :type 'user-error)))
+
+(ert-deftest djot-mode-test-subtree-operations ()
+  "Mark, narrow, promote/demote subtrees and insert headings respect content."
+  (with-temp-buffer
+    (insert "Preface.\n\n"
+            "{#a}\n"
+            "# Alpha\n\n"
+            "Intro.\n\n"
+            "## Sub\n\n"
+            "Sub body.\n\n"
+            "{#b}\n"
+            "# Beta\n\n"
+            "Beta body.\n")
+    (djot-mode)
+    ;; Before first heading rejects subtree mark/narrow.
+    (goto-char 1)
+    (should-error (djot-mark-subtree) :type 'user-error)
+    (should-error (djot-narrow-to-subtree) :type 'user-error)
+    ;; From inside Alpha's body, mark/narrow includes leading {#a} and Sub,
+    ;; stopping right before {#b}.
+    (search-forward "Intro.")
+    (djot-mark-subtree)
+    (should mark-active)
+    (should (equal (buffer-substring (point) (mark))
+                   "{#a}\n# Alpha\n\nIntro.\n\n## Sub\n\nSub body.\n\n"))
+    (deactivate-mark)
+    (djot-narrow-to-subtree)
+    (should (equal (buffer-string)
+                   "{#a}\n# Alpha\n\nIntro.\n\n## Sub\n\nSub body.\n\n"))
+    (search-forward "Sub body.")
+    (djot-narrow-to-subtree)
+    (should (equal (buffer-string) "## Sub\n\nSub body.\n\n"))
+    (widen)
+    ;; M-S-<right> / M-S-<left> demote/promote whole subtree on headings,
+    ;; and do not intercept prose.
+    (goto-char 1)
+    (should-not (eq (key-binding (kbd "M-S-<right>"))
+                    #'djot-demote-subtree-or-indent))
+    (search-forward "# Alpha")
+    (should (eq (key-binding (kbd "M-S-<right>"))
+                #'djot-demote-subtree-or-indent))
+    (should (eq (key-binding (kbd "M-S-<left>"))
+                #'djot-promote-subtree-or-dedent))
+    (djot-demote-subtree-or-indent)
+    (should (string-search "## Alpha\n\nIntro.\n\n### Sub" (buffer-string)))
+    (djot-promote-subtree-or-dedent)
+    (should (string-search "# Alpha\n\nIntro.\n\n## Sub" (buffer-string)))
+    ;; C-RET from Alpha's Intro inserts a sibling # heading after Sub body,
+    ;; even when Alpha is folded, and supports single-step undo.
+    (goto-char 1)
+    (search-forward "# Alpha")
+    (djot-cycle)
+    (let ((before (buffer-string)))
+      (setq buffer-undo-list nil)
+      (undo-boundary)
+      (djot-insert-heading-respect-content)
+      (insert "Inserted")
+      (should (string-search "Sub body.\n\n# Inserted\n\n{#b}\n# Beta"
+                             (buffer-string)))
+      (should-not (invisible-p (line-beginning-position)))
+      (undo-boundary)
+      (undo)
+      (should (equal (buffer-string) before))))
+  ;; Headingless buffer inserts a level-1 heading at the end of content.
+  (with-temp-buffer
+    (insert "Only prose.\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-insert-heading-respect-content)
+    (insert "First")
+    (should (equal (buffer-string) "Only prose.\n\n# First\n"))))
+
+(ert-deftest djot-mode-test-structure-templates ()
+  "Insert and region-wrap Djot block structure templates with single undo."
+  ;; Empty-point templates: code, html, div, quote, comment, table.
+  (with-temp-buffer
+    (djot-mode)
+    (djot-insert-structure-template ?s "elisp")
+    (insert "(+ 1 2)")
+    (should (equal (buffer-string) "```elisp\n(+ 1 2)\n```")))
+  (with-temp-buffer
+    (djot-mode)
+    (djot-insert-structure-template "html")
+    (insert "<hr>")
+    (should (equal (buffer-string) "```=html\n<hr>\n```")))
+  (with-temp-buffer
+    (djot-mode)
+    (djot-insert-structure-template "div" "note")
+    (insert "hello")
+    (should (equal (buffer-string) "::: note\nhello\n:::")))
+  (with-temp-buffer
+    (djot-mode)
+    (djot-insert-structure-template "quote")
+    (insert "quoted")
+    (should (equal (buffer-string) "> quoted")))
+  (with-temp-buffer
+    (djot-mode)
+    (djot-insert-structure-template "comment")
+    (insert "todo")
+    (should (equal (buffer-string) "{% todo %}")))
+  (with-temp-buffer
+    (djot-mode)
+    (djot-insert-structure-template "table")
+    (should (string-prefix-p "| Column 1 | Column 2 |\n|----------|----------|"
+                             (buffer-string))))
+  ;; Region wrapping: div widens fence past inner :::, quote omits space on
+  ;; blank lines, table rejects region, and undo restores cleanly.
+  (with-temp-buffer
+    (insert "::: inner\nhi\n:::\n")
+    (djot-mode)
+    (let ((orig (buffer-string))
+          (transient-mark-mode t))
+      (setq buffer-undo-list nil)
+      (undo-boundary)
+      (goto-char (point-min))
+      (push-mark (point-max) t t)
+      (djot-insert-structure-template "div" "outer")
+      (should (equal (buffer-string)
+                     ":::: outer\n::: inner\nhi\n:::\n::::"))
+      (undo-boundary)
+      (undo)
+      (should (equal (buffer-string) orig))))
+  (with-temp-buffer
+    (insert "a\n\nb")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (goto-char (point-min))
+      (push-mark (point-max) t t)
+      (djot-insert-structure-template "quote")
+      (should (equal (buffer-string) "> a\n>\n> b"))))
+  (with-temp-buffer
+    (insert "text")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (goto-char (point-min))
+      (push-mark (point-max) t t)
+      (should-error (djot-insert-structure-template "table")
+                    :type 'user-error)
+      (setq buffer-read-only t)
+      (should-error (djot-insert-structure-template "comment")
+                    :type 'buffer-read-only))))
 
 ;;; djot-mode-tests.el ends here

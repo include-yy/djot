@@ -65,25 +65,39 @@ Use \\[widen] to restore access to the whole buffer."
   :doc "Keymap for `djot-mode'."
   "C-c C-SPC"   #'djot-mark-block
   "C-c C-@"     #'djot-mark-block
-  "C-c C-n"     #'djot-narrow-to-block
+  "C-c @"       #'djot-mark-subtree
+  "C-x n b"     #'djot-narrow-to-block
+  "C-x n s"     #'djot-narrow-to-subtree
+  "C-c C-n"     #'djot-next-visible-heading
+  "C-c C-p"     #'djot-previous-visible-heading
+  "C-c C-f"     #'djot-forward-heading-same-level
+  "C-c C-b"     #'djot-backward-heading-same-level
+  "C-c C-u"     #'djot-up-heading
+  "C-c C-j"     #'djot-goto
   "C-c C-o"     #'djot-follow-link
   "C-c C-l"     #'djot-insert-link
   "C-c '"       #'djot-edit-code-block
+  "C-c C-,"     #'djot-insert-structure-template
   "C-c C-s"     djot-style-map
   "C-c C-t"     djot-table-map
   "C-c C-c"     #'djot-ctrl-c-ctrl-c
   "M-RET"       #'djot-meta-return
+  "C-<return>"  #'djot-insert-heading-respect-content
   "C-c <left>"  #'djot-dedent-item
   "C-c <right>" #'djot-indent-item
   "M-<left>"    '(menu-item "" djot-promote-or-dedent
                             :filter djot--meta-lr-key-filter)
   "M-<right>"   '(menu-item "" djot-demote-or-indent
                             :filter djot--meta-lr-key-filter)
+  "M-S-<left>"  '(menu-item "" djot-promote-subtree-or-dedent
+                            :filter djot--meta-lr-key-filter)
+  "M-S-<right>" '(menu-item "" djot-demote-subtree-or-indent
+                            :filter djot--meta-lr-key-filter)
   "M-<up>"      #'djot-move-up
   "M-<down>"    #'djot-move-down
   "C-c <"       #'djot-promote-heading
   "C-c >"       #'djot-demote-heading
-  "C-c C-p"     #'djot-render-buffer
+  "C-c C-v"     #'djot-render-buffer
   "C-c C-e"     #'djot-export
   "TAB"         '(menu-item "" djot-cycle
                             :filter djot--tab-key-filter)
@@ -2257,6 +2271,270 @@ Insert a blank line if two adjacent headings would otherwise merge."
   (interactive "*")
   (djot--move-subtree 1))
 
+;;;; Heading navigation and subtree commands
+
+(defun djot--heading-visible-p (pos)
+  "Return non-nil if the Djot heading starting at POS is not folded."
+  (not (invisible-p pos)))
+
+(defun djot--heading-line-beg (heading)
+  "Return the line-beginning position of HEADING's first hash."
+  (save-excursion
+    (goto-char (cadr heading))
+    (line-beginning-position)))
+
+(defun djot--heading-index-at (headings pos)
+  "Return the index in HEADINGS of the section covering POS, or nil."
+  (let ((lo 0)
+        (hi (length headings)))
+    (while (< lo hi)
+      (let ((mid (/ (+ lo hi) 2)))
+        (if (<= (cadr (aref headings mid)) pos)
+            (setq lo (1+ mid))
+          (setq hi mid))))
+    (cond
+     ((and (< lo (length headings))
+           (<= (djot--heading-block-beg (aref headings lo)) pos))
+      lo)
+     ((> lo 0) (1- lo)))))
+
+(defun djot--subtree-bounds (&optional pos)
+  "Return `(BEG END HEADING HEADINGS IDX END-IDX)' for subtree at POS, or nil."
+  (let* ((headings (djot--fold-visible-headings))
+         (idx (djot--heading-index-at headings (or pos (point)))))
+    (when idx
+      (let* ((n (length headings))
+             (heading (aref headings idx))
+             (beg (max (point-min) (djot--heading-block-beg heading)))
+             (end-idx (djot--fold-subtree-end-idx headings idx))
+             (end (if (< end-idx n)
+                      (min (point-max)
+                           (djot--heading-block-beg (aref headings end-idx)))
+                    (point-max))))
+        (list beg end heading headings idx end-idx)))))
+
+(defun djot-next-visible-heading (&optional arg)
+  "Move forward to the ARG-th next visible Djot section heading."
+  (interactive "p")
+  (let ((count (or arg 1)))
+    (cond
+     ((< count 0) (djot-previous-visible-heading (- count)))
+     ((> count 0)
+      (let* ((headings (djot--fold-visible-headings))
+             (n (length headings))
+             (eol (line-end-position))
+             (i 0)
+             (rem count)
+             target)
+        (while (and (< i n) (> rem 0))
+          (let* ((h (aref headings i))
+                 (hbeg (cadr h)))
+            (when (and (> hbeg eol) (djot--heading-visible-p hbeg))
+              (setq target h
+                    rem (1- rem))))
+          (setq i (1+ i)))
+        (if target
+            (goto-char (djot--heading-line-beg target))
+          (message "No next visible Djot heading")))))))
+
+(defun djot-previous-visible-heading (&optional arg)
+  "Move backward to the ARG-th previous visible Djot section heading."
+  (interactive "p")
+  (let ((count (or arg 1)))
+    (cond
+     ((< count 0) (djot-next-visible-heading (- count)))
+     ((> count 0)
+      (let* ((headings (djot--fold-visible-headings))
+             (bol (line-beginning-position))
+             (i (1- (length headings)))
+             (rem count)
+             target)
+        (while (and (>= i 0) (> rem 0))
+          (let* ((h (aref headings i))
+                 (hbeg (cadr h)))
+            (when (and (< hbeg bol) (djot--heading-visible-p hbeg))
+              (setq target h
+                    rem (1- rem))))
+          (setq i (1- i)))
+        (if target
+            (goto-char (djot--heading-line-beg target))
+          (message "No previous visible Djot heading")))))))
+
+(defun djot--move-heading-same-level (direction count)
+  "Move COUNT sibling headings in DIRECTION (-1 backward, 1 forward)."
+  (let* ((headings (djot--fold-visible-headings))
+         (idx (djot--heading-index-at headings (point))))
+    (unless idx
+      (user-error "Before first Djot section heading"))
+    (let* ((level (car (aref headings idx)))
+           (n (length headings))
+           (i (+ idx direction))
+           (rem count)
+           target)
+      (while (and (<= 0 i) (< i n) (> rem 0))
+        (let* ((h (aref headings i))
+               (lvl (car h)))
+          (cond
+           ((< lvl level) (setq i (if (< direction 0) -1 n)))
+           ((and (= lvl level) (djot--heading-visible-p (cadr h)))
+            (setq target h
+                  rem (1- rem)
+                  i (+ i direction)))
+           (t (setq i (+ i direction))))))
+      (unless target
+        (user-error (if (< direction 0)
+                        "No previous same-level Djot heading"
+                      "No following same-level Djot heading")))
+      (goto-char (djot--heading-line-beg target)))))
+
+(defun djot-forward-heading-same-level (&optional arg)
+  "Move forward to the ARG-th sibling Djot heading at the same level."
+  (interactive "p")
+  (let ((count (or arg 1)))
+    (cond
+     ((< count 0) (djot-backward-heading-same-level (- count)))
+     ((> count 0) (djot--move-heading-same-level 1 count)))))
+
+(defun djot-backward-heading-same-level (&optional arg)
+  "Move backward to the ARG-th sibling Djot heading at the same level."
+  (interactive "p")
+  (let ((count (or arg 1)))
+    (cond
+     ((< count 0) (djot-forward-heading-same-level (- count)))
+     ((> count 0) (djot--move-heading-same-level -1 count)))))
+
+(defun djot-up-heading (&optional arg)
+  "Move up ARG parent Djot section heading levels."
+  (interactive "p")
+  (let ((count (or arg 1)))
+    (when (> count 0)
+      (let* ((headings (djot--fold-visible-headings))
+             (idx (djot--heading-index-at headings (point))))
+        (unless idx
+          (user-error "Before first Djot section heading"))
+        (let ((cur idx)
+              (rem count)
+              moved)
+          (while (> rem 0)
+            (let ((level (car (aref headings cur)))
+                  (p (1- cur))
+                  found)
+              (while (and (>= p 0) (not found))
+                (if (< (car (aref headings p)) level)
+                    (setq found p)
+                  (setq p (1- p))))
+              (if found
+                  (setq cur found
+                        moved t
+                        rem (1- rem))
+                (setq rem 0))))
+          (unless moved
+            (user-error "Already at top-level Djot heading"))
+          (goto-char (djot--heading-line-beg (aref headings cur)))
+          (djot--fold-reveal-point))))))
+
+(defun djot--goto-candidates ()
+  "Return an alist of `(LABEL . POS)' breadcrumb candidates for `djot-goto'."
+  (let ((headings (djot--fold-visible-headings))
+        (seen (make-hash-table :test #'equal))
+        stack
+        result)
+    (dotimes (i (length headings))
+      (let* ((h (aref headings i))
+             (level (car h))
+             (title (string-trim (nth 2 h)))
+             (pos (djot--heading-line-beg h)))
+        (when (string-empty-p title) (setq title "(untitled)"))
+        (while (and stack (>= (caar stack) level))
+          (pop stack))
+        (push (cons level title) stack)
+        (let* ((base (concat (make-string level ?#) " "
+                             (mapconcat #'cdr (reverse stack) " > ")))
+               (n (gethash base seen 0))
+               (label (if (= n 0) base (format "%s (%d)" base (1+ n)))))
+          (puthash base (1+ n) seen)
+          (push (cons label pos) result))))
+    (nreverse result)))
+
+(defun djot-goto ()
+  "Jump interactively to a Djot section heading with breadcrumb completion."
+  (interactive)
+  (let ((candidates (djot--goto-candidates)))
+    (unless candidates
+      (user-error "No Djot section headings in buffer"))
+    (let* ((choice (completing-read "Jump to heading: " candidates nil t))
+           (pos (cdr (assoc choice candidates))))
+      (when pos
+        (xref-push-marker-stack)
+        (goto-char pos)
+        (djot--fold-reveal-point)))))
+
+(defun djot-narrow-to-subtree ()
+  "Restrict editing to the Djot section subtree at point.
+Use \\[widen] to restore access to the whole buffer."
+  (interactive)
+  (let ((bounds (djot--subtree-bounds)))
+    (unless bounds
+      (user-error "Before first Djot section heading"))
+    (narrow-to-region (nth 0 bounds) (nth 1 bounds))))
+
+(defun djot-mark-subtree ()
+  "Select the Djot section subtree at point, including leading attributes."
+  (interactive)
+  (let ((bounds (djot--subtree-bounds)))
+    (unless bounds
+      (user-error "Before first Djot section heading"))
+    (goto-char (nth 0 bounds))
+    (push-mark (nth 1 bounds) nil t)))
+
+(defun djot-insert-heading-respect-content ()
+  "Insert a sibling Djot heading at the end of the current section subtree."
+  (interactive "*")
+  (let ((bounds (djot--subtree-bounds)))
+    (if bounds
+        (pcase-let* ((`(,_beg ,end ,heading ,_hs ,_idx ,_eidx) bounds)
+                     (hbeg (cadr heading))
+                     (level (car heading))
+                     (indent (save-excursion
+                               (goto-char hbeg)
+                               (buffer-substring-no-properties
+                                (line-beginning-position) hbeg)))
+                     (content-end (djot--fold-trim-end hbeg end t))
+                     (trail (buffer-substring-no-properties content-end end))
+                     (extra (if (and (< end (point-max))
+                                     (string-match-p "\\`\r?\n\\'" trail))
+                                "\n" ""))
+                     (prefix (concat "\n\n" indent (make-string level ?#) " "))
+                     (target nil))
+          (djot--fold-reveal-point content-end)
+          (atomic-change-group
+            (goto-char content-end)
+            (insert prefix)
+            (setq target (point))
+            (unless (string-empty-p extra)
+              (insert extra)))
+          (goto-char target))
+      (let* ((headings (djot--fold-visible-headings))
+             (limit (if (> (length headings) 0)
+                        (max (point-min)
+                             (djot--heading-block-beg (aref headings 0)))
+                      (point-max)))
+             (content-end (djot--fold-trim-end (point-min) limit t))
+             (empty (= content-end (point-min)))
+             (trail (buffer-substring-no-properties content-end limit))
+             (need-after (and (< limit (point-max))
+                              (or empty
+                                  (string-match-p "\\`\r?\n\\'" trail))))
+             target)
+        (djot--fold-reveal-point content-end)
+        (atomic-change-group
+          (goto-char content-end)
+          (insert (if empty "# " "\n\n# "))
+          (setq target (point))
+          (when need-after
+            (insert (if empty "\n\n" "\n"))))
+        (goto-char target)))))
+
 ;;;; On-demand reference checks
 
 (defun djot--lint-add-ids (event ids)
@@ -2935,6 +3213,178 @@ point to the new definition."
             (when need-trail (insert "\n")))
           (goto-char body-pos))))))
 
+(defcustom djot-structure-template-alist
+  '((?s "code" "Code block")
+    (?d "div" "Fenced div")
+    (?q "quote" "Blockquote")
+    (?h "html" "Raw HTML block")
+    (?c "comment" "Comment block")
+    (?t "table" "Pipe table"))
+  "Single-key structure templates for `djot-insert-structure-template'.
+Each entry has the form (KEY TYPE DESCRIPTION)."
+  :type '(repeat (list character string string))
+  :group 'djot)
+
+(defun djot--max-char-run (text char)
+  "Return the longest contiguous run of CHAR in TEXT."
+  (let ((best 0)
+        (cur 0)
+        (len (length text))
+        (i 0))
+    (while (< i len)
+      (if (eq (aref text i) char)
+          (setq cur (1+ cur)
+                best (max best cur))
+        (setq cur 0))
+      (setq i (1+ i)))
+    best))
+
+(defun djot--insert-div-template (&optional class)
+  "Insert a Djot fenced div with optional CLASS, or wrap the active region."
+  (let ((cls (string-trim (or class ""))))
+    (if (and (use-region-p) (> (region-end) (region-beginning)))
+        (let* ((beg (region-beginning))
+               (end (region-end))
+               (body (buffer-substring-no-properties beg end))
+               (fence (make-string (max 3 (1+ (djot--max-char-run body ?:)))
+                                   ?:))
+               (need-lead (save-excursion (goto-char beg) (not (bolp))))
+               (need-mid (not (eq (char-before end) ?\n)))
+               (need-trail (save-excursion
+                             (goto-char end)
+                             (and (not (bolp)) (not (eolp)))))
+               (head (if (string-empty-p cls) fence (concat fence " " cls)))
+               (open-str (concat (if need-lead "\n" "") head "\n"))
+               (close-str (concat (if need-mid "\n" "") fence
+                                  (if need-trail "\n" ""))))
+          (deactivate-mark)
+          (atomic-change-group
+            (goto-char end)
+            (insert close-str)
+            (goto-char beg)
+            (insert open-str))
+          (goto-char (+ beg (length open-str))))
+      (let* ((bol (line-beginning-position))
+             (eol (line-end-position))
+             (before (buffer-substring-no-properties bol (point)))
+             (blank-before (string-match-p
+                            "\\`[ \t]*\\(?:>[ \t]?\\)*[ \t]*\\'" before))
+             (prefix (if blank-before before ""))
+             (head (if (string-empty-p cls) ":::" (concat "::: " cls)))
+             (need-trail (< (point) eol))
+             body-pos)
+        (atomic-change-group
+          (unless blank-before (insert "\n"))
+          (insert head "\n" prefix)
+          (setq body-pos (point))
+          (insert "\n" prefix ":::")
+          (when need-trail (insert "\n")))
+        (goto-char body-pos)))))
+
+(defun djot--insert-quote-template ()
+  "Insert a Djot blockquote prefix or quote every line in the active region."
+  (if (and (use-region-p) (> (region-end) (region-beginning)))
+      (let* ((beg (region-beginning))
+             (end (region-end))
+             (text (buffer-substring-no-properties beg end))
+             (lines (split-string text "\n"))
+             (quoted (mapconcat (lambda (ln)
+                                  (if (string-match-p "\\`[ \t]*\\'" ln)
+                                      ">"
+                                    (concat "> " ln)))
+                                lines "\n"))
+             (need-lead (save-excursion (goto-char beg) (not (bolp)))))
+        (deactivate-mark)
+        (atomic-change-group
+          (goto-char beg)
+          (delete-region beg end)
+          (when need-lead (insert "\n"))
+          (insert quoted))
+        (goto-char (+ beg (if need-lead 1 0))))
+    (atomic-change-group
+      (unless (bolp) (insert "\n"))
+      (insert "> "))))
+
+(defun djot--insert-comment-template ()
+  "Insert a Djot comment block or wrap the active region in `{% ... %}'."
+  (if (and (use-region-p) (> (region-end) (region-beginning)))
+      (let ((beg (region-beginning))
+            (end (region-end)))
+        (deactivate-mark)
+        (atomic-change-group
+          (goto-char end)
+          (insert " %}")
+          (goto-char beg)
+          (insert "{% "))
+        (goto-char (+ beg 3)))
+    (let (pos)
+      (atomic-change-group
+        (insert "{% ")
+        (setq pos (point))
+        (insert " %}"))
+      (goto-char pos))))
+
+(defun djot--insert-table-template ()
+  "Insert a two-column Djot pipe table skeleton at point."
+  (when (and (use-region-p) (> (region-end) (region-beginning)))
+    (user-error "Table template cannot wrap a region"))
+  (let* ((bol (line-beginning-position))
+         (eol (line-end-position))
+         (before (buffer-substring-no-properties bol (point)))
+         (blank-before (string-match-p "\\`[ \t]*\\'" before))
+         (indent (if blank-before before ""))
+         (need-trail (< (point) eol))
+         pos)
+    (atomic-change-group
+      (unless blank-before (insert "\n"))
+      (insert "| ")
+      (setq pos (point))
+      (insert "Column 1 | Column 2 |\n"
+              indent "|----------|----------|\n"
+              indent "|          |          |")
+      (when need-trail (insert "\n")))
+    (goto-char pos)))
+
+(defun djot-insert-structure-template (&optional type extra)
+  "Insert a Djot block structure template or wrap the active region.
+TYPE is a template name or key from `djot-structure-template-alist'.
+EXTRA supplies an optional language or div class without prompting."
+  (interactive)
+  (barf-if-buffer-read-only)
+  (let* ((spec
+          (cond
+           ((null type)
+            (let* ((prompt
+                    (concat "Template ("
+                            (mapconcat
+                             (lambda (e)
+                               (format "[%c]%s" (car e) (nth 1 e)))
+                             djot-structure-template-alist " ")
+                            "): "))
+                   (ch (read-char-choice
+                        prompt (mapcar #'car djot-structure-template-alist))))
+              (nth 1 (assq ch djot-structure-template-alist))))
+           ((characterp type)
+            (nth 1 (assq type djot-structure-template-alist)))
+           (t type))))
+    (pcase spec
+      ("code"
+       (if (and (null extra) (called-interactively-p 'any))
+           (call-interactively #'djot-insert-code-block)
+         (djot-insert-code-block (or extra ""))))
+      ("html"
+       (djot-insert-code-block "=html"))
+      ("div"
+       (let ((cls (or extra
+                      (and (called-interactively-p 'any)
+                           (read-string "Div class (optional): "))
+                      "")))
+         (djot--insert-div-template cls)))
+      ("quote" (djot--insert-quote-template))
+      ("comment" (djot--insert-comment-template))
+      ("table" (djot--insert-table-template))
+      (_ (user-error "Unknown Djot structure template: %s" spec)))))
+
 ;;;; List and task helpers
 
 (defun djot--line-probe-pos (bol eol)
@@ -3326,6 +3776,22 @@ Pass prefix ARG to `djot-demote-heading' on a heading."
   (interactive "*P")
   (cond
    ((djot--on-section-heading-p) (djot-demote-heading arg))
+   ((djot--innermost-list-context t) (djot-indent-item))
+   (t (user-error "Point is not on a Djot heading or list item"))))
+
+(defun djot-promote-subtree-or-dedent ()
+  "Promote the Djot heading subtree or dedent the list item at point."
+  (interactive "*")
+  (cond
+   ((djot--on-section-heading-p) (djot-promote-heading t))
+   ((djot--innermost-list-context t) (djot-dedent-item))
+   (t (user-error "Point is not on a Djot heading or list item"))))
+
+(defun djot-demote-subtree-or-indent ()
+  "Demote the Djot heading subtree or indent the list item at point."
+  (interactive "*")
+  (cond
+   ((djot--on-section-heading-p) (djot-demote-heading t))
    ((djot--innermost-list-context t) (djot-indent-item))
    (t (user-error "Point is not on a Djot heading or list item"))))
 
