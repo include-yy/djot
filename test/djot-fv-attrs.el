@@ -17,62 +17,116 @@
 (require 'djot-fv)
 
 (defconst djot-fv--attr-heads
-  '(("{" "{.a}{" "{x=v}{#a .b ")
-    ("{%" "{.a}{%before" "{#a}{.b %中")
-    ("{k=\"" "{.a}{k=\"text" "{x=v}{.b k=\"中\\"))
-  "Different histories reaching each of the three continuation states.")
+  '((nil "{" "{.a}{" "{x=v}{#a .b " "{.a\n .b}{")
+    (t "{%" "{.a}{%before" "{#a}{.b %中" "{%\n more")
+    (quoted "{k=\"" "{.a}{k=\"text" "{x=v}{.b k=\"中\\"
+            "{k=\"中\\\\" "{k=\"a\\\"b" "{k=\"x\n y"))
+  "State and histories reaching it before the shared suffix.")
 
-(defun djot-fv--attr-outcome (head tail width)
-  "Return end offsets or nil for HEAD and TAIL under visible WIDTH."
-  ;; Align every continuation at the same absolute offset.  Attribute
-  ;; values can differ even when the decisions and cursor agree.
-  (let* ((end 24)
-         (start (- end (length head)))
-         (doc (concat (make-string start ?\s) head "\n" tail))
+(defconst djot-fv--attr-boundary 48
+  "Absolute offset of the first shared continuation in history tests.")
+
+(defun djot-fv--attr-outcome (head tail width eol nested)
+  "Read HEAD and TAIL under WIDTH with EOL and optional NESTED frames.
+Return just the final offsets.  Prior values need not be identical."
+  (let* ((prefix (if nested ">  " ""))
+         (sep (concat eol prefix))
+         (intro (concat prefix (string-replace "\n" sep head) eol))
+         (pad (- djot-fv--attr-boundary (length intro)))
+         (pos (+ pad (length prefix)))
+         (doc (concat (make-string pad ?\s) intro tail))
+         (nl (string-search "\n" doc))
          (stack (vector (djot--make-cframe :kind 'doc)
+                        (djot--make-cframe :kind 'blockquote)
+                        (djot--make-cframe :kind 'list)
+                        (djot--make-cframe :kind 'list-item :min-indent 1)
                         (djot--make-cframe :kind 'div :extra width)))
-         (depth (if width 2 1))
-         (bs (djot--make-bstate :src doc :next-pos (1+ end)
-                                :cstack stack :cdepth depth)))
-    (cdr (djot--try-block-attrs-src bs start end depth))))
+         (depth (if nested 4 1)))
+    (when width
+      (aset stack depth (aref stack 4))
+      (cl-incf depth))
+    (let ((bs (djot--make-bstate :src doc :next-pos (1+ nl)
+                                 :cstack stack :cdepth depth)))
+      (cdr (djot--try-block-attrs-src
+            bs pos (djot--line-end doc 0 nl) depth)))))
+
+(ert-deftest djot-fv-attribute-modes ()
+  "Match the two distinguishing EOF suffixes used by Lean mode_separation."
+  (dolist (group djot-fv--attr-heads)
+    (dolist (head (cdr group))
+      (let ((mode (car group)))
+        (should (eq (not (djot-fv--attr-outcome head " }" nil "\n" nil))
+                    (eq mode 'quoted)))
+        (should (eq (not (djot-fv--attr-outcome head " x%}" nil "\n" nil))
+                    (not (eq mode t))))))))
 
 (defun djot-fv--attr-histories (limit)
-  "Check histories and monotonicity on words of up to LIMIT lines."
-  (let ((calls 0) (cutoffs 0) (successes (make-hash-table)))
+  "Compare decisions and suffix traces on words of up to LIMIT lines."
+  (let ((calls 0) (cutoffs 0) (successes (make-hash-table))
+        (next (symbol-function 'djot--next-attr-line))
+        trace)
     (cl-labels
-        ((visit (tail left)
-           (dolist (heads djot-fv--attr-heads)
-             (let (previous)
+        ((trial (head tail width eol nested mode)
+           (cl-incf calls)
+           (setq trace nil)
+           (let* ((end (djot-fv--attr-outcome head tail width eol nested))
+                  (steps (nreverse trace)))
+             ;; A one-line candidate at EOF has no continuation cursor.
+             (if (equal tail "")
+                 (when end (error "Unclosed head at EOF: %S" head))
+               (unless (and (eq (caar steps) djot-fv--attr-boundary)
+                            (eq (cadar steps) mode))
+                 (error "Wrong entry state %S for %S: %S" mode head steps))
+               (cons end steps))))
+         (check (tail eol nested)
+           (dolist (group djot-fv--attr-heads)
+             (let ((mode (car group)) previous)
                ;; From permissive to strict.  Failure must persist.
                (dolist (width '(nil 5 4 3))
-                 (let ((ends
-                        (mapcar (lambda (head)
-                                  (cl-incf calls)
-                                  (djot-fv--attr-outcome head tail width))
-                                heads)))
-                   (unless (cl-every (lambda (v) (equal v (car ends)))
-                                     (cdr ends))
-                     (error "History %S tail=%S width=%S: %S"
-                            heads tail width ends))
-                   (when (car ends)
-                     (puthash (car heads) t successes)
-                     (when (and width (not (equal previous (car ends))))
+                 (let* ((reference (trial (cadr group) tail width eol
+                                          nested mode))
+                        (end (car reference)))
+                   (dolist (head (cddr group))
+                     (let ((actual (trial head tail width eol nested mode)))
+                       (unless (equal reference actual)
+                         (error "History %S %S %S %S %S: %S vs %S"
+                                head tail width eol nested reference actual))))
+                   (when end
+                     (puthash mode t successes)
+                     (when (and width (not (equal previous end)))
                        (error "Looser limit disagrees: %S %S %S %S %S"
-                              heads tail width previous ends)))
-                   (when (and previous (not (car ends))) (cl-incf cutoffs))
-                   (setq previous (car ends))))))
+                              mode tail width previous end)))
+                   (when (and previous (not end)) (cl-incf cutoffs))
+                   (setq previous end))))))
+         (visit (tail left)
+           (check tail "\n" nil)
            (when (> left 0)
              (dolist (line '(" .b" " }" " x" " \"" " \"}" " %}" " :::"
-                             " ::::" " ::: a" " }{% " " .a}{" " 文\\"))
+                             " ::::" " ::: a" " }{% " " .a}{" " 文\\"
+                             " \\\"" " } x" " \t:::"))
                (visit (concat line "\n" tail) (1- left))))))
-      (visit "" limit))
+      (cl-letf (((symbol-function 'djot--next-attr-line)
+                 (lambda (source state)
+                   (let* ((pos (and source (djot--attr-src-next-pos source)))
+                          (col (funcall next source state)))
+                     (when (and pos (>= pos djot-fv--attr-boundary))
+                       (push (list pos state col) trace))
+                     col))))
+        (visit "" limit)
+        ;; Include literal CR before CRLF and a physical quote + item.
+        (dolist (eol '("\n" "\r\n"))
+          (dolist (nested '(nil t))
+            (dolist (line '(" \t:::" " :::\r" " \r" " \\\"" " .a}{" " %}"))
+              (dolist (last '(" }" " \"}" " } x"))
+                (let ((p (if nested ">  " "")))
+                  (check (concat p line eol p last eol) eol nested))))))))
     (should (= (hash-table-count successes) 3))
     (should (> cutoffs 0))
     (list calls cutoffs)))
 
 (ert-deftest djot-fv-attribute-histories ()
   "Compare prior text at fixed suffixes, including early fence cutoffs."
-  (should (= 5652 (car (djot-fv--attr-histories 2)))))
+  (should (= 17528 (car (djot-fv--attr-histories 2)))))
 
 (defconst djot-fv-attr-seed 832701
   "Seed for the short and extended block attribute checks.")
@@ -93,10 +147,13 @@
                        (aref ["" "%" "k=\""] (mod index 8))
                        "\n .a\n" (pick [" x\n" " %}\n" " \"}\n" " .b}\n"])))
               (3
-               (apply #'concat
-                      (cl-loop for i downfrom n to 1
-                               collect (concat " " (make-string (+ 2 i) ?:)
-                                               " a\n " head " {%}{%\n"))))
+               ;; The outer closer must not be published as a read line.
+               (concat
+                (apply #'concat
+                       (cl-loop for i downfrom n to 1
+                                collect (concat " " (make-string (+ 2 i) ?:)
+                                                " a\n " head " {%}{%\n")))
+                " \t" (make-string (+ n 2) ?:) "\n"))
               (4
                (concat "# H\n {k=\"\n"
                        (apply #'concat (make-list n " {%}{%\n"))
@@ -165,81 +222,168 @@
     (setf (djot--bstate-attr-misses copy) nil)
     copy))
 
-(defun djot-fv--attr-hit (next source state stats)
-  "Replay a refused step of NEXT from SOURCE in STATE and record STATS."
-  (let* ((bs (djot--attr-src-bs source))
-         (table (djot--bstate-attr-misses bs)))
+(defun djot-fv--attr-snapshot (table)
+  "Copy TABLE keys, retaining each value's identity and prior contents."
+  (let ((copy (make-hash-table :test #'equal)))
     (when table
-      (let ((probe (copy-sequence source)))
-        (setf (djot--attr-src-bs probe) (djot-fv--attr-cold bs))
-        (when-let* ((col (funcall next probe state)))
-          (let* ((old (gethash (cons col state) table))
-                 (now (djot--attr-src-context source))
-                 (m (car now)))
-            (unless (and old (equal (cdr old) (cdr now))
-                         (or (null (car old)) (and m (<= m (car old)))))
-              (throw 'djot-fv-attr (list 'bad-hit col state old now)))
-            (cl-incf (gethash state stats 0))
-            (when (not (equal m (car old)))
-              (cl-incf (gethash 'narrower stats 0)))
-            (when (djot--attr-src-path source)
-              (cl-incf (gethash 'backfill stats 0)))))))))
+      (maphash (lambda (key value)
+                 (puthash (copy-tree key) (cons value (copy-tree value)) copy))
+               table))
+    copy))
+
+(defun djot-fv--attr-lookup (before key now admitted path stats)
+  "Check the decision for KEY in NOW against BEFORE.
+ADMITTED means the reader advanced.  Count hits with a pending PATH
+and distinguish both reasons for declining an existing entry in STATS."
+  (let* ((old (car (gethash key before)))
+         (reason (cond ((not old) 'absent)
+                       ((not (equal (cdr now) (cdr old))) 'other-prefix)
+                       ((and (car old)
+                             (or (not (car now)) (> (car now) (car old))))
+                        'wider))))
+    (unless (if admitted reason (not reason))
+      (throw 'djot-fv-attr (list 'lookup key old now admitted)))
+    (cond
+     (reason (cl-incf (gethash reason stats 0)))
+     (t
+      (cl-incf (gethash (cdr key) stats 0))
+      (unless (equal (car now) (car old))
+        (cl-incf (gethash 'narrower stats 0)))
+      (when path (cl-incf (gethash 'backfill stats 0)))))))
+
+(defun djot-fv--attr-audit (try bs pos end depth stats)
+  "Check a single TRY from POS to END in BS at DEPTH and update STATS."
+  (let* ((next (symbol-function 'djot--next-attr-line))
+         (old (djot--bstate-attr-misses bs))
+         (expected (djot-fv--attr-snapshot old))
+         (doc (djot--bstate-src bs))
+         (caller (djot-fv--attr-cold bs))
+         (frames (cl-loop for i below depth
+                          collect (copy-sequence
+                                   (aref (djot--bstate-cstack bs) i))))
+         path context result)
+    (cl-letf
+        (((symbol-function 'djot--next-attr-line)
+          (lambda (source state)
+            (let* ((from (and source (djot--attr-src-next-pos source)))
+                   (col (funcall next source state)))
+              (when source
+                (let ((to (djot--attr-src-next-pos source)))
+                  (unless (if col (and (<= from col) (< col to)
+                                       (<= to (length doc)))
+                            (= from to))
+                    (throw 'djot-fv-attr (list 'cursor from col to))))
+                ;; Replay only refusals.  If even an uncached cursor
+                ;; stops here, there was no eligible key to consult.
+                (when-let* ((offset
+                             (or col
+                                 (let ((probe (copy-sequence source)))
+                                   (setf (djot--attr-src-bs probe)
+                                         (djot-fv--attr-cold bs))
+                                   (funcall next probe state))))
+                            (key (cons offset state)))
+                  (unless (and (eq (aref doc offset) ?\s)
+                               (memq state '(nil t quoted)))
+                    (throw 'djot-fv-attr (list 'key key)))
+                  (setq context (djot--attr-src-context source))
+                  (when old
+                    (djot-fv--attr-lookup expected key context col path stats))
+                  ;; Reconstruct the path from advances, never from
+                  ;; the reader's own pending list.
+                  (when col (push key path))))
+              col))))
+      (setq result (funcall try bs pos end depth)))
+    ;; The driver may observe the answer but not a speculative change
+    ;; to its own cursor or the slots of a matched container.
+    (unless (and (equal caller (djot-fv--attr-cold bs))
+                 (cl-loop for frame in frames for i from 0
+                          always (equal frame (aref (djot--bstate-cstack bs)
+                                                    i))))
+      (throw 'djot-fv-attr (list 'caller pos)))
+    (let ((after (djot--bstate-attr-misses bs)))
+      ;; The first failure that crossed a line creates only an empty
+      ;; table.  Success and one-line failure leave tracking disabled.
+      (unless (cond (old (eq after old))
+                    ((and path (not result)) (hash-table-p after))
+                    (t (null after)))
+        (throw 'djot-fv-attr (list 'activation pos)))
+      (when (and old path)
+        (if result
+            (cl-incf (gethash 'success stats 0))
+          (dolist (key path)
+            (when (gethash key expected)
+              (cl-incf (gethash 'overwrites stats 0)))
+            (puthash key (cons context context) expected)
+            (cl-incf (gethash 'writes stats 0)))))
+      ;; Size plus pointwise equality excludes all extra or deleted
+      ;; keys, even valid space offsets, and protects every hit.
+      (when after
+        (unless (= (hash-table-count expected) (hash-table-count after))
+          (throw 'djot-fv-attr (list 'size pos (hash-table-count expected)
+                                     (hash-table-count after))))
+        (maphash
+         (lambda (key entry)
+           (let ((got (gethash key after)))
+             (unless (and (eq got (car entry)) (equal got (cdr entry)))
+               (throw 'djot-fv-attr (list 'publish pos key entry got)))))
+         expected)))
+    result))
 
 (defun djot-fv--attr-run (doc stats)
   "Return results for DOC.  Non-nil STATS enables caching and its probes."
   (let ((try (symbol-function 'djot--try-block-attrs-src))
-        (next (symbol-function 'djot--next-attr-line))
         (bound (* 3 (cl-count ?\s doc)))
-        attempts path context final-table)
+        attempts)
     (cl-letf
-        (((symbol-function 'djot--next-attr-line)
-          (lambda (source state)
-            (let ((col (funcall next source state)))
-              (when (and stats source)
-                (if (not col)
-                    (djot-fv--attr-hit next source state stats)
-                  (when (djot--bstate-attr-misses (djot--attr-src-bs source))
-                    (unless (and (eq (aref doc col) ?\s)
-                                 (memq state '(nil t quoted)))
-                      (throw 'djot-fv-attr (list 'key col state)))
-                    (push (cons col state) path)
-                    (setq context (djot--attr-src-context source)))))
-              col)))
-         ((symbol-function 'djot--try-block-attrs-src)
+        (((symbol-function 'djot--try-block-attrs-src)
           (lambda (bs pos end depth)
-            (setq path nil context nil)
-            ;; A fresh shallow copy per attempt discards even a table
-            ;; created on failure.  Container and source data stay shared.
-            (let* ((state (if stats bs (djot-fv--attr-cold bs)))
-                   (result (funcall try state pos end depth))
-                   (table (djot--bstate-attr-misses state)))
+            (let ((result
+                   (if stats
+                       (djot-fv--attr-audit try bs pos end depth stats)
+                     ;; A fresh copy per attempt discards even a table
+                     ;; created on failure.  Source and frames are shared.
+                     (funcall try (djot-fv--attr-cold bs) pos end depth))))
+              (when-let* ((table (djot--bstate-attr-misses bs))
+                          ((> (hash-table-count table) bound)))
+                (throw 'djot-fv-attr (list 'bound pos bound)))
               (push (list pos end depth result) attempts)
-              (when (and stats table)
-                (setq final-table table)
-                (when (> (hash-table-count table) bound)
-                  (throw 'djot-fv-attr (list 'size pos bound)))
-                ;; Reconstruct the path from actual advances, independent
-                ;; of the path the cache collected for publication.
-                (when (and result path)
-                  (cl-incf (gethash 'success stats 0)))
-                (dolist (key path)
-                  (let ((stored (gethash key table)))
-                    (when (if result (eq stored context)
-                            (not (eq stored context)))
-                      (throw 'djot-fv-attr (list 'publish pos key result)))
-                    (unless result (cl-incf (gethash 'writes stats 0))))))
               result))))
       (let ((output (djot-fv--attr-output doc)))
-        (when final-table
-          (maphash
-           (lambda (key _)
-             (unless (and (consp key) (natnump (car key))
-                          (< (car key) (length doc))
-                          (eq (aref doc (car key)) ?\s)
-                          (memq (cdr key) '(nil t quoted)))
-               (throw 'djot-fv-attr (list 'table-domain key))))
-           final-table))
         (cons (cons 'attempts (nreverse attempts)) output)))))
+
+(ert-deftest djot-fv-attribute-reuse-guards ()
+  "Exercise wider and different-prefix misses on a shared table."
+  ;; The same first continuation can be reached with a bare quote or
+  ;; a list item followed by a quote.  The last line forces a failure
+  ;; even if a wider limit bypasses the intermediate fence.
+  (let* ((doc "{k=\"l\n  >  middle\n  >  \t:::\n  >  r\"} x\n")
+         (end (string-search "\n" doc))
+         (root (djot--make-cframe :kind 'doc))
+         (quote-frame (djot--make-cframe :kind 'blockquote))
+         (item (djot--make-cframe :kind 'list-item :min-indent 1))
+         (bs (djot--make-bstate :src doc :next-pos (1+ end)
+                                :attr-misses (make-hash-table :test #'equal)))
+         (try (symbol-function 'djot--try-block-attrs-src))
+         (stats (make-hash-table)))
+    (should-not
+     (catch 'djot-fv-attr
+       (dolist (width '(3 4 3 nil item))
+         (let* ((frames (if (eq width 'item)
+                            (vector root (djot--make-cframe :kind 'list)
+                                    item quote-frame)
+                          (vector root quote-frame)))
+                (stack (if (integerp width)
+                           (vconcat frames
+                                    (list (djot--make-cframe
+                                           :kind 'div :extra width)))
+                         frames))
+                (depth (length stack)))
+           (setf (djot--bstate-cstack bs) stack
+                 (djot--bstate-cdepth bs) depth)
+           (should-not (djot-fv--attr-audit try bs 0 end depth stats))))))
+    (dolist (kind '(wider other-prefix overwrites narrower))
+      (ert-info ((format "Missing direct case %S" kind))
+        (should (> (gethash kind stats 0) 0))))))
 
 (defun djot-fv-attr-check (doc &optional stats)
   "Check DOC with and without caching.  Accumulate coverage in STATS."
@@ -257,12 +401,13 @@
     (djot-fv-check 'block-attribute-cache djot-fv-attr-seed count
                    #'djot-fv-attr-generate
                    (lambda (doc) (djot-fv-attr-check doc stats)))
-    (mapcar (lambda (kind)
-              (let ((n (gethash kind stats 0)))
-                (ert-info ((format "No %S in %d documents" kind count))
-                  (should (> n 0)))
-                (cons kind n)))
-            '(nil t quoted narrower backfill success writes))))
+    (let ((required '(nil t quoted narrower backfill success writes)))
+      (dolist (kind required)
+        (ert-info ((format "No %S in %d documents" kind count))
+          (should (> (gethash kind stats 0) 0))))
+      ;; Real documents may never request a wider or different prefix.
+      (mapcar (lambda (kind) (cons kind (gethash kind stats 0)))
+              (append required '(wider other-prefix overwrites))))))
 
 (ert-deftest djot-fv-attribute-cache ()
   "Compare cold and cached attempts, including all three kinds of hit."

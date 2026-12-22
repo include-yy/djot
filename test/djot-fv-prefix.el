@@ -128,23 +128,42 @@ Return counts of stacks, fence comparisons and continuation calls."
                       frames w widths minimum index))
              (cl-incf fences)))
          (dolist (tail '(" 中" "\t中" " ::" " :::" " :::: " " :::::\t"
-                         " ::::::" " ::: a"))
+                         " ::::::" " ::: a" "  :::" " \t:::" " \t ::: \t"
+                         "\t :::" " \t::: a" " :::\r"))
            (push (concat prefix tail) rows))
          (dolist (line rows)
            (let ((offset (djot-fv--prefix-model frames widths line)))
-             (dolist (eol '("" "\n" "\r\n"))
+             ;; LF after a final CR duplicates the plain row with CRLF.
+             ;; At EOF or before CRLF that CR really belongs to the body.
+             (dolist (eol (if (string-suffix-p "\r" line)
+                              '("" "\r\n") '("" "\n" "\r\n")))
                (djot-fv--prefix-line stack depth frames line eol offset)
                (cl-incf calls)))))))
     (list stacks fences calls)))
 
 (ert-deftest djot-fv-prefix-equivalence ()
   "Check all stacks through depth three, with EOF, LF and CRLF."
-  (should (equal (djot-fv--prefix-check 3 2) '(400 1600 40800))))
+  (should (equal (djot-fv--prefix-check 3 2) '(400 1600 47600))))
+
+(ert-deftest djot-fv-prefix-indented-closer ()
+  "Leave a closing div fence out of a multiline quoted attribute."
+  (dolist (eol '("\n" "\r\n"))
+    (dolist (fence '(" \t:::" "  :::" " \t ::: \t"))
+      (let* ((doc (string-join
+                   (list "::: a" "{k=\"x" fence " y\"}" "body" "") eol))
+             (events (djot-parse doc)))
+        (should (member '(str "body") (cdr (member '(end div) events))))
+        ;; The same three colons are literal under a wider opener.
+        (should (member '(start paragraph (("k" . "x ::: y")))
+                        (djot-parse (concat ":" doc)))))))
+  ;; Only the final CR in CR CR LF belongs to the line ending.
+  (should (member '(start paragraph (("k" . "x :::\r y")))
+                  (djot-parse "::: a\n{k=\"x\n \t:::\r\r\n y\"}\nbody\n"))))
 
 (defun djot-fv-prefix-check-full ()
   "Extend FV1.2 and FV1.3 to four frames and three prefix characters."
   (let ((counts (djot-fv--prefix-check 4 3)))
-    (should (equal counts '(2801 11204 739464)))
+    (should (equal counts '(2801 11204 787081)))
     (princ (apply #'format "FV1.2/3 stacks=%d fences=%d lines=%d\n" counts))))
 
 (provide 'djot-fv-prefix)

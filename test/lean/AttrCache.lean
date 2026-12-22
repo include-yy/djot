@@ -2,19 +2,20 @@
 import Std
 
 /-!
-FV1. A finite trace describes one candidate with the physical prefix
-already fixed. Follow potential lines without applying fence cutoffs,
-retaining even widths hidden under the current limit. Each node
-requests a line inside an unfinished group.
-The width guard and failure table can cut a trace short, never turn an
-unfinished group into a success. No visited key is added on success.
+FV1. Frame projection, per-line transitions, and failure caching.
+runDynamic_equiv compares a cold-starting driver with a driver using
+matchingDiv and no cache. Both consume the same deterministic Scanner.
+The caller may choose the next candidate from the preceding answer.
 
-This models control at continuation boundaries, not the Djot lexer.
-Aligned is the bridge obligation for the lexer. It identifies failure
-only. Successful payloads can depend on all previously parsed text.
+The scanner interface separates control from history-dependent payloads.
+derived_aligned discharges Aligned for this interface. Relating the
+actual Elisp character reader and physical offsets to Scanner remains
+an external obligation tested by the FV1 Elisp checks.
 -/
 
 namespace Djot.Attr
+
+/-! ## Physical prefixes and visible divs -/
 
 inductive Mode where
   | between | comment | quoted
@@ -116,6 +117,153 @@ theorem minimum_spec (ws : List Nat) (w : Nat) :
 theorem blocks_mono {m old : Width} (h : tighter m old = true)
     (w : Width) (b : blocks old w = true) : blocks m w = true := by
   cases m <;> cases old <;> cases w <;> simp_all [blocks, tighter] <;> omega
+
+-- Only the matching stack segment is represented, innermost frame first.
+-- The document root is implicit. Its first child has stack index 1.
+inductive Frame where
+  | div (width : Nat) (valid : 3 ≤ width)
+  | list
+  | listItem (need : Nat)
+  | blockquote
+  | footnoteDef (need : Nat)
+
+-- Independent projections. All physical frames contribute to the prefix,
+-- but a quote or a footnote hides enclosing divs from the current line.
+def physicalSteps : List Frame → List Step → List Step
+  | [], p => p
+  | .blockquote :: fs, p => physicalSteps fs (.quote :: p)
+  | .listItem n :: fs, p | .footnoteDef n :: fs, p =>
+    physicalSteps fs (.indent n :: p)
+  | _ :: fs, p => physicalSteps fs p
+
+def visibleWidths : List Frame → List Nat
+  | [] | .blockquote :: _ | .footnoteDef _ :: _ => []
+  | .div d _ :: fs => d :: visibleWidths fs
+  | _ :: fs => visibleWidths fs
+
+def pushIndent (n : Nat) : List Step → List Step
+  | .indent m :: rest => .indent (n + m) :: rest
+  | p => .indent n :: p
+
+-- djot--attr-context scans outwards once and builds the physical
+-- steps in source order. The barrier affects only the minimum width.
+def attrAux : List Frame → Bool → Width → List Step → Context
+  | [], _, m, p => ⟨p, m⟩
+  | .div d _ :: fs, b, m, p =>
+    attrAux fs b (if b then m else some (min d (m.getD d))) p
+  | .list :: fs, b, m, p => attrAux fs b m p
+  | .blockquote :: fs, _, m, p => attrAux fs true m (.quote :: p)
+  | .listItem n :: fs, b, m, p => attrAux fs b m (pushIndent n p)
+  | .footnoteDef n :: fs, _, m, p => attrAux fs true m (pushIndent n p)
+
+def attrContext (fs : List Frame) : Context := attrAux fs false none []
+
+theorem attrAux_prefix (fs : List Frame) (b : Bool) (m : Width)
+    (p : List Step) :
+    (attrAux fs b m (compact p)).physical = compact (physicalSteps fs p) := by
+  have push (n : Nat) (xs : List Step) :
+      pushIndent n (compact xs) = compact (.indent n :: xs) := by
+    simp only [compact]
+    cases compact xs with
+    | nil => rfl
+    | cons s _ => cases s <;> rfl
+  induction fs generalizing b m p with
+  | nil => rfl
+  | cons f fs ih =>
+    cases f with
+    | blockquote => exact ih true m (.quote :: p)
+    | _ => simp only [attrAux, physicalSteps, push] <;> apply ih
+
+-- Once the prefix is consumed, the caller still checks for a leading
+-- space and nonblank text. Exhausting the line never admits a new row.
+theorem attrContext_prefix_equiv (fs : List Frame)
+    (blank : β → Bool) (quote : List β → Option (List β)) :
+    consume blank quote (attrContext fs).physical =
+      consume blank quote (physicalSteps fs []) := by
+  unfold attrContext
+  rw [show [] = compact [] from rfl, attrAux_prefix, compact_spec]
+  rfl
+
+theorem attrAux_blocks (fs : List Frame) (b : Bool) (m : Width)
+    (p : List Step) (w : Nat) :
+    blocks (attrAux fs b m p).limit (some w) = true ↔
+      blocks m (some w) = true ∨
+      (b = false ∧ ∃ d ∈ visibleWidths fs, d ≤ w) := by
+  induction fs generalizing b m p with
+  | nil => simp [attrAux, visibleWidths]
+  | cons f fs ih =>
+    cases f with
+    | div d hd =>
+      cases b <;> simp [attrAux, ih, visibleWidths]
+      cases m <;> simp [blocks]
+      rw [← or_assoc (b := d ≤ w)]
+      exact or_congr (by omega) Iff.rfl
+    | _ => simp [attrAux, ih, visibleWidths]
+
+theorem attrContext_limit (fs : List Frame) :
+    (attrContext fs).limit = minimum (visibleWidths fs) := by
+  have ext (x y : Width)
+      (e : ∀ w, blocks x (some w) = true ↔ blocks y (some w) = true) :
+      x = y := by
+    have a := e (x.getD 0)
+    have b := e (y.getD 0)
+    cases x <;> cases y <;> simp [blocks] at a b ⊢ <;> omega
+  apply ext
+  intro w
+  rw [attrContext, attrAux_blocks, minimum_spec]
+  simp [blocks]
+
+-- djot--cstack-matching-div upgrades to a wider qualifying frame.
+-- An exact match wins immediately, even with more divs outside.
+def matchingDiv (w : Nat) : List Frame → Nat → Option Nat → Option Nat
+  | .div d _ :: fs, best, found =>
+    if d ≤ w ∧ best < d then
+      if d = w then some (fs.length + 1)
+      else matchingDiv w fs d (some (fs.length + 1))
+    else if d = w then found else matchingDiv w fs best found
+  | .list :: fs, best, found | .listItem _ :: fs, best, found =>
+    matchingDiv w fs best found
+  | _, _, found => found
+
+theorem matchingDiv_spec (fs : List Frame) (w best : Nat)
+    (found : Option Nat) (inv : found.isSome = true ↔ 0 < best) :
+    (matchingDiv w fs best found).isSome = true ↔
+      found.isSome = true ∨ ∃ d ∈ visibleWidths fs, d ≤ w := by
+  induction fs generalizing best found with
+  | nil => simp [matchingDiv, visibleWidths]
+  | cons f fs ih =>
+    cases f with
+    | div d hd =>
+      simp only [matchingDiv, visibleWidths]
+      split
+      · next h =>
+        split
+        · simp [h.1]
+        · rw [ih _ _ (by simp; omega)]
+          simp [h.1]
+      · next h =>
+        split
+        · have pos := inv.mpr (by omega)
+          simp [pos]
+        · rw [ih _ _ inv]
+          simp [inv]
+          by_cases pos : 0 < best
+          · simp [pos]
+          · have big : ¬d ≤ w := by omega
+            simp [big]
+    | list | listItem => exact ih _ _ inv
+    | _ => simp [matchingDiv, visibleWidths]
+
+-- The reader needs existence only. This does not specify which index
+-- the main parser should close if several fences qualify.
+theorem cstack_div_equiv (fs : List Frame) (w : Nat) :
+    (matchingDiv w fs 0 none).isSome =
+      blocks (attrContext fs).limit (some w) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [matchingDiv_spec _ _ _ _ (by simp), attrContext_limit, minimum_spec]
+  simp
+
+/-! ## An attempt with tracking enabled -/
 
 inductive Trace (α : Type) where
   | fail
@@ -238,26 +386,89 @@ theorem attempt_spec (valid : Valid F tab) (t : Trace α)
       exact path h k mem
     · exact valid k old (by simpa [mem] using written)
 
--- The trace extraction assumption must hold for a single document F
--- throughout the sequence. The first uncached failure leaves an empty
--- table in Elisp. Starting here with the next candidate covers that case.
+-- Reuse is exact: every fence that could stop the old reader must
+-- also stop the new reader. This tests hit even if it is never taken.
+theorem hit_iff (tab : Table) (c : Context) (k : Key) :
+    hit tab c k = true ↔ ∃ old, tab k = some old ∧
+      c.physical = old.physical ∧
+      ∀ w, blocks old.limit w = true → blocks c.limit w = true := by
+  cases h : tab k with
+  | none => simp [hit, h]
+  | some old =>
+    simp only [hit, h, Bool.and_eq_true, decide_eq_true_eq,
+      Option.some.injEq, exists_eq_left']
+    refine and_congr_right fun _ => ⟨fun t w => blocks_mono t w, ?_⟩
+    intro covers
+    cases hOld : old.limit with
+    | none => simp [tighter]
+    | some w =>
+      have b := covers (some w) (by simp [hOld, blocks])
+      cases hNew : c.limit <;> simp_all [blocks, tighter]
+
+-- Characterize the final value at *every* key, including off-path keys.
+theorem attempt_effect (tab : Table) (c : Context) (t : Trace α) (k : Key) :
+    (attempt tab c t).2 k =
+      if (walk tab c t).1.isNone ∧ k ∈ (walk tab c t).2 then some c
+      else tab k := by
+  simp only [attempt]
+  cases (walk tab c t).1 <;> simp
+
+theorem attempt_hit_preserves (t : Trace α) (k : Key)
+    (found : hit tab c k = true) : (attempt tab c t).2 k = tab k := by
+  have skipped : k ∉ (walk tab c t).2 := by
+    induction t with
+    | fail | done => simp [walk]
+    | line j w r ih =>
+      simp only [walk]
+      split
+      · simp
+      · intro mem
+        rcases List.mem_cons.mp mem with rfl | tail
+        · simp [found] at *
+        · exact ih tail
+  simp [attempt_effect, skipped]
+
+-- Once tracking is enabled, a failed attempt through an admitted
+-- first line always supplies a reusable entry for a retry.
+theorem attempt_remembers (tab : Table) (c : Context) (k : Key)
+    (w : Width) (tail : Trace α) (openLine : blocks c.limit w = false)
+    (failed : (attempt tab c (.line k w tail)).1 = none) :
+    hit (attempt tab c (.line k w tail)).2 c k = true := by
+  by_cases found : hit tab c k = true
+  · unfold hit at *
+    rw [attempt_hit_preserves _ _ found]
+    exact found
+  · change (walk tab c (.line k w tail)).1 = none at failed
+    have visited : k ∈ (walk tab c (.line k w tail)).2 := by
+      simp [walk, openLine, found]
+    simp [hit, attempt_effect, visited, failed, show tighter c.limit c.limit
+      = true by cases c.limit <;> simp [tighter]]
+
+/-! ## Static schedules and key bounds -/
+
+-- A fixed schedule is useful for rechecking arbitrary traces. Keep the
+-- final cache so the bound can be applied at every finite prefix.
 abbrev Query (α : Type) := Context × Trace α
 
-def replay (tab : Table) : List (Query α) → List (Option α)
-  | [] => []
+def replayState (tab : Table) : List (Query α) → List (Option α) × Table
+  | [] => ([], tab)
   | (ctx, t) :: rest =>
     let r := attempt tab ctx t
-    r.1 :: replay r.2 rest
+    let restRun := replayState r.2 rest
+    (r.1 :: restRun.1, restRun.2)
 
 theorem replay_spec (qs : List (Query α)) (valid : Valid F tab)
     (aligned : ∀ q ∈ qs, Aligned F q.1.physical q.2) :
-    replay tab qs = qs.map (fun q => plain q.1.limit q.2) := by
+    (replayState tab qs).1 = qs.map (fun q => plain q.1.limit q.2) ∧
+    Valid F (replayState tab qs).2 := by
   induction qs generalizing tab with
-  | nil => rfl
+  | nil => exact ⟨rfl, valid⟩
   | cons q qs ih =>
     obtain ⟨ctx, t⟩ := q
     have h := attempt_spec (c := ctx) valid t (aligned (ctx, t) (by simp))
-    rw [replay, List.map_cons, h.1, ih h.2 (fun q hq => aligned q (by simp [hq]))]
+    have r := ih h.2 (fun q hq => aligned q (by simp [hq]))
+    simp only [replayState, List.map_cons, h.1, r.1, true_and]
+    exact r.2
 
 -- Inject the distinct keys into slots 0 through 3*n - 1.
 def slot (k : Key) : Nat :=
@@ -337,6 +548,92 @@ theorem table_size (n : Nat) (old : InRange n tab) (t : Trace α)
   table_bound keys distinct n (fun k hk =>
     attempt_range n old t inside k (present k hk))
 
+/-! ## Lazy activation and bounds across attempts -/
+
+-- An empty active table and a disabled table are distinct states.
+abbrev Cache := Option Table
+
+def materialize (cache : Cache) : Table :=
+  cache.getD (fun _ => none)
+
+def crossed (m : Width) : Trace α → Bool
+  | .line _ w _ => !blocks m w
+  | _ => false
+
+-- This relates activation to an actual admission, independently of
+-- how the lazy driver represents the flag.
+theorem crossed_spec (m : Width) (t : Trace α) :
+    crossed m t = true ↔
+      ∃ k w rest, t = .line k w rest ∧ blocks m w = false := by
+  cases t <;> simp [crossed, and_assoc]
+
+def attemptLazy (cache : Cache) (ctx : Context) (t : Trace α) :
+    Option α × Cache :=
+  match cache with
+  | none =>
+    let out := plain ctx.limit t
+    (out, if out.isNone && crossed ctx.limit t then
+            some (fun _ => none) else none)
+  | some active =>
+    let r := attempt active ctx t
+    (r.1, some r.2)
+
+-- In the cold state, a failed attempt activates tracking exactly when
+-- at least one continuation was admitted. It publishes no old path.
+theorem first_failure (ctx : Context) (t : Trace α) :
+    ((attemptLazy none ctx t).2.isSome = true ↔
+      plain ctx.limit t = none ∧
+      ∃ k w rest, t = .line k w rest ∧ blocks ctx.limit w = false) ∧
+    materialize (attemptLazy none ctx t).2 = (fun _ => none) := by
+  rw [← crossed_spec]
+  cases h : plain ctx.limit t <;> cases e : crossed ctx.limit t <;>
+    simp [attemptLazy, materialize, h, e]
+
+-- Once enabled, every request must carry forward exactly the table
+-- produced by attempt, even though discarding writes would be sound.
+theorem tracking_step (tab : Table) (ctx : Context) (t : Trace α) :
+    (attemptLazy (some tab) ctx t).2 = some (attempt tab ctx t).2 := rfl
+
+def Safe (F : Failure) (n : Nat) (cache : Cache) : Prop :=
+  Valid F (materialize cache) ∧ InRange n (materialize cache)
+
+theorem cold_safe (F : Failure) (n : Nat) : Safe F n none :=
+  ⟨empty_valid F, fun _ h => False.elim (h rfl)⟩
+
+theorem attemptLazy_spec {n : Nat} {cache : Cache}
+    (safe : Safe F n cache) (t : Trace α)
+    (aligned : Aligned F c.physical t) (inside : InDoc n t) :
+    (attemptLazy cache c t).1 = plain c.limit t ∧
+    Safe F n (attemptLazy cache c t).2 := by
+  cases cache with
+  | none =>
+    refine ⟨rfl, ?_⟩
+    unfold Safe
+    rw [(first_failure c t).2]
+    exact cold_safe F n
+  | some active =>
+    have h := attempt_spec (tab := active) safe.1 t aligned
+    exact ⟨h.1, h.2, attempt_range (c := c) n safe.2 t inside⟩
+
+theorem replay_range (n : Nat) (qs : List (Query α))
+    (old : InRange n tab) (inside : ∀ q ∈ qs, InDoc n q.2) :
+    InRange n (replayState tab qs).2 := by
+  induction qs generalizing tab with
+  | nil => exact old
+  | cons q qs ih =>
+    obtain ⟨ctx, t⟩ := q
+    exact ih (attempt_range (c := ctx) n old t (inside (ctx,t) (by simp)))
+      (fun x hx => inside x (by simp [hx]))
+
+theorem replay_table_size (n : Nat) (qs : List (Query α))
+    (inside : ∀ q ∈ qs, InDoc n q.2)
+    (keys : List Key) (distinct : keys.Nodup)
+    (present : ∀ k ∈ keys, (replayState (fun _ => none) qs).2 k ≠ none) :
+    keys.length ≤ 3 * n := by
+  have init : InRange n (fun _ => none) := fun _ h => False.elim (h rfl)
+  exact table_bound keys distinct n fun k hk =>
+    replay_range n qs init inside k (present k hk)
+
 -- A concrete aligned pair hits b at a tighter limit. Only a is new.
 example (a b d : Key) (ab : a ≠ b) (ad : a ≠ d) (bd : b ≠ d) :
     let A : Context := ⟨[], some 4⟩
@@ -348,13 +645,235 @@ example (a b d : Key) (ab : a ≠ b) (ad : a ≠ d) (bd : b ≠ d) :
     Aligned F [] u ∧ Aligned F [] t ∧
     (walk cache B u).2 = [a] ∧ (attempt cache B u).2 a = some B ∧
       (attempt cache B u).2 b = some A := by
-  simp [Aligned, plain, attempt, walk, blocks, hit, tighter, ab, Ne.symm ab, ad, bd]
+  simp [Aligned, plain, attempt, walk, blocks, hit, tighter, ab,
+    Ne.symm ab, ad, bd]
 
-#print axioms compact_spec
-#print axioms minimum_spec
+/-! ## Deriving aligned traces from a deterministic scanner -/
+
+-- A fixed document supplies two deterministic operations. After a line
+-- is admitted, its characters determine the next decision from the key.
+-- In particular, a failed later group has no fallback to an earlier one.
+inductive LineStep where
+  | fail
+  | done (endPos : Nat)
+  | needNext (nextPos : Nat) (mode : Mode)
+
+structure Scanner where
+  size : Nat
+  scan : Key → LineStep
+  nextPhys : List Step → Nat → Option (Nat × Width)
+
+-- Record a potential line even if its width will block the attempt.
+-- Only the payload builder can depend on the candidate's earlier groups.
+def traceWithPayload (d : Scanner) (p : List Step) (payload : Nat → α)
+    (pos : Nat) (step : LineStep) : Trace α :=
+  match step with
+  | .fail => .fail
+  | .done e => .done (payload e)
+  | .needNext next mode =>
+    match d.nextPhys p next with
+    | none => .fail
+    | some (col, w) =>
+      if pos < next ∧ next ≤ col ∧ col < d.size then
+        let k : Key := ⟨col, mode⟩
+        .line k w (traceWithPayload d p payload col (d.scan k))
+      else .fail
+termination_by d.size - pos
+decreasing_by omega
+
+-- Discard the candidate's payload and run from the admitted key.
+def Scanner.failure (d : Scanner) : Failure :=
+  fun p k m =>
+    plain m (traceWithPayload d p (fun _ => ()) k.col (d.scan k)) = none
+
+theorem failure_independent (d : Scanner) (p : List Step)
+    (payload : Nat → α) (pos : Nat) (step : LineStep) (m : Width) :
+    plain m (traceWithPayload d p payload pos step) = none ↔
+      plain m (traceWithPayload d p (fun _ => ()) pos step) = none := by
+  rw [traceWithPayload.eq_def, traceWithPayload.eq_def]
+  cases step with
+  | fail | done => simp [plain]
+  | needNext next mode =>
+    cases h : d.nextPhys p next with
+    | none => simp [h, plain]
+    | some a =>
+      obtain ⟨col, w⟩ := a
+      by_cases ok : pos < next ∧ next ≤ col ∧ col < d.size
+      · have ih := failure_independent d p payload col (d.scan ⟨col, mode⟩) m
+        simp [h, ok, plain, ih]
+      · simp [h, ok, plain]
+termination_by d.size - pos
+decreasing_by omega
+
+theorem derived_aligned (d : Scanner) (p : List Step) (payload : Nat → α)
+    (pos : Nat) (step : LineStep) :
+    Aligned d.failure p (traceWithPayload d p payload pos step) ∧
+    InDoc d.size (traceWithPayload d p payload pos step) := by
+  rw [traceWithPayload.eq_def]
+  cases step with
+  | fail | done => simp [Aligned, InDoc]
+  | needNext next mode =>
+    cases h : d.nextPhys p next with
+    | none => simp [h, Aligned, InDoc]
+    | some a =>
+      obtain ⟨col, w⟩ := a
+      by_cases ok : pos < next ∧ next ≤ col ∧ col < d.size
+      · have ih := derived_aligned d p payload col (d.scan ⟨col, mode⟩)
+        simp only [h, if_pos ok, Aligned, InDoc]
+        exact ⟨⟨failure_independent d p payload col (d.scan ⟨col, mode⟩),
+          ih.1⟩, ok.2.2, ih.2⟩
+      · simp [h, ok, Aligned, InDoc]
+termination_by d.size - pos
+decreasing_by omega
+
+-- Two terminal suffixes suffice to witness distinct decisions: " }"
+-- and " x%}". Only a comment can swallow the bare x. Neither suffix
+-- closes a quoted value. This is a finite fixture, not a general lexer.
+private def ending (hasX : Bool) : Scanner where
+  size := if hasX then 5 else 3
+  nextPhys _ n := if n = 1 then some (1, none) else none
+  scan k :=
+    match k.mode with
+    | .between => if hasX then .fail else .done 3
+    | .comment => .done (if hasX then 5 else 3)
+    | .quoted => .fail
+
+theorem mode_separation (a b : Mode)
+    (same : ∀ x, (ending x).failure [] ⟨1, a⟩ none ↔
+                  (ending x).failure [] ⟨1, b⟩ none) : a = b := by
+  have short := same false
+  have long := same true
+  cases a <;> cases b <;>
+    simp [Scanner.failure, ending, traceWithPayload, plain] at short long ⊢
+
+/-! ## Lockstep execution under a dynamic caller -/
+
+-- A caller chooses the matched frames and first decision from its
+-- current state. Carry endPos in the result even if the caller's payload
+-- omits it. The cache is private: neither choose nor advance can read it.
+structure Candidate (α : Type) where
+  frames : List Frame
+  start : Nat
+  first : LineStep
+  payload : Nat → α
+
+def Candidate.trace (q : Candidate α) (d : Scanner) : Trace (Nat × α) :=
+  traceWithPayload d (attrContext q.frames).physical
+    (fun e => (e, q.payload e)) q.start q.first
+
+-- The uncached driver checks the original stack at each fence. Obtain
+-- a canonical argument for nextPhys from the independent projection.
+def plainFrames (fs : List Frame) : Trace α → Option α
+  | .done a => some a
+  | .fail => none
+  | .line _ none t => plainFrames fs t
+  | .line _ (some w) t =>
+    if (matchingDiv w fs 0 none).isSome then none else plainFrames fs t
+
+theorem plainFrames_spec (fs : List Frame) (t : Trace α) :
+    plainFrames fs t = plain (attrContext fs).limit t := by
+  induction t with
+  | fail | done => rfl
+  | line _ w _ ih =>
+    cases w with
+    | none => simpa [plainFrames, plain, blocks] using ih
+    | some w => simp [plainFrames, plain, cstack_div_equiv, ih]
+
+def Candidate.reference (q : Candidate α) (d : Scanner) : Option (Nat × α) :=
+  plainFrames q.frames
+    (traceWithPayload d (compact (physicalSteps q.frames []))
+      (fun e => (e, q.payload e)) q.start q.first)
+
+theorem Candidate.reference_spec (q : Candidate α) (d : Scanner) :
+    q.reference d = plain (attrContext q.frames).limit (q.trace d) := by
+  have p : (attrContext q.frames).physical =
+      compact (physicalSteps q.frames []) :=
+    attrAux_prefix q.frames false none []
+  rw [Candidate.reference, plainFrames_spec, Candidate.trace, p]
+
+abbrev Answer (α : Type) := Option (Nat × α)
+
+structure Driver (σ α : Type) where
+  choose : σ → Option (Candidate α)
+  advance : σ → Answer α → σ
+
+variable {σ : Type}
+
+-- Fuel bounds the number of requests, not the depth of a candidate.
+-- For every finite prefix compare the answers and the final caller state.
+def runPlain (d : Scanner) (driver : Driver σ α) :
+    Nat → σ → List (Answer α) × σ
+  | 0, s => ([], s)
+  | fuel + 1, s =>
+    match driver.choose s with
+    | none => ([], s)
+    | some q =>
+      let a := q.reference d
+      let r := runPlain d driver fuel (driver.advance s a)
+      (a :: r.1, r.2)
+
+def runDynamic (d : Scanner) (driver : Driver σ α) :
+    Nat → σ → Cache → (List (Answer α) × σ) × Cache
+  | 0, s, cache => (([], s), cache)
+  | fuel + 1, s, cache =>
+    match driver.choose s with
+    | none => (([], s), cache)
+    | some q =>
+      let a := attemptLazy cache (attrContext q.frames) (q.trace d)
+      let r := runDynamic d driver fuel (driver.advance s a.1) a.2
+      ((a.1 :: r.1.1, r.1.2), r.2)
+
+theorem runDynamic_spec (d : Scanner) (driver : Driver σ α)
+    (fuel : Nat) (s : σ) {cache : Cache}
+    (safe : Safe d.failure d.size cache) :
+    (runDynamic d driver fuel s cache).1 = runPlain d driver fuel s ∧
+    Safe d.failure d.size (runDynamic d driver fuel s cache).2 := by
+  induction fuel generalizing s cache with
+  | zero => exact ⟨rfl, safe⟩
+  | succ fuel ih =>
+    cases h : driver.choose s with
+    | none => simpa [runDynamic, runPlain, h] using safe
+    | some q =>
+      let ctx := attrContext q.frames
+      have a := derived_aligned d ctx.physical (fun e => (e, q.payload e))
+        q.start q.first
+      have step := attemptLazy_spec (c := ctx) safe (q.trace d) a.1 a.2
+      have r := ih (driver.advance s (plain ctx.limit (q.trace d))) step.2
+      dsimp only [ctx] at step r
+      simp only [runDynamic, runPlain, h, Candidate.reference_spec,
+        step.1, r.1, true_and]
+      exact r.2
+
+theorem runDynamic_equiv (d : Scanner) (driver : Driver σ α)
+    (fuel : Nat) (s : σ) :
+    (runDynamic d driver fuel s none).1 = runPlain d driver fuel s :=
+  (runDynamic_spec d driver fuel s (cold_safe _ _)).1
+
+theorem runDynamic_size (d : Scanner) (driver : Driver σ α)
+    (fuel : Nat) (s : σ) (keys : List Key) (distinct : keys.Nodup)
+    (present : ∀ k ∈ keys,
+      materialize (runDynamic d driver fuel s none).2 k ≠ none) :
+    keys.length ≤ 3 * d.size :=
+  table_bound keys distinct d.size fun k hk =>
+    (runDynamic_spec d driver fuel s (cold_safe _ _)).2.2 k (present k hk)
+
+#print axioms attrContext_prefix_equiv
+#print axioms attrContext_limit
+#print axioms cstack_div_equiv
 #print axioms failure_mono
 #print axioms attempt_spec
+#print axioms hit_iff
+#print axioms attempt_effect
+#print axioms attempt_hit_preserves
+#print axioms attempt_remembers
 #print axioms replay_spec
-#print axioms table_size
+#print axioms replay_table_size
+#print axioms first_failure
+#print axioms tracking_step
+#print axioms attemptLazy_spec
+#print axioms derived_aligned
+#print axioms mode_separation
+#print axioms runDynamic_equiv
+#print axioms runDynamic_size
 
 end Djot.Attr
