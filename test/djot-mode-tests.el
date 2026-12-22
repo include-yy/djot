@@ -4738,6 +4738,77 @@
                                   after-change-functions))))))
       (delete-directory dir t))))
 
+(ert-deftest djot-mode-test-inline-images-local-only ()
+  "Reject network targets before testing for a local file."
+  (let ((real-expand (symbol-function 'expand-file-name)) checked)
+    (cl-letf (((symbol-function 'file-regular-p)
+               (lambda (file) (push file checked) t))
+              ((symbol-function 'file-readable-p) (lambda (_) t))
+              ((symbol-function 'expand-file-name)
+               (lambda (path &optional dir)
+                 (cond
+                  ((equal path "shared.png") "//host/share/p.png")
+                  ((equal path "remote.png") "/ssh:host:/p.png")
+                  ((string-match-p "\\`[/\\\\][/\\\\]" path) path)
+                  (t (funcall real-expand path dir))))))
+      (dolist (target '("//host/share/p.png" "\\\\host\\share\\p.png"
+                        "%2f%2Fhost/share/p.png" "%5C%5Chost%5Cshare%5Cp.png"
+                        "file:////host/share/p.png" "file://host/share/p.png"
+                        "https://example.invalid/p.png" "shared.png"))
+        (should-not (djot--image-resolve-file target)))
+      (cl-letf (((symbol-function 'file-remote-p) (lambda (_) t)))
+        (should-not (djot--image-resolve-file "remote.png")))
+      (should-not checked)
+      (let* ((default-directory (expand-file-name "/"))
+             (buffer-file-name nil)
+             (abs (expand-file-name "photo.png"))
+             (url (if (string-prefix-p "/" abs) abs (concat "/" abs))))
+        (dolist (target (list "photo.png" abs (concat "file://" url)
+                              (concat "file://localhost" url)))
+          (should (equal (djot--image-resolve-file target) abs)))))))
+
+(ert-deftest djot-mode-test-inline-images-pending ()
+  "Keep repaint bounds for Font Lock and cancel idle work on every exit."
+  (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+            ((symbol-function 'djot--image-resolve-file) #'identity)
+            ((symbol-function 'djot--image-create)
+             (lambda (file _) (list 'image :file file))))
+    (dolist (exit '(disable switch kill))
+      ;; Temporary buffers suppress kill hooks.  Use an ordinary buffer.
+      (let ((buffer (generate-new-buffer " *djot-image*")) timer overlay)
+        (unwind-protect
+            (with-current-buffer buffer
+              (insert "Word here ![](pic.png)\n\nOther.\n")
+              (djot-mode)
+              (djot-toggle-inline-images)
+              (setq overlay (car (djot--image-overlays-in 1 (point-max))))
+              (should (overlayp overlay))
+              (djot--edit-take-damage)
+              (goto-char 6)
+              (insert "a")
+              (let ((pending djot--image-refresh-timer))
+                (insert "b")
+                (should (eq pending djot--image-refresh-timer))
+                (timer-event-handler pending)
+                (should-not djot--image-refresh-timer)
+                (should-not (memq pending timer-idle-list)))
+              (should (equal (djot--edit-take-damage)
+                             (cons 1 (1+ (line-end-position)))))
+              (should (overlay-buffer overlay))
+              (insert "c")
+              (setq timer djot--image-refresh-timer)
+              (should (memq timer timer-idle-list))
+              (narrow-to-region 1 4)
+              (pcase exit
+                ('disable (djot-toggle-inline-images))
+                ('switch (text-mode)))
+              (unless (eq exit 'kill)
+                (should-not (overlay-buffer overlay))
+                (should-not (memq timer timer-idle-list))))
+          (kill-buffer buffer))
+        (should-not (overlay-buffer overlay))
+        (should-not (memq timer timer-idle-list))))))
+
 (ert-deftest djot-mode-test-inline-images-lifecycle ()
   "Verify read-only, narrowing, incremental refresh, and mode cleanup."
   (let* ((dir (make-temp-file "djot-img-life-" t))
@@ -4801,7 +4872,7 @@
                 (goto-char 1)
                 (search-forward "Intro")
                 (insert " more")
-                (djot--image-run-pending (current-buffer))
+                (timer-event-handler djot--image-refresh-timer)
                 (should (= created 2))
                 (should (= (length (djot--image-overlays-in
                                     (point-min) (point-max)))
@@ -4813,7 +4884,7 @@
                 (insert "```\n")
                 (end-of-line)
                 (insert "\n```")
-                (djot--image-run-pending (current-buffer))
+                (timer-event-handler djot--image-refresh-timer)
                 (should (= (length (djot--image-overlays-in
                                     (point-min) (point-max)))
                            1))
@@ -4821,14 +4892,14 @@
                 (goto-char 1)
                 (search-forward "./ref.png")
                 (replace-match "./missing.png" t t)
-                (djot--image-run-pending (current-buffer))
+                (timer-event-handler djot--image-refresh-timer)
                 (should (null (djot--image-overlays-in
                                (point-min) (point-max))))
                 ;; Restore definition and verify major-mode cleanup.
                 (goto-char 1)
                 (search-forward "./missing.png")
                 (replace-match "./ref.png" t t)
-                (djot--image-run-pending (current-buffer))
+                (timer-event-handler djot--image-refresh-timer)
                 (should (= (length (djot--image-overlays-in
                                     (point-min) (point-max)))
                            1))

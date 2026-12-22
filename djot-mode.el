@@ -587,9 +587,12 @@ relative paths against the buffer's directory or `default-directory'."
               (let ((rest (substring trimmed 7)))
                 (when (string-prefix-p "localhost/" rest t)
                   (setq rest (substring rest 9)))
-                (if (string-match-p "\\`/[a-zA-Z]:/" rest)
-                    (substring rest 1)
-                  rest)))
+                ;; A remote authority is not a relative file name.
+                (cond
+                 ((string-match-p "\\`/[a-z]:/" rest) (substring rest 1))
+                 ((or (string-prefix-p "/" rest)
+                      (string-match-p "\\`[a-z]:[/\\\\]" rest))
+                  rest))))
              ((file-name-absolute-p trimmed) trimmed)
              ((string-match-p "\\`[a-z][a-z0-9+.-]*:" trimmed) nil)
              (t trimmed))))
@@ -5519,13 +5522,17 @@ LINKS-CELL and DOC-CELL lazily cache Pass 1 links and full `:src' targets."
 
 (defun djot--image-resolve-file (target)
   "Resolve local image TARGET to a readable local file path, or nil.
-Remote URLs, TRAMP paths, and missing or unreadable files return nil."
-  (when-let* ((parsed (djot--parse-local-target target t t t))
-              (file (car parsed))
-              ((not (file-remote-p file)))
-              ((file-regular-p file))
-              ((file-readable-p file)))
-    file))
+Skip remote URLs, network shares, TRAMP and inaccessible files."
+  ;; Expansion can normalize a double slash or inherit a UNC directory.
+  (let ((share "\\`[/\\\\][/\\\\]"))
+    (when-let* ((parsed (djot--parse-local-target target t t t))
+                (file (car parsed))
+                (_ (not (or (string-match-p share (cadr parsed))
+                            (string-match-p share file)
+                            (file-remote-p file))))
+                (_ (file-regular-p file))
+                (_ (file-readable-p file)))
+      file)))
 
 (defun djot--image-max-width ()
   "Return the pixel `:max-width' limit for inline images, or nil."
