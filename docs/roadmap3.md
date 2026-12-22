@@ -257,7 +257,7 @@
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M2 补全与代码块语言联动（CAPF 与 `major-mode-remap`）（2026-12-21）**
-  - **CAPF 补全**（[djot--completion-at-point](../djot-mode.el#L2411)）：在 `djot-mode` 局部注册
+  - **CAPF 补全**（[djot--completion-at-point](../djot-mode.el#L2687)）：在 `djot-mode` 局部注册
     `completion-at-point-functions`（`:exclusive 'no`，切换/关闭时清理），借助 `djot-source-path-at-point`
     跳过原始块、代码块正文、行内代码、数学与注释；在围栏开启行补全 `djot-code-block-mode-alist` 语言名（附重映射后模式名），
     在 `][`、`[^`、`](#` 处复用 `djot--xref-definitions-table` 补全链接定义/标题别名、脚注名与文内锚点 ID（附目标摘要，缩窄下自动放宽读取全文定义）。
@@ -271,7 +271,7 @@
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M3 行内/块级编辑辅助与结构化缩进（2026-12-21）**
-  - **格式包裹与模板插入**：在 [djot-mode.el](../djot-mode.el#L3412) 新增 `djot-style-map`（`C-c C-s`）与
+  - **格式包裹与模板插入**：在 [djot-mode.el](../djot-mode.el#L3688) 新增 `djot-style-map`（`C-c C-s`）与
     `C-c C-l`，复用 `djot-source-path-at-point` 与 `atomic-change-group` 提供 `*strong*`、`_emph_`、`` `code` ``
     （自动选择安全反引号长度并按规范加/去边界空格）、`{=mark=}`、`{-del-}`、`{+ins+}` 与 `[text](url)` 的一键包裹/切换；
     新增 `djot-insert-link`、`djot-insert-footnote`（自动最小编号、按需追加文末定义并压入 `xref` 返回栈）与
@@ -280,7 +280,7 @@
     （`C-c <right>` / `C-c <left>`，紧邻兄项自动补空行以符合 Djot 子列表规则，保留引用前缀）、
     `djot-move-subtree-up` / `down`（连同前置属性与子章节一起移动并在可能合并相邻同级标题时补空行）、
     `djot-move-item-up` / `down`、上下文分派的 `djot-move-up` / `down`（`M-<up>` / `M-<down>`，不覆盖 `M-<left>/<right>` 词移动），
-    以及缓冲局部 `indent-line-function`（[djot--indent-line](../djot-mode.el#L4554)）对齐列表与引用续行并保护代码块、表格与标题。
+    以及缓冲局部 `indent-line-function`（[djot--indent-line](../djot-mode.el#L4830)）对齐列表与引用续行并保护代码块、表格与标题。
   - **本地验收**：新增 5 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L2481)），覆盖选区、单步撤销、缩窄、
     只读与边界守卫；同步更新 [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 431 项 ERT、
@@ -288,7 +288,7 @@
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M4 管道表格编辑辅助（2026-12-21）**
-  - **列宽自动对齐**：在 [djot-mode.el](../djot-mode.el#L4850) 复用 `djot-source-path-at-point`、`djot--table-code-end`、
+  - **列宽自动对齐**：在 [djot-mode.el](../djot-mode.el#L5126) 复用 `djot-source-path-at-point`、`djot--table-code-end`、
     `djot--table-separator-alignments` 与 `djot--slice-table-cell` 解析管道表格行，新增 `djot-table-map`（`C-c C-t`）与
     `djot-table-align`（`C-c C-t a`），按 `string-width` 对齐 ASCII/CJK 宽字符列与无前导空格的合法 Djot 分隔行（支持
     `default`/`left`/`right`/`center`），保护 `\|`、行内代码竖线、尾转义空格、前置属性、尾题注与引用/列表前缀。
@@ -304,7 +304,7 @@
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M5 代码块专用编辑缓冲（`C-c '`）（2026-12-21）**
-  - **独立语言编辑缓冲**：在 [djot-mode.el](../djot-mode.el#L5552) 新增 `djot-edit-code-block`（`C-c '`）与
+  - **独立语言编辑缓冲**：在 [djot-mode.el](../djot-mode.el#L5828) 新增 `djot-edit-code-block`（`C-c '`）与
     `djot-src-edit-mode`（`C-c '` / `C-c C-c` 写回并关闭、`C-x C-s` 写回并继续编辑、`C-c C-k` 放弃退出）。
     复用 `djot-source-path-at-point` 与 `djot--code-block-modes` 识别围栏代码块及 `=html` 等原始块，支持 `major-mode-remap`
     与 `-ts-mode` 缺失 grammar 回退，同一块重复进入复用已有缓冲并保持相对光标位置。
@@ -358,15 +358,15 @@
   - **键位对齐裁决（方案 A）**：缩窄统一迁至 Emacs/Org 标准 `C-x n b`（`djot-narrow-to-block`）与
     `C-x n s`（`djot-narrow-to-subtree`，保留 `C-x n w` 继承 `widen`）；`C-c C-n` / `C-c C-p` 改绑下一/上一可见标题；
     HTML 片段预览（`djot-render-buffer`）迁至 `C-c C-v`（整页导出保持 `C-c C-e`）。
-  - **章节导航**：在 [djot-mode.el](../djot-mode.el#L2736) 新增 `djot-next-visible-heading`（`C-c C-n`）、
+  - **章节导航**：在 [djot-mode.el](../djot-mode.el#L3012) 新增 `djot-next-visible-heading`（`C-c C-n`）、
     `djot-previous-visible-heading`（`C-c C-p`）、`djot-forward-heading-same-level`（`C-c C-f`）、
     `djot-backward-heading-same-level`（`C-c C-b`）、`djot-up-heading`（`C-c C-u`）与交互式面包屑章节跳转
-    [djot-goto](../djot-mode.el#L2879)（`C-c C-j`，自动展开折叠并压入 `xref` 返回栈）。
-  - **子树操作**：新增 [djot-narrow-to-subtree](../djot-mode.el#L2892)（`C-x n s`）、`djot-mark-subtree`
-    （`C-c @`，包含前置属性）、[djot-insert-heading-respect-content](../djot-mode.el#L2910)（`C-<return>`，
+    [djot-goto](../djot-mode.el#L3155)（`C-c C-j`，自动展开折叠并压入 `xref` 返回栈）。
+  - **子树操作**：新增 [djot-narrow-to-subtree](../djot-mode.el#L3168)（`C-x n s`）、`djot-mark-subtree`
+    （`C-c @`，包含前置属性）、[djot-insert-heading-respect-content](../djot-mode.el#L3186)（`C-<return>`，
     在当前节末尾插入同级新标题并展开必要折叠、支持单步撤销），以及条件 `:filter` 绑定的 `M-S-<left>` / `M-S-<right>`
-    （[djot-promote-subtree-or-dedent](../djot-mode.el#L4406) / `djot-demote-subtree-or-indent`，正文不拦截）。
-  - **结构块模板**：新增 `djot-structure-template-alist` 与 [djot-insert-structure-template](../djot-mode.el#L3961)
+    （[djot-promote-subtree-or-dedent](../djot-mode.el#L4682) / `djot-demote-subtree-or-indent`，正文不拦截）。
+  - **结构块模板**：新增 `djot-structure-template-alist` 与 [djot-insert-structure-template](../djot-mode.el#L4237)
     （`C-c C-,`），支持单键插入或包裹选区为围栏代码块（`s`）、fenced div `:::`（`d`，自动加长防内层冒号冲突）、
     引用块 `>`（`q`，空行写无尾空格 `>`）、原始 HTML 块 `=html`（`h`）、注释块 `{% %}`（`c`）与管道表格骨架（`t`）。
   - **本地验收**：更新方案 A 键位断言并新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L3907)），
@@ -376,18 +376,18 @@
     （88/88）与严格编译全绿，四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M9 表格方向键、上下文 `C-c C-c` 深化与链接/脚注工作流（2026-12-22）**
-  - **表格方向键对齐**：在 [djot-mode.el](../djot-mode.el#L5313) 新增 `djot-table-move-row-up`/`down` 与
-    [djot-table-move-column-left](../djot-mode.el#L5357)/`right`（同步移动分隔行对齐冒号并保护分隔行），
+  - **表格方向键对齐**：在 [djot-mode.el](../djot-mode.el#L5589) 新增 `djot-table-move-row-up`/`down` 与
+    [djot-table-move-column-left](../djot-mode.el#L5633)/`right`（同步移动分隔行对齐冒号并保护分隔行），
     通过条件 `:filter` 将表格行上的 `M-<left>/<right>`、`M-<up>/<down>`、`M-S-<left>/<right>` 与 `M-S-<up>/<down>`
     分别映射到换列、换行、删/左插列与删/插行，非表格行保持原有行为不变。
   - **`C-c C-c`、列表与脚注 DWIM**：
-    - [djot-ctrl-c-ctrl-c](../djot-mode.el#L4950)（`C-c C-c`）按“表格对齐 → 脚注引用跳定义 → 任务复选框 → 有序列表重排 →
+    - [djot-ctrl-c-ctrl-c](../djot-mode.el#L5226)（`C-c C-c`）按“表格对齐 → 脚注引用跳定义 → 任务复选框 → 有序列表重排 →
       脚注定义跳回引用”分派（只读缓冲仍可跳转脚注）；
-    - 新增 [djot-renumber-list](../djot-mode.el#L4698)（保留首项起始编号，支持数字与单字母，前缀可重置）、
-      [djot-insert-todo-item](../djot-mode.el#L4655)（`M-S-<return>` 插入 `- [ ] ` 任务项）、
-      [djot-footnote-action](../djot-mode.el#L3764)（`C-c C-x f` 正文插入/双向跳转/`C-u` 按序重排）与
-      [djot-renumber-footnotes](../djot-mode.el#L3682)（解析器驱动重排纯数字脚注，保留命名脚注与代码字面量，单步撤销）。
-  - **链接与行内格式增强**：[djot-insert-link](../djot-mode.el#L3535)（`C-c C-l`）升级为支持 `#id` 与 `[ref]`
+    - 新增 [djot-renumber-list](../djot-mode.el#L4974)（保留首项起始编号，支持数字与单字母，前缀可重置）、
+      [djot-insert-todo-item](../djot-mode.el#L4931)（`M-S-<return>` 插入 `- [ ] ` 任务项）、
+      [djot-footnote-action](../djot-mode.el#L4040)（`C-c C-x f` 正文插入/双向跳转/`C-u` 按序重排）与
+      [djot-renumber-footnotes](../djot-mode.el#L3958)（解析器驱动重排纯数字脚注，保留命名脚注与代码字面量，单步撤销）。
+  - **链接与行内格式增强**：[djot-insert-link](../djot-mode.el#L3811)（`C-c C-l`）升级为支持 `#id` 与 `[ref]`
     补全及剪贴板 HTTP(S) URL 默认值；`djot-style-map`（`C-c C-s`）补齐 `^`（`^sup^`）、`~`（`~sub~`）与 `s`（`[span]{}`）。
   - **本地验收**：新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4113)），同步更新
     [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。

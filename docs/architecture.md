@@ -379,7 +379,7 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 撤回实验时直接使用主模式的匹配函数。个人配置里的私有调用失效时，单点操作可退回公开路径，
 章节跳转可交给 Imenu。公开路径不提供全文枚举或跨编辑跟踪。
 
-[章节读取](../djot-incremental.el#L2127)由 `djot--headings` 返回按源码顺序排列的
+[章节读取](../djot-incremental.el#L2168)由 `djot--headings` 返回按源码顺序排列的
 `(级别 绝对位置 标题源码)`。这与 `djot--emit-heading-ir` 只为顶层标题开启章节的规则一致。
 引用、列表、div、脚注内部的标题可以通过源码路径访问，不参与文档章节分组。
 刷新一次后由 `djot--edit-headings` 扫描顶层块，只对标题还原延迟偏移。
@@ -405,7 +405,7 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 链接的结尾含目标和附属属性。顶层块的完整范围由原有索引提供，保留附属属性行和末尾换行，
 其标记边界单独保存。返回时才加上当前块起点，并为调用者新建列表和标记区间。
 
-1. 一般路径由 `djot--source-index` 调用 [djot--source-collect](../djot-incremental.el#L1930)。
+1. 一般路径由 `djot--source-index` 调用 [djot--source-collect](../djot-incremental.el#L1971)。
    它用 `djot--make-observer` 创建观察者（`on-block` 与 `on-inline`），再由
    `djot--source-emit` 对当前块切片调用 `djot--make-parser` 与 `djot--emit-ir-range`。
    块级范围直接来自 Pass 1 块 IR 的原生字符偏移；行内逻辑偏移通过 `djot--slice-map-create`、
@@ -619,7 +619,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 重读文本含有 `][` 时按文档顺序重建。脚注首次引用顺序也须与原事件组一致。
 
 当编辑后的第一次查询直接索取这张表的源码路径，且更新范围从块首开始时，
-[djot--edit-refresh-ranges](../djot-incremental.el#L1729) 把路径请求传给局部读表函数，
+[djot--edit-refresh-ranges](../djot-incremental.el#L1770) 把路径请求传给局部读表函数，
 在私有解析上下文挂载源码观察者。一次展开同时得到事件和源码行，题注排序、坐标转换与
 父序号仍由 `djot--source-collect` 统一处理。重读期间只修改私有的 `(block . data)`，
 整批通过后才把结果存入 `paths`。中断或任何范围失败都不会发布这份路径。
@@ -663,56 +663,56 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 ### 段落、注释、行内编辑与列表操作
 
 - 主模式设置 `paragraph-start`、`paragraph-separate` 和 `{% … %}` 注释边界。
-  `M-q` 调用 [djot--fill-paragraph](../djot-mode.el#L3291)，按源码路径选取普通段落，
+  `M-q` 调用 [djot--fill-paragraph](../djot-mode.el#L3567)，按源码路径选取普通段落，
   跳过标题、表格、代码块、词条等结构。保留首行前缀和续行缩进，按硬换行分段，
   在临时缓冲区调用 `fill-region-as-paragraph`，最后仅替换去掉公共前后缀的变化范围。
 - 行内包裹与模板插入复用 `djot-source-path-at-point` 和 `atomic-change-group`：
-  [djot--toggle-inline](../djot-mode.el#L3412) 支持 `*strong*`、`_emph_`、`` `code` ``、`{=mark=}`、
+  [djot--toggle-inline](../djot-mode.el#L3688) 支持 `*strong*`、`_emph_`、`` `code` ``、`{=mark=}`、
   `{-del-}`、`{+ins+}`、`^sup^`、`~sub~` 与 `[span]{}` 的选区包裹/切换与无选区光标处剥离或插入（代码跨度自动选取安全反引号长度并按规范加/去边界空格）；
-  [djot-insert-link](../djot-mode.el#L3535) 支持 `#id` 与 `[ref]` 补全、剪贴板 HTTP(S) URL 默认值及选区包裹、改链、剥离与空模板插入；
-  [djot-insert-footnote](../djot-mode.el#L3596) 自动分配最小可用编号并按需在可访问区末尾追加定义，同时压入 `xref` 返回栈；
-  [djot-footnote-action](../djot-mode.el#L3764)（`C-c C-x f`）与 [djot-renumber-footnotes](../djot-mode.el#L3682)
+  [djot-insert-link](../djot-mode.el#L3811) 支持 `#id` 与 `[ref]` 补全、剪贴板 HTTP(S) URL 默认值及选区包裹、改链、剥离与空模板插入；
+  [djot-insert-footnote](../djot-mode.el#L3872) 自动分配最小可用编号并按需在可访问区末尾追加定义，同时压入 `xref` 返回栈；
+  [djot-footnote-action](../djot-mode.el#L4040)（`C-c C-x f`）与 [djot-renumber-footnotes](../djot-mode.el#L3958)
   提供正文插入、引用↔定义双向跳转与解析器驱动的纯数字脚注按序重排（保留命名脚注与代码字面量）；
-  [djot-insert-code-block](../djot-mode.el#L3777) 按需保留引用前缀并在选区含反引号时自动加长围栏；
-  [djot-insert-structure-template](../djot-mode.el#L3961)（`C-c C-,`）按 `djot-structure-template-alist`
+  [djot-insert-code-block](../djot-mode.el#L4053) 按需保留引用前缀并在选区含反引号时自动加长围栏；
+  [djot-insert-structure-template](../djot-mode.el#L4237)（`C-c C-,`）按 `djot-structure-template-alist`
   提供单键插入/包裹围栏代码块、`:::` div（含防内层冒号冲突加长）、引用块（空行写无尾空格 `>`）、`=html` 原始块、
   注释与管道表格骨架。
   见[行内包裹测试](../test/djot-mode-tests.el#L2481)、[模板插入测试](../test/djot-mode-tests.el#L2600)、[结构模板测试](../test/djot-mode-tests.el#L4043)与[链接补全与扩展样式测试](../test/djot-mode-tests.el#L4242)。
 - 列表与上下文结构命令共享源码路径判定，围栏代码块和原始块内拒绝操作：
-  [djot-toggle-checkbox](../djot-mode.el#L4586) 还排除行内代码和原始行内标记，只改任务框中间的字符；
-  [djot-renumber-list](../djot-mode.el#L4698) 重排当前层级有序列表编号（保留首项起始值，前缀可重置），并与表格对齐、脚注双向跳转、任务框切换共用 `C-c C-c` 的
-  [djot-ctrl-c-ctrl-c](../djot-mode.el#L4950) 上下文入口；
-  [djot-insert-item](../djot-mode.el#L4633) 在当前物理行后追加同前缀的标记，
+  [djot-toggle-checkbox](../djot-mode.el#L4862) 还排除行内代码和原始行内标记，只改任务框中间的字符；
+  [djot-renumber-list](../djot-mode.el#L4974) 重排当前层级有序列表编号（保留首项起始值，前缀可重置），并与表格对齐、脚注双向跳转、任务框切换共用 `C-c C-c` 的
+  [djot-ctrl-c-ctrl-c](../djot-mode.el#L5226) 上下文入口；
+  [djot-insert-item](../djot-mode.el#L4909) 在当前物理行后追加同前缀的标记，
   任务框重置为空，十进制和单字母 `a`～`y`、`A`～`Y` 递增，其他标记原样续写（`M-RET` 绑定到
-  [djot-meta-return](../djot-mode.el#L4746)，在标题行则插入同级新标题；`M-S-RET` 绑定到
-  [djot-insert-todo-item](../djot-mode.el#L4655) 插入 `- [ ] ` 任务项）；
-  [djot-indent-item](../djot-mode.el#L4161) 与 [djot-dedent-item](../djot-mode.el#L4226) 按
+  [djot-meta-return](../djot-mode.el#L5022)，在标题行则插入同级新标题；`M-S-RET` 绑定到
+  [djot-insert-todo-item](../djot-mode.el#L4931) 插入 `- [ ] ` 任务项）；
+  [djot-indent-item](../djot-mode.el#L4437) 与 [djot-dedent-item](../djot-mode.el#L4502) 按
   `djot-list-indent-width` 整项缩进/反缩进（紧邻兄项时自动补空行以符合 Djot 子列表语法，引用块内保留 `>` 前缀，拒绝同行嵌套标记）；
-  [djot--move-item](../djot-mode.el#L4281) 枚举当前列表直接子项并保留项间分隔符原子交换；
-  [djot-move-up](../djot-mode.el#L4345) / `djot-move-down` 按光标上下文在章节子树、表格数据行与列表项间分派；
-  [djot-promote-or-dedent](../djot-mode.el#L4386) / `djot-demote-or-indent` 与
-  [djot-promote-subtree-or-dedent](../djot-mode.el#L4406) / `djot-demote-subtree-or-indent` 通过条件 `:filter`
+  [djot--move-item](../djot-mode.el#L4557) 枚举当前列表直接子项并保留项间分隔符原子交换；
+  [djot-move-up](../djot-mode.el#L4621) / `djot-move-down` 按光标上下文在章节子树、表格数据行与列表项间分派；
+  [djot-promote-or-dedent](../djot-mode.el#L4662) / `djot-demote-or-indent` 与
+  [djot-promote-subtree-or-dedent](../djot-mode.el#L4682) / `djot-demote-subtree-or-indent` 通过条件 `:filter`
   在标题、列表项与表格行上分别绑定到 `M-<left>`/`M-<right>` 与 `M-S-<left>`/`M-S-<right>`，正文与代码块内保留 `text-mode` 词移动。
   见[列表缩进与移动测试](../test/djot-mode-tests.el#L2690)、[Org 风格快捷测试](../test/djot-mode-tests.el#L3504)与[脚注与有序列表测试](../test/djot-mode-tests.el#L4162)。
-- 续行缩进由局部 `indent-line-function`（[djot--indent-line](../djot-mode.el#L4554)）提供：
+- 续行缩进由局部 `indent-line-function`（[djot--indent-line](../djot-mode.el#L4830)）提供：
   复用 `djot--fill-cont-prefix` 对齐列表续行与引用续行，支持紧接非空列表/引用行后的新空行自动缩进，
   遇到空行/空引用行则退出；代码块、表格、标题、列表标记首行与普通段落返回 `'noindent`。
   见[续行缩进测试](../test/djot-mode-tests.el#L2813)。
 - 管道表格编辑由 `djot-table-map`（`C-c C-t`）、`C-c C-c` 与条件 `TAB` / `<backtab>` / `M-方向` / `M-S-方向` 绑定提供，
   非表格行自动交由原生折叠或回退 `text-mode` 缩进行为。
-  [djot--table-context](../djot-mode.el#L4850) 复用 `djot-source-path-at-point`、`djot--table-code-end`、
+  [djot--table-context](../djot-mode.el#L5126) 复用 `djot-source-path-at-point`、`djot--table-code-end`、
   `djot--table-separator-alignments` 与 `djot--slice-table-cell` 定位实际管道行（跳过属性与题注，保护转义竖线与行内代码）；
-  [djot-table-align](../djot-mode.el#L5099) 按 `string-width` 对齐列宽与无前导空格的合法 Djot 分隔行并保留前缀；
-  [djot-table-next-cell](../djot-mode.el#L5117) / `djot-table-previous-cell` 跳过分隔行并在末格追加新行（只读下仅跳转不改文本）；
-  [djot-table-insert-row](../djot-mode.el#L5178) / `djot-table-delete-row`、
-  [djot-table-insert-column](../djot-mode.el#L5222) / `djot-table-delete-column` 与
-  [djot-table-move-row-up](../djot-mode.el#L5313) / `down`、
-  [djot-table-move-column-left](../djot-mode.el#L5357) / `right` 在单步 `atomic-change-group` 内同步重对齐并保护分隔行。
+  [djot-table-align](../djot-mode.el#L5375) 按 `string-width` 对齐列宽与无前导空格的合法 Djot 分隔行并保留前缀；
+  [djot-table-next-cell](../djot-mode.el#L5393) / `djot-table-previous-cell` 跳过分隔行并在末格追加新行（只读下仅跳转不改文本）；
+  [djot-table-insert-row](../djot-mode.el#L5454) / `djot-table-delete-row`、
+  [djot-table-insert-column](../djot-mode.el#L5498) / `djot-table-delete-column` 与
+  [djot-table-move-row-up](../djot-mode.el#L5589) / `down`、
+  [djot-table-move-column-left](../djot-mode.el#L5633) / `right` 在单步 `atomic-change-group` 内同步重对齐并保护分隔行。
   见[表格对齐测试](../test/djot-mode-tests.el#L2897)、[单元格跳转测试](../test/djot-mode-tests.el#L2960)、[行列增删测试](../test/djot-mode-tests.el#L3019)与[表格方向键测试](../test/djot-mode-tests.el#L4113)。
-- 代码块专用编辑缓冲由 [djot-edit-code-block](../djot-mode.el#L5552)（`C-c '`）与
-  [djot-src-edit-mode](../djot-mode.el#L5390) 提供：复用 `djot-source-path-at-point` 与
+- 代码块专用编辑缓冲由 [djot-edit-code-block](../djot-mode.el#L5828)（`C-c '`）与
+  [djot-src-edit-mode](../djot-mode.el#L5666) 提供：复用 `djot-source-path-at-point` 与
   `djot--code-block-modes` 打开对应语言主模式（兼容 `major-mode-remap`、`-ts-mode` 回退与 `=html` 等原始块），
-  剥离外层 `>` 与围栏缩进，记录源缓冲区修改计数与标记；[djot--src-edit-write-back](../djot-mode.el#L5657)
+  剥离外层 `>` 与围栏缩进，记录源缓冲区修改计数与标记；[djot--src-edit-write-back](../djot-mode.el#L5933)
   在源文档未被并发改写的前提下原子还原外层前缀（引用内空行写无尾空格的 `>`），并在正文出现更长围栏字符时自动加宽外层围栏；
   关闭编辑缓冲或切换/关闭源缓冲时自动清理覆盖层与标记。
   见[代码块编辑往返测试](../test/djot-mode-tests.el#L3081)与[守卫与清理测试](../test/djot-mode-tests.el#L3178)。
@@ -721,12 +721,12 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 [跟随链接](../README.md#链接跳转与-xref)需要知道引用选中了哪条定义。两个定义可以指向同一个地址，
 链接事件只保留目标及属性，块内源码路径又缺少全文的定义上下文。
-[djot--link-at-point](../djot-incremental.el#L2269) 先临时放宽限制。启用增量模式且未传入目标片段时，
+[djot--link-at-point](../djot-incremental.el#L2308) 先临时放宽限制。启用增量模式且未传入目标片段时，
 `djot--link-at-point-local` 刷新缓存并只重读光标所在块。普通内联目标、自动链接和非链接位置
 可以在这里返回。引用、文内片段、脚注、含脚注定义的块及无法使用缓存的查询，改用带观察者的
 独立全文 Pull 解析。该解析不改写已返回的事件，也不消费重绘范围。
 
-1. Pass 1 写入定义或合并脚注时，`djot--obs-def` 通知[位置记录函数](../djot-incremental.el#L2143)
+1. Pass 1 写入定义或合并脚注时，`djot--obs-def` 通知[位置记录函数](../djot-incremental.el#L2184)
    （`djot--navigation-record`）。每张链接表和脚注表各有自己的位置表，按规范化键记录左方括号。
    合并脚注时只传递实际写入的键，因而前向引用、重复定义和嵌套脚注都沿用解析器的选择。普通解析不建立这些位置表。
 2. 行内回调使用去掉容器前缀的逻辑文本，按原文的半开范围判断光标是否命中。外层先报告，
@@ -737,26 +737,26 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 4. [djot-follow-link](../djot-mode.el#L2069) 确认目标后才将内部跳转的出发点交给 xref。
    访问其他 Djot 文件时在目标缓冲区查找标题。HTTP、HTTPS 与邮件链接交给 `browse-url`。
 
-主模式在缓冲区局部注册 [xref 后端](../djot-mode.el#L2087)。`M-.` 与 `M-?` 从光标源码路径提取标识符：
+主模式在缓冲区局部注册 [xref 后端](../djot-mode.el#L2257)。`M-.` 与 `M-?` 从光标源码路径提取标识符：
 引用处优先取最内层链接、图片或脚注（折叠引用如 `![a *word*][]` 按可见文本归一化），在字符串属性中记录
 缓冲区、位置和修改计数；非引用处若位于链接定义、标题或脚注定义标记上，则由
-[djot--definition-at-point](../djot-incremental.el#L2369) 提取权威定义名（正文 prose 不误触）。
+[djot--definition-at-point](../djot-mode.el#L2133) 提取权威定义名（正文 prose 不误触）。
 手输的名称或已过期的上下文走 `djot--xref-lookup-name`。补全使用
-[当前文档的定义表](../djot-incremental.el#L2323)，包括标题别名、链接定义、`[^name]` 与 `#id`。
-`M-?` 调用 [djot--xref-references](../djot-incremental.el#L2400) 在放宽后的全文（含未引用脚注）按语义
+[当前文档的定义表](../djot-mode.el#L2087)，包括标题别名、链接定义、`[^name]` 与 `#id`。
+`M-?` 调用 [djot--xref-references](../djot-mode.el#L2199) 在放宽后的全文（含未引用脚注）按语义
 收集引用位置：脚注按归一化标签、锚点按解析后的 `#id`（同时覆盖显式锚点与未被覆盖的隐式标题引用）、
 链接键按参考式引用名、直接链接按相同 URL 匹配。跨文件定义限可读的本地文件，优先使用已有缓冲区。
 浏览器目标不作为 xref 定义。
 见[链接跳转测试](../test/djot-mode-tests.el#L770)、[xref 测试](../test/djot-mode-tests.el#L1784)
 与[引用反查测试](../test/djot-mode-tests.el#L2053)。
 
-**Eldoc 上下文提示。** 主模式局部注册 [djot--eldoc-function](../djot-mode.el#L2295)（支持同步回调与直接返回），
-通过 [djot--eldoc-at-point](../djot-incremental.el#L2542) 复用源码路径与单块快路径：普通正文、标题、
+**Eldoc 上下文提示。** 主模式局部注册 [djot--eldoc-function](../djot-mode.el#L2571)（支持同步回调与直接返回），
+通过 [djot--eldoc-at-point](../djot-mode.el#L2517) 复用源码路径与单块快路径：普通正文、标题、
 代码块与文末立刻返回 `nil` 不触发全文解析；行内链接与自动链接仅在当前块内解析；参考式链接、文内锚点与脚注
 放宽全文解析目标并输出截断后的单行摘要（脚注标记行空时顺延首条缩进正文）。
 见[Eldoc 测试](../test/djot-mode-tests.el#L2180)。
 
-**CAPF 补全。** 主模式局部注册 [djot--completion-at-point](../djot-mode.el#L2411)（`:exclusive 'no`）。
+**CAPF 补全。** 主模式局部注册 [djot--completion-at-point](../djot-mode.el#L2687)（`:exclusive 'no`）。
 先用 `djot-source-path-at-point` 排除原始块、代码块正文、行内代码、数学与注释：在围栏代码块开启行提供
 `djot-code-block-mode-alist` 语言标签补全（附 `major-mode-remap` 后的模式名注释）；在正文语境下按
 `][`、`[^`、`](#` 顺序识别未转义触发符，复用 `djot--xref-definitions-table` 补全链接定义/标题别名、
@@ -765,18 +765,18 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 ### 按需检查引用
 
-[交互命令](../djot-mode.el#L3085)临时放宽限制，读取当前缓冲区的未保存内容。
+[交互命令](../djot-mode.el#L3361)临时放宽限制，读取当前缓冲区的未保存内容。
 它复用导航的源码标记、定义表和未引用脚注读取逻辑。没有为每个引用重新调用全文导航，
 也不消费编辑缓存的失效范围。
 
-1. [收集引用](../djot-mode.el#L2996)时，先将带 `on-ref` 的观察者传给 `djot--edit-parser`，
+1. [收集引用](../djot-mode.el#L3272)时，先将带 `on-ref` 的观察者传给 `djot--edit-parser`，
    在行内展开时由[观察宏](../djot.el#L111)分派。
    它把逻辑文本中的半开范围换成原文的绝对位置，同时临时保存事件所在的列表单元。
    对 `[a *word*][]` 这样的隐式引用，开始事件等到标签闭合才填入，因此不能在看到左括号时判定缺失。
    普通解析不创建检查记录，公开事件格式不变。
 2. 按 Pull 顺序读取正文和脚注，收集标题、显式属性及脚注产生的 ID。图片描述只贡献替代文字。
    未引用的脚注也检查其正文，但其中的标题不提供页面锚点。原始 HTML 内的 ID 不在检查范围内。
-3. [判定问题](../djot-mode.el#L2976)时沿用事件中的目标。链接和图片的 `nil` 表示未解析，空字符串表示
+3. [判定问题](../djot-mode.el#L3252)时沿用事件中的目标。链接和图片的 `nil` 表示未解析，空字符串表示
    合法空目标。脚注查定义表，不能凭渲染器生成的空脚注项认定已有定义。文内片段在全部锚点收集后
    再核对，考虑 `href` 属性覆盖和百分号编码。按原文位置排序，保留同一问题的多处引用。
 4. 每份源码有独立的只读报告。按钮保存引用起止位置。跳转前核对源缓冲区及正文修改计数，
@@ -799,11 +799,11 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 见[面包屑测试](../test/djot-mode-tests.el#L2146)。
 
 Org 风格章节导航与子树命令复用 `djot--fold-visible-headings`、`djot--fold-subtree-end-idx` 与
-`djot--heading-block-beg`：[djot-next-visible-heading](../djot-mode.el#L2736)（`C-c C-n`）/
+`djot--heading-block-beg`：[djot-next-visible-heading](../djot-mode.el#L3012)（`C-c C-n`）/
 `djot-previous-visible-heading`（`C-c C-p`）跳过被折叠隐藏的子标题，`C-c C-f` / `C-c C-b`
-限制在当前父节内同级移动，`C-c C-u` 逐级跳至父标题，[djot-goto](../djot-mode.el#L2879)（`C-c C-j`）
-以面包屑补全跳转并自动展开折叠、压入 `xref` 栈；[djot-narrow-to-subtree](../djot-mode.el#L2892)（`C-x n s`）、
-`djot-mark-subtree`（`C-c @`）与 [djot-insert-heading-respect-content](../djot-mode.el#L2910)（`C-RET`）
+限制在当前父节内同级移动，`C-c C-u` 逐级跳至父标题，[djot-goto](../djot-mode.el#L3155)（`C-c C-j`）
+以面包屑补全跳转并自动展开折叠、压入 `xref` 栈；[djot-narrow-to-subtree](../djot-mode.el#L3168)（`C-x n s`）、
+`djot-mark-subtree`（`C-c @`）与 [djot-insert-heading-respect-content](../djot-mode.el#L3186)（`C-RET`）
 共用包含前置属性且保护下一标题属性的子树边界。
 见[章节跳转测试](../test/djot-mode-tests.el#L3907)与[子树操作测试](../test/djot-mode-tests.el#L3972)。
 
@@ -840,14 +840,14 @@ Org 风格章节导航与子树命令复用 `djot--fold-visible-headings`、`djo
 从第一个 `#` 所在行到块尾都可以发起修改，属性行除外。指定前缀参数时按修改前的级别划定子树，
 保留内部的级别差。任何待改标题不完整可见时拒绝整次操作。
 
-[编辑计划](../djot-mode.el#L2482)只对确认为标题前缀的行增删一个 `#`。
+[编辑计划](../djot-mode.el#L2758)只对确认为标题前缀的行增删一个 `#`。
 在 `# A` 和紧邻的 `## B` 之间没有空行时，提升 B 会让两行变成同一标题。
 因此检查改动范围的两端，仅在相邻标题将同级且没有分隔时，按原行尾补一个空行。
-[按位置倒序应用](../djot-mode.el#L2516)使后续修改不影响尚未使用的坐标。
+[按位置倒序应用](../djot-mode.el#L2792)使后续修改不影响尚未使用的坐标。
 用 `atomic-change-group` 保证中途失败可回滚。完成后展开原来遮住当前标题正文的折叠，
 避免把新的同级章节继续藏在其中。其他章节的折叠保持原样。见[回归测试](../test/djot-mode-tests.el#L988)。
 
-[章节子树上下移动](../djot-mode.el#L2587)复用 `(djot--headings t)` 与 `djot-block-at-point`
+[章节子树上下移动](../djot-mode.el#L2863)复用 `(djot--headings t)` 与 `djot-block-at-point`
 连同前置属性一起定位兄弟子树边界，分离尾随空行以保留章节间距并在可能合并同级相邻标题时补入空行，
 同时检查缩窄边界、展开过期折叠并保持相对光标偏移与单步撤销。见[子树移动测试](../test/djot-mode-tests.el#L2764)。
 

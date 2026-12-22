@@ -132,6 +132,24 @@ Include the shifted block or definition paragraph at SLOT in INDEX."
        (eq (djot--code-raw-p (nth 2 old))
            (djot--code-raw-p (nth 2 new)))))
 
+(defun djot--edit-code-body-safe-p (open-end beg end rend ch cnt)
+  "Return non-nil if edited body lines between BEG and END avoid closing CH/CNT.
+OPEN-END is the body start and REND is the exclusive range end."
+  (let ((ok t))
+    (goto-char (max open-end beg))
+    (beginning-of-line)
+    (while (and ok (< (point) rend)
+                (or (<= (point) end)
+                    (= (point) (max open-end beg))))
+      (let* ((lb (point))
+             (le (min (line-end-position) rend))
+             (lcr (and (> le lb) (eq (char-before le) ?\r)))
+             (line (buffer-substring-no-properties lb (if lcr (1- le) le))))
+        (when (djot--code-fence-close-p line ch cnt 0 (length line))
+          (setq ok nil)))
+      (forward-line 1))
+    ok))
+
 (defun djot--edit-code-safe-p (cache slot beg end rule)
   "Return non-nil if edited BEG..END in CACHE code SLOT has stable bounds.
 RULE carries the original code fence specification."
@@ -145,33 +163,19 @@ RULE carries the original code fence specification."
       (save-excursion
         (goto-char rbeg)
         (let* ((olend (line-end-position))
-               (open-end (1+ olend)))
-          (when (<= open-end rend)
-            (let* ((cr (and (> olend rbeg) (eq (char-before olend) ?\r)))
-                   (open-line (buffer-substring-no-properties
-                               rbeg (if cr (1- olend) olend)))
-                   (new-fence (djot--code-fence-match open-line)))
-              (when (djot--edit-code-fence-compatible-p fence new-fence)
-                (if (< end open-end)
-                    t
-                  (let ((ch (car fence))
-                        (cnt (cadr fence))
-                        (ok t))
-                    (goto-char (max open-end beg))
-                    (beginning-of-line)
-                    (while (and ok (< (point) rend)
-                                (or (<= (point) end)
-                                    (= (point) (max open-end beg))))
-                      (let* ((lb (point))
-                             (le (min (line-end-position) rend))
-                             (lcr (and (> le lb) (eq (char-before le) ?\r)))
-                             (line (buffer-substring-no-properties
-                                    lb (if lcr (1- le) le))))
-                        (when (djot--code-fence-close-p
-                               line ch cnt 0 (length line))
-                          (setq ok nil)))
-                      (forward-line 1))
-                    ok))))))))))
+               (open-end (1+ olend))
+               (cr (and (<= open-end rend)
+                        (> olend rbeg)
+                        (eq (char-before olend) ?\r)))
+               (open-line (and (<= open-end rend)
+                               (buffer-substring-no-properties
+                                rbeg (if cr (1- olend) olend))))
+               (new-fence (and open-line (djot--code-fence-match open-line))))
+          (when (and new-fence
+                     (djot--edit-code-fence-compatible-p fence new-fence))
+            (or (< end open-end)
+                (djot--edit-code-body-safe-p
+                 open-end beg end rend (car fence) (cadr fence)))))))))
 
 (defun djot--edit-heading-safe-p (cache slot rule)
   "Return non-nil if edited heading SLOT in CACHE stays single-line with RULE."
@@ -419,6 +423,44 @@ A discarded attribute can reserve a heading ID without emitting a block."
         rule
       (djot--make-rule 'paragraph links))))
 
+(defun djot--edit-heading-rule (ir body-beg blk-end links ctx)
+  "Build a local heading rule for IR at BODY-BEG..BLK-END with LINKS and CTX."
+  (let* ((hm (djot--ir-meta ir))
+         (level (djot--heading-meta-level hm))
+         (explicit-id (djot--heading-meta-explicit-id hm))
+         (sec-id (or explicit-id (djot--heading-meta-id hm)))
+         (unique (or explicit-id
+                     (and ctx
+                          (let ((base (djot--slug-base
+                                       (djot--heading-plain-text
+                                        (djot--heading-meta-text hm) ctx))))
+                            (and (not (string-empty-p base))
+                                 (equal sec-id base)))))))
+    (when unique
+      (let ((indent (save-excursion
+                      (goto-char body-beg)
+                      (skip-chars-forward " \t" blk-end)
+                      (- (point) body-beg))))
+        (djot--make-rule
+         'heading links nil
+         (vector level indent (not (null explicit-id)) sec-id))))))
+
+(defun djot--edit-code-rule (ir body-beg links)
+  "Return `(FINISH . RULE)' for a closed code block IR at BODY-BEG with LINKS."
+  (let* ((open-end (djot--buf-line-after body-beg))
+         (close-beg (djot--buf-line-beg (1+ (djot--ir-close-beg ir))))
+         (fence-end (if (and (> open-end body-beg)
+                             (eq (char-before open-end) ?\n))
+                        (let ((e (1- open-end)))
+                          (if (and (> e body-beg) (eq (char-before e) ?\r))
+                              (1- e) e))
+                      open-end))
+         (fence-line (buffer-substring-no-properties body-beg fence-end)))
+    (when (<= open-end close-beg)
+      (cons close-beg
+            (djot--make-rule
+             'code links nil (djot--code-fence-match fence-line))))))
+
 (defun djot--edit-range (ir blk-beg blk-end chunk opener links previous
                             &optional ctx)
   "Index top-level IR at BLK-BEG..BLK-END in buffer with event CHUNK.
@@ -427,7 +469,8 @@ block entry.  PREVIOUS is the previous editable range, if any.
 CTX provides heading plain-text resolution for unique auto-IDs."
   (let* ((kind (djot--ir-kind ir))
          (body-beg (djot--buf-line-beg (1+ (djot--ir-beg ir))))
-         beg finish rule)
+         (finish blk-end)
+         rule)
     (cond
      ((and (eq kind 'heading)
            (let ((hm (djot--ir-meta ir)))
@@ -435,57 +478,21 @@ CTX provides heading plain-text resolution for unique auto-IDs."
                   (null (cdr (djot--heading-meta-slices hm)))))
            (or (= blk-end (point-max)) (djot--buf-blank-at-p blk-end))
            (< body-beg blk-end))
-      (let* ((hm (djot--ir-meta ir))
-             (level (djot--heading-meta-level hm))
-             (explicit-id (djot--heading-meta-explicit-id hm))
-             (sec-id (or explicit-id (djot--heading-meta-id hm)))
-             (unique (or explicit-id
-                         (and ctx
-                              (let ((base (djot--slug-base
-                                           (djot--heading-plain-text
-                                            (djot--heading-meta-text hm)
-                                            ctx))))
-                                (and (not (string-empty-p base))
-                                     (equal sec-id base)))))))
-        (when unique
-          (let ((indent (save-excursion
-                          (goto-char body-beg)
-                          (skip-chars-forward " \t" blk-end)
-                          (- (point) body-beg))))
-            (setq beg body-beg
-                  finish blk-end
-                  rule (djot--make-rule
-                        'heading links nil
-                        (vector level indent
-                                (not (null explicit-id)) sec-id)))))))
+      (setq rule (djot--edit-heading-rule ir body-beg blk-end links ctx)))
      ((and (eq kind 'code)
            (djot--code-meta-closed-p (djot--ir-meta ir))
            (djot--ir-close-beg ir)
            (or (eq (car opener) 'raw-block) (eq (cadr opener) 'code-block)))
-      (let* ((open-end (djot--buf-line-after body-beg))
-             (close-beg (djot--buf-line-beg (1+ (djot--ir-close-beg ir))))
-             (fence-end (if (and (> open-end body-beg)
-                                 (eq (char-before open-end) ?\n))
-                            (let ((e (1- open-end)))
-                              (if (and (> e body-beg)
-                                       (eq (char-before e) ?\r))
-                                  (1- e) e))
-                          open-end))
-             (fence-line (buffer-substring-no-properties body-beg fence-end)))
-        (when (<= open-end close-beg)
-          (setq beg body-beg
-                finish close-beg
-                rule (djot--make-rule
-                      'code links nil (djot--code-fence-match fence-line))))))
-     ((and (eq kind 'table) (eq (car opener) 'start) (eq (cadr opener) 'table))
-      (when (< body-beg blk-end)
-        (goto-char body-beg)
-        (skip-chars-forward " \t" blk-end)
-        (when (eq (char-after) ?|)
-          (setq beg body-beg
-                finish blk-end
-                rule (djot--make-rule
-                      'table links nil (djot--edit-table-sig ir))))))
+      (when-let* ((code (djot--edit-code-rule ir body-beg links)))
+        (setq finish (car code)
+              rule (cdr code))))
+     ((and (eq kind 'table) (eq (car opener) 'start) (eq (cadr opener) 'table)
+           (< body-beg blk-end))
+      (goto-char body-beg)
+      (skip-chars-forward " \t" blk-end)
+      (when (eq (char-after) ?|)
+        (setq rule (djot--make-rule
+                    'table links nil (djot--edit-table-sig ir)))))
      ((and (eq kind 'paragraph) (eq (car opener) 'start)
            (eq (cadr opener) 'paragraph)
            (or (= blk-beg (point-min))
@@ -494,19 +501,17 @@ CTX provides heading plain-text resolution for unique auto-IDs."
            (or (= blk-end (point-max)) (djot--buf-blank-at-p blk-end))
            (< body-beg blk-end)
            (not (djot--hspace-p (char-after body-beg))))
-      (setq beg body-beg
-            finish blk-end
-            rule (if (= blk-beg body-beg)
-                     (djot--edit-prose-rule beg links previous)
+      (setq rule (if (= blk-beg body-beg)
+                     (djot--edit-prose-rule body-beg links previous)
                    (djot--make-rule 'attributed links)))))
     (when rule
       ;; Deleting the final LF may join two blocks.  Code ranges
       ;; instead end at the beginning of the closing fence.
       (when (and (not (eq (djot--rule-kind rule) 'code))
-                 (> finish beg)
+                 (> finish body-beg)
                  (eq (char-before finish) ?\n))
         (setq finish (1- finish)))
-      (djot--make-range beg finish 0 chunk rule nil))))
+      (djot--make-range body-beg finish 0 chunk rule nil))))
 
 (defun djot--edit-record-notes (pstate events)
   "Record any footnote references in EVENTS onto PSTATE."
@@ -685,6 +690,45 @@ Each range rule records LINKS."
           (setq anchor last idx (1+ idx)))))
     (cons anchor parts)))
 
+(defun djot--edit-list-item-parts (ir-blocks idx eidx anchor links slot marker
+                                             parts)
+  "Append paragraph ranges for list item IR-BLOCKS[IDX..EIDX) onto PARTS.
+Return `(ANCHOR . PARTS)' or throw `unsupported'."
+  (let ((first-para t)
+        (j idx))
+    (while (< j eidx)
+      (let ((pir (aref ir-blocks j)))
+        (unless (and (eq (djot--ir-kind pir) 'paragraph)
+                     (null (djot--ir-attrs pir)))
+          (throw 'unsupported nil))
+        (let* ((pbeg (1+ (djot--ir-beg pir)))
+               (p-line-beg (djot--buf-line-beg pbeg))
+               (pend-after (djot--buf-ir-line-after
+                            (djot--ir-beg pir) (djot--ir-end pir)))
+               (pend (if (and (> pend-after pbeg)
+                              (eq (char-before pend-after) ?\n))
+                         (1- pend-after) pend-after))
+               (next-line (djot--buf-line-after pbeg))
+               (last (djot--edit-paragraph-end anchor)))
+          (unless (and last
+                       (or first-para
+                           (djot--hspace-p (char-after p-line-beg)))
+                       (or (>= next-line pend-after)
+                           (djot--buf-all-indented-p next-line pend-after))
+                       (not (aref djot--subblock-starter-table
+                                  (char-after pbeg))))
+            (throw 'unsupported nil))
+          (let ((single (and first-para (>= next-line pend-after)
+                             (equal (cadr last) '(end list-item)))))
+            (push (djot--make-range
+                   pbeg pend 0 (cons anchor last)
+                   (djot--make-rule 'item links slot
+                                    (and first-para marker) single)
+                   nil)
+                  parts))
+          (setq anchor last first-para nil j (1+ j)))))
+    (cons anchor parts)))
+
 (defun djot--edit-list-parts (ir-blocks idx limit anchor base links)
   "Collect (ANCHOR PARTS . ITEMS) for a list in IR-BLOCKS[IDX..LIMIT).
 Item offsets are relative to BASE; each rule records LINKS count."
@@ -703,47 +747,18 @@ Item offsets are relative to BASE; each rule records LINKS count."
                (line (buffer-substring-no-properties ibeg eol))
                (lm (and (= ibeg (line-beginning-position))
                         (djot--list-marker-match line)))
-               (marker (and lm (djot--lm-body-start lm)))
-               (first-para t) (j (1+ idx)))
+               (marker (and lm (djot--lm-body-start lm))))
           (unless (and marker
                        (< (djot--scan-hspace line marker (length line))
                           (length line))
                        (eq (car (cadr anchor)) 'start)
                        (eq (cadr (cadr anchor)) 'list-item))
             (throw 'unsupported nil))
-          (setq anchor (cdr anchor))
-          (while (< j eidx)
-            (let ((pir (aref ir-blocks j)))
-              (unless (and (eq (djot--ir-kind pir) 'paragraph)
-                           (null (djot--ir-attrs pir)))
-                (throw 'unsupported nil))
-              (let* ((pbeg (1+ (djot--ir-beg pir)))
-                     (p-line-beg (djot--buf-line-beg pbeg))
-                     (pend-after (djot--buf-ir-line-after
-                                  (djot--ir-beg pir) (djot--ir-end pir)))
-                     (pend (if (and (> pend-after pbeg)
-                                    (eq (char-before pend-after) ?\n))
-                               (1- pend-after) pend-after))
-                     (next-line (djot--buf-line-after pbeg))
-                     (last (djot--edit-paragraph-end anchor)))
-                (unless (and last
-                             (or first-para
-                                 (djot--hspace-p (char-after p-line-beg)))
-                             (or (>= next-line pend-after)
-                                 (djot--buf-all-indented-p
-                                  next-line pend-after))
-                             (not (aref djot--subblock-starter-table
-                                        (char-after pbeg))))
-                  (throw 'unsupported nil))
-                (let ((single (and first-para (>= next-line pend-after)
-                                   (equal (cadr last) '(end list-item)))))
-                  (push (djot--make-range
-                         pbeg pend 0 (cons anchor last)
-                         (djot--make-rule 'item links slot
-                                          (and first-para marker) single)
-                         nil)
-                        parts))
-                (setq anchor last first-para nil j (1+ j)))))
+          (let ((res (djot--edit-list-item-parts
+                      ir-blocks (1+ idx) eidx (cdr anchor)
+                      links slot marker parts)))
+            (setq anchor (car res)
+                  parts (cdr res)))
           (unless (equal (cadr anchor) '(end list-item))
             (throw 'unsupported nil))
           (push (djot--make-block (- ibeg base) (- iend base) 0 'list) items)
@@ -781,6 +796,41 @@ CHUNK-COUNT, and RANGES; reject lazy continuations and `]:' definitions."
   "Build a parser for BEG..END with optional `djot--observer' OBSERVER."
   (djot--make-parser (buffer-substring-no-properties beg end) nil observer))
 
+(defun djot--edit-rebuild-container (ir-blocks cursor next link-count ev
+                                               chunks-rev chunk-count ranges
+                                               blk)
+  "Partition a top-level list or quote block in IR-BLOCKS[CURSOR..NEXT) if safe.
+Uses LINK-COUNT, EV, CHUNKS-REV, CHUNK-COUNT, RANGES and BLK."
+  (let ((opener (car ev)))
+    (cond
+     ((and (eq (car opener) 'start)
+           (eq (cadr opener) 'list)
+           (eq (plist-get (nth 2 opener) :kind) 'definition)
+           (not (plist-get (nth 2 opener) :attrs)))
+      (djot--edit-definitions ir-blocks cursor next link-count ev
+                              chunks-rev chunk-count ranges blk))
+     ((and (eq (car opener) 'start)
+           (or (equal opener '(start blockquote nil))
+               (and (eq (cadr opener) 'list)
+                    (memq (plist-get (nth 2 opener) :kind)
+                          '(bullet ordered task))
+                    (not (plist-get (nth 2 opener) :attrs)))))
+      (djot--edit-container ir-blocks cursor next link-count ev
+                            chunks-rev chunk-count ranges blk)))))
+
+(defun djot--edit-drain-tail (pstate has-notes)
+  "Drain closing section and footnote tail events from PSTATE.
+When HAS-NOTES is non-nil, record newly referenced footnotes."
+  (let (tail-batches tail batch)
+    (while (progn (djot--parser-refill pstate)
+                  (setq batch (djot--pstate-events pstate)))
+      (setf (djot--pstate-events pstate) nil)
+      (when has-notes (djot--edit-record-notes pstate batch))
+      (push batch tail-batches))
+    (dolist (batch tail-batches)
+      (setq tail (append batch tail)))
+    tail))
+
 (defun djot--edit-rebuild ()
   "Build immutable event chunks, editable ranges and blocks in one pass.
 Uses the buffer cursor for O(1) multibyte-safe line boundaries while
@@ -805,70 +855,46 @@ keeping nested source positions lazy."
                (blk-end (djot--buf-ir-line-after abeg iend))
                (type (djot--edit-ir-block-type ir))
                (link-count (hash-table-count (djot--ctx-links ctx)))
-               (blk (djot--make-block blk-beg blk-end 0 type)))
+               (blk (djot--make-block blk-beg blk-end 0 type))
+               (ev (nreverse (djot--emit-ir-range
+                              ir-blocks cursor next ctx nil pstate))))
           (push blk blocks)
-          (let ((ev (nreverse (djot--emit-ir-range
-                               ir-blocks cursor next ctx nil pstate))))
-            (when ev
-              (when has-notes (djot--edit-record-notes pstate ev))
-              (let* ((opener (car ev))
-                     (parts
-                      (cond
-                       ((and (eq (car opener) 'start)
-                             (eq (cadr opener) 'list)
-                             (eq (plist-get (nth 2 opener) :kind) 'definition)
-                             (not (plist-get (nth 2 opener) :attrs)))
-                        (djot--edit-definitions
-                         ir-blocks cursor next link-count ev
-                         chunks-rev chunk-count ranges blk))
-                       ((and (eq (car opener) 'start)
-                             (or (equal opener '(start blockquote nil))
-                                 (and (eq (cadr opener) 'list)
-                                      (memq (plist-get (nth 2 opener) :kind)
-                                            '(bullet ordered task))
-                                      (not (plist-get (nth 2 opener) :attrs)))))
-                        (djot--edit-container
-                         ir-blocks cursor next link-count ev
-                         chunks-rev chunk-count ranges blk)))))
-                (if parts
-                    (progn
-                      (setq chunks-rev (nth 0 parts)
-                            chunk-count (nth 1 parts)
-                            ranges (nth 2 parts))
-                      (when (nth 3 parts)
-                        (setf (djot--block-items blk) (nth 3 parts))))
-                  (let ((cid chunk-count))
-                    (push ev chunks-rev)
-                    (setq chunk-count (1+ chunk-count))
-                    (when-let* ((range (djot--edit-range
-                                        ir blk-beg blk-end cid opener
-                                        link-count (car ranges) ctx)))
-                      (push range ranges)))))))
+          (when ev
+            (when has-notes (djot--edit-record-notes pstate ev))
+            (if-let* ((parts (djot--edit-rebuild-container
+                              ir-blocks cursor next link-count ev
+                              chunks-rev chunk-count ranges blk)))
+                (progn
+                  (setq chunks-rev (nth 0 parts)
+                        chunk-count (nth 1 parts)
+                        ranges (nth 2 parts))
+                  (when (nth 3 parts)
+                    (setf (djot--block-items blk) (nth 3 parts))))
+              (let ((cid chunk-count))
+                (push ev chunks-rev)
+                (setq chunk-count (1+ chunk-count))
+                (when-let* ((range (djot--edit-range
+                                    ir blk-beg blk-end cid (car ev)
+                                    link-count (car ranges) ctx)))
+                  (push range ranges)))))
           (setq cursor next))))
     (setf (djot--pstate-cursor pstate) ir-count)
     ;; Closing sections and footnote bodies come from the normal pull
     ;; reader.  A footnote may itself enqueue another referenced note.
-    (let (tail-batches tail batch)
-      (while (progn (djot--parser-refill pstate)
-                    (setq batch (djot--pstate-events pstate)))
-        (setf (djot--pstate-events pstate) nil)
-        (when has-notes (djot--edit-record-notes pstate batch))
-        (push batch tail-batches))
-      (dolist (batch tail-batches)
-        (setq tail (append batch tail)))
-      (let* ((new (vconcat (nreverse blocks)))
-             (damage (djot--edit-rebuilt-damage djot--edit-cache new)))
-        (setq djot--edit-cache
-              (djot--make-cache
-               :owner (current-buffer)
-               :tick (buffer-chars-modified-tick)
-               :context ctx
-               :blocks new
-               :index (vconcat (nreverse ranges))
-               :chunks (vconcat (nreverse chunks-rev))
-               :tail tail
-               :damage damage
-               :refs (and (string-search "][" src) t)))))))
+    (let* ((tail (djot--edit-drain-tail pstate has-notes))
+           (new (vconcat (nreverse blocks)))
+           (damage (djot--edit-rebuilt-damage djot--edit-cache new)))
+      (setq djot--edit-cache
+            (djot--make-cache
+             :owner (current-buffer)
+             :tick (buffer-chars-modified-tick)
+             :context ctx
+             :blocks new
+             :index (vconcat (nreverse ranges))
+             :chunks (vconcat (nreverse chunks-rev))
+             :tail tail
+             :damage damage
+             :refs (and (string-search "][" src) t))))))
 
 ;;;; Deferred-offset interval index
 
@@ -1018,6 +1044,61 @@ with a blank line after the edited text, or end after at most one LF."
                   (or (djot--edit-paragraph-tail cache beg end)
                       (list nil nil beg (- end beg) (buffer-size))))))))))
 
+(defun djot--edit-after-invalidate
+    (cache beg end old-beg old-length delta tick matched slot)
+  "Invalidate CACHE after a non-local replacement BEG..END of OLD-LENGTH.
+OLD-BEG, DELTA, TICK, MATCHED and SLOT come from `djot--edit-after'."
+  (let ((span (djot--cache-span cache)))
+    (setf (djot--cache-span cache)
+          (when (and matched (not slot))
+            (if span
+                (djot--make-span
+                 tick (djot--span-beg span) (djot--span-end span)
+                 (+ delta (djot--span-delta span)))
+              (djot--make-span tick beg (+ beg old-length) delta)))
+          (djot--cache-tick cache) nil
+          (djot--cache-result cache) nil))
+  (when (djot--cache-damage cache)
+    ;; A contradictory pair cannot bound the affected text either.
+    (if (and old-beg (not matched))
+        (setf (djot--cache-damage cache) nil)
+      (djot--edit-note-change cache beg end delta nil nil))))
+
+(defun djot--edit-after-local
+    (cache slot block beg end delta tick extra range body item introduced-ref)
+  "Apply a validated local edit in CACHE at SLOT/BLOCK for BEG..END.
+DELTA, TICK, EXTRA, RANGE, BODY, ITEM and INTRODUCED-REF describe the edit."
+  (let ((index (djot--cache-index cache))
+        (blocks (djot--cache-blocks cache)))
+    (when introduced-ref
+      (setf (djot--cache-refs cache) t))
+    (setf (djot--cache-result cache) nil)
+    (unless (djot--range-dirty range)
+      (setf (djot--range-dirty range) t)
+      (push slot (djot--cache-dirty cache)))
+    (let* ((key (aref blocks block))
+           (items (and item (djot--block-items key))))
+      ;; Include the borrowed LFs in this read, not in the suffix shift.
+      ;; The block already owned one LF, unlike the editable range.
+      (when extra
+        (setf (djot--range-end range) (+ (djot--range-end range) extra)
+              (djot--block-end key)
+              (+ (djot--block-end key) extra
+                 (if (= end (point-max)) -1 0))))
+      (when-let* ((paths (djot--cache-paths cache)))
+        (remhash (if items (aref items item) key) paths))
+      (when (and items (not (zerop delta)))
+        (djot--edit-shift items item delta)))
+    (unless (zerop delta)
+      (djot--edit-shift index slot delta)
+      (djot--edit-shift blocks block delta))
+    (setf (djot--cache-tick cache) tick)
+    (when (djot--cache-damage cache)
+      ;; Inline markers can span a paragraph but not its separator.
+      (if body
+          (djot--edit-note-change cache beg end delta index slot)
+        (djot--edit-note-change cache beg end delta blocks block)))))
+
 (defun djot--edit-after (beg end old-length)
   "Update both position indexes for a replacement of OLD-LENGTH at BEG..END."
   (when-let* ((cache (djot--edit-live-cache)))
@@ -1029,7 +1110,6 @@ with a blank line after the edited text, or end after at most one LF."
                    (tick (buffer-chars-modified-tick))
                    (ctick (djot--cache-tick cache))
                    (index (djot--cache-index cache))
-                   (blocks (djot--cache-blocks cache))
                    (matched
                     (and old-beg (= (buffer-size) (+ total delta))
                          (or (zerop delta) (not (eq tick ctick)))
@@ -1065,50 +1145,12 @@ with a blank line after the edited text, or end after at most one LF."
                              old-beg (+ old-beg size delta) rule))))
               (and introduced-ref
                    (eq (djot--cache-refs cache) 'stale-links)))
-          (let ((span (djot--cache-span cache)))
-            (setf (djot--cache-span cache)
-                  (when (and matched (not slot))
-                    (if span
-                        (djot--make-span
-                         tick (djot--span-beg span) (djot--span-end span)
-                         (+ delta (djot--span-delta span)))
-                      (djot--make-span tick beg (+ beg old-length) delta)))
-                  (djot--cache-tick cache) nil
-                  (djot--cache-result cache) nil))
-          (when (djot--cache-damage cache)
-            ;; A contradictory pair cannot bound the affected text either.
-            (if (and old-beg (not matched))
-                (setf (djot--cache-damage cache) nil)
-              (djot--edit-note-change cache beg end delta nil nil))))
+          (djot--edit-after-invalidate
+           cache beg end old-beg old-length delta tick matched slot))
          (t
-          (when introduced-ref
-            (setf (djot--cache-refs cache) t))
-          (setf (djot--cache-result cache) nil)
-          (unless (djot--range-dirty range)
-            (setf (djot--range-dirty range) t)
-            (push slot (djot--cache-dirty cache)))
-          (let* ((key (aref blocks block))
-                 (items (and item (djot--block-items key))))
-            ;; Include the borrowed LFs in this read, not in the suffix shift.
-            ;; The block already owned one LF, unlike the editable range.
-            (when extra
-              (setf (djot--range-end range) (+ (djot--range-end range) extra)
-                    (djot--block-end key)
-                    (+ (djot--block-end key) extra
-                       (if (= end (point-max)) -1 0))))
-            (when-let* ((paths (djot--cache-paths cache)))
-              (remhash (if items (aref items item) key) paths))
-            (when (and items (not (zerop delta)))
-              (djot--edit-shift items item delta)))
-          (unless (zerop delta)
-            (djot--edit-shift index slot delta)
-            (djot--edit-shift blocks block delta))
-          (setf (djot--cache-tick cache) tick)
-          (when (djot--cache-damage cache)
-            ;; Inline markers can span a paragraph but not its separator.
-            (if body
-                (djot--edit-note-change cache beg end delta index slot)
-              (djot--edit-note-change cache beg end delta blocks block)))))))))
+          (djot--edit-after-local
+           cache slot block beg end delta tick extra range
+           body item introduced-ref)))))))
 
 ;;;; Local reparsing of dirty ranges
 
@@ -1174,6 +1216,56 @@ Return nil if any continuation line lacks its required prefix."
               (setq pos stop))))
         (when ok (apply #'concat (nreverse parts)))))))
 
+(defun djot--edit-single-list-paragraph (ctx text)
+  "Reparse single-line list item TEXT reusing CTX, or return nil."
+  (let* ((parsed (djot--block-parse (concat "- " text)))
+         (blocks (car parsed))
+         (pctx (cdr parsed))
+         (n (length blocks)))
+    ;; Require one bullet list containing one item with one plain
+    ;; paragraph, located via IR end-indices rather than fixed length.
+    (when (and (>= n 3)
+               (eq (djot--ir-kind (aref blocks 0)) 'open-list)
+               (eq (djot--list-meta-kind (djot--ir-meta (aref blocks 0)))
+                   'bullet)
+               (= (djot--ir-end-idx (aref blocks 0)) (1- n))
+               (eq (djot--ir-kind (aref blocks 1)) 'open-list-item))
+      (let* ((item-end (djot--ir-end-idx (aref blocks 1)))
+             (para (aref blocks 2)))
+        (when (and (= (1+ item-end) (djot--ir-end-idx (aref blocks 0)))
+                   (= 3 item-end)
+                   (eq (djot--ir-kind para) 'paragraph)
+                   (null (djot--ir-attrs para))
+                   (null (djot--ir-attr-spans para))
+                   (zerop (hash-table-count (djot--ctx-links pctx)))
+                   (zerop (hash-table-count (djot--ctx-footnotes pctx)))
+                   (zerop (hash-table-count (djot--ctx-used-ids pctx))))
+          (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
+                (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
+          (nreverse (djot--emit-ir-range blocks 2 3 pctx nil nil)))))))
+
+(defun djot--edit-plain-paragraph (ctx text attrs)
+  "Reparse plain paragraph TEXT with CTX and optional ATTRS, or return nil."
+  (let* ((tlen (length text))
+         (parsed (djot--block-parse text))
+         (blocks (car parsed))
+         (pctx (cdr parsed)))
+    (when (and (= (length blocks) 1)
+               (let ((ir (aref blocks 0)))
+                 (and (eq (djot--ir-kind ir) 'paragraph)
+                      (null (djot--ir-attrs ir))
+                      (null (djot--ir-attr-spans ir))
+                      (zerop (djot--ir-beg ir))
+                      (= (djot--str-ir-line-after text 0 (djot--ir-end ir) tlen)
+                         tlen)))
+               (zerop (hash-table-count (djot--ctx-links pctx)))
+               (zerop (hash-table-count (djot--ctx-footnotes pctx)))
+               (zerop (hash-table-count (djot--ctx-used-ids pctx))))
+      (when attrs (setf (djot--ir-attrs (aref blocks 0)) attrs))
+      (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
+            (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
+      (nreverse (djot--emit-ir-range blocks 0 1 pctx nil nil)))))
+
 (defun djot--edit-paragraph (ctx beg end link-count &optional attrs kind)
   "Reparse BEG..END via `djot--block-parse' reusing CTX and optional ATTRS.
 KIND is nil for top-level paragraphs, `quote' for blockquotes, `indent'
@@ -1188,58 +1280,9 @@ for list/definition paragraphs, or `single' for a single-line list item."
                (not (djot--hspace-p (aref text 0)))
                (not (memq (aref text 0) '(?\n ?\r)))
                (djot--edit-text-links-safe-p ctx text link-count))
-      (if (and (eq kind 'single)
-               (not (eq (char-before limit) ?\n)))
-          (let* ((wrapped (concat "- " text))
-                 (parsed (djot--block-parse wrapped))
-                 (blocks (car parsed))
-                 (pctx (cdr parsed))
-                 (n (length blocks)))
-            ;; Require one bullet list containing one item with one plain
-            ;; paragraph, located via IR end-indices rather than fixed length.
-            (when (and (>= n 3)
-                       (eq (djot--ir-kind (aref blocks 0)) 'open-list)
-                       (eq (djot--list-meta-kind
-                            (djot--ir-meta (aref blocks 0)))
-                           'bullet)
-                       (= (djot--ir-end-idx (aref blocks 0)) (1- n))
-                       (eq (djot--ir-kind (aref blocks 1)) 'open-list-item))
-              (let* ((item-end (djot--ir-end-idx (aref blocks 1)))
-                     (para-idx 2))
-                (when (and (= (1+ item-end) (djot--ir-end-idx (aref blocks 0)))
-                           (= (1+ para-idx) item-end)
-                           (eq (djot--ir-kind (aref blocks para-idx))
-                               'paragraph)
-                           (null (djot--ir-attrs (aref blocks para-idx)))
-                           (null (djot--ir-attr-spans (aref blocks para-idx)))
-                           (zerop (hash-table-count (djot--ctx-links pctx)))
-                           (zerop (hash-table-count (djot--ctx-footnotes pctx)))
-                           (zerop (hash-table-count (djot--ctx-used-ids pctx))))
-                  (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
-                        (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
-                  (nreverse (djot--emit-ir-range
-                             blocks para-idx (1+ para-idx) pctx nil nil))))))
-        (let* ((tlen (length text))
-               (parsed (djot--block-parse text))
-               (blocks (car parsed))
-               (pctx (cdr parsed)))
-          (when (and (= (length blocks) 1)
-                     (let ((ir (aref blocks 0)))
-                       (and (eq (djot--ir-kind ir) 'paragraph)
-                            (null (djot--ir-attrs ir))
-                            (null (djot--ir-attr-spans ir))
-                            (zerop (djot--ir-beg ir))
-                            (= (djot--str-ir-line-after
-                                text 0 (djot--ir-end ir) tlen)
-                               tlen)))
-                     (zerop (hash-table-count (djot--ctx-links pctx)))
-                     (zerop (hash-table-count (djot--ctx-footnotes pctx)))
-                     (zerop (hash-table-count (djot--ctx-used-ids pctx))))
-            (let ((ir (aref blocks 0)))
-              (when attrs (setf (djot--ir-attrs ir) attrs))
-              (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
-                    (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
-              (nreverse (djot--emit-ir-range blocks 0 1 pctx nil nil)))))))))
+      (if (and (eq kind 'single) (not (eq (char-before limit) ?\n)))
+          (djot--edit-single-list-paragraph ctx text)
+        (djot--edit-plain-paragraph ctx text attrs)))))
 
 (defun djot--edit-table (ctx beg end attrs rule path)
   "Read BEG..END as a table with CTX, unchanged ATTRS and RULE.
@@ -1296,13 +1339,12 @@ If PATH is supplied, save source rows in its cdr during emission."
            (new-fence (and open-end
                            (djot--code-fence-match text 0 open-end))))
       (when (djot--edit-code-fence-compatible-p fence new-fence)
-        (let* ((ch (car new-fence))
-               (cnt (cadr new-fence))
-               (info (nth 2 new-fence))
-               (indent (nth 3 new-fence))
-               (pos (1+ first-nl))
-               (closed nil)
-               slices)
+        (let ((ch (car new-fence))
+              (cnt (cadr new-fence))
+              (info (nth 2 new-fence))
+              (indent (nth 3 new-fence))
+              (pos (1+ first-nl))
+              closed slices)
           (while (and (< pos len) (not closed))
             (let* ((nl (string-search "\n" text pos))
                    (raw-end (or nl len))
@@ -1316,74 +1358,73 @@ If PATH is supplied, save source rows in its cdr during emission."
           (unless closed
             (let ((body (djot--code-slices-text
                          text (nreverse slices) indent nil)))
-              (if (djot--code-raw-p info)
-                  (list (list 'raw-block (substring info 1) body))
+              (cond
+               ((djot--code-raw-p info)
+                (list (list 'raw-block (substring info 1) body)))
+               (t
                 (let ((start (if (and (null attrs) (string-empty-p info))
                                  '(start code-block (:lang "" :attrs nil))
                                (list 'start 'code-block
                                      (list :lang info :attrs attrs)))))
                   (if (string-empty-p body)
                       (list start '(end code-block))
-                    (list start (list 'str body) '(end code-block))))))))))))
+                    (list start (list 'str body) '(end code-block)))))))))))))
+
+(defun djot--edit-heading-id-change (ctx text state id-slot)
+  "Check auto-ID update for heading TEXT with CTX, STATE and ID-SLOT.
+Return `unchanged', a `(STATE OLD-ID NEW-ID)' swap list, or nil on conflict."
+  (if (aref state 2)
+      'unchanged
+    (let* ((cur-id (aref state 3))
+           (used-ids (djot--ctx-used-ids ctx))
+           (base (djot--slug-base (djot--heading-plain-text text ctx))))
+      (cond
+       ((equal base cur-id) 'unchanged)
+       ((and (null (car id-slot))
+             (not (string-empty-p base))
+             (eq (gethash cur-id used-ids) 1)
+             (not (gethash base used-ids)))
+        (list state cur-id base))
+       (t nil)))))
 
 (defun djot--edit-reparse-heading (ctx beg end old rule cache id-slot)
   "Reparse single-line heading BEG..END with CTX, OLD, RULE and CACHE.
 Store any deferred `(STATE OLD-ID NEW-ID)' auto-ID swap in ID-SLOT."
-  (when (and (not (eq (djot--cache-refs cache) t))
-             (< beg end))
+  (when (and (not (eq (djot--cache-refs cache) t)) (< beg end))
     (let* ((raw (buffer-substring-no-properties beg end))
            (rlen (length raw))
            (cr (and (> rlen 0) (= (aref raw (1- rlen)) ?\r)))
-           (line (if cr (substring raw 0 (1- rlen)) raw)))
-      (when (and (not (string-search "\n" line))
-                 (not (string-search "][" line)))
-        (let* ((state (djot--rule-extra rule))
-               (level (aref state 0))
-               (indent (aref state 1))
-               (explicit-p (aref state 2))
-               (cur-id (aref state 3))
-               (actual-indent (djot--scan-hspace line 0 (length line)))
-               (match (and (= actual-indent indent)
-                           (djot--heading-match line))))
-          (when (and match (= (car match) level))
-            (let* ((text (cdr match))
-                   (used-ids (djot--ctx-used-ids ctx))
-                   (id-change nil)
-                   (new-id cur-id)
-                   (id-ok t))
-              (unless explicit-p
-                (let* ((plain (djot--heading-plain-text text ctx))
-                       (base (djot--slug-base plain)))
-                  (cond
-                   ((equal base cur-id) nil)
-                   ((and (null (car id-slot))
-                         (not (string-empty-p base))
-                         (eq (gethash cur-id used-ids) 1)
-                         (not (gethash base used-ids)))
-                    (setq new-id base
-                          id-change (list state cur-id base)))
-                   (t (setq id-ok nil)))))
-              (when id-ok
-                (let ((tail old)
-                      (rev nil))
-                  (while (and tail (equal (car tail) '(end section)))
-                    (push (pop tail) rev))
-                  (when (and (eq (caar tail) 'start)
-                             (eq (cadar tail) 'section)
-                             (consp (cdr tail))
-                             (eq (car (cadr tail)) 'start)
-                             (eq (cadr (cadr tail)) 'heading))
-                    (let ((sec-ev (if id-change
-                                      (list 'start 'section
-                                            (list (cons "id" new-id)))
-                                    (car tail)))
-                          (hd-ev (cadr tail)))
-                      (push sec-ev rev)
-                      (push hd-ev rev)
-                      (setq rev (djot--push-inlines
-                                 text ctx rev (not (= end (point-max)))))
-                      (when id-change (setcar id-slot id-change))
-                      (nreverse (cons '(end heading) rev)))))))))))))
+           (line (if cr (substring raw 0 (1- rlen)) raw))
+           (state (djot--rule-extra rule)))
+      (when-let* (((not (string-search "\n" line)))
+                  ((not (string-search "][" line)))
+                  ((= (djot--scan-hspace line 0 (length line))
+                      (aref state 1)))
+                  (match (djot--heading-match line))
+                  ((= (car match) (aref state 0)))
+                  (text (cdr match))
+                  (id-res (djot--edit-heading-id-change
+                           ctx text state id-slot)))
+        (let ((tail old)
+              (id-change (and (consp id-res) id-res))
+              rev)
+          (while (and tail (equal (car tail) '(end section)))
+            (push (pop tail) rev))
+          (when (and (eq (caar tail) 'start)
+                     (eq (cadar tail) 'section)
+                     (consp (cdr tail))
+                     (eq (car (cadr tail)) 'start)
+                     (eq (cadr (cadr tail)) 'heading))
+            (let ((sec-ev (if id-change
+                              (list 'start 'section
+                                    (list (cons "id" (nth 2 id-change))))
+                            (car tail))))
+              (push sec-ev rev)
+              (push (cadr tail) rev)
+              (setq rev (djot--push-inlines
+                         text ctx rev (not (= end (point-max)))))
+              (when id-change (setcar id-slot id-change))
+              (nreverse (cons '(end heading) rev)))))))))
 
 (defun djot--edit-reparse (ctx beg end old rule
                                &optional path cache id-slot)
@@ -2209,6 +2250,27 @@ Only the occurrence at point needs its suffix and implicit label read."
                    (djot--ctx-footnotes ctx)))
       (setf (djot--ctx-observer ctx) saved))))
 
+(defun djot--link-local-target (kind text b e from to)
+  "Resolve local link KIND in TEXT[B..E) (label FROM..TO).
+Return a destination string, `fallback', or `none'."
+  (cond
+   ((eq kind 'footnote-ref) 'fallback)
+   ((eq (aref text b) ?<)
+    (let ((url (substring text from to)))
+      (if (string-search ":" url) url (concat "mailto:" url))))
+   (t
+    (let* ((pairs (djot--inline-pairs text b e))
+           (suffix (djot--label-suffix text (1+ to) e pairs (eq kind 'image)))
+           (target (and suffix (djot--suffix-target suffix))))
+      (pcase (and suffix (djot--suffix-kind suffix))
+        ('inline
+         (cond
+          ((or (null target) (string-empty-p target)) 'none)
+          ((string-prefix-p "#" target) 'fallback)
+          (t (substring-no-properties target))))
+        ('reference 'fallback)
+        (_ 'none))))))
+
 (defun djot--link-at-point-local (pos)
   "Resolve an inline link or autolink at 0-based POS in the current block.
 Return `fallback' when document-wide tables are needed, `none' when
@@ -2234,30 +2296,7 @@ POS is not on a link, or a non-empty destination string."
                             ((<= a local-pos))
                             (z (djot--slice-map-end smap text e))
                             ((< local-pos z)))
-                  (setq hit
-                        (cond
-                         ((eq kind 'footnote-ref) 'fallback)
-                         ((eq (aref text b) ?<)
-                          (let ((url (substring text from to)))
-                            (if (string-search ":" url)
-                                url
-                              (concat "mailto:" url))))
-                         (t
-                          (let* ((pairs (djot--inline-pairs text b e))
-                                 (suffix (djot--label-suffix
-                                          text (1+ to) e pairs
-                                          (eq kind 'image)))
-                                 (target (and suffix
-                                              (djot--suffix-target suffix))))
-                            (pcase (and suffix (djot--suffix-kind suffix))
-                              ('inline
-                               (cond
-                                ((or (null target) (string-empty-p target))
-                                 'none)
-                                ((string-prefix-p "#" target) 'fallback)
-                                (t (substring-no-properties target))))
-                              ('reference 'fallback)
-                              (_ 'none)))))))))
+                  (setq hit (djot--link-local-target kind text b e from to)))))
              (obs (djot--make-observer nil on-inline nil nil))
              (parser (djot--edit-parser beg end obs))
              (ctx (djot--parser-ctx parser)))
@@ -2319,287 +2358,6 @@ With FRAGMENT, locate that heading ID instead of reading a link."
                  locations 'heading
                  (djot--decode-link (substring target 1))))
                (t (substring-no-properties target)))))))))))
-
-(defun djot--xref-definitions-table ()
-  "Return a hash table mapping definition identifiers to buffer positions.
-Keys are normalized link labels, `[^name]' for footnotes, and `#id' for
-heading anchors, following the parser's effective definition rules."
-  (save-excursion
-    (save-match-data
-      (save-restriction
-        (widen)
-        (let* ((case-fold-search nil)
-               (locations (make-hash-table :test #'eq))
-               (on-def
-                (lambda (table key source offset)
-                  (djot--navigation-record
-                   locations table key source offset)))
-               (obs (djot--make-observer nil nil on-def nil))
-               (parser (djot--edit-parser 1 (point-max) obs))
-               (ctx (djot--parser-ctx parser))
-               (defs (make-hash-table :test #'equal)))
-          (while (djot-parser-next parser))
-          (let ((links-map (gethash (djot--ctx-links ctx) locations))
-                (heads (gethash 'heading locations)))
-            ;; Record heading aliases first so explicit link defs win on ties.
-            (when heads
-              (maphash (lambda (k entry)
-                         (let ((url (car entry)))
-                           (when (and (stringp url) (string-prefix-p "#" url))
-                             (when-let* ((pos (gethash (substring url 1)
-                                                       heads)))
-                               (puthash k pos defs)))))
-                       (djot--ctx-links ctx)))
-            (when links-map
-              (maphash (lambda (k pos)
-                         (when (integerp pos) (puthash k pos defs)))
-                       links-map))
-            (when-let* ((notes (gethash (djot--ctx-footnotes ctx) locations)))
-              (maphash (lambda (k pos)
-                         (when (integerp pos)
-                           (puthash (concat "[^" k "]") pos defs)))
-                       notes))
-            (when heads
-              (maphash (lambda (k pos)
-                         (when (integerp pos)
-                           (puthash (concat "#" k) pos defs)))
-                       heads)))
-          defs)))))
-
-(defun djot--definition-at-point (node)
-  "Return the canonical xref identifier for definition NODE, or nil.
-NODE is a source-path entry of type `link-definition',
-`footnote-definition' or `heading'."
-  (let* ((type (plist-get node :type))
-         (target (if (eq type 'heading)
-                     (car (plist-get node :open))
-                   (plist-get node :beg))))
-    (when target
-      (save-excursion
-        (save-match-data
-          (save-restriction
-            (widen)
-            (let* ((case-fold-search nil)
-                   found
-                   (on-def
-                    (lambda (table key _source offset)
-                      (when (and offset (= (1+ offset) target)
-                                 (eq (eq table 'heading) (eq type 'heading)))
-                        (setq found
-                              (pcase type
-                                ('heading (concat "#" key))
-                                ('footnote-definition (concat "[^" key "]"))
-                                (_ key))))))
-                   (obs (djot--make-observer nil nil on-def nil))
-                   (parser (djot--edit-parser 1 (point-max) obs)))
-              (while (and (not found) (djot-parser-next parser)))
-              (unless found
-                (djot--navigation-unused-notes parser))
-              found)))))))
-
-(defun djot--xref-references (identifier)
-  "Return sorted buffer positions referencing IDENTIFIER in the full buffer.
-IDENTIFIER uses `[^name]' for footnotes, `#id' for document anchors, a
-normalized label for reference links and images, or a direct URL."
-  (when (and (stringp identifier) (not (string-empty-p identifier)))
-    (save-excursion
-      (save-match-data
-        (save-restriction
-          (widen)
-          (let* ((case-fold-search nil)
-                 (mode (cond
-                        ((and (string-prefix-p "[^" identifier)
-                              (string-suffix-p "]" identifier)
-                              (> (length identifier) 3))
-                         'footnote)
-                        ((and (string-prefix-p "#" identifier)
-                              (> (length identifier) 1))
-                         'anchor)
-                        (t 'link)))
-                 (want (pcase mode
-                         ('footnote
-                          (djot--normalize-ref (substring identifier 2 -1)))
-                         ('anchor
-                          (djot--decode-link (substring identifier 1)))
-                         (_ (djot--normalize-ref identifier))))
-                 ctx ref-hits url-hits
-                 (on-inline
-                  (when (eq mode 'link)
-                    (lambda (type text smap beg end from to)
-                      (when (and (memq type '(link image))
-                                 (< beg end)
-                                 (/= (aref text beg) ?<))
-                        (let* ((pairs (djot--inline-pairs text beg end))
-                               (suffix (djot--label-suffix
-                                        text (1+ to) end pairs
-                                        (eq type 'image))))
-                          (when (and suffix
-                                     (eq (djot--suffix-kind suffix)
-                                         'reference))
-                            (let* ((label (or (djot--suffix-target suffix)
-                                              (djot--heading-id-text
-                                               (substring text from to) ctx)))
-                                   (key (djot--normalize-ref label)))
-                              (when (and (not (string-empty-p key))
-                                         (equal key want))
-                                (when-let* ((a (djot--slice-map-pos smap beg)))
-                                  (push (1+ a) ref-hits))))))))))
-                 (on-ref
-                  (lambda (_text smap beg end cell)
-                    (when-let* ((a (and (< beg end)
-                                        (djot--slice-map-pos smap beg)))
-                                (ev (car cell)))
-                      (pcase mode
-                        ('footnote
-                         (when (and (eq (car ev) 'footnote-ref)
-                                    (equal (cadr ev) want))
-                           (push (1+ a) ref-hits)))
-                        ('anchor
-                         (when (and (eq (car ev) 'start)
-                                    (eq (cadr ev) 'link))
-                           (let* ((meta (nth 2 ev))
-                                  (url (or (cdr (assoc "href"
-                                                       (plist-get meta :attrs)))
-                                           (plist-get meta :href))))
-                             (when (and (stringp url)
-                                        (> (length url) 1)
-                                        (eq (aref url 0) ?#)
-                                        (equal (djot--decode-link
-                                                (substring url 1))
-                                               want))
-                               (push (1+ a) ref-hits)))))
-                        ('link
-                         (when (and (eq (car ev) 'start)
-                                    (memq (cadr ev) '(link image)))
-                           (let* ((image (eq (cadr ev) 'image))
-                                  (meta (nth 2 ev))
-                                  (url (if image
-                                           (plist-get meta :src)
-                                         (or (cdr (assoc
-                                                   "href"
-                                                   (plist-get meta :attrs)))
-                                             (plist-get meta :href)))))
-                             (when (equal url identifier)
-                               (push (1+ a) url-hits)))))))))
-                 (obs (djot--make-observer nil on-inline nil on-ref))
-                 (parser (djot--edit-parser 1 (point-max) obs)))
-            (setq ctx (djot--parser-ctx parser))
-            (while (djot-parser-next parser))
-            (djot--navigation-unused-notes parser obs)
-            (let* ((hits (if (or (not (eq mode 'link))
-                                 ref-hits
-                                 (gethash want (djot--ctx-links ctx)))
-                             ref-hits
-                           url-hits))
-                   (sorted (sort hits #'<)))
-              (cl-delete-duplicates sorted))))))))
-
-(defun djot--eldoc-node-info (ctx locations type text beg end from to)
-  "Describe TYPE link or footnote in TEXT[BEG..END) (label FROM..TO) for Eldoc.
-Resolve definitions against CTX and recorded LOCATIONS."
-  (cond
-   ((eq type 'footnote-ref)
-    (let ((key (djot--normalize-ref (substring text from to))))
-      (list :kind 'footnote :key key
-            :pos (djot--navigation-lookup
-                  locations (djot--ctx-footnotes ctx) key))))
-   ((eq (aref text beg) ?<)
-    (let ((url (substring text from to)))
-      (list :kind 'link
-            :url (if (string-search ":" url) url (concat "mailto:" url)))))
-   (t
-    (let* ((pairs (djot--inline-pairs text beg end))
-           (suffix (djot--label-suffix text (1+ to) end pairs
-                                       (eq type 'image)))
-           (target (and suffix (djot--suffix-target suffix))))
-      (pcase (and suffix (djot--suffix-kind suffix))
-        ('inline
-         (cond
-          ((or (null target) (string-empty-p target)) nil)
-          ((and (not (eq type 'image)) (string-prefix-p "#" target))
-           (let ((frag (djot--decode-link (substring target 1))))
-             (list :kind 'anchor :frag frag
-                   :pos (djot--navigation-lookup locations 'heading frag))))
-          (t (list :kind (if (eq type 'image) 'image 'link)
-                   :url (substring-no-properties target)))))
-        ('reference
-         (let* ((label (or target (djot--heading-id-text
-                                   (substring text from to) ctx)))
-                (key (djot--normalize-ref label))
-                (links (djot--ctx-links ctx))
-                (entry (and (not (string-empty-p key)) (gethash key links)))
-                (url (and entry (car entry)))
-                (pos (and entry (djot--navigation-lookup locations links key)))
-                (apos (and (stringp url) (string-prefix-p "#" url)
-                           (djot--navigation-lookup
-                            locations 'heading
-                            (djot--decode-link (substring url 1))))))
-           (unless (string-empty-p key)
-             (list :kind 'ref :image (eq type 'image) :key key
-                   :url (and (stringp url) (substring-no-properties url))
-                   :pos pos :anchor-pos apos)))))))))
-
-(defun djot--eldoc-at-point ()
-  "Return a plist describing the Djot link, image or footnote at point, or nil."
-  (save-excursion
-    (save-match-data
-      (let ((case-fold-search nil)
-            node)
-        (dolist (item (djot-source-path-at-point))
-          (when (memq (plist-get item :type) '(link image footnote-ref))
-            (setq node item)))
-        (when node
-          (let* ((pos (1- (point)))
-                 (fast (and djot-incremental-mode (not (buffer-narrowed-p))
-                            (djot--link-at-point-local pos))))
-            (cond
-             ((eq fast 'none) nil)
-             ((stringp fast)
-              (list :kind (if (eq (plist-get node :type) 'image) 'image 'link)
-                    :url fast))
-             (t
-              (save-restriction
-                (widen)
-                (let* ((locations (make-hash-table :test #'eq))
-                       ctx info
-                       (on-def
-                        (lambda (table key source offset)
-                          (djot--navigation-record
-                           locations table key source offset)))
-                       (on-inline
-                        (lambda (type text smap beg end from to)
-                          (when-let* (((memq type '(link image footnote-ref)))
-                                      (a (and (< beg end)
-                                              (djot--slice-map-pos smap beg)))
-                                      ((<= a pos))
-                                      (b (djot--slice-map-end smap text end))
-                                      ((< pos b)))
-                            (setq info
-                                  (djot--eldoc-node-info
-                                   ctx locations type text beg end from to)))))
-                       (obs (djot--make-observer nil on-inline on-def nil))
-                       (parser (djot--edit-parser 1 (point-max) obs)))
-                  (setq ctx (djot--parser-ctx parser))
-                  (while (djot-parser-next parser))
-                  (unless info
-                    (djot--navigation-unused-notes
-                     parser (djot--make-observer nil on-inline nil nil)))
-                  ;; Resolve heading anchors even when the link precedes it.
-                  (when (and info (eq (plist-get info :kind) 'anchor)
-                             (null (plist-get info :pos)))
-                    (plist-put info :pos
-                               (djot--navigation-lookup
-                                locations 'heading (plist-get info :frag))))
-                  (when (and info (eq (plist-get info :kind) 'ref)
-                             (null (plist-get info :anchor-pos))
-                             (stringp (plist-get info :url))
-                             (string-prefix-p "#" (plist-get info :url)))
-                    (plist-put info :anchor-pos
-                               (djot--navigation-lookup
-                                locations 'heading
-                                (djot--decode-link
-                                 (substring (plist-get info :url) 1)))))
-                  info))))))))))
 
 (provide 'djot-incremental)
 ;;; djot-incremental.el ends here

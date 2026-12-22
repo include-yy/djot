@@ -29,6 +29,7 @@
 (require 'djot)
 (require 'djot-html)
 (require 'djot-incremental)
+(require 'djot-mode)
 
 (defconst djot-inv--root
   (expand-file-name ".." (file-name-directory
