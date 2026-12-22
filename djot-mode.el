@@ -881,9 +881,12 @@ Each span is `(BEG END . FACE)' using 1-based positions in TEXT."
                     (message-log-max nil)
                     (font-lock-verbose nil))
                 (widen)
-                (erase-buffer)
-                (setq font-lock-syntactically-fontified 0)
-                (insert text)
+                ;; Only the source buffer is being silently fontified.
+                ;; Let the language mode invalidate its own syntax state.
+                (let ((inhibit-modification-hooks nil))
+                  (erase-buffer)
+                  (setq font-lock-syntactically-fontified 0)
+                  (insert text))
                 (when (fboundp 'syntax-ppss-flush-cache)
                   (syntax-ppss-flush-cache (point-min)))
                 (font-lock-fontify-region (point-min) (point-max))))

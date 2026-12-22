@@ -1698,6 +1698,27 @@
         (setq end (- end 3)))
       (should (equal expected (djot-mode-test--faces))))))
 
+(ert-deftest djot-mode-test-code-block-font-lock-isolation ()
+  "A reused language buffer must forget types learned in a previous pass."
+  (let ((djot--fontify-buffers (make-hash-table :test #'eq))
+        (djot-code-block-mode-alist '(("java" . java-mode)))
+        (major-mode-remap-alist nil))
+    (unwind-protect
+        (with-temp-buffer
+          ;; CC Mode learns T from the declaration after its ambiguous use.
+          (insert "~~~java\nvoid f(a b T x y){T z;}\n~~~\n")
+          (djot-mode)
+          (let ((end (point-max)))
+            (while (> end 1)
+              (let ((beg (max 1 (- end 12))))
+                (font-lock-ensure beg end)
+                (setq end beg))))
+          (should (buffer-live-p (gethash 'java-mode djot--fontify-buffers)))
+          (should (equal (djot-mode-test--faces)
+                         (djot-mode-test--fresh-faces))))
+      (let ((buf (gethash 'java-mode djot--fontify-buffers)))
+        (when (buffer-live-p buf) (kill-buffer buf))))))
+
 (ert-deftest djot-mode-test-font-lock-code-blocks ()
   "Fontify fenced code blocks by language with size and fallback guards."
   ;; 1. Language-specific fontification + container prefix stripping.
