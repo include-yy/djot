@@ -19,7 +19,7 @@
 
 建议把「已通过校验的单段修改能否给出局部范围」收回编辑缓存，返回一对当前坐标或 `nil`。
 主模式只负责判断 JIT Lock 是否启用，无法确定时让它检查全文。保留现有
-[`djot--edit-take-damage`](../../../djot-incremental.el#L2135)作为解析后的单独消费入口。
+[`djot--edit-take-damage`](../../../djot-incremental.el#L2140)作为解析后的单独消费入口。
 变更钩子内不能调用它，否则会提前解析并消耗尚未重画的范围。
 
 验收时对照 [E4 的通知与实际着色量](paragraph-repaint.md)，并保留
@@ -58,9 +58,9 @@
 不宜按出现次数机械地生成 162 个替换点。核心已有 `djot--ctx-*` 读取器，可先收拢
 [`parser` 第 1～4 槽的直接访问](https://github.com/include-yy/djot/blob/7425f044bab030bdb3769da03ad90b4a07567648/djot-incremental.el#L350)，明确队列何时反转、移交和置空。
 
-范围、顶层块、列表项可以共享[定位、平移和包含判断](../../../djot-incremental.el#L242)。
+范围、顶层块、列表项可以共享[定位、平移和包含判断](../../../djot-incremental.el#L235)。
 `djot--edit-locate` 按结束位置找第一个候选，还支持按槽定位。
-[`djot--source-next`](../../../djot-incremental.el#L1315) 按开始位置找第一个严格靠后的条目。
+[`djot--source-next`](../../../djot-incremental.el#L1310) 按开始位置找第一个严格靠后的条目。
 后者还查行映射。合并两种查找很容易混淆「末尾可插入」与「查询半开区间」。
 
 ## 规模和依赖
@@ -118,7 +118,7 @@ E0 至 E6 净增 475 行，E1、E3 和 E6 分别增加 159、151 和 149 行。
 | 着色 | `damage` 独立于脏队列。预览或路径查询可以先清空队列，仍须保留待重画范围直至消费 |
 | 缩窄、关闭或切换缓冲区 | 缩窄查询独立处理。关闭清空引用。间接缓冲区不能把其他缓冲区建的索引当作自己的 |
 
-局部重读规则的共同出口是 [reparse](../../../djot-incremental.el#L1595) 的脚注标签顺序检查。
+局部重读规则的共同出口是 [reparse](../../../djot-incremental.el#L1600) 的脚注标签顺序检查。
 普通段落和定义正文还核对链接上下文。定义正文另受行首和缩进限制。表格必须保留行列、缩进和题注边界，
 代码正文必须保留原闭围栏。E6 拆合额外排除含脚注引用的段落。适合统一的是失败后的回退和提交顺序，
 这些不同的语法条件应继续独立。一个可单独复核的小例子是
@@ -213,13 +213,13 @@ emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc -l ./djot-mode.elc
 
 ## 重构复核
 
-4.2d 将段落范围判定移到 [`djot--edit-provisional-damage`](../../../djot-incremental.el#L1189)。
+4.2d 将段落范围判定移到 [`djot--edit-provisional-damage`](../../../djot-incremental.el#L1184)。
 主模式不再读取前述四个变量。[通知测试](../../../test/djot-mode-tests.el#L487)在变更钩子执行时禁止刷新，
 核对缩窄下返回的范围，并检查预览后仍有一次待消费的重画通知。
 
-普通刷新由 [`djot--edit-refresh-ranges`](../../../djot-incremental.el#L1978) 统一写回。
-只有失败后才尝试拆段。原 `djot--edit-replace-prose` 拆为[校验旧上下文](../../../djot-incremental.el#L1701)、
-[准备替换结果](../../../djot-incremental.el#L1794)和[提交](../../../djot-incremental.el#L1842)。
+普通刷新由 [`djot--edit-refresh-ranges`](../../../djot-incremental.el#L1983) 统一写回。
+只有失败后才尝试拆段。原 `djot--edit-replace-prose` 拆为[校验旧上下文](../../../djot-incremental.el#L1706)、
+[准备替换结果](../../../djot-incremental.el#L1799)和[提交](../../../djot-incremental.el#L1847)。
 拆合成功时临时分配一个八槽向量，提交端一次解构，不保存在缓冲区中。
 [两次索引重排](../../../test/djot-tests.el#L4303)和[批量重读、完整重建](../../../test/djot-tests.el#L4331)
 的中断重试均已加入 ERT。两版重新执行上表的 8 个中断探针，结果一致。
