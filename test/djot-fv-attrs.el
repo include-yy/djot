@@ -17,8 +17,10 @@
 (require 'djot-fv)
 
 (defconst djot-fv--attr-heads
-  '((nil "{" "{.a}{" "{x=v}{#a .b " "{.a\n .b}{")
-    (t "{%" "{.a}{%before" "{#a}{.b %中" "{%\n more")
+  '((nil "{" "{.a}{" "{x=v}{#a .b " "{.a\n .b}{"
+         "{k=\"x\"" "{k=\"x\n y\"" "{%c%" "{%c\n d%" "{.a\r" "{#中文")
+    (t "{%" "{.a}{%before" "{#a}{.b %中" "{%\n more"
+       "{%a% %b" "{k=\"%\" %")
     (quoted "{k=\"" "{.a}{k=\"text" "{x=v}{.b k=\"中\\"
             "{k=\"中\\\\" "{k=\"a\\\"b" "{k=\"x\n y"))
   "State and histories reaching it before the shared suffix.")
@@ -126,7 +128,7 @@ Return just the final offsets.  Prior values need not be identical."
 
 (ert-deftest djot-fv-attribute-histories ()
   "Compare prior text at fixed suffixes, including early fence cutoffs."
-  (should (= 17528 (car (djot-fv--attr-histories 2)))))
+  (should (= 27544 (car (djot-fv--attr-histories 2)))))
 
 (defconst djot-fv-attr-seed 832701
   "Seed for the short and extended block attribute checks.")
@@ -153,7 +155,9 @@ Return just the final offsets.  Prior values need not be identical."
                        (cl-loop for i downfrom n to 1
                                 collect (concat " " (make-string (+ 2 i) ?:)
                                                 " a\n " head " {%}{%\n")))
-                " \t" (make-string (+ n 2) ?:) "\n"))
+                " \t" (make-string (+ n 2) ?:) "\n\n"
+                ;; Success must preserve every earlier failure.
+                "{.a\n .b}\np\n"))
               (4
                (concat "# H\n {k=\"\n"
                        (apply #'concat (make-list n " {%}{%\n"))
@@ -235,7 +239,7 @@ Return just the final offsets.  Prior values need not be identical."
   "Check the decision for KEY in NOW against BEFORE.
 ADMITTED means the reader advanced.  Count hits with a pending PATH
 and distinguish both reasons for declining an existing entry in STATS."
-  (let* ((old (car (gethash key before)))
+  (let* ((old (cdr (gethash key before)))
          (reason (cond ((not old) 'absent)
                        ((not (equal (cdr now) (cdr old))) 'other-prefix)
                        ((and (car old)
@@ -258,10 +262,11 @@ and distinguish both reasons for declining an existing entry in STATS."
          (expected (djot-fv--attr-snapshot old))
          (doc (djot--bstate-src bs))
          (caller (djot-fv--attr-cold bs))
-         (frames (cl-loop for i below depth
-                          collect (copy-sequence
-                                   (aref (djot--bstate-cstack bs) i))))
-         path context result)
+         ;; Case D can leave unmatched but still live frames above DEPTH.
+         (stack (djot--bstate-cstack bs))
+         (frames (cl-loop for i below (djot--bstate-cdepth bs)
+                          collect (copy-sequence (aref stack i))))
+         path context frozen result)
     (cl-letf
         (((symbol-function 'djot--next-attr-line)
           (lambda (source state)
@@ -285,21 +290,30 @@ and distinguish both reasons for declining an existing entry in STATS."
                   (unless (and (eq (aref doc offset) ?\s)
                                (memq state '(nil t quoted)))
                     (throw 'djot-fv-attr (list 'key key)))
-                  (setq context (djot--attr-src-context source))
+                  ;; Freeze the value before the reader can publish it.
+                  (let ((now (djot--attr-src-context source)))
+                    (unless context
+                      (setq context now frozen (copy-tree now))
+                      (unless (equal frozen (djot--attr-context stack depth))
+                        (throw 'djot-fv-attr (list 'context pos frozen))))
+                    (unless (and (eq now context) (equal now frozen))
+                      (throw 'djot-fv-attr (list 'changed pos now frozen))))
                   (when old
-                    (djot-fv--attr-lookup expected key context col path stats))
+                    (djot-fv--attr-lookup expected key frozen col path stats))
                   ;; Reconstruct the path from advances, never from
                   ;; the reader's own pending list.
                   (when col (push key path))))
               col))))
       (setq result (funcall try bs pos end depth)))
     ;; The driver may observe the answer but not a speculative change
-    ;; to its own cursor or the slots of a matched container.
+    ;; to its own cursor or any active container slot.
     (unless (and (equal caller (djot-fv--attr-cold bs))
                  (cl-loop for frame in frames for i from 0
                           always (equal frame (aref (djot--bstate-cstack bs)
                                                     i))))
       (throw 'djot-fv-attr (list 'caller pos)))
+    (unless (equal context frozen)
+      (throw 'djot-fv-attr (list 'changed pos context frozen)))
     (let ((after (djot--bstate-attr-misses bs)))
       ;; The first failure that crossed a line creates only an empty
       ;; table.  Success and one-line failure leave tracking disabled.
@@ -309,11 +323,14 @@ and distinguish both reasons for declining an existing entry in STATS."
         (throw 'djot-fv-attr (list 'activation pos)))
       (when (and old path)
         (if result
-            (cl-incf (gethash 'success stats 0))
+            (progn
+              (cl-incf (gethash 'success stats 0))
+              (when (> (hash-table-count expected) 0)
+                (cl-incf (gethash 'nonempty-success stats 0))))
           (dolist (key path)
             (when (gethash key expected)
               (cl-incf (gethash 'overwrites stats 0)))
-            (puthash key (cons context context) expected)
+            (puthash key (cons context frozen) expected)
             (cl-incf (gethash 'writes stats 0)))))
       ;; Size plus pointwise equality excludes all extra or deleted
       ;; keys, even valid space offsets, and protects every hit.
@@ -401,7 +418,8 @@ and distinguish both reasons for declining an existing entry in STATS."
     (djot-fv-check 'block-attribute-cache djot-fv-attr-seed count
                    #'djot-fv-attr-generate
                    (lambda (doc) (djot-fv-attr-check doc stats)))
-    (let ((required '(nil t quoted narrower backfill success writes)))
+    (let ((required '(nil t quoted narrower backfill success
+                          nonempty-success writes)))
       (dolist (kind required)
         (ert-info ((format "No %S in %d documents" kind count))
           (should (> (gethash kind stats 0) 0))))

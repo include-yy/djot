@@ -53,7 +53,8 @@ theorem eat_add (blank : β → Bool) (a b : Nat) (xs : List β) :
 def consume (blank : β → Bool) (quote : List β → Option (List β)) :
     List Step → List β → Option (List β)
   | [], xs => some xs
-  | .quote :: tail, xs => (quote xs).bind (consume blank quote tail)
+  | .quote :: _, [] => none
+  | .quote :: tail, x :: xs => (quote (x :: xs)).bind (consume blank quote tail)
   | .indent n :: tail, xs => (eat blank n xs).bind (consume blank quote tail)
 
 def compact : List Step → List Step
@@ -72,7 +73,7 @@ theorem compact_spec (blank : β → Bool) (quote : List β → Option (List β)
   | cons step tail ih =>
     funext xs
     cases step with
-    | quote => simp [compact, consume, ih]
+    | quote => cases xs <;> simp [compact, consume, ih]
     | indent n =>
       rw [consume, ← ih, compact]
       cases compact tail with
@@ -313,15 +314,44 @@ def hit (tab : Table) (c : Context) (k : Key) : Bool :=
   | none => false
   | some old => decide (c.physical = old.physical) && tighter c.limit old.limit
 
--- Keep even the prefix of a path ending at an earlier cached failure.
-def walk (tab : Table) (c : Context) : Trace α → Option α × List Key
-  | .fail => (none, [])
-  | .done a => (some a, [])
+-- A visit is one inspected continuation boundary, including the one
+-- that stops the walk. This counts model steps, not Elisp execution time.
+structure WalkResult (α : Type) where
+  answer : Option α
+  path : List Key
+  visits : Nat
+
+def walk (tab : Table) (c : Context) : Trace α → WalkResult α
+  | .fail => ⟨none, [], 0⟩
+  | .done a => ⟨some a, [], 0⟩
   | .line k w t =>
-    if blocks c.limit w || hit tab c k then (none, [])
+    if blocks c.limit w || hit tab c k then ⟨none, [], 1⟩
     else
       let r := walk tab c t
-      (r.1, k :: r.2)
+      ⟨r.answer, k :: r.path, r.visits + 1⟩
+
+-- Specify the admitted prefix from all potential rows, independently
+-- of the keys collected for publication by walk.
+def rows : Trace α → List (Key × Width)
+  | .line k w t => (k, w) :: rows t
+  | _ => []
+
+def admittedBeforeStop (tab : Table) (c : Context) (t : Trace α) : List Key :=
+  ((rows t).takeWhile fun (k, w) =>
+    !(blocks c.limit w || hit tab c k)).map Prod.fst
+
+theorem walk_path_exact (tab : Table) (c : Context) (t : Trace α) :
+    (walk tab c t).path = admittedBeforeStop tab c t ∧
+    (walk tab c t).visits =
+      min (rows t).length ((admittedBeforeStop tab c t).length + 1) := by
+  unfold admittedBeforeStop
+  induction t with
+  | fail | done => simp [rows, walk]
+  | line k w t ih =>
+    cases h : blocks c.limit w || hit tab c k <;>
+      simp only [rows, walk, h, List.takeWhile_cons, List.map_cons,
+        List.length_cons, Bool.not_true, Bool.not_false, if_true,
+        Bool.false_eq_true, if_false] <;> simp [ih.1, ih.2] <;> omega
 
 variable {F : Failure} {tab : Table} {c : Context}
 
@@ -340,9 +370,9 @@ theorem hit_sound (valid : Valid F tab) (k : Key) (t : Trace α)
 
 theorem walk_spec (valid : Valid F tab) (t : Trace α)
     (aligned : Aligned F c.physical t) :
-    (walk tab c t).1 = plain c.limit t ∧
-    ((walk tab c t).1 = none →
-      ∀ k ∈ (walk tab c t).2, F c.physical k c.limit) := by
+    (walk tab c t).answer = plain c.limit t ∧
+    ((walk tab c t).answer = none →
+      ∀ k ∈ (walk tab c t).path, F c.physical k c.limit) := by
   induction t with
   | fail | done => simp [walk, plain]
   | line k w t ih =>
@@ -361,9 +391,9 @@ theorem walk_spec (valid : Valid F tab) (t : Trace α)
 
 def attempt (tab : Table) (c : Context) (t : Trace α) : Option α × Table :=
   let r := walk tab c t
-  (r.1, match r.1 with
+  (r.answer, match r.answer with
     | some _ => tab
-    | none => fun k => if k ∈ r.2 then some c else tab k)
+    | none => fun k => if k ∈ r.path then some c else tab k)
 
 theorem empty_valid (F : Failure) : Valid F (fun _ => none) := by
   intro k c h
@@ -376,11 +406,11 @@ theorem attempt_spec (valid : Valid F tab) (t : Trace α)
   obtain ⟨eq, path⟩ := walk_spec valid t aligned
   refine ⟨eq, ?_⟩
   simp only [attempt]
-  cases h : (walk tab c t).1 with
+  cases h : (walk tab c t).answer with
   | some a => exact valid
   | none =>
     intro k old written
-    by_cases mem : k ∈ (walk tab c t).2
+    by_cases mem : k ∈ (walk tab c t).path
     · simp [mem] at written
       subst old
       exact path h k mem
@@ -405,31 +435,35 @@ theorem hit_iff (tab : Table) (c : Context) (k : Key) :
       have b := covers (some w) (by simp [hOld, blocks])
       cases hNew : c.limit <;> simp_all [blocks, tighter]
 
--- Characterize the final value at *every* key, including off-path keys.
+-- Write exactly the independently specified prefix on failure.
 theorem attempt_effect (tab : Table) (c : Context) (t : Trace α) (k : Key) :
     (attempt tab c t).2 k =
-      if (walk tab c t).1.isNone ∧ k ∈ (walk tab c t).2 then some c
-      else tab k := by
-  simp only [attempt]
-  cases (walk tab c t).1 <;> simp
+      if (attempt tab c t).1.isNone ∧ k ∈ admittedBeforeStop tab c t
+      then some c else tab k := by
+  cases h : (walk tab c t).answer <;>
+    simp [attempt, h, (walk_path_exact tab c t).1]
 
 theorem attempt_hit_preserves (t : Trace α) (k : Key)
     (found : hit tab c k = true) : (attempt tab c t).2 k = tab k := by
-  have skipped : k ∉ (walk tab c t).2 := by
-    induction t with
-    | fail | done => simp [walk]
-    | line j w r ih =>
-      simp only [walk]
-      split
-      · simp
-      · intro mem
-        rcases List.mem_cons.mp mem with rfl | tail
-        · simp [found] at *
-        · exact ih tail
+  have skipped : k ∉ admittedBeforeStop tab c t := by
+    intro mem
+    obtain ⟨⟨j, w⟩, hj, eq⟩ := List.mem_map.mp mem
+    have h := List.all_eq_true.mp List.all_takeWhile _ hj
+    change j = k at eq
+    subst j
+    simp [found] at h
   simp [attempt_effect, skipped]
 
--- Once tracking is enabled, a failed attempt through an admitted
--- first line always supplies a reusable entry for a retry.
+-- A failed attempt remembers every admitted key, including deep rows.
+theorem attempt_remembers_all (tab : Table) (c : Context) (t : Trace α)
+    (failed : (attempt tab c t).1 = none)
+    (k : Key) (mem : k ∈ admittedBeforeStop tab c t) :
+    hit (attempt tab c t).2 c k = true := by
+  simp [hit, attempt_effect, mem, failed,
+    show tighter c.limit c.limit = true by cases c.limit <;> simp [tighter]]
+
+-- On retry the first usable line either hits an older entry or the
+-- one just installed. Both cases stop at the first line.
 theorem attempt_remembers (tab : Table) (c : Context) (k : Key)
     (w : Width) (tail : Trace α) (openLine : blocks c.limit w = false)
     (failed : (attempt tab c (.line k w tail)).1 = none) :
@@ -438,11 +472,15 @@ theorem attempt_remembers (tab : Table) (c : Context) (k : Key)
   · unfold hit at *
     rw [attempt_hit_preserves _ _ found]
     exact found
-  · change (walk tab c (.line k w tail)).1 = none at failed
-    have visited : k ∈ (walk tab c (.line k w tail)).2 := by
-      simp [walk, openLine, found]
-    simp [hit, attempt_effect, visited, failed, show tighter c.limit c.limit
-      = true by cases c.limit <;> simp [tighter]]
+  · apply attempt_remembers_all tab c _ failed
+    simp [admittedBeforeStop, rows, openLine, found]
+
+-- Even an arbitrary tail cannot affect the answer, table or visit count.
+theorem attempt_hit_short_circuits (tab : Table) (c : Context)
+    (k : Key) (w : Width) (tail : Trace α) (found : hit tab c k = true) :
+    attempt tab c (.line k w tail) = (none, tab) ∧
+    (walk tab c (.line k w tail)).visits = 1 := by
+  simp [attempt, walk, found]
 
 /-! ## Static schedules and key bounds -/
 
@@ -520,7 +558,7 @@ def InRange (n : Nat) (a : Table) : Prop :=
 theorem attempt_range (n : Nat) (old : InRange n tab)
     (t : Trace α) (inside : InDoc n t) :
     InRange n (attempt tab c t).2 := by
-  have path : ∀ k ∈ (walk tab c t).2, k.col < n := by
+  have path : ∀ k ∈ (walk tab c t).path, k.col < n := by
     induction t with
     | fail | done => simp [walk]
     | line k w t ih =>
@@ -533,11 +571,11 @@ theorem attempt_range (n : Nat) (old : InRange n tab)
         · exact head
         · exact ih rest j mem
   intro k used
-  by_cases mem : k ∈ (walk tab c t).2
+  by_cases mem : k ∈ (walk tab c t).path
   · exact path k mem
   · have unchanged : (attempt tab c t).2 k = tab k := by
       simp only [attempt]
-      cases (walk tab c t).1 <;> simp [mem]
+      cases (walk tab c t).answer <;> simp [mem]
     rw [unchanged] at used
     exact old k used
 
@@ -643,14 +681,14 @@ example (a b d : Key) (ab : a ≠ b) (ad : a ≠ d) (bd : b ≠ d) :
     let u := Trace.line a none t
     let F : Failure := fun _ k m => k ≠ d ∧ blocks m (some 4) = true
     Aligned F [] u ∧ Aligned F [] t ∧
-    (walk cache B u).2 = [a] ∧ (attempt cache B u).2 a = some B ∧
+    (walk cache B u).path = [a] ∧ (attempt cache B u).2 a = some B ∧
       (attempt cache B u).2 b = some A := by
   simp [Aligned, plain, attempt, walk, blocks, hit, tighter, ab,
     Ne.symm ab, ad, bd]
 
 /-! ## Deriving aligned traces from a deterministic scanner -/
 
--- A fixed document supplies two deterministic operations. After a line
+-- A fixed document supplies deterministic operations. After a line
 -- is admitted, its characters determine the next decision from the key.
 -- In particular, a failed later group has no fallback to an earlier one.
 inductive LineStep where
@@ -661,11 +699,34 @@ inductive LineStep where
 structure Scanner where
   size : Nat
   scan : Key → LineStep
-  nextPhys : List Step → Nat → Option (Nat × Width)
+  line : Nat → List Char
+  quote : List Char → Option (List Char)
+  fence : List Char → Width
+
+def hspace (ch : Char) := ch == ' ' || ch == '\t'
+
+abbrev Reader := List Char → Option (List Char)
+
+-- The line supplier removes CRLF or LF. Reject a missing initial space
+-- or a blank remainder. Inspect the fence after all horizontal spaces.
+-- An exhausted suffix fails here or at the next quote. The quote reader
+-- is expected to return a suffix of its input on success.
+def Scanner.nextPhys (d : Scanner) (read : Reader) (pos : Nat) :
+    Option (Nat × Width) :=
+  let line := d.line pos
+  match read line with
+  | some (' ' :: tail) =>
+    match tail.dropWhile hspace with
+    | [] => none
+    | text =>
+      if tail.length < line.length then
+        some (pos + (line.length - (tail.length + 1)), d.fence text)
+      else none
+  | _ => none
 
 -- Record a potential line even if its width will block the attempt.
 -- Only the payload builder can depend on the candidate's earlier groups.
-def traceWithPayload (d : Scanner) (p : List Step) (payload : Nat → α)
+def traceWithPayload (d : Scanner) (p : Reader) (payload : Nat → α)
     (pos : Nat) (step : LineStep) : Trace α :=
   match step with
   | .fail => .fail
@@ -684,9 +745,10 @@ decreasing_by omega
 -- Discard the candidate's payload and run from the admitted key.
 def Scanner.failure (d : Scanner) : Failure :=
   fun p k m =>
-    plain m (traceWithPayload d p (fun _ => ()) k.col (d.scan k)) = none
+    plain m (traceWithPayload d (consume hspace d.quote p)
+      (fun _ => ()) k.col (d.scan k)) = none
 
-theorem failure_independent (d : Scanner) (p : List Step)
+theorem failure_independent (d : Scanner) (p : Reader)
     (payload : Nat → α) (pos : Nat) (step : LineStep) (m : Width) :
     plain m (traceWithPayload d p payload pos step) = none ↔
       plain m (traceWithPayload d p (fun _ => ()) pos step) = none := by
@@ -707,20 +769,23 @@ decreasing_by omega
 
 theorem derived_aligned (d : Scanner) (p : List Step) (payload : Nat → α)
     (pos : Nat) (step : LineStep) :
-    Aligned d.failure p (traceWithPayload d p payload pos step) ∧
-    InDoc d.size (traceWithPayload d p payload pos step) := by
+    Aligned d.failure p
+      (traceWithPayload d (consume hspace d.quote p) payload pos step) ∧
+    InDoc d.size
+      (traceWithPayload d (consume hspace d.quote p) payload pos step) := by
   rw [traceWithPayload.eq_def]
   cases step with
   | fail | done => simp [Aligned, InDoc]
   | needNext next mode =>
-    cases h : d.nextPhys p next with
+    cases h : d.nextPhys (consume hspace d.quote p) next with
     | none => simp [h, Aligned, InDoc]
     | some a =>
       obtain ⟨col, w⟩ := a
       by_cases ok : pos < next ∧ next ≤ col ∧ col < d.size
       · have ih := derived_aligned d p payload col (d.scan ⟨col, mode⟩)
         simp only [h, if_pos ok, Aligned, InDoc]
-        exact ⟨⟨failure_independent d p payload col (d.scan ⟨col, mode⟩),
+        exact ⟨⟨failure_independent d (consume hspace d.quote p) payload
+          col (d.scan ⟨col, mode⟩),
           ih.1⟩, ok.2.2, ih.2⟩
       · simp [h, ok, Aligned, InDoc]
 termination_by d.size - pos
@@ -731,7 +796,9 @@ decreasing_by omega
 -- closes a quoted value. This is a finite fixture, not a general lexer.
 private def ending (hasX : Bool) : Scanner where
   size := if hasX then 5 else 3
-  nextPhys _ n := if n = 1 then some (1, none) else none
+  line _ := if hasX then " x%}".toList else " }".toList
+  quote _ := none
+  fence _ := none
   scan k :=
     match k.mode with
     | .between => if hasX then .fail else .done 3
@@ -758,11 +825,11 @@ structure Candidate (α : Type) where
   payload : Nat → α
 
 def Candidate.trace (q : Candidate α) (d : Scanner) : Trace (Nat × α) :=
-  traceWithPayload d (attrContext q.frames).physical
+  traceWithPayload d (consume hspace d.quote (attrContext q.frames).physical)
     (fun e => (e, q.payload e)) q.start q.first
 
 -- The uncached driver checks the original stack at each fence. Obtain
--- a canonical argument for nextPhys from the independent projection.
+-- the uncompressed steps from the independent projection.
 def plainFrames (fs : List Frame) : Trace α → Option α
   | .done a => some a
   | .fail => none
@@ -781,15 +848,13 @@ theorem plainFrames_spec (fs : List Frame) (t : Trace α) :
 
 def Candidate.reference (q : Candidate α) (d : Scanner) : Option (Nat × α) :=
   plainFrames q.frames
-    (traceWithPayload d (compact (physicalSteps q.frames []))
+    (traceWithPayload d (consume hspace d.quote (physicalSteps q.frames []))
       (fun e => (e, q.payload e)) q.start q.first)
 
 theorem Candidate.reference_spec (q : Candidate α) (d : Scanner) :
     q.reference d = plain (attrContext q.frames).limit (q.trace d) := by
-  have p : (attrContext q.frames).physical =
-      compact (physicalSteps q.frames []) :=
-    attrAux_prefix q.frames false none []
-  rw [Candidate.reference, plainFrames_spec, Candidate.trace, p]
+  rw [Candidate.reference, plainFrames_spec, Candidate.trace,
+    attrContext_prefix_equiv]
 
 abbrev Answer (α : Type) := Option (Nat × α)
 
@@ -866,6 +931,9 @@ theorem runDynamic_size (d : Scanner) (driver : Driver σ α)
 #print axioms attempt_effect
 #print axioms attempt_hit_preserves
 #print axioms attempt_remembers
+#print axioms walk_path_exact
+#print axioms attempt_remembers_all
+#print axioms attempt_hit_short_circuits
 #print axioms replay_spec
 #print axioms replay_table_size
 #print axioms first_failure
