@@ -99,6 +99,8 @@ python3 -B test/release.py
 | `C-c C-s m/d/i` | `djot-toggle-mark` 等  | 对选区或光标处包裹/切换 `{=mark=}`、`{-del-}`、`{+ins+}`。                 |
 | `C-c C-s ^/~/s` | `djot-toggle-superscript` 等 | 对选区或光标处包裹/切换 `^sup^`、`~sub~` 与 `[span]{}`。             |
 | `C-c C-s f / C` | `djot-insert-footnote` / `djot-insert-code-block` | 插入自动编号脚注并跳至文末定义（`M-,` 返回），或插入/包裹围栏代码块。 |
+| `C-c C-x C-v`   | `djot-toggle-inline-images` | 在当前缓冲区开关本地图片原地内联预览（`C-u` 强制刷新重载图片）。       |
+| `C-c C-x C-m`   | `djot-toggle-markup-hiding` | 在当前缓冲区开关行内标记隐藏与光标自动展开。                           |
 | `C-c C-x f`     | `djot-footnote-action` | 上下文脚注操作：正文插入新脚注、引用↔定义双向跳转、`C-u` 按首次引用顺序重排纯数字脚注。 |
 | `C-c C-t a`     | `djot-table-align`     | 按显示宽度对齐管道表格各列与分隔行（兼容中文宽字符、转义与对齐冒号）。   |
 | `TAB` / `S-TAB` | `djot-cycle` / `djot-global-cycle` 等 | 上下文分发：管道表格行跳转单元格（末格 `TAB` 追加新行）；标题与代码块/div/引用/多行列表/脚注首行循环折叠；`S-TAB`（或 `C-u TAB`）在非表格行全局循环 `OVERVIEW → CONTENTS → SHOW ALL`；普通正文与空行回退正常缩进。 |
@@ -184,10 +186,15 @@ Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部�
 - `djot-fontify-code-block-max-size`（默认 `8192` 字符）：超过该长度的代码块自动回退为单一 `djot-code` 面，避免大块代码拖慢编辑；设为 `nil` 表示不限。
 - `djot-code-block-mode-alist`：语言标签（大小写无关）到 major mode 的映射表，内置 `elisp`/`python`/`sh`/`js`/`json`/`c`/`cpp`/`html`/`css`/`sql`/`diff`/`tex`/`org` 等常见语言；未列入的标签会自动尝试 `<lang>-mode`。解析得到的模式会自动遵循 `major-mode-remap`（`major-mode-remap-alist` / `major-mode-remap-defaults`），自动支持用户配置的 `*-ts-mode`，若 Tree-sitter grammar 缺失或模式初始化失败则安全回退至原经典模式或 `djot-code`。
 
-**可选行内标记隐藏与光标自动展开**：默认保持原始标记可见；可运行 `M-x djot-toggle-markup-hiding` 在当前缓冲区局部开关，或在配置中设置定制项：
+**可选行内标记隐藏与光标自动展开**：默认保持原始标记可见；可按 `C-c C-x C-m`（`djot-toggle-markup-hiding`）在当前缓冲区局部开关，或在配置中设置定制项：
 
 - `djot-hide-markup`（默认 `nil`）：启用后隐藏行内富文本定界符（`*strong*`、`_emph_`、`` `code` ``、`` `raw`{=fmt} ``、`{=mark=}`、`{+ins+}`、`{-del-}`、`^sup^`、`~sub~`、`[span]{...}` 及附带行内属性如 `` `setf`{.verbatim} ``）与含非空白标签的链接/图片起止标记及目标后缀（`[label](url)`、`[ref][id]`、`<url>`、`![alt](img)`）；空标签链接/图片（如 `![](./2.png)`）、标题 `#`、代码块围栏、脚注引用、数学与注释始终保留可见。
 - `djot-hide-markup-auto-reveal`（默认 `t`）：启用隐藏时，光标移入可隐藏元素（含嵌套链接与行内样式）自动显露当前祖先路径的标记，移出后自动重新隐藏；只读缓冲区可用且不污染撤销栈或修改状态。
+
+**本地图片内联预览**：在图形界面的 Emacs 中按 `C-c C-x C-v`（`djot-toggle-inline-images`）可在当前缓冲区原地预览本地相对/绝对路径图片（含 `![](./2.png)` 空标签、中文百分号编码、引用图片与跨行图片），自动跳过代码块、原始块、行内代码、注释、远程 URL 与缺失文件；按 `C-u C-c C-x C-v` 可强制刷新并重载修改过的图片文件。编辑时自动合并延迟局部刷新（未变图片原地复用），支持只读与缩窄缓冲区，终端环境优雅降级，离开模式或关闭缓冲区时彻底清理：
+
+- `djot-inline-image-max-width`（默认 `nil`）：`nil` 按显示窗口宽度自适应缩小（不放大小图），正整数指定最大像素宽度，`'original` 按原图尺寸显示。
+- `djot-startup-with-inline-images`（默认 `nil`）：设为 `t` 时进入 `djot-mode` 自动显示本地内联图片。
 
 全部 face 均继承自当前主题。编辑影响后续块结构（例如删掉围栏闭合行导致后文标题变成代码）时，重着色区域会自动向后延伸。
 
@@ -409,7 +416,7 @@ python3 -B test/ci.py
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 443 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 453 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 
@@ -457,9 +464,9 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
 核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
 
-- **M 阶段（`djot-mode` 体验补完，已完成）**　M1～M5（导航与上下文提示、CAPF 补全与代码块 `major-mode-remap` 联动、行内/块级编辑辅助与缩进、管道表格编辑、代码块专用编辑缓冲 `C-c '`）已全部收口。
+- **M 阶段（`djot-mode` 体验补完，已完成）**　M1～M10（导航与上下文提示、CAPF 补全与代码块 `major-mode-remap` 联动、行内/块级编辑辅助与缩进、管道表格编辑、代码块专用编辑缓冲 `C-c '`、原生章节与块级折叠、可选行内标记隐藏与自动展开、Org 风格章节导航/子树/结构模板/表格方向键/脚注工作流，以及本地图片内联预览与 `C-c C-x` 视图前缀）已全部收口。
 - **E 阶段（渲染扩展与实时预览）**：下一步推进渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
-- **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）及阅读视觉增强（Conceal / 图片内联预览）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
+- **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
 
 ## 许可
 

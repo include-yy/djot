@@ -84,6 +84,8 @@ Use \\[widen] to restore access to the whole buffer."
   "C-c C-s"     djot-style-map
   "C-c C-t"     djot-table-map
   "C-c C-c"     #'djot-ctrl-c-ctrl-c
+  "C-c C-x C-v" #'djot-toggle-inline-images
+  "C-c C-x C-m" #'djot-toggle-markup-hiding
   "C-c C-x f"   #'djot-footnote-action
   "M-RET"       #'djot-meta-return
   "M-S-<return>" #'djot-insert-todo-item
@@ -208,6 +210,22 @@ Use `djot-toggle-markup-hiding' to toggle this in the current buffer."
 (defcustom djot-hide-markup-auto-reveal t
   "When non-nil, reveal concealed inline markup while point is inside it.
 This takes effect only when `djot-hide-markup' is enabled."
+  :type 'boolean
+  :group 'djot)
+
+(defcustom djot-inline-image-max-width nil
+  "Maximum pixel width for inline image previews in `djot-mode'.
+When nil, fit images to the displaying window width (or keep natural
+size when not displayed).  When a positive integer, scale wider images
+down to at most that many pixels without enlarging smaller ones.  When
+`original', display images at their natural size."
+  :type '(choice (const :tag "Fit window width" nil)
+                 (integer :tag "Max pixels")
+                 (const :tag "Original size" original))
+  :group 'djot)
+
+(defcustom djot-startup-with-inline-images nil
+  "When non-nil, display local inline images when enabling `djot-mode'."
   :type 'boolean
   :group 'djot)
 
@@ -1072,6 +1090,399 @@ With prefix ARG, enable hiding when positive and disable otherwise."
     (when enable
       (djot--markup-reveal-update))
     (message "Djot markup hiding %s" (if enable "enabled" "disabled"))))
+
+;;;; Inline image previews
+
+(defvar-local djot--inline-images-active nil
+  "Non-nil when inline local image overlays are active in this buffer.")
+
+(defvar-local djot--image-refresh-timer nil
+  "Idle timer coalescing local inline image refreshes after edits.")
+
+(defvar-local djot--image-pending-beg nil
+  "Reusable start marker for the pending inline image refresh range.")
+
+(defvar-local djot--image-pending-end nil
+  "Reusable end marker for the pending inline image refresh range.")
+
+(defvar-local djot--image-pending-full nil
+  "Non-nil when the next pending inline image refresh should scan all text.")
+
+(defun djot--image-overlays-in (beg end)
+  "Return `djot-image' overlays overlapping BEG..END."
+  (let (result)
+    (dolist (ov (overlays-in beg end))
+      (when (overlay-get ov 'djot-image)
+        (push ov result)))
+    result))
+
+(defun djot--image-clear (beg end &optional flush)
+  "Delete `djot-image' overlays overlapping BEG..END.
+When FLUSH is non-nil, also clear cached image data via `image-flush'."
+  (dolist (ov (djot--image-overlays-in beg end))
+    (when (and flush (fboundp 'image-flush))
+      (let ((disp (overlay-get ov 'display)))
+        (when (and (consp disp) (eq (car disp) 'image))
+          (ignore-errors (image-flush disp)))))
+    (delete-overlay ov)))
+
+(defun djot--image-reset-pending ()
+  "Cancel any scheduled inline image refresh and clear pending markers."
+  (when (timerp djot--image-refresh-timer)
+    (cancel-timer djot--image-refresh-timer))
+  (setq djot--image-refresh-timer nil
+        djot--image-pending-full nil)
+  (when (markerp djot--image-pending-beg)
+    (set-marker djot--image-pending-beg nil))
+  (when (markerp djot--image-pending-end)
+    (set-marker djot--image-pending-end nil)))
+
+(defun djot--image-link-table ()
+  "Return the document link definition table from a Pass 1 block parse."
+  (save-restriction
+    (widen)
+    (let* ((case-fold-search nil)
+           (src (buffer-substring-no-properties (point-min) (point-max)))
+           (ctx (cdr (djot--block-parse src))))
+      (djot--ctx-links ctx))))
+
+(defun djot--image-doc-targets ()
+  "Build a hash table mapping image (BEG . END) positions to resolved `:src'."
+  (save-restriction
+    (widen)
+    (let* ((case-fold-search nil)
+           (targets (make-hash-table :test #'equal))
+           (pending nil)
+           (on-ref
+            (lambda (text smap beg end events)
+              (when (and (< beg end) (consp events))
+                (let ((ev (car events)))
+                  (when (or (null ev)
+                            (and (eq (car ev) 'start)
+                                 (eq (cadr ev) 'image)))
+                    (let ((a (djot--slice-map-pos smap beg))
+                          (b (djot--slice-map-end smap text end)))
+                      (when (and a b (< a b))
+                        (push (list (1+ a) (1+ b) events) pending))))))))
+           (obs (djot--make-observer nil nil nil on-ref))
+           (parser (djot--edit-parser (point-min) (point-max) obs)))
+      (while (djot-parser-next parser))
+      (djot--navigation-unused-notes parser obs)
+      (dolist (item pending)
+        (let ((ev (car (nth 2 item))))
+          (when (and (consp ev) (eq (car ev) 'start) (eq (cadr ev) 'image))
+            (when-let* ((src (plist-get (caddr ev) :src)))
+              (when (and (stringp src) (not (string-empty-p src)))
+                (puthash (cons (nth 0 item) (nth 1 item)) src targets))))))
+      targets)))
+
+(defun djot--image-doc-target (beg end doc-cell)
+  "Look up resolved image target for BEG..END using lazy cache DOC-CELL."
+  (unless (car doc-cell)
+    (setcar doc-cell t)
+    (setcdr doc-cell (djot--image-doc-targets)))
+  (when-let* ((table (cdr doc-cell)))
+    (gethash (cons beg end) table)))
+
+(defun djot--image-extract-target (beg end close-pos links-cell doc-cell)
+  "Return the resolved destination string for image BEG..END at CLOSE-POS.
+LINKS-CELL and DOC-CELL lazily cache Pass 1 links and full `:src' targets."
+  (let ((suffix-beg (1+ close-pos)))
+    (if (and (< suffix-beg end)
+             (memq (char-after suffix-beg) '(?\( ?\[))
+             (not (save-excursion
+                    (goto-char beg)
+                    (search-forward "\n" end t))))
+        (let* ((str (buffer-substring-no-properties beg end))
+               (len (length str))
+               (pairs (djot--inline-pairs str 0 len))
+               (suffix (djot--label-suffix str (- suffix-beg beg) len pairs t))
+               (kind (and suffix (djot--suffix-kind suffix)))
+               (target (and suffix (djot--suffix-target suffix))))
+          (cond
+           ((eq kind 'inline) target)
+           ((and (eq kind 'reference) target)
+            (unless (car links-cell)
+              (setcar links-cell t)
+              (setcdr links-cell (djot--image-link-table)))
+            (let* ((table (cdr links-cell))
+                   (entry (and table
+                               (gethash (djot--normalize-ref target) table))))
+              (and (consp entry) (stringp (car entry)) (car entry))))
+           (t (djot--image-doc-target beg end doc-cell))))
+      (djot--image-doc-target beg end doc-cell))))
+
+(defun djot--image-resolve-file (target)
+  "Resolve local image TARGET to a readable local file path, or nil.
+Remote URLs, TRAMP paths, and missing or unreadable files return nil."
+  (when (and (stringp target) (not (string-empty-p target)))
+    (let* ((case-fold-search t)
+           (trimmed (string-trim target))
+           (raw
+            (cond
+             ((string-prefix-p "file://" trimmed t)
+              (let ((rest (substring trimmed 7)))
+                (when (string-prefix-p "localhost/" rest t)
+                  (setq rest (substring rest 9)))
+                (if (string-match-p "\\`/[a-zA-Z]:/" rest)
+                    (substring rest 1)
+                  rest)))
+             ((file-name-absolute-p trimmed) trimmed)
+             ((string-match-p "\\`[a-z][a-z0-9+.-]*:" trimmed) nil)
+             (t trimmed))))
+      (when (and raw (not (string-empty-p raw)))
+        (let* ((hcut (string-search "#" raw))
+               (qcut (string-search "?" raw))
+               (cut (cond ((and hcut qcut) (min hcut qcut))
+                          (t (or hcut qcut))))
+               (path (djot--decode-link (substring raw 0 cut)))
+               (base (or (and buffer-file-name
+                              (file-name-directory buffer-file-name))
+                         default-directory))
+               (file (and (not (string-empty-p path))
+                          (expand-file-name path base))))
+          (when (and file
+                     (not (file-remote-p file))
+                     (file-regular-p file)
+                     (file-readable-p file))
+            file))))))
+
+(defun djot--image-max-width ()
+  "Return the pixel `:max-width' limit for inline images, or nil."
+  (cond
+   ((eq djot-inline-image-max-width 'original) nil)
+   ((and (integerp djot-inline-image-max-width)
+         (> djot-inline-image-max-width 0))
+    djot-inline-image-max-width)
+   ((null djot-inline-image-max-width)
+    (when-let* ((win (get-buffer-window (current-buffer) t))
+                (w (window-body-width win t)))
+      (max 100 (- w 32))))
+   (t nil)))
+
+(defun djot--image-create (file max-width)
+  "Create an image descriptor for local FILE with optional MAX-WIDTH.
+Return nil when graphical display or image decoding is unavailable."
+  (when (display-graphic-p)
+    (condition-case nil
+        (if max-width
+            (create-image file nil nil :max-width max-width)
+          (create-image file))
+      (error nil))))
+
+(defun djot--image-collect-block (base data start limit acc)
+  "Append image rows in source index DATA at BASE touching START..LIMIT to ACC."
+  (let* ((rows (cdr data))
+         (len (length rows))
+         (i 0))
+    (while (< i len)
+      (let ((row (aref rows i)))
+        (when (eq (djot--srow-type row) 'image)
+          (let ((rbeg (+ base (djot--srow-beg row)))
+                (rend (+ base (djot--srow-end row)))
+                (close (djot--srow-close-beg row)))
+            (when (and close (< rbeg limit) (> rend start))
+              (push (list rbeg rend (+ base close)) acc)))))
+      (setq i (1+ i))))
+  acc)
+
+(defun djot--image-collect-rows (beg end)
+  "Return sorted (BEG END CLOSE-POS) entries for images in BEG..END."
+  (let ((acc nil)
+        (pmin (point-min))
+        (pmax (point-max)))
+    (save-match-data
+      (let ((case-fold-search nil))
+        (if djot-incremental-mode
+            (save-restriction
+              (widen)
+              (djot--edit-refresh)
+              (djot--map-source-blocks
+               beg end
+               (lambda (base data)
+                 (setq acc (djot--image-collect-block
+                            base data beg end acc)))))
+          (let ((source (current-buffer)))
+            (save-restriction
+              (widen)
+              (with-temp-buffer
+                (insert-buffer-substring-no-properties source)
+                (djot--edit-rebuild)
+                (djot--map-source-blocks
+                 beg end
+                 (lambda (base data)
+                   (setq acc (djot--image-collect-block
+                              base data beg end acc))))))))))
+    (let ((ordered (nreverse acc))
+          (last-end 0)
+          result)
+      ;; Keep non-overlapping outermost images fully inside the restriction.
+      (dolist (item ordered)
+        (let ((rbeg (nth 0 item))
+              (rend (nth 1 item)))
+          (when (and (<= pmin rbeg) (<= rend pmax) (>= rbeg last-end))
+            (push item result)
+            (setq last-end rend))))
+      (nreverse result))))
+
+(defun djot--image-find-reusable (existing beg end file max-width)
+  "Return a matching overlay from EXISTING for BEG..END, FILE and MAX-WIDTH."
+  (let (match)
+    (dolist (ov existing)
+      (when (and (not match)
+                 (= (overlay-start ov) beg)
+                 (= (overlay-end ov) end)
+                 (equal (overlay-get ov 'djot-image-file) file)
+                 (equal (overlay-get ov 'djot-image-width) max-width))
+        (setq match ov)))
+    match))
+
+(defun djot--image-put (beg end file max-width img)
+  "Attach a `djot-image' overlay displaying IMG over BEG..END.
+Record FILE and MAX-WIDTH for incremental reuse."
+  (let ((ov (make-overlay beg end nil t nil)))
+    (overlay-put ov 'djot-image t)
+    (overlay-put ov 'djot-image-file file)
+    (overlay-put ov 'djot-image-width max-width)
+    (overlay-put ov 'display img)
+    (overlay-put ov 'evaporate t)
+    (overlay-put ov 'help-echo file)
+    ov))
+
+(defun djot--image-refresh-range (beg end &optional force)
+  "Display inline local images in BEG..END and return the number displayed.
+When FORCE is non-nil, recreate existing overlays and flush cached images."
+  (if (not (display-graphic-p))
+      0
+    (let* ((existing (if force
+                         (progn (djot--image-clear beg end t) nil)
+                       (djot--image-overlays-in beg end)))
+           (rows (djot--image-collect-rows beg end))
+           (max-width (djot--image-max-width))
+           (links-cell (cons nil nil))
+           (doc-cell (cons nil nil))
+           (count 0))
+      (dolist (row rows)
+        (pcase-let* ((`(,rbeg ,rend ,close-pos) row)
+                     (target (djot--image-extract-target
+                              rbeg rend close-pos links-cell doc-cell))
+                     (file (djot--image-resolve-file target)))
+          (when file
+            (let ((reused (and existing
+                               (djot--image-find-reusable
+                                existing rbeg rend file max-width))))
+              (if reused
+                  (progn
+                    (setq existing (delq reused existing)
+                          count (1+ count)))
+                (when-let* ((img (djot--image-create file max-width)))
+                  (djot--image-put rbeg rend file max-width img)
+                  (setq count (1+ count))))))))
+      (dolist (stale existing)
+        (delete-overlay stale))
+      count)))
+
+(defun djot--image-note-pending (beg end)
+  "Expand pending inline image refresh markers to include BEG..END."
+  (unless (markerp djot--image-pending-beg)
+    (setq djot--image-pending-beg (make-marker)))
+  (unless (markerp djot--image-pending-end)
+    (setq djot--image-pending-end (make-marker))
+    (set-marker-insertion-type djot--image-pending-end t))
+  (let ((cur-beg (marker-position djot--image-pending-beg))
+        (cur-end (marker-position djot--image-pending-end)))
+    (set-marker djot--image-pending-beg (if cur-beg (min cur-beg beg) beg))
+    (set-marker djot--image-pending-end (if cur-end (max cur-end end) end))))
+
+(defun djot--image-run-pending (buffer)
+  "Apply coalesced inline image updates in BUFFER."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq djot--image-refresh-timer nil)
+      (let ((full djot--image-pending-full)
+            (pbeg (and (markerp djot--image-pending-beg)
+                       (marker-position djot--image-pending-beg)))
+            (pend (and (markerp djot--image-pending-end)
+                       (marker-position djot--image-pending-end))))
+        (djot--image-reset-pending)
+        (when (and djot--inline-images-active (display-graphic-p))
+          (if (or full (null pbeg) (null pend))
+              (djot--image-refresh-range (point-min) (point-max))
+            (let ((a (max (point-min) (min pbeg (point-max))))
+                  (b (min (point-max) (max pend (point-min)))))
+              (save-excursion
+                (goto-char a)
+                (setq a (line-beginning-position))
+                (goto-char b)
+                (setq b (min (point-max) (1+ (line-end-position)))))
+              (when (< a b)
+                (djot--image-refresh-range a b)))))))))
+
+(defun djot--image-after-change (beg end _old-len)
+  "Schedule an inline image refresh after editing BEG..END."
+  (when djot--inline-images-active
+    (unless djot--image-pending-full
+      (let* ((local
+              (and djot-incremental-mode
+                   (save-restriction
+                     (widen)
+                     (djot--edit-provisional-damage beg end))))
+             (def-like
+              (save-excursion
+                (goto-char beg)
+                (let ((lbeg (line-beginning-position)))
+                  (goto-char end)
+                  (let ((lend (line-end-position)))
+                    (goto-char lbeg)
+                    (search-forward "]:" lend t))))))
+        (if (and local (not def-like))
+            (djot--image-note-pending (car local) (cdr local))
+          (setq djot--image-pending-full t))))
+    (unless (timerp djot--image-refresh-timer)
+      (setq djot--image-refresh-timer
+            (run-with-idle-timer
+             0.1 nil #'djot--image-run-pending (current-buffer))))))
+
+(defun djot--image-apply-state (enable &optional force)
+  "Enable or disable buffer-local inline images according to ENABLE.
+When ENABLE is non-nil, refresh visible images (forcing reload when FORCE
+is non-nil) and return the number of displayed images."
+  (djot--image-reset-pending)
+  (if enable
+      (progn
+        (setq djot--inline-images-active t)
+        (add-hook 'after-change-functions #'djot--image-after-change nil t)
+        (djot--image-refresh-range (point-min) (point-max) force))
+    (remove-hook 'after-change-functions #'djot--image-after-change t)
+    (setq djot--inline-images-active nil)
+    (save-restriction
+      (widen)
+      (djot--image-clear (point-min) (point-max)))
+    0))
+
+(defun djot-toggle-inline-images (&optional arg)
+  "Toggle inline display of local Djot images in this buffer.
+With positive prefix ARG, enable and refresh inline images (reloading
+modified files from disk).  With zero or negative ARG, disable inline
+images."
+  (interactive "P")
+  (unless (derived-mode-p 'djot-mode)
+    (user-error "Not in a Djot buffer"))
+  (let* ((force (and arg (> (prefix-numeric-value arg) 0)))
+         (enable (if arg force (not djot--inline-images-active))))
+    (cond
+     ((not enable)
+      (djot--image-apply-state nil)
+      (message "Djot inline images disabled"))
+     ((not (display-graphic-p))
+      (djot--image-apply-state nil)
+      (message "Inline images require a graphical display"))
+     (t
+      (let ((count (djot--image-apply-state t force)))
+        (message (if (= count 0)
+                     "Djot inline images enabled (no local images found)"
+                   (format "Djot inline images enabled (%d displayed)"
+                           count))))))))
 
 (defun djot--font-lock-row (row base start limit)
   "Apply the relative ROW at BASE within START..LIMIT.
@@ -5387,6 +5798,7 @@ Return the updated body start position in the source buffer."
   (remove-from-invisibility-spec '(djot-fold . t))
   (setq djot--fold-global-state nil)
   (djot--markup-apply-state nil)
+  (djot--image-apply-state nil)
   (when djot-incremental-mode
     (djot-incremental-mode -1)))
 
@@ -5395,7 +5807,9 @@ Return the updated body start position in the source buffer."
   "Major mode for editing Djot documents.
 Imenu, Outline, Font Lock, folding and block queries share the incremental
 cache.  Use \\[djot-cycle] and \\[djot-global-cycle] to fold sections and
-blocks; `outline-minor-mode' also remains supported.
+blocks; `outline-minor-mode' also remains supported.  Use
+\\[djot-toggle-markup-hiding] and \\[djot-toggle-inline-images] to toggle
+inline markup hiding and local image previews.
 \\{djot-mode-map}"
   (add-to-invisibility-spec '(djot-fold . t))
   (setq-local comment-start "{% ")
@@ -5426,7 +5840,9 @@ blocks; `outline-minor-mode' also remains supported.
   (add-hook 'kill-buffer-hook #'djot--mode-cleanup nil t)
   (when djot-hide-markup
     (djot--markup-apply-state t))
-  (djot-incremental-mode 1))
+  (djot-incremental-mode 1)
+  (when (and djot-startup-with-inline-images (display-graphic-p))
+    (djot--image-apply-state t)))
 
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.dj\\(?:ot\\)?\\'" . djot-mode))

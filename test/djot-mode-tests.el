@@ -4293,4 +4293,188 @@
       (djot-toggle-span)
       (should (string-search "[word]{}" (buffer-string))))))
 
+(ert-deftest djot-mode-test-inline-images-basic-and-fallback ()
+  "Display local inline images, skip pseudo-images, and degrade without GUI."
+  (let* ((dir (make-temp-file "djot-img-test-" t))
+         (f-two (expand-file-name "2.png" dir))
+         (f-ref (expand-file-name "ref.png" dir))
+         (f-zh (expand-file-name "图 片.png" dir)))
+    (unwind-protect
+        (progn
+          (dolist (f (list f-two f-ref f-zh))
+            (with-temp-file f (insert "png")))
+          (with-temp-buffer
+            (setq default-directory (file-name-as-directory dir))
+            (insert
+             "![](./2.png)\n\n"
+             "![pic](./2.png?v=1#top) and "
+             "![zh](./%E5%9B%BE%20%E7%89%87.png)\n\n"
+             "![logo][ref] and ![*ref*][]\n\n"
+             "> ![bq](\n> ./2.png)\n\n"
+             "[![in-link](./2.png)](https://example.org)\n\n"
+             "Skip `![](./2.png)` and {% ![](./2.png) %}.\n\n"
+             "![remote](https://example.org/a.png) "
+             "![missing](./no-such.png)\n\n"
+             "``` text\n![](./2.png)\n```\n\n"
+             "``` =html\n![](./2.png)\n```\n\n"
+             "[ref]: ./ref.png\n")
+            (djot-mode)
+            ;; Verify unified C-c C-x prefix bindings.
+            (should (eq (key-binding (kbd "C-c C-x C-v"))
+                        #'djot-toggle-inline-images))
+            (should (eq (key-binding (kbd "C-c C-x C-m"))
+                        #'djot-toggle-markup-hiding))
+            (should (eq (key-binding (kbd "C-c C-x f"))
+                        #'djot-footnote-action))
+            ;; Non-graphic fallback degrades cleanly without overlays.
+            (cl-letf (((symbol-function 'display-graphic-p)
+                       (lambda (&rest _) nil)))
+              (djot-toggle-inline-images)
+              (should-not djot--inline-images-active)
+              (should (null (djot--image-overlays-in (point-min)
+                                                     (point-max)))))
+            ;; Graphic display with mocked create-image.
+            (let ((calls nil)
+                  (djot-inline-image-max-width 480))
+              (cl-letf (((symbol-function 'display-graphic-p)
+                         (lambda (&rest _) t))
+                        ((symbol-function 'create-image)
+                         (lambda (file &optional _type _data-p &rest props)
+                           (push (cons file props) calls)
+                           (append (list 'image :file file) props))))
+                (djot-toggle-inline-images)
+                (should djot--inline-images-active)
+                (let ((ovs (djot--image-overlays-in (point-min) (point-max))))
+                  (should (= (length ovs) 7))
+                  (should (= (length calls) 7))
+                  (dolist (ov ovs)
+                    (let ((disp (overlay-get ov 'display)))
+                      (should (eq (car disp) 'image))
+                      (should (= (plist-get (cdr disp) :max-width) 480))))
+                  ;; Verify empty-label and percent-encoded paths resolved.
+                  (let ((files (mapcar (lambda (ov)
+                                         (overlay-get ov 'djot-image-file))
+                                       ovs)))
+                    (should (member f-two files))
+                    (should (member f-ref files))
+                    (should (member f-zh files))))
+                ;; Positive prefix forces reload with updated width setting.
+                (setq calls nil
+                      djot-inline-image-max-width 'original)
+                (djot-toggle-inline-images '(4))
+                (should (= (length calls) 7))
+                (dolist (call calls)
+                  (should-not (plist-member (cdr call) :max-width)))
+                ;; Toggling off removes all overlays and local hook.
+                (djot-toggle-inline-images)
+                (should-not djot--inline-images-active)
+                (should (null (djot--image-overlays-in (point-min)
+                                                       (point-max))))
+                (should-not (memq #'djot--image-after-change
+                                  after-change-functions))))))
+      (delete-directory dir t))))
+
+(ert-deftest djot-mode-test-inline-images-lifecycle ()
+  "Verify read-only, narrowing, incremental refresh, and mode cleanup."
+  (let* ((dir (make-temp-file "djot-img-life-" t))
+         (f-one (expand-file-name "one.png" dir))
+         (f-two (expand-file-name "two.png" dir))
+         (f-ref (expand-file-name "ref.png" dir)))
+    (unwind-protect
+        (progn
+          (dolist (f (list f-one f-two f-ref))
+            (with-temp-file f (insert "png")))
+          (let ((created 0))
+            (cl-letf (((symbol-function 'display-graphic-p)
+                       (lambda (&rest _) t))
+                      ((symbol-function 'create-image)
+                       (lambda (file &optional _type _data-p &rest props)
+                         (setq created (1+ created))
+                         (append (list 'image :file file) props))))
+              ;; Startup option enables inline images automatically.
+              (let ((djot-startup-with-inline-images t))
+                (with-temp-buffer
+                  (setq default-directory (file-name-as-directory dir))
+                  (insert "![](./one.png)\n")
+                  (djot-mode)
+                  (should djot--inline-images-active)
+                  (should (= (length (djot--image-overlays-in
+                                      (point-min) (point-max)))
+                             1))))
+              (with-temp-buffer
+                (setq default-directory (file-name-as-directory dir)
+                      created 0)
+                (insert "# One\n\nIntro text.\n\n![a][r]\n\n"
+                        "# Two\n\n![](./two.png)\n\n"
+                        "[r]: ./ref.png\n")
+                (djot-mode)
+                ;; Narrow to section One in read-only mode.
+                (goto-char 1)
+                (search-forward "# Two")
+                (let ((sec2 (match-beginning 0)))
+                  (narrow-to-region 1 sec2)
+                  (setq buffer-read-only t)
+                  (djot-toggle-inline-images)
+                  (should (= (length (djot--image-overlays-in
+                                      (point-min) (point-max)))
+                             1))
+                  (save-restriction
+                    (widen)
+                    (should (= (length (djot--image-overlays-in
+                                        (point-min) (point-max)))
+                               1)))
+                  ;; Toggle off while still read-only clears overlays.
+                  (djot-toggle-inline-images)
+                  (should (null (djot--image-overlays-in
+                                 (point-min) (point-max))))
+                  (setq buffer-read-only nil)
+                  (widen))
+                ;; Full buffer display + edit reuse & invalidation.
+                (setq created 0)
+                (djot-toggle-inline-images)
+                (should (= created 2))
+                ;; Unrelated prose edit reuses unchanged overlays.
+                (goto-char 1)
+                (search-forward "Intro")
+                (insert " more")
+                (djot--image-run-pending (current-buffer))
+                (should (= created 2))
+                (should (= (length (djot--image-overlays-in
+                                    (point-min) (point-max)))
+                           2))
+                ;; Wrapping image in a code fence removes its overlay.
+                (goto-char 1)
+                (search-forward "![](./two.png)")
+                (beginning-of-line)
+                (insert "```\n")
+                (end-of-line)
+                (insert "\n```")
+                (djot--image-run-pending (current-buffer))
+                (should (= (length (djot--image-overlays-in
+                                    (point-min) (point-max)))
+                           1))
+                ;; Changing link definition invalidates reference image.
+                (goto-char 1)
+                (search-forward "./ref.png")
+                (replace-match "./missing.png" t t)
+                (djot--image-run-pending (current-buffer))
+                (should (null (djot--image-overlays-in
+                               (point-min) (point-max))))
+                ;; Restore definition and verify major-mode cleanup.
+                (goto-char 1)
+                (search-forward "./missing.png")
+                (replace-match "./ref.png" t t)
+                (djot--image-run-pending (current-buffer))
+                (should (= (length (djot--image-overlays-in
+                                    (point-min) (point-max)))
+                           1))
+                (text-mode)
+                (should-not djot--inline-images-active)
+                (should-not djot--image-refresh-timer)
+                (should-not (memq #'djot--image-after-change
+                                  after-change-functions))
+                (should (null (djot--image-overlays-in
+                               (point-min) (point-max))))))))
+      (delete-directory dir t))))
+
 ;;; djot-mode-tests.el ends here
