@@ -6,7 +6,8 @@
 
 ;;; Commentary:
 
-;; HTML5 fragment renderer and interactive rendering commands for `djot'.
+;; HTML5 fragment renderer, standalone HTML5 page export, and interactive
+;; rendering commands for `djot'.
 
 ;;; Code:
 
@@ -14,7 +15,36 @@
 (require 'subr-x)
 (require 'djot)
 
-;;;; HTML Renderer
+(declare-function djot-buffer-events "djot-incremental" ())
+
+;;;; Customization
+
+(defcustom djot-export-language nil
+  "Default language tag for the `<html lang=\"...\">' attribute in exports.
+Plain text; escaped as an HTML attribute when non-nil and non-empty."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Language tag"))
+  :group 'djot)
+
+(defcustom djot-export-head nil
+  "Raw HTML inserted verbatim inside `<head>' after `<title>' on export."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Raw HTML"))
+  :group 'djot)
+
+(defcustom djot-export-preamble nil
+  "Raw HTML inserted verbatim at the start of `<body>' before document HTML."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Raw HTML"))
+  :group 'djot)
+
+(defcustom djot-export-postamble nil
+  "Raw HTML inserted verbatim at the end of `<body>' after document HTML."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Raw HTML"))
+  :group 'djot)
+
+;;;; Escaping and Attributes
 
 (defsubst djot--escape-html-str (str)
   "Return STR with `&', `<', and `>' escaped as HTML entities."
@@ -30,12 +60,7 @@
 
 (defsubst djot--escape-attr-str (str)
   "Return STR with `&', `<', `>', and `\"' escaped for HTML attributes."
-  (when (string-search "&" str)
-    (setq str (string-replace "&" "&amp;" str)))
-  (when (string-search "<" str)
-    (setq str (string-replace "<" "&lt;" str)))
-  (when (string-search ">" str)
-    (setq str (string-replace ">" "&gt;" str)))
+  (setq str (djot--escape-html-str str))
   (when (string-search "\"" str)
     (setq str (string-replace "\"" "&quot;" str)))
   str)
@@ -79,8 +104,8 @@ in event order, including any generated class before user classes."
 
 (defun djot--html-attrs (attrs &optional class)
   "Return unique HTML attributes for ATTRS with optional generated CLASS."
-  ;; The parser already combines identical names.  Most tags have no
-  ;; uppercase keys and can use the parsed alist directly.
+  ;; The parser already merges identical names, so case collisions require
+  ;; either a generated CLASS or at least two entries in ATTRS.
   (let ((case-fold-search nil)
         (tail (and (or class (cdr attrs)) attrs)))
     (while (and tail (not (string-match-p "[A-Z]" (caar tail))))
@@ -96,6 +121,15 @@ in event order, including any generated class before user classes."
   (dolist (attr (djot--html-attrs attrs class) out)
     (setq out (djot--push-attr attr out))))
 
+(defmacro djot--push-open-tag (out bare-tag prefix attrs &optional suffix)
+  "Push BARE-TAG when ATTRS is nil, else PREFIX + ATTRS + SUFFIX onto OUT."
+  `(if ,attrs
+       (setq ,out (cons ,(or suffix ">")
+                        (djot--push-attrs ,attrs (cons ,prefix ,out))))
+     (push ,bare-tag ,out)))
+
+;;;; Element Helpers
+
 (defconst djot--heading-bare-open-tags
   ["" "<h1>" "<h2>" "<h3>" "<h4>" "<h5>" "<h6>"]
   "Pre-built bare opening heading tags indexed by level.")
@@ -108,98 +142,42 @@ in event order, including any generated class before user classes."
   ["" "</h1>\n" "</h2>\n" "</h3>\n" "</h4>\n" "</h5>\n" "</h6>\n"]
   "Pre-built closing heading tags indexed by level.")
 
-(defmacro djot--push-open-tag (out bare-tag prefix attrs &optional suffix)
-  "Push BARE-TAG when ATTRS is nil, else PREFIX + ATTRS + SUFFIX onto OUT."
-  `(if ,attrs
-       (setq ,out (cons ,(or suffix ">")
-                        (djot--push-attrs ,attrs (cons ,prefix ,out))))
-     (push ,bare-tag ,out)))
+(defun djot--push-section-open (meta out)
+  "Push a `<section>' opener for attribute alist META onto OUT."
+  (if (and meta (null (cdr meta)) (string= (caar meta) "id"))
+      (cons "\">\n" (cons (djot--escape-attr-str (cdar meta))
+                          (cons "<section id=\"" out)))
+    (djot--push-open-tag out "<section>\n" "<section" meta ">\n")
+    out))
 
-(defconst djot--html-batch-lines 32
-  "Estimated lines per refill, at 64 characters per line.
-The parser rounds up to complete blocks without counting newlines.")
+(defun djot--push-heading-open (lvl attrs out)
+  "Push a level LVL heading opener with ATTRS onto OUT."
+  (if (and (null attrs) (<= lvl 6))
+      (cons (aref djot--heading-bare-open-tags lvl) out)
+    (push (if (<= lvl 6)
+              (aref djot--heading-open-tags lvl)
+            (format "<h%d" lvl))
+          out)
+    (when attrs (setq out (djot--push-attrs attrs out)))
+    (cons ">" out)))
 
-(defmacro djot--next-html-event (cursor parser)
-  "Pop an event from CURSOR, drawing another batch from PARSER if present."
-  `(if ,cursor
-       (pop ,cursor)
-     (when ,parser
-       (djot--parser-refill ,parser djot--html-batch-lines)
-       (let ((queue (djot--pstate-events ,parser)))
-         (when queue
-           (setf (djot--pstate-events ,parser) nil)
-           (setq ,cursor (cdr queue))
-           (car queue))))))
-
-(defun djot--push-note-reference (event numbers parser out)
-  "Push a footnote reference EVENT onto OUT, numbering in NUMBERS.
-When rendering a live PARSER, also enqueue the note for the footer.
-Keep the first anchor's generated ID for backlinks.  A separate user
-ID goes on its superscript.  Later anchors need no generated ID."
-  (let* ((label (cadr event))
-         (attrs (djot--html-attrs (nth 2 event)))
-         (seen (gethash label numbers))
-         (num (or seen (1+ (hash-table-count numbers))))
-         (target (format "fnref%d" num))
-         user-id)
-    (push "<a" out)
-    (unless seen
-      (if parser (djot--record-footnote-ref parser label)
-        (puthash label num numbers))
-      (push " id=\"" out)
-      (push target out)
-      (push "\"" out))
-    (push (format " href=\"#fn%d\" role=\"doc-noteref\"" num) out)
-    (dolist (attr attrs)
-      (pcase (djot--html-attr-key (car attr))
-        ((or "href" "role") nil)
-        ("id"
-         (unless (or (equal (cdr attr) target)
-                     (equal (cdr attr) (format "fn%d" num)))
-           (if seen (setq out (djot--push-attr attr out))
-             (setq user-id attr))))
-        (_ (setq out (djot--push-attr attr out)))))
-    (push "><sup" out)
-    (when (and (not seen) user-id)
-      (setq out (djot--push-attr user-id out)))
-    (cons "</sup></a>" (cons (number-to-string num) (cons ">" out)))))
-
-(defun djot--push-image (meta cursor parser out)
-  "Push an img tag for META onto OUT and return (CURSOR . OUT).
-Read children in document order, refilling from PARSER as needed.
-Nested images contribute their description to the outer alt text."
-  (let ((depth 1) pieces event)
-    (while (and (> depth 0) (setq event (djot--next-html-event cursor parser)))
-      (pcase (car event)
-        ('start (when (eq (cadr event) 'image) (setq depth (1+ depth))))
-        ('end (when (eq (cadr event) 'image) (setq depth (1- depth))))
-        (_ (let ((piece (djot--label-piece event)))
-             (when piece (push piece pieces))))))
-    (let* ((src (plist-get meta :src))
-           ;; An unresolved named reference gets only its explicit attrs.
-           ;; A reference with an empty name still gets alt text.
-           (defaults (when (or src (equal (plist-get meta :reference) ""))
-                       (let ((alt
-                              (cons "alt" (apply #'concat (nreverse pieces)))))
-                         (if src (list alt (cons "src" src)) (list alt))))))
-      (setq out (cons ">" (djot--push-attrs
-                           (djot--attrs-merge defaults (plist-get meta :attrs))
-                           (cons "<img" out))))))
-  (cons cursor out))
+(defsubst djot--heading-close-string (lvl)
+  "Return the closing heading tag string for level LVL."
+  (if (<= lvl 6)
+      (aref djot--heading-close-tags lvl)
+    (format "</h%d>\n" lvl)))
 
 (defsubst djot--html-list-tag (kind)
   "Return the HTML tag shared by list rendering and Pull resume for KIND."
   (pcase kind ('definition 'dl) ('ordered 'ol) (_ 'ul)))
 
-(defun djot--push-list-open (meta out)
-  "Push the list opener for META onto OUT and return (TAG . OUT)."
-  (let* ((attrs (plist-get meta :attrs))
-         (kind (plist-get meta :kind))
-         (tag (djot--html-list-tag kind)))
-    (pcase tag
-      ('dl
+(defun djot--push-list-open (meta kind out)
+  "Push the list opener for plist META and list KIND onto OUT."
+  (let ((attrs (plist-get meta :attrs)))
+    (pcase kind
+      ('definition
        (djot--push-open-tag out "<dl>\n" "<dl" attrs ">\n"))
-      ('ol
+      ('ordered
        (let ((start (plist-get meta :start))
              (type (pcase (plist-get meta :style)
                      ('lower-alpha "a")
@@ -213,14 +191,30 @@ Nested images contribute their description to the outer alt text."
          (when defaults
            (setq attrs (djot--attrs-merge defaults attrs)))
          (djot--push-open-tag out "<ol>\n" "<ol" attrs ">\n")))
-      ((guard (eq kind 'task))
+      ('task
        (if attrs
            (setq out (cons ">\n"
                            (djot--push-attrs attrs (cons "<ul" out)
                                              "task-list")))
          (push "<ul class=\"task-list\">\n" out)))
       (_ (djot--push-open-tag out "<ul>\n" "<ul" attrs ">\n")))
-    (cons tag out)))
+    out))
+
+(defsubst djot--list-item-open-string (task)
+  "Return the opening `<li>' string for TASK."
+  (pcase task
+    ('checked
+     "<li>\n<input disabled=\"\" type=\"checkbox\" checked=\"\"/>\n")
+    ('unchecked
+     "<li>\n<input disabled=\"\" type=\"checkbox\"/>\n")
+    (_ "<li>\n")))
+
+(defsubst djot--list-close-string (tag)
+  "Return the closing list tag string for TAG (`ul', `ol', or `dl')."
+  (pcase tag
+    ('ul "</ul>\n")
+    ('ol "</ol>\n")
+    (_ "</dl>\n")))
 
 (defsubst djot--html-cell-tag (meta)
   "Return the HTML tag for a table cell with META."
@@ -248,54 +242,154 @@ Nested images contribute their description to the outer alt text."
      (attrs
       (when href
         (setq attrs (djot--attrs-merge (list (cons "href" href)) attrs)))
-      (djot--push-open-tag out "<a>" "<a" attrs)
-      out)
+      (cons ">" (djot--push-attrs attrs (cons "<a" out))))
      (href
-      (cons "\">" (cons (djot--escape-attr-str href) (cons "<a href=\"" out))))
+      (cons "\">" (cons (djot--escape-attr-str href)
+                        (cons "<a href=\"" out))))
      (t (cons "<a>" out)))))
+
+(defun djot--push-code-block-open (meta out)
+  "Push `<pre><code>' opener for code-block plist META onto OUT."
+  (let* ((lang (plist-get meta :lang))
+         (attrs (plist-get meta :attrs))
+         (has-lang (and lang (not (string-empty-p lang)))))
+    (if (and (null attrs) (not has-lang))
+        (cons "<pre><code>" out)
+      (djot--push-open-tag out "<pre>" "<pre" attrs)
+      (if has-lang
+          (cons "\">" (cons (djot--escape-attr-str lang)
+                            (cons "<code class=\"language-" out)))
+        (cons "<code>" out)))))
+
+(defun djot--push-math-open (meta display-p out)
+  "Push a math opener for META onto OUT, using display math if DISPLAY-P."
+  (if meta
+      (let* ((cls (if display-p "math display" "math inline"))
+             (delim (if display-p ">\\[" ">\\(")))
+        (cons delim (djot--push-attrs meta (cons "<span" out) cls)))
+    (cons (if display-p
+              "<span class=\"math display\">\\["
+            "<span class=\"math inline\">\\(")
+          out)))
+
+(defun djot--push-note-reference (event numbers pstate out)
+  "Push a footnote reference EVENT onto OUT, numbering in NUMBERS.
+When rendering a live PSTATE, also enqueue the note for the footer.
+Keep the first anchor's generated ID for backlinks.  A separate user
+ID goes on its superscript.  Later anchors need no generated ID."
+  (let* ((label (cadr event))
+         (attrs (djot--html-attrs (caddr event)))
+         (seen (gethash label numbers))
+         (num (or seen (1+ (hash-table-count numbers))))
+         (target (format "fnref%d" num))
+         user-id)
+    (push "<a" out)
+    (unless seen
+      (if pstate (djot--record-footnote-ref pstate label)
+        (puthash label num numbers))
+      (push " id=\"" out)
+      (push target out)
+      (push "\"" out))
+    (push (format " href=\"#fn%d\" role=\"doc-noteref\"" num) out)
+    (dolist (attr attrs)
+      (pcase (djot--html-attr-key (car attr))
+        ((or "href" "role") nil)
+        ("id"
+         (unless (or (equal (cdr attr) target)
+                     (equal (cdr attr) (format "fn%d" num)))
+           (if seen (setq out (djot--push-attr attr out))
+             (setq user-id attr))))
+        (_ (setq out (djot--push-attr attr out)))))
+    (push "><sup" out)
+    (when user-id
+      (setq out (djot--push-attr user-id out)))
+    (cons "</sup></a>" (cons (number-to-string num) (cons ">" out)))))
 
 (defun djot--push-note-end (num out)
   "Push the backlink for NUM and close the footnote item onto OUT."
   (let ((backlink (format (concat "<a href=\"#fnref%d\""
                                   " role=\"doc-backlink\">\u21a9\ufe0e</a>")
-                          num)))
+                          num))
+        (base out)
+        (in-para nil))
     (cond
-     ((null out)
-      (list "</p>\n</li>\n" backlink "<p>"))
      ((equal (car out) "</p>\n")
-      (cons "</p>\n</li>\n" (cons backlink (cdr out))))
-     (t
+      (setq base (cdr out) in-para t))
+     (out
       ;; Collect at most 5 trailing characters across pieces (for raw HTML).
-      (let ((p out) (need 5) taken matched)
+      (let ((p out) (need 5) taken)
         (while (and p (> need 0))
-          (let* ((s (car p)) (n (length s)))
+          (let ((s (car p)))
             (push s taken)
-            (setq need (- need n) p (cdr p))))
+            (setq need (- need (length s)) p (cdr p))))
         (when (<= need 0)
           (let* ((joined (apply #'concat taken))
                  (len (length joined)))
             (when (string-suffix-p "</p>\n" joined)
-              (setq out (if (> len 5)
-                            (cons (substring joined 0 (- len 5)) p)
-                          p)
-                    matched t))))
-        (if matched
-            (cons "</p>\n</li>\n" (cons backlink out))
-          (cons "</p>\n</li>\n" (cons backlink (cons "<p>" out)))))))))
+              (setq base (if (> len 5)
+                             (cons (substring joined 0 (- len 5)) p)
+                           p)
+                    in-para t)))))))
+    (unless in-para
+      (push "<p>" base))
+    (cons "</p>\n</li>\n" (cons backlink base))))
 
 (defsubst djot--html-ends-newline-p (out &optional flushed)
   "Return non-nil if reversed output list OUT (or FLUSHED) ends with a newline."
-  (let ((p out) (second flushed) found)
-    (while (not found)
-      (while (and p (not found))
-        (let* ((s (car p)) (n (length s)))
-          (if (> n 0)
-              (setq found (if (eq (aref s (1- n)) ?\n) 'yes 'no))
-            (setq p (cdr p)))))
-      (if (and (not found) second)
-          (setq p second second nil)
-        (unless found (setq found 'no))))
-    (eq found 'yes)))
+  (let ((p (or out flushed))
+        (second (and out flushed))
+        (res nil))
+    (while p
+      (let* ((s (car p)) (n (length s)))
+        (if (> n 0)
+            (setq res (eq (aref s (1- n)) ?\n) p nil)
+          (setq p (or (cdr p)
+                      (prog1 second (setq second nil)))))))
+    res))
+
+;;;; Pull Handoff and Core Render Loop
+
+(defconst djot--html-batch-lines 32
+  "Estimated lines per refill, at 64 characters per line.
+The parser rounds up to complete blocks without counting newlines.")
+
+(defconst djot--html-flush-threshold 1024
+  "Event count before compacting the reversed output list into one chunk.")
+
+(defmacro djot--next-html-event (cursor pstate)
+  "Pop an event from CURSOR, drawing another batch from PSTATE if present."
+  `(if ,cursor
+       (pop ,cursor)
+     (when ,pstate
+       (djot--parser-refill ,pstate djot--html-batch-lines)
+       (let ((queue (djot--pstate-events ,pstate)))
+         (when queue
+           (setf (djot--pstate-events ,pstate) nil)
+           (setq ,cursor (cdr queue))
+           (car queue))))))
+
+(defun djot--push-image (meta cursor pstate out)
+  "Push an img tag for META onto OUT and return (CURSOR . OUT).
+Read children in document order, refilling from PSTATE as needed.
+Nested images contribute their description to the outer alt text."
+  (let ((depth 1) pieces event)
+    (while (and (> depth 0) (setq event (djot--next-html-event cursor pstate)))
+      (pcase (car event)
+        ('start (when (eq (cadr event) 'image) (setq depth (1+ depth))))
+        ('end (when (eq (cadr event) 'image) (setq depth (1- depth))))
+        (_ (let ((piece (djot--label-piece event)))
+             (when piece (push piece pieces))))))
+    (let* ((src (plist-get meta :src))
+           ;; An unresolved named reference gets only its explicit attrs.
+           ;; A reference with an empty name still gets alt text.
+           (defaults (when (or src (equal (plist-get meta :reference) ""))
+                       (let ((alt
+                              (cons "alt" (apply #'concat (nreverse pieces)))))
+                         (if src (list alt (cons "src" src)) (list alt))))))
+      (setq out (cons ">" (djot--push-attrs
+                           (djot--attrs-merge defaults (plist-get meta :attrs))
+                           (cons "<img" out))))))
+  (cons cursor out))
 
 (cl-defstruct (djot--resume
                (:type vector) (:copier nil)
@@ -309,7 +403,7 @@ Return [cursor close-stack tight-stack].  Whole blocks fit in
 one batch, so the openers needed here all belong to this batch."
   (let ((tight nil) (images 0) closers)
     (while (and batch (not (eq batch cursor)))
-      (let* ((ev (pop batch)) (kind (cadr ev)) (meta (nth 2 ev)))
+      (let* ((ev (pop batch)) (kind (cadr ev)) (meta (caddr ev)))
         (pcase (car ev)
           ('start
            (pcase kind
@@ -334,72 +428,17 @@ one batch, so the openers needed here all belong to this batch."
         ('(end image) (setq images (1- images)))))
     (djot--make-resume cursor closers tight)))
 
-(defun djot--push-section-open (meta out)
-  "Push a `<section>' opener for attribute alist META onto OUT."
-  (if (and meta (null (cdr meta)) (string= (caar meta) "id"))
-      (cons "\">\n" (cons (djot--escape-attr-str (cdar meta))
-                          (cons "<section id=\"" out)))
-    (djot--push-open-tag out "<section>\n" "<section" meta ">\n")
-    out))
-
-(defun djot--push-heading-open (meta out)
-  "Push a heading opener for plist META onto OUT; return (LEVEL . OUT)."
-  (let ((lvl (plist-get meta :level))
-        (attrs (plist-get meta :attrs)))
-    (if (and (null attrs) (<= lvl 6))
-        (push (aref djot--heading-bare-open-tags lvl) out)
-      (push (if (<= lvl 6)
-                (aref djot--heading-open-tags lvl)
-              (format "<h%d" lvl))
-            out)
-      (when attrs (setq out (djot--push-attrs attrs out)))
-      (push ">" out))
-    (cons lvl out)))
-
-(defsubst djot--heading-close-string (lvl)
-  "Return the closing heading tag string for level LVL."
-  (if (<= lvl 6)
-      (aref djot--heading-close-tags lvl)
-    (format "</h%d>\n" lvl)))
-
-(defun djot--push-code-block-open (meta out)
-  "Push `<pre><code>' opener for code-block plist META onto OUT."
-  (let ((lang (plist-get meta :lang))
-        (attrs (plist-get meta :attrs)))
-    (if (and (null attrs) (or (null lang) (string-empty-p lang)))
-        (cons "<pre><code>" out)
-      (djot--push-open-tag out "<pre>" "<pre" attrs)
-      (if (and lang (not (string-empty-p lang)))
-          (cons "\">" (cons (djot--escape-attr-str lang)
-                            (cons "<code class=\"language-" out)))
-        (cons "<code>" out)))))
-
-(defsubst djot--list-item-open-string (task)
-  "Return the opening `<li>' string for TASK."
-  (pcase task
-    ('checked
-     "<li>\n<input disabled=\"\" type=\"checkbox\" checked=\"\"/>\n")
-    ('unchecked
-     "<li>\n<input disabled=\"\" type=\"checkbox\"/>\n")
-    (_ "<li>\n")))
-
-(defsubst djot--list-close-string (tag)
-  "Return the closing list tag string for TAG (`ul', `ol', or `dl')."
-  (pcase tag
-    ('ul "</ul>\n")
-    ('ol "</ol>\n")
-    (_ "</dl>\n")))
-
-(defun djot--push-math-open (meta display-p out)
-  "Push a math opener for META onto OUT, using display math if DISPLAY-P."
-  (if meta
-      (let* ((cls (if display-p "math display" "math inline"))
-             (delim (if display-p ">\\[" ">\\(")))
-        (cons delim (djot--push-attrs meta (cons "<span" out) cls)))
-    (cons (if display-p
-              "<span class=\"math display\">\\["
-            "<span class=\"math inline\">\\(")
-          out)))
+(defun djot--html-consider-title (titles level cursor)
+  "Update TITLES (FIRST-H1 . FALLBACK) from a LEVEL heading at CURSOR.
+Each Pull batch contains a whole block, including the heading end.
+Read ahead locally without moving the renderer's cursor."
+  (when (and (not (car titles)) (or (= level 1) (not (cdr titles))))
+    (let (inner)
+      (while (and cursor (not (equal (car cursor) '(end heading))))
+        (push (pop cursor) inner))
+      (let ((text (string-trim (djot--events-plain-text (nreverse inner)))))
+        (unless (string-empty-p text)
+          (if (= level 1) (setcar titles text) (setcdr titles text)))))))
 
 (eval-and-compile
   (defconst djot--html-simple-tags
@@ -448,175 +487,174 @@ one batch, so the openers needed here all belong to this batch."
       (em-dash            . "\u2014"))
     "Fixed HTML strings for stateless inline leaf events."))
 
-(defmacro djot--html-pcase-start (tag-expr out-var meta-var first-clause
-                                           &rest rest-custom)
+(defmacro djot--html-pcase-start (tag-expr out-var meta-var &rest custom)
   "Compile-time `pcase' over `start' TAG-EXPR pushing into OUT-VAR.
-Uses META-VAR for attribute alists.  FIRST-CLAUSE precedes
-`djot--html-simple-tags', then REST-CUSTOM and `djot--html-fixed-opens'."
+Uses META-VAR for attribute alists.  CUSTOM clauses precede
+`djot--html-simple-tags' and `djot--html-fixed-opens'."
   `(pcase ,tag-expr
-     ,first-clause
+     ,@custom
      ,@(mapcar (lambda (row)
                  (let ((tag (nth 0 row))
                        (bare (nth 1 row))
                        (prefix (nth 2 row))
                        (suffix (nth 3 row)))
-                   `(',tag (djot--push-open-tag ,out-var ,bare ,prefix
-                                                ,meta-var ,@(when suffix
-                                                              (list suffix))))))
+                   `(',tag (djot--push-open-tag
+                            ,out-var ,bare ,prefix ,meta-var
+                            ,@(when suffix (list suffix))))))
                djot--html-simple-tags)
-     ,@rest-custom
      ,@(mapcar (lambda (pair)
                  `(',(car pair) (push ,(cdr pair) ,out-var)))
                djot--html-fixed-opens)))
 
-(defmacro djot--html-pcase-end (tag-expr out-var first-clause &rest rest-custom)
+(defmacro djot--html-pcase-end (tag-expr out-var &rest custom)
   "Compile-time `pcase' over `end' TAG-EXPR pushing into OUT-VAR.
-FIRST-CLAUSE precedes `djot--html-simple-tags' and
-`djot--html-fixed-closes', then REST-CUSTOM."
+CUSTOM clauses precede `djot--html-simple-tags' and
+`djot--html-fixed-closes'."
   `(pcase ,tag-expr
-     ,first-clause
+     ,@custom
      ,@(mapcar (lambda (row)
                  `(',(nth 0 row) (push ,(nth 4 row) ,out-var)))
                djot--html-simple-tags)
      ,@(mapcar (lambda (pair)
                  `(',(car pair) (push ,(cdr pair) ,out-var)))
-               djot--html-fixed-closes)
-     ,@rest-custom))
+               djot--html-fixed-closes)))
 
-(defmacro djot--html-pcase-event (kind-expr out-var hot-clauses &rest cold)
+(defmacro djot--html-pcase-event (kind-expr out-var &rest custom)
   "Compile-time `pcase' over KIND-EXPR pushing leaf strings into OUT-VAR.
-HOT-CLAUSES precede `djot--html-leaf-strings', then COLD clauses."
+CUSTOM clauses precede `djot--html-leaf-strings'."
   `(pcase ,kind-expr
-     ,@hot-clauses
+     ,@custom
      ,@(mapcar (lambda (pair)
                  `(',(car pair) (push ,(cdr pair) ,out-var)))
-               djot--html-leaf-strings)
-     ,@cold))
+               djot--html-leaf-strings)))
 
 (defun djot--render-html-string (events &optional titles)
   "Render EVENTS (a list or Pull parser) into an HTML5 fragment string.
-Collect heading candidates in TITLES for automatic page titles."
+When TITLES is a cons cell (FIRST-H1 . FALLBACK), record heading
+candidates for automatic page titles."
   (let* ((case-fold-search nil)
          ;; Only openers that need data at close time push here.  Their
          ;; closers pop a heading level, list or cell tag, or footnote number.
          ;; Keep both directions in sync with `djot--html-resume'.
          (close-stack nil)
          (tight-stack nil)
-         (parser (and (djot-parser-p events) (djot-parser--state events)))
+         (pstate (and (djot-parser-p events) (djot-parser--state events)))
          (need-escape
-          (or (null parser)
-              (let ((s (djot--ctx-src (djot--pstate-ctx parser))))
+          (or (null pstate)
+              (let ((s (djot--ctx-src (djot--pstate-ctx pstate))))
                 (or (string-search "&" s)
                     (string-search "<" s)
                     (string-search ">" s)))))
          fn-nums
          ;; Take the parser's queue.  Advance a local list cursor
          ;; without changing any cells shared with the caller.
-         (cursor (if parser
-                     (prog1 (djot--pstate-events parser)
-                       (setf (djot--pstate-events parser) nil))
+         (cursor (if pstate
+                     (prog1 (djot--pstate-events pstate)
+                       (setf (djot--pstate-events pstate) nil))
                    events))
          (out nil)
          (flushed nil)
          (chunk-n 0)
          (ev nil))
-    (when (and parser (djot--pstate-batch-head parser))
-      (let ((state (djot--html-resume (djot--pstate-batch-head parser)
+    (when (and pstate (djot--pstate-batch-head pstate))
+      (let ((state (djot--html-resume (djot--pstate-batch-head pstate)
                                       cursor)))
-        (setf (djot--pstate-batch-head parser) nil)
+        (setf (djot--pstate-batch-head pstate) nil)
         (setq cursor (djot--resume-cursor state)
               close-stack (djot--resume-closers state)
               tight-stack (djot--resume-tight state))))
-    (while (setq ev (djot--next-html-event cursor parser))
+    (while (setq ev (djot--next-html-event cursor pstate))
       (djot--html-pcase-event (car ev) out
-        (('str (push (if need-escape
-                         (djot--escape-html-str (cadr ev))
-                       (cadr ev))
-                     out))
-         ('start
-          (let ((meta (car (cddr ev))))
-            (djot--html-pcase-start (cadr ev) out meta
-              ('paragraph
-               (unless (car tight-stack)
-                 (djot--push-open-tag out "<p>" "<p" meta)))
-              ('link (setq out (djot--push-link-open meta out)))
-              ('section (setq out (djot--push-section-open meta out)))
-              ('heading
-               (let ((res (djot--push-heading-open meta out)))
-                 (when titles
-                   (djot--html-consider-title titles (car res) cursor))
-                 (push (car res) close-stack)
-                 (setq out (cdr res))))
-              ('code-block (setq out (djot--push-code-block-open meta out)))
-              ('list
-               (let ((res (djot--push-list-open meta out)))
-                 (push (car res) close-stack)
-                 (setq out (cdr res))))
-              ('list-item
-               (push (djot--list-item-open-string (plist-get meta :task)) out)
-               (push (and (plist-get meta :tight) t) tight-stack))
-              ('blockquote
-               (djot--push-open-tag out "<blockquote>\n" "<blockquote"
-                                    meta ">\n")
-               (push nil tight-stack))
-              ('div
-               (djot--push-open-tag out "<div>\n" "<div" meta ">\n")
-               (push nil tight-stack))
-              ('table-cell
-               (let ((tag (djot--html-cell-tag meta)))
-                 (push (djot--cell-open-string tag (plist-get meta :align)) out)
-                 (push tag close-stack)))
-              ('footnote-item
-               (let ((num (plist-get meta :num)))
-                 (push (format "<li id=\"fn%d\">\n" num) out)
-                 (push num close-stack)))
-              ('inline-math (setq out (djot--push-math-open meta nil out)))
-              ('display-math (setq out (djot--push-math-open meta t out)))
-              ('image
-               (let ((res (djot--push-image meta cursor parser out)))
-                 (setq cursor (car res) out (cdr res)))))))
-         ('end
-          (djot--html-pcase-end (cadr ev) out
-            ('paragraph
-             (push (if (car tight-stack) "\n" "</p>\n") out))
-            ('heading
-             (push (djot--heading-close-string (pop close-stack)) out))
-            ('list
-             (push (djot--list-close-string (pop close-stack)) out))
-            ('list-item
-             (pop tight-stack)
-             (push (if (djot--html-ends-newline-p out flushed)
-                       "</li>\n" "\n</li>\n")
-                   out))
-            ('blockquote
-             (pop tight-stack)
-             (push "</blockquote>\n" out))
-            ('div
-             (pop tight-stack)
-             (push "</div>\n" out))
-            ('table-cell
-             (push (if (eq (pop close-stack) 'th) "</th>\n" "</td>\n") out))
-            ('footnote-item
-             (setq out (djot--push-note-end (pop close-stack) out))))))
+        ('str
+         (push (if need-escape
+                   (djot--escape-html-str (cadr ev))
+                 (cadr ev))
+               out))
+        ('start
+         (let ((meta (caddr ev)))
+           (djot--html-pcase-start (cadr ev) out meta
+             ('paragraph
+              (unless (car tight-stack)
+                (djot--push-open-tag out "<p>" "<p" meta)))
+             ('link (setq out (djot--push-link-open meta out)))
+             ('section (setq out (djot--push-section-open meta out)))
+             ('heading
+              (let ((lvl (plist-get meta :level)))
+                (setq out (djot--push-heading-open
+                           lvl (plist-get meta :attrs) out))
+                (when titles
+                  (djot--html-consider-title titles lvl cursor))
+                (push lvl close-stack)))
+             ('code-block (setq out (djot--push-code-block-open meta out)))
+             ('list
+              (let ((kind (plist-get meta :kind)))
+                (setq out (djot--push-list-open meta kind out))
+                (push (djot--html-list-tag kind) close-stack)))
+             ('list-item
+              (push (djot--list-item-open-string (plist-get meta :task)) out)
+              (push (and (plist-get meta :tight) t) tight-stack))
+             ('blockquote
+              (djot--push-open-tag out "<blockquote>\n" "<blockquote"
+                                   meta ">\n")
+              (push nil tight-stack))
+             ('div
+              (djot--push-open-tag out "<div>\n" "<div" meta ">\n")
+              (push nil tight-stack))
+             ('table-cell
+              (let ((tag (djot--html-cell-tag meta)))
+                (push (djot--cell-open-string tag (plist-get meta :align)) out)
+                (push tag close-stack)))
+             ('footnote-item
+              (let ((num (plist-get meta :num)))
+                (push (format "<li id=\"fn%d\">\n" num) out)
+                (push num close-stack)))
+             ('inline-math (setq out (djot--push-math-open meta nil out)))
+             ('display-math (setq out (djot--push-math-open meta t out)))
+             ('image
+              (let ((res (djot--push-image meta cursor pstate out)))
+                (setq cursor (car res) out (cdr res)))))))
+        ('end
+         (djot--html-pcase-end (cadr ev) out
+           ('paragraph
+            (push (if (car tight-stack) "\n" "</p>\n") out))
+           ('heading
+            (push (djot--heading-close-string (pop close-stack)) out))
+           ('list
+            (push (djot--list-close-string (pop close-stack)) out))
+           ('list-item
+            (pop tight-stack)
+            (push (if (djot--html-ends-newline-p out flushed)
+                      "</li>\n" "\n</li>\n")
+                  out))
+           ('blockquote
+            (pop tight-stack)
+            (push "</blockquote>\n" out))
+           ('div
+            (pop tight-stack)
+            (push "</div>\n" out))
+           ('table-cell
+            (push (if (eq (pop close-stack) 'th) "</th>\n" "</td>\n") out))
+           ('footnote-item
+            (setq out (djot--push-note-end (pop close-stack) out)))))
         ('symbol
          (setq out (cons ":" (cons (djot--escape-html-str (cadr ev))
                                    (cons ":" out)))))
         ((or 'raw-inline 'raw-block)
-         (when (string= (cadr ev) "html") (push (car (cddr ev)) out)))
+         (when (string= (cadr ev) "html") (push (caddr ev) out)))
         ('thematic-break
          (djot--push-open-tag out "<hr>\n" "<hr" (cadr ev) ">\n"))
         ('footnote-ref
          (unless fn-nums
-           (setq fn-nums (if parser
-                             (djot--fn-numbers (djot--footnote-state parser))
+           (setq fn-nums (if pstate
+                             (djot--fn-numbers (djot--footnote-state pstate))
                            (make-hash-table :test #'equal :size 8))))
-         (setq out (djot--push-note-reference ev fn-nums parser out))))
+         (setq out (djot--push-note-reference ev fn-nums pstate out))))
       ;; Bound peak `out' list and `apply #'concat' argument vector on large
       ;; documents.  Keep the last paragraph for `djot--push-note-end'.
       ;; Integer stack entries include both footnote numbers and heading
       ;; levels, so we also defer flushing until a heading closes.
       (setq chunk-n (1+ chunk-n))
-      (when (and (>= chunk-n 1024)
+      (when (and (>= chunk-n djot--html-flush-threshold)
                  out
                  (or (null close-stack)
                      (not (integerp (car close-stack)))))
@@ -633,6 +671,8 @@ Collect heading candidates in TITLES for automatic page titles."
   "Insert HTML for EVENTS, a list or a pull parser, at point."
   (insert (djot--render-html-string events)))
 
+;;;; Fragment Public API
+
 ;;;###autoload
 (defun djot-events-to-html (events)
   "Return an HTML5 fragment for a Djot event list or Pull parser EVENTS.
@@ -648,7 +688,11 @@ list or exhausted parser yields the empty string."
 Raw HTML in the input passes through without sanitization."
   (djot-events-to-html (djot-parser-create str)))
 
-;;;; Interactive Commands
+;;;; Interactive Preview
+
+(defun djot--buffer-incremental-p ()
+  "Return non-nil when cached events apply to the accessible buffer."
+  (and (bound-and-true-p djot-incremental-mode) (not (buffer-narrowed-p))))
 
 (defun djot--replace-preview (events)
   "Replace the current preview with HTML from EVENTS as one undoable edit.
@@ -704,8 +748,6 @@ an indirect buffer, or the source itself."
    (djot-parser-create
     (buffer-substring-no-properties beg end))))
 
-(declare-function djot-buffer-events "djot-incremental" ())
-
 ;;;###autoload
 (defun djot-render-buffer ()
   "Display the accessible Djot text and return preview buffer `*djot-html*'.
@@ -713,9 +755,22 @@ Render an HTML fragment, treating narrowed text as a separate document.
 Use cached events when `djot-incremental-mode' is active in a full buffer.
 The same preview restrictions apply as for `djot-render-region'."
   (interactive)
-  (if (and (bound-and-true-p djot-incremental-mode) (not (buffer-narrowed-p)))
+  (if (djot--buffer-incremental-p)
       (djot--display-preview (djot-buffer-events))
     (djot-render-region (point-min) (point-max))))
+
+;;;; Atomic File Output
+
+(defun djot--default-html-file (file)
+  "Return FILE with its last extension replaced by `.html'."
+  (concat (file-name-sans-extension file) ".html"))
+
+(defun djot--read-utf8-file (file)
+  "Read FILE as a UTF-8 string."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8))
+      (insert-file-contents file))
+    (buffer-string)))
 
 (defun djot--cleanup-output (path &optional directory)
   "Remove temporary PATH without masking a write error or a completed save.
@@ -794,13 +849,8 @@ with `.html', or append it if there is no extension.
 Signal a `user-error' if the output would overwrite the input.
 Write a temporary file beside the destination before replacing it."
   (interactive "fDjot file: ")
-  (let* ((out (or output-file
-                  (concat (file-name-sans-extension input-file) ".html")))
-         (parser (djot-parser-create
-                  (with-temp-buffer
-                    (let ((coding-system-for-read 'utf-8))
-                      (insert-file-contents input-file))
-                    (buffer-string)))))
+  (let* ((out (or output-file (djot--default-html-file input-file)))
+         (parser (djot-parser-create (djot--read-utf8-file input-file))))
     (djot--write-output parser input-file out)
     (when (called-interactively-p 'interactive)
       (message "Wrote %s" out))
@@ -808,42 +858,17 @@ Write a temporary file beside the destination before replacing it."
 
 ;;;; Standalone HTML5 Page Export
 
-(defcustom djot-export-language nil
-  "Default language tag for the `<html lang=\"...\">' attribute in exports.
-Plain text; escaped as an HTML attribute when non-nil and non-empty."
-  :type '(choice (const :tag "None" nil)
-                 (string :tag "Language tag"))
-  :group 'djot)
+(defsubst djot--plist-default (plist prop default)
+  "Return PROP from PLIST if explicitly present, else DEFAULT."
+  (let ((cell (plist-member plist prop)))
+    (if cell (cadr cell) default)))
 
-(defcustom djot-export-head nil
-  "Raw HTML inserted verbatim inside `<head>' after `<title>' on export."
-  :type '(choice (const :tag "None" nil)
-                 (string :tag "Raw HTML"))
-  :group 'djot)
-
-(defcustom djot-export-preamble nil
-  "Raw HTML inserted verbatim at the start of `<body>' before document HTML."
-  :type '(choice (const :tag "None" nil)
-                 (string :tag "Raw HTML"))
-  :group 'djot)
-
-(defcustom djot-export-postamble nil
-  "Raw HTML inserted verbatim at the end of `<body>' after document HTML."
-  :type '(choice (const :tag "None" nil)
-                 (string :tag "Raw HTML"))
-  :group 'djot)
-
-(defun djot--html-consider-title (titles level cursor)
-  "Update TITLES (FIRST-H1 . FALLBACK) from a LEVEL heading at CURSOR.
-Each Pull batch contains a whole block, including the heading end.
-Read ahead locally without moving the renderer's cursor."
-  (when (and (not (car titles)) (or (= level 1) (not (cdr titles))))
-    (let (inner)
-      (while (and cursor (not (equal (car cursor) '(end heading))))
-        (push (pop cursor) inner))
-      (let ((text (string-trim (djot--events-plain-text (nreverse inner)))))
-        (unless (string-empty-p text)
-          (if (= level 1) (setcar titles text) (setcdr titles text)))))))
+(defun djot--export-with-default-title (options default-title)
+  "Return OPTIONS with `:default-title' set to DEFAULT-TITLE if unset."
+  (if (or (plist-member options :title)
+          (plist-member options :default-title))
+      options
+    (cons :default-title (cons default-title options))))
 
 (defun djot--export-append-raw (out raw)
   "Push RAW HTML onto reversed list OUT, adding a trailing newline if needed."
@@ -858,18 +883,11 @@ Read ahead locally without moving the renderer's cursor."
   "Wrap HTML fragment BODY in a standalone UTF-8 HTML5 page with TITLE.
 OPTIONS is an optional plist supporting `:lang', `:head', `:preamble'
 and `:postamble', falling back to `djot-export-*' custom variables."
-  (let* ((lang (if (plist-member options :lang)
-                   (plist-get options :lang)
-                 djot-export-language))
-         (head (if (plist-member options :head)
-                   (plist-get options :head)
-                 djot-export-head))
-         (preamble (if (plist-member options :preamble)
-                       (plist-get options :preamble)
-                     djot-export-preamble))
-         (postamble (if (plist-member options :postamble)
-                        (plist-get options :postamble)
-                      djot-export-postamble))
+  (let* ((lang (djot--plist-default options :lang djot-export-language))
+         (head (djot--plist-default options :head djot-export-head))
+         (preamble (djot--plist-default options :preamble djot-export-preamble))
+         (postamble (djot--plist-default options :postamble
+                                         djot-export-postamble))
          (out (list "<!DOCTYPE html>\n")))
     (push (if (and (stringp lang) (not (string-empty-p lang)))
               (concat "<html lang=\"" (djot--escape-attr-str lang) "\">\n")
@@ -908,10 +926,10 @@ OPTIONS is an optional plist supporting:
   ;; Detaching the remaining events would discard a partially consumed
   ;; parser's open containers, image context and footnote numbering.
   (let* ((events (if (stringp source) (djot-parser-create source) source))
-         (has-title (plist-member options :title))
-         (titles (unless has-title (cons nil nil)))
+         (title-cell (plist-member options :title))
+         (titles (unless title-cell (cons nil nil)))
          (body (djot--render-html-string events titles))
-         (title (if has-title (plist-get options :title)
+         (title (if title-cell (cadr title-cell)
                   (or (car titles) (cdr titles)
                       (plist-get options :default-title)))))
     (djot--wrap-html-page body title options)))
@@ -930,30 +948,21 @@ input file and write atomically via a temporary file beside OUTPUT-FILE.
 OPTIONS is passed to `djot-export-html'.  Return the output file name."
   (interactive
    (let* ((default (and buffer-file-name
-                        (concat (file-name-sans-extension buffer-file-name)
-                                ".html")))
+                        (djot--default-html-file buffer-file-name)))
           (dir (and default (file-name-directory default)))
           (init (and default (file-name-nondirectory default))))
      (list (read-file-name "Export Djot HTML to: " dir default nil init))))
   (let ((out (or output-file
                  (and buffer-file-name
-                      (concat (file-name-sans-extension buffer-file-name)
-                              ".html")))))
+                      (djot--default-html-file buffer-file-name)))))
     (unless (and (stringp out) (not (string-empty-p out)))
       (user-error "Specify an output file for an unvisited buffer"))
     (let* ((input buffer-file-name)
-           (source (if (and (bound-and-true-p djot-incremental-mode)
-                            (not (buffer-narrowed-p)))
+           (source (if (djot--buffer-incremental-p)
                        (djot-buffer-events)
                      (buffer-substring-no-properties (point-min) (point-max))))
-           (opts (if (or (plist-member options :title)
-                         (plist-member options :default-title))
-                     options
-                   (append (list :default-title
-                                 (if input
-                                     (file-name-base input)
-                                   (buffer-name)))
-                           options)))
+           (opts (djot--export-with-default-title
+                  options (if input (file-name-base input) (buffer-name))))
            (page (djot-export-html source opts)))
       (djot--write-file-atomically
        (lambda () (insert page)) input out)
@@ -970,17 +979,10 @@ When OUTPUT-FILE is nil, replace the last extension of INPUT-FILE with
 `.html', or append it if there is no extension.  OPTIONS is passed to
 `djot-export-html'."
   (interactive "fDjot file: ")
-  (let* ((out (or output-file
-                  (concat (file-name-sans-extension input-file) ".html")))
-         (text (with-temp-buffer
-                 (let ((coding-system-for-read 'utf-8))
-                   (insert-file-contents input-file))
-                 (buffer-string)))
-         (opts (if (or (plist-member options :title)
-                       (plist-member options :default-title))
-                   options
-                 (append (list :default-title (file-name-base input-file))
-                         options)))
+  (let* ((out (or output-file (djot--default-html-file input-file)))
+         (text (djot--read-utf8-file input-file))
+         (opts (djot--export-with-default-title
+                options (file-name-base input-file)))
          (page (djot-export-html text opts)))
     (djot--write-file-atomically
      (lambda () (insert page)) input-file out)

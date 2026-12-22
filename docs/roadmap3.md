@@ -419,7 +419,7 @@
 `djot-mode` 主体编辑能力与模块边界固定后，再推进渲染器扩展接口与实时预览主线。
 
 - [ ] **E1 渲染器扩展接口与公共事件消费抽象**
-  - **问题**：[djot--render-html-string](../djot-html.el#L496-L630) 将所有 HTML 标签、`:symbol:`
+  - **问题**：[djot--render-html-string](../djot-html.el#L531-L668) 将所有 HTML 标签、`:symbol:`
     （写死输出 `:name:`）、数学公式、raw block 和代码块全部硬编码，无法自定义 emoji、代码高亮、
     链接改写或接入其他输出后端。
   - **任务**：提供向后兼容的可选渲染扩展机制（如可选 options plist：`symbol-handler`、

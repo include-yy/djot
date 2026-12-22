@@ -48,7 +48,7 @@ Pass 2 按消费方式展开正文，遇到标题时还会补入其纯文本别�
 - `djot-parser-next`（或直接 `(funcall parser)`）每次返回一个事件或 EOF 的 `nil`。
   空队列由 `djot--parser-refill` 补充。正文阶段跳过不发事件的定义与孤立题注，
   读到首个产生事件的顶层块为止。脚注阶段按项补充。
-- `djot-render-html` 把新解析器交给 [djot-events-to-html](../djot-html.el#L637)，后者也接受事件列表。
+- `djot-render-html` 把新解析器交给 [djot-events-to-html](../djot-html.el#L677)，后者也接受事件列表。
   直接消费解析器时，`djot--html-batch-lines` 默认 32，按每行 64 字符估算为 2,048 字符，
   批次在完整顶层块边界结束。紧列表 `<p>` 抑制由布尔栈
   `tight-stack` 跟踪（进入 `blockquote`/`div` 时压入 `nil` 隔离，并在 `djot--html-resume` 中同步恢复）。
