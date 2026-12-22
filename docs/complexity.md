@@ -171,7 +171,10 @@ cons 和字符串字符分配量不变。
 重复 n 次 `[`，接 `x`，再重复 n 次 `]((a))`，每个链接都有独立的目标。
 `djot--scan-destination` 在已配对的右圆括号处停止搜索，避免为每个目标扫描后续链接。
 这两组输入的上述搜索距离均为 `O(n)`。回归测试 `djot-invariants-inline-search-distance` 累计搜索起点
-到命中位置或串尾的距离，增长基准见[验证修改](architecture.md#验证修改)。
+到命中位置或串尾的距离。直接观察 `string-match`，以免字节编译内联 `string-match-p` 后漏计。
+每组输入都必须实际触发分派搜索，且相邻两次分派搜索不得重复检查同一位置。
+[游标证明](formal-verification.md#fv2-的复现与证明边界)另给出包含命中字符的局部上界。
+增长基准见[验证修改](architecture.md#验证修改)。
 
 ### 混合引号和多字节定位
 

@@ -458,7 +458,7 @@ EXPECTED-EVENTS and EXPECTED-FN-REFS come from plain `djot-parse'."
          (t nil))))))
 
 (defun djot-inv--check-html-resume (str ev)
-  "Pull partial prefixes from a Pull parser and verify HTML resume succeeds."
+  "Check HTML resumption on STR after prefixes chosen by the length of EV."
   (let ((n (length ev))
         (err nil))
     (when (> n 1)
@@ -474,7 +474,7 @@ EXPECTED-EVENTS and EXPECTED-FN-REFS come from plain `djot-parse'."
     err))
 
 (defun djot-inv--check-incremental (str ev)
-  "Verify `djot-buffer-events' and nested `djot-source-path-at-point' on STR."
+  "Compare cached events for STR with EV and check nested source paths."
   (with-temp-buffer
     (insert str)
     (let ((err nil))
@@ -510,7 +510,7 @@ EXPECTED-EVENTS and EXPECTED-FN-REFS come from plain `djot-parse'."
       err)))
 
 (defun djot-inv--eof-newline-exempt-p (str)
-  "Return non-nil if STR legitimately changes when appending a trailing LF.
+  "Return non-nil if adding a final LF to STR may affect its parse.
 Unclosed code blocks omit the final newline without EOF LF, a trailing
 backslash followed by spaces is a non-breaking space without LF vs a
 hardbreak with LF, and a trailing bare CR becomes CRLF when LF is added."
@@ -824,9 +824,9 @@ HEADS, HEADS-END, and PLAIN-LINK are populated when CHECK-NAV is non-nil."
     (delete-dups (sort raw #'<))))
 
 (defun djot-inv--check-inc-edit-session (doc steps seed)
-  "Apply STEPS deterministic random edits from SEED to DOC.
-Verify `djot-buffer-events', snapshot immutability, `djot-block-at-point',
-`djot-source-path-at-point', and `djot--edit-take-damage' after each step.
+  "Check edits to DOC generated from SEED.
+After each of STEPS edits, verify snapshots, `djot-buffer-events',
+`djot-block-at-point', `djot-source-path-at-point' and `djot--edit-take-damage'.
 Return `(ok . LOCAL-HITS)' on success or an error string."
   (let* ((state (logand seed #x7fffffff))
          (next-int (lambda (bound)
@@ -1292,9 +1292,12 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
     (when (> fails 0)
       (kill-emacs 1))))
 
+(defvar native-comp-enable-subr-trampolines)
+
 (ert-deftest djot-invariants-unclosed-label-search ()
   "A missing closer must not cause a full search at every opener."
-  (let ((orig (symbol-function 'string-search))
+  (let ((native-comp-enable-subr-trampolines nil)
+        (orig (symbol-function 'string-search))
         (ctx (cdr (djot--block-parse ""))))
     (dolist (case '(("[[" "{" "") ("![" "{a" "") ("[" "" "]") ("{" "" "}")))
       (let* ((text (concat "p " (apply #'concat (make-list 64 (car case)))
@@ -1309,27 +1312,36 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
                      (funcall orig needle haystack start))))
           (let ((events (djot--push-inlines str ctx nil nil 0 (length text))))
             (should (equal (nreverse events) (list (list 'str text))))))
-        (should (<= calls 3))))))
+        (should (<= 1 calls 3))))))
 
 (ert-deftest djot-invariants-inline-search-distance ()
   "Returning to outer slices must not rescan the same long suffix."
-  (let ((search (symbol-function 'string-match-p))
+  ;; Byte compilation can inline `string-match-p'.  Probe its primitive
+  ;; in both builds and require actual dispatch searches on every input.
+  (let ((native-comp-enable-subr-trampolines nil)
+        (search (symbol-function 'string-match))
         (ctx (cdr (djot--block-parse "")))
         (n 64))
     (dolist (pair '(("{-" " b-}") ("[" "](u) b") ("[" "]((a))")))
       (let* ((text (concat (apply #'concat (make-list n (car pair))) "x"
                            (apply #'concat (make-list n (cadr pair)))))
-             (distance 0))
-        ;; Count skipped characters on the input, independent of timing.
-        (cl-letf (((symbol-function 'string-match-p)
-                   (lambda (re str &optional start)
-                     (let ((hit (funcall search re str start)))
+             (distance 0) (calls 0) (last -1) overlap)
+        (cl-letf (((symbol-function 'string-match)
+                   (lambda (re str &optional start inhibit)
+                     (let ((hit (funcall search re str start inhibit)))
                        (when (eq str text)
-                         (cl-incf distance (- (or hit (length str))
-                                              (or start 0))))
+                         (let ((from (or start 0)) (to (or hit (length str))))
+                           (cl-incf distance (- to from))
+                           (when (equal re djot--inline-special-re)
+                             (cl-incf calls)
+                             (when (<= from last)
+                               (setq overlap (list from last)))
+                             (setq last to))))
                        hit))))
           (djot--push-inlines text ctx nil))
         (ert-info ((format "Nested %S" pair))
+          (should (> calls 0))
+          (should-not overlap)
           (should (<= distance (* 4 (length text)))))))))
 
 (ert-deftest djot-invariants-missing-attribute-closer ()
