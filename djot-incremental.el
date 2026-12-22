@@ -509,6 +509,10 @@ to CHUNKS-REV from CHUNK-COUNT and accumulate ranges into RANGES."
       (setq chunk-count (1+ chunk-count))))
   (list chunks-rev chunk-count ranges (and items (vconcat (nreverse items)))))
 
+(defconst djot--subblock-starter-table
+  (djot--make-char-table nil '(?\{ ?\[ ?- ?* ?# ?` ?~ ?: ?> ?| ?^))
+  "Leading characters that rule out local edits to a container paragraph.")
+
 (defun djot--edit-def-item-ranges (ir-blocks start limit slot anchor links)
   "Collect editable paragraph ranges for definition IR-BLOCKS[START..LIMIT).
 Records item SLOT and LINKS count while advancing event ANCHOR.  Return

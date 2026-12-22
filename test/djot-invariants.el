@@ -1245,8 +1245,8 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
                                 (member needle '("{" "]" "}")))
                        (setq calls (1+ calls)))
                      (funcall orig needle haystack start))))
-          (should (equal (djot--parse-inlines str ctx 0 (length text))
-                         (list (list 'str text)))))
+          (let ((events (djot--push-inlines str ctx nil nil 0 (length text))))
+            (should (equal (nreverse events) (list (list 'str text))))))
         (should (<= calls 3))))))
 
 (ert-deftest djot-invariants-unused-label-text ()

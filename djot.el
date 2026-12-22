@@ -401,7 +401,8 @@ the source string from Emacs's character-to-byte position cache."
                              (src next-pos line line-end cstack cdepth)))
   "Cursor for a block attribute spanning lines in SRC.
 LINE is the current slice after stripping container prefixes.
-LINE-END and NEXT-POS are absolute offsets in SRC."
+LINE-END and NEXT-POS are absolute offsets in SRC.
+`djot--next-attr-line' checks container prefixes against the Pass 1 stack."
   src next-pos line line-end cstack cdepth)
 
 (defun djot--quoted-attr (str start end source)
@@ -599,46 +600,11 @@ NL is the position of the next LF, or nil at the end of SRC."
         ((and (> nl beg) (eq (aref src (1- nl)) ?\r)) (1- nl))
         (t nl)))
 
-(defun djot--split-lines (str)
-  "Split STR at LF or CRLF, omitting the final empty line."
-  ;; Collect lines in one pass, then build the random-access vector.
-  (let ((pos 0) lines nl)
-    (while (setq nl (string-search "\n" str pos))
-      (push (if (= pos nl)
-                ""
-              (substring str pos (djot--line-end str pos nl)))
-            lines)
-      (setq pos (1+ nl)))
-    (when (or (null lines) (< pos (length str)))
-      (push (substring str pos) lines))
-    (vconcat (nreverse lines))))
-
 (defsubst djot--run-end (str pos end ch)
   "Skip consecutive copies of CH in STR[POS..END)."
   (while (and (< pos end) (eq (aref str pos) ch))
     (setq pos (1+ pos)))
   pos)
-
-(defsubst djot--find-char (str ch pos end)
-  "Return first index of CH in STR[POS..END), or nil."
-  (while (and (< pos end) (/= (aref str pos) ch))
-    (setq pos (1+ pos)))
-  (and (< pos end) pos))
-
-(defsubst djot--first-nonblank-pos (line)
-  "Return index of the first non-space/tab character in LINE, or nil if blank."
-  (when (> (length line) 0)
-    (if (djot--hspace-p (aref line 0))
-        (string-match-p "[^ \t]" line 1)
-      0)))
-
-(defsubst djot--trim-left-hws (str)
-  "Strip leading spaces and tabs from STR without allocating when unindented."
-  (let ((len (length str)))
-    (if (and (> len 0) (djot--hspace-p (aref str 0)))
-        (let ((i (djot--scan-hspace str 1 len)))
-          (substring str i))
-      str)))
 
 (defun djot--thematic-break-stop (line start end)
   "Return nil for a thematic break in LINE[START..END).
@@ -665,7 +631,7 @@ Return (LEVEL TEXT-BEG . END) or nil.  Keep any trailing whitespace."
       (cons (- stop beg) (cons (djot--scan-hspace str stop end) end)))))
 
 (defun djot--heading-match (line &optional start end)
-  "Match a Djot heading on LINE[START..END).  Return (LEVEL . TEXT) or nil."
+  "Return heading (LEVEL . TEXT) for editors on LINE[START..END), or nil."
   (when-let* ((b (djot--heading-bounds line (or start 0)
                                        (or end (length line)))))
     (let* ((tb (cadr b))
@@ -803,10 +769,6 @@ Scan right-to-left over `[ivxlcdm]+' to match djot.js and jotdown."
     (aset ct ?\( 'paren)
     ct)
   "Lookup char-table classifying first non-blank characters for list markers.")
-
-(defconst djot--subblock-starter-table
-  (djot--make-char-table nil '(?\{ ?\[ ?- ?* ?# ?` ?~ ?: ?> ?| ?^))
-  "Lookup char-table for characters that can initiate a non-paragraph block.")
 
 (defsubst djot--list-plausible-p (line fpos &optional item end)
   "Can LINE[FPOS..END) start a list item at its first nonblank position FPOS?
@@ -1453,17 +1415,6 @@ Return (ATTRS FINAL-NEXT-POS . FINAL-END) or nil."
                   parts))
           (mapconcat #'identity (nreverse parts) (or sep "\n"))))))))
 
-(defun djot--ir-slices (ir)
-  "Return the raw-source slice list ((BEG . END) ...) of block IR, or nil."
-  (pcase (djot--ir-kind ir)
-    ('paragraph (djot--para-meta-slices (djot--ir-meta ir)))
-    ((or 'term 'caption)
-     (when-let* ((tm (djot--ir-meta ir)))
-       (djot--text-meta-slices tm)))
-    ('orphan-caption (djot--ir-meta ir))
-    ('heading (djot--heading-meta-slices (djot--ir-meta ir)))
-    ('code (djot--code-meta-slices (djot--ir-meta ir)))))
-
 (defun djot--slice-map-create (slices)
   "Build a lightweight logical-to-raw offset map for SLICES.
 For a single slice (including coalesced contiguous lines), return its
@@ -1524,15 +1475,8 @@ the preceding segment's end."
              (rbeg (djot--sseg-rbeg seg)))
         (+ rbeg (max 0 (min (- pos lbeg) (- lend lbeg)))))))))
 
-(defsubst djot--slice-map-span (smap beg end)
-  "Map logical half-open range [BEG, END) through SMAP to (RAW-BEG . RAW-END)."
-  (if (integerp smap)
-      (cons (+ smap beg) (+ smap end))
-    (cons (djot--slice-map-pos smap beg)
-          (djot--slice-map-pos smap end t))))
-
 (defun djot--slice-map-end (smap text end)
-  "Map exclusive logical END in TEXT through SMAP after trailing whitespace."
+  "Map exclusive END in TEXT through SMAP for editors, trimming whitespace."
   (while (and (> end 0) (djot--ws-char-p (aref text (1- end))))
     (setq end (1- end)))
   (and smap (> end 0) (1+ (djot--slice-map-pos smap (1- end)))))
@@ -3225,28 +3169,7 @@ TAIL-LENGTH bounds the final source fragment of a combined text event."
        (push (list 'str (substring ,str ,run-start ,end-pos)) ,events))
      (setq ,run-start nil))))
 
-;;;; Inline parser: Plain text, labels and links
-
-(defun djot--events-plain-text (events)
-  "Extract typographic text from EVENTS for the HTML page title."
-  (if (and events (null (cdr events)) (eq (caar events) 'str))
-      (cadar events)
-    (mapconcat
-     (lambda (ev)
-       (pcase ev
-         (`(str ,s) s)
-         ((or `(softbreak) `(hardbreak)) " ")
-         (`(non-breaking-space) "\u00a0")
-         (`(left-single-quote . ,_) "\u2018")
-         (`(right-single-quote . ,_) "\u2019")
-         (`(left-double-quote . ,_) "\u201c")
-         (`(right-double-quote . ,_) "\u201d")
-         (`(ellipses) "\u2026")
-         (`(en-dash) "\u2013")
-         (`(em-dash) "\u2014")
-         (`(symbol ,s) (concat ":" s ":"))
-         (_ "")))
-     events "")))
+;;;; Inline parser: Label text and links
 
 ;; Body HTML renders "hi" as curly quotes.  For !["hi"](u), `djot--push-image'
 ;; uses hi as the alt text.  For ["hi"][], `djot--reference-start' looks
@@ -3816,13 +3739,38 @@ Return the updated scan position AFTER."
         (aset heads key frame))))
     after))
 
+(defun djot--pair-autolink (st str i end)
+  "Return the position past an autolink at I in STR before END, or nil.
+If a bracket in the target can close an outer label in ST, resume
+pairing just after the opening angle bracket."
+  (when (djot--match-autolink str i end)
+    (let ((tail (match-end 0))
+          (open (and (djot--pidx-brackets st)
+                     (aref (djot--pidx-heads st) (djot--bracket-slot)))))
+      (if (not open)
+          tail
+        ;; Only notes and reference keys can close without a suffix.
+        ;; The matched > stops each search within this autolink.
+        (let* ((bare-close (or (djot--opener-extra open)
+                               (eq (aref str (1+ (djot--opener-pos open))) ?^)))
+               (limit (1- tail))
+               (pos (string-match-p "[]>]" str (1+ i))))
+          (while (and (< pos limit) (not bare-close)
+                      (not (djot--label-suffix-p str pos end)))
+            (setq pos (string-match-p "[]>]" str (1+ pos))))
+          (and (= pos limit) tail))))))
+
 (defun djot--inline-pairs (str start end)
   "Index competing openers in STR from START to END.
-Each opener maps to its closer.  Quote closers also map to t since
-they emit separate events.  No match means literal text.  A single
-pass serves all child slices, including failed outer containers.
-A suffix opener maps to the key end or the decoded destination.
-An attribute opener maps to (ATTRS . END-POS), shared by all readers."
+All child slices share one table keyed by character position.
+The character's role determines the value stored at its position.
+  Delimiter, quote or label opener  -> closing marker position
+  Reference key opener             -> closing bracket position
+  Closing quote                    -> t (emits its own event)
+  Note closer in a pending target  -> `note-end'
+  Destination opener               -> (URL . AFTER)
+  Attribute group opener           -> (ATTRS . AFTER)
+AFTER is the first position past the destination or attribute groups."
   (let* ((pairs (make-hash-table :test #'eql :size 8))
          (heads (make-vector djot--head-count nil))
          (replay (cons start start))
@@ -3845,27 +3793,7 @@ An attribute opener maps to (ATTRS . END-POS), shared by all readers."
         (pcase c
           (?\\ (setq after (+ i 2)))
           (?` (setq after (djot--pair-code-end str i end start)))
-          (?<
-           (when (djot--match-autolink str i end)
-             (let* ((tail (match-end 0))
-                    (open (and (djot--pidx-brackets st)
-                               (aref heads (djot--bracket-slot))))
-                    (plain-close
-                     (and open
-                          (or (djot--opener-extra open)
-                              (eq (aref str (1+ (djot--opener-pos open))) ?^))))
-                    (hit nil))
-               (when open
-                 (let ((scan (1+ i))
-                       (lim (1- tail)))
-                   (while (and (not hit) (< scan lim)
-                               (setq scan (string-search "]" str scan))
-                               (< scan lim))
-                     (if (or plain-close (djot--label-suffix-p str scan end))
-                         (setq hit scan)
-                       (setq scan (1+ scan))))))
-               (unless hit
-                 (setq after tail)))))
+          (?< (setq after (or (djot--pair-autolink st str i end) after)))
           (?:
            (when-let* ((close (djot--symbol-close str i end)))
              (setq after (1+ close))))
@@ -3950,7 +3878,7 @@ After a hit the caller builds the index or rules out further labels."
 (defsubst djot--inline-pair-at (st str pos beg end)
   "Look up POS, indexing STR[BEG..END) in ST on first use.
 A simple leaf cannot have competing openers, so delay indexing
-until a complex case."
+until a complex case.  Read the cached table after this lookup."
   (gethash pos (or (djot--istate-pairs st)
                    (setf (djot--istate-pairs st)
                          (djot--inline-pairs str beg end)))))
@@ -4077,12 +4005,13 @@ EVENTS, child bounds and any gaps to parse between successive closers."
                  ((or (djot--istate-pairs st)
                       (djot--inline-has-rbracket-p st str start len))
                   (djot--inline-pair-at st str open beg len))))
+         ;; Resolving CLOSE can build the index needed by the suffix.
+         (pairs (djot--istate-pairs st))
          (plain (or leaf
                     (and close
                          (eq close (djot--plain-close str start len ?\])))))
          (after (and close (1+ close)))
          (note (and close (eq (aref str start) ?^)))
-         (pairs (djot--istate-pairs st))
          (suffix (or leaf
                      (and after (not note)
                           (djot--label-suffix str after len pairs image))))
@@ -4325,6 +4254,7 @@ Optional SMAP enables observer reporting mapped to raw source offsets.
 Nested slices share one delimiter index and an explicit stack of frames."
   (let* ((full-len (length str))
          (beg (or start 0))
+         ;; Each frame uses absolute offsets in STR for [beg, len).
          (len (or end full-len))
          (special-re djot--inline-special-re)
          first-hit)
@@ -4478,10 +4408,6 @@ Nested slices share one delimiter index and an explicit stack of frames."
                              (substring str run-start len)))
                 events)))
         events)))))
-
-(defun djot--parse-inlines (str ctx &optional start end smap)
-  "Return inline events for STR[START..END) using CTX and optional SMAP."
-  (nreverse (djot--push-inlines str ctx nil nil start end nil smap)))
 
 ;;;; Pull parser: Cursor and block batches
 

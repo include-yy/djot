@@ -428,6 +428,27 @@ one batch, so the openers needed here all belong to this batch."
         ('(end image) (setq images (1- images)))))
     (djot--make-resume cursor closers tight)))
 
+(defun djot--events-plain-text (events)
+  "Extract typographic text from EVENTS for the HTML page title."
+  (if (and events (null (cdr events)) (eq (caar events) 'str))
+      (cadar events)
+    (mapconcat
+     (lambda (ev)
+       (pcase ev
+         (`(str ,s) s)
+         ((or `(softbreak) `(hardbreak)) " ")
+         (`(non-breaking-space) "\u00a0")
+         (`(left-single-quote . ,_) "\u2018")
+         (`(right-single-quote . ,_) "\u2019")
+         (`(left-double-quote . ,_) "\u201c")
+         (`(right-double-quote . ,_) "\u201d")
+         (`(ellipses) "\u2026")
+         (`(en-dash) "\u2013")
+         (`(em-dash) "\u2014")
+         (`(symbol ,s) (concat ":" s ":"))
+         (_ "")))
+     events "")))
+
 (defun djot--html-consider-title (titles level cursor)
   "Update TITLES (FIRST-H1 . FALLBACK) from a LEVEL heading at CURSOR.
 Each Pull batch contains a whole block, including the heading end.

@@ -29,6 +29,7 @@
 (defconst djot-bench--families
   '((literal-tags    160 djot--push-inlines)
     (autolinks       160 djot--push-inlines)
+    (label-autolinks 2048 djot--inline-pairs)
     (comparisons     160 djot--push-inlines)
     (wrapped-lines   160 djot--push-inlines)
     (late-markup     160 djot--push-inlines)
@@ -97,6 +98,7 @@
   (pcase family
     ('literal-tags (djot-bench--repeat n "<span>note</span> "))
     ('autolinks (djot-bench--repeat n "<https://example.net> "))
+    ('label-autolinks (concat "[" (djot-bench--repeat n "<s:a>") "](u)"))
     ('comparisons (djot-bench--repeat n "i<n and "))
     ((or 'wrapped-lines 'late-markup)
      (concat (djot-bench--repeat n "An ordinary line of text.\n")

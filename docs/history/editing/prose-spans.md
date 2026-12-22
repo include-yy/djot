@@ -86,9 +86,9 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./test/djot-tests
 python -B bench/commands.py --baseline d1e58b4 --output scratch/prose-spans-run
 ```
 
-- [固定种子回放](../../../test/djot-tests.el#L4296)在普通段落、CRLF、标题、定义、脚注、列表和围栏之间
+- [固定种子回放](../../../test/djot-tests.el#L4505)在普通段落、CRLF、标题、定义、脚注、列表和围栏之间
   执行 12,523 次替换。三套构建的字节码均有 3,106 次保留解析上下文，全部通过事件、HTML、
-  逐字符源码路径、重画范围和旧快照检查。[大批量测试](../../../test/djot-tests.el#L4279)另验证一次粘贴 512 段再撤销。
+  逐字符源码路径、重画范围和旧快照检查。[大批量测试](../../../test/djot-tests.el#L4488)另验证一次粘贴 512 段再撤销。
 - [命令驱动](../../../bench/commands.py)核对逐字符高亮、撤销和最终文本。
   本页汇总两版的阶段、文章和默认 GC 记录。其余两份 CSV 保留多段案例、对照和回退边界的相关行。
 - 若要回退，可恢复 `d1e58b4` 的编辑缓存和相应测试预期，保留测量脚本重跑。

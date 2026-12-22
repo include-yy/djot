@@ -711,6 +711,12 @@ QDEPTH leading `>' quote markers are stripped first."
              (car span) (cdr span) 'djot-table-delimiter start limit)))
         (forward-line 1)))))
 
+(defsubst djot--find-char (str ch pos end)
+  "Return first index of CH in STR[POS..END), or nil."
+  (while (and (< pos end) (/= (aref str pos) ch))
+    (setq pos (1+ pos)))
+  (and (< pos end) pos))
+
 (defun djot--font-lock-table-row (beg end start limit)
   "Paint column pipes and header cells in BEG..END clipped to START..LIMIT."
   (let* ((qdepth (djot--quote-depth-before beg))
@@ -1870,6 +1876,13 @@ DELTA is the change to LEFT's level relative to RIGHT's level."
       (when (= (nth 3 left) bol)
         (let ((newline (if (eq (char-before (1- bol)) ?\r) "\r\n" "\n")))
           (cons (- bol (length newline)) newline))))))
+
+(defsubst djot--first-nonblank-pos (line)
+  "Return index of the first non-space/tab character in LINE, or nil if blank."
+  (when (> (length line) 0)
+    (if (djot--hspace-p (aref line 0))
+        (string-match-p "[^ \t]" line 1)
+      0)))
 
 (defun djot--heading-prefix-edits (heading delta edits)
   "Prepend marker edits for HEADING shifted by DELTA to EDITS, last line first."

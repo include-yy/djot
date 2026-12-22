@@ -294,11 +294,25 @@
     (should (equal (nreverse ids)
                    '("A" "A-2" "A-1" "A-3" "A-2-1" "s-1" "s" "s-2" "s-3")))))
 
+(defun djot-t--split-lines (str)
+  "Split STR at LF or CRLF, omitting the final empty line."
+  ;; Collect lines in one pass, then build the random-access vector.
+  (let ((pos 0) lines nl)
+    (while (setq nl (string-search "\n" str pos))
+      (push (if (= pos nl)
+                ""
+              (substring str pos (djot--line-end str pos nl)))
+            lines)
+      (setq pos (1+ nl)))
+    (when (or (null lines) (< pos (length str)))
+      (push (substring str pos) lines))
+    (vconcat (nreverse lines))))
+
 (ert-deftest djot-test-line-endings-and-link-continuations ()
   "Normalize mixed line endings, keeping a bare CR and a final partial line."
-  (should (equal (djot--split-lines "") [""]))
-  (should (equal (djot--split-lines "\n\r\n中\r\n\n") ["" "" "中" ""]))
-  (should (equal (djot--split-lines "a\r\r\n\r") ["a\r" "\r"]))
+  (should (equal (djot-t--split-lines "") [""]))
+  (should (equal (djot-t--split-lines "\n\r\n中\r\n\n") ["" "" "中" ""]))
+  (should (equal (djot-t--split-lines "a\r\r\n\r") ["a\r" "\r"]))
   (should (equal (djot-parse "a\r\nb\n\r\nc\rd")
                  (djot-parse "a\nb\n\nc\rd")))
   (should (equal (djot-render-html
@@ -3976,11 +3990,12 @@ and complete source path, allowing for the shift of the suffix."
           (dotimes (n (1+ (- (point-max) beg)))
             (let* ((end (+ beg n))
                    (s (buffer-substring-no-properties beg end))
-                   (lines (djot--split-lines s)))
+                   (lines (djot-t--split-lines s)))
               (should (equal-including-properties
                        (djot--edit-read-lines beg end) lines))
               (dotimes (j (1- (length lines)))
-                (aset lines (1+ j) (djot--trim-left-hws (aref lines (1+ j)))))
+                (aset lines (1+ j)
+                      (string-trim-left (aref lines (1+ j)) "[ \t]+")))
               (should (equal-including-properties
                        (djot--edit-read-lines beg end 'paragraph) lines))))))
       (should (= original (point)))
@@ -4822,6 +4837,24 @@ and complete source path, allowing for the shift of the suffix."
                  "<ol start=\"4\" type=\"i\">\n<li>\nitem\n</li>\n</ol>\n"))
   (should-not (djot--table-separator-alignments "|-:||-|" 1 6)))
 
+(defun djot-t--ir-slices (ir)
+  "Return raw slices of block IR as ((BEG . END) ...) for inspection, or nil."
+  (pcase (djot--ir-kind ir)
+    ('paragraph (djot--para-meta-slices (djot--ir-meta ir)))
+    ((or 'term 'caption)
+     (when-let* ((tm (djot--ir-meta ir)))
+       (djot--text-meta-slices tm)))
+    ('orphan-caption (djot--ir-meta ir))
+    ('heading (djot--heading-meta-slices (djot--ir-meta ir)))
+    ('code (djot--code-meta-slices (djot--ir-meta ir)))))
+
+(defsubst djot-t--slice-map-span (smap beg end)
+  "Map logical [BEG, END) through SMAP to (RAW-BEG . RAW-END) for testing."
+  (if (integerp smap)
+      (cons (+ smap beg) (+ smap end))
+    (cons (djot--slice-map-pos smap beg)
+          (djot--slice-map-pos smap end t))))
+
 (ert-deftest djot-test-slice-map ()
   "Map logical inline offsets back to 0-based raw source offsets via slices."
   ;; Empty slices yield nil.
@@ -4830,31 +4863,31 @@ and complete source path, allowing for the shift of the suffix."
   (let* ((src "hello\n_world_\n")
          (blocks (car (djot--block-parse src)))
          (ir (aref blocks 0))
-         (smap (djot--slice-map-create (djot--ir-slices ir))))
+         (smap (djot--slice-map-create (djot-t--ir-slices ir))))
     (should (integerp smap))
     (should (= smap 0))
-    (should (equal (djot--slice-map-span smap 6 13) '(6 . 13)))
+    (should (equal (djot-t--slice-map-span smap 6 13) '(6 . 13)))
     (should (equal (substring src 6 13) "_world_")))
   ;; Multi-slice blockquote strips "> " prefixes while preserving raw offsets.
   (let* ((src "> foo _bar\n> baz_ qux\n")
          (blocks (car (djot--block-parse src)))
          (para (aref blocks 1))
-         (slices (djot--ir-slices para))
+         (slices (djot-t--ir-slices para))
          (text (djot--slices-text src slices "\n"))
          (smap (djot--slice-map-create slices)))
     (should (equal text "foo _bar\nbaz_ qux"))
     (should (vectorp smap))
     ;; "_bar\nbaz_" is logical [4..13) -> raw "_bar\n> baz_" [6..17).
-    (let ((span (djot--slice-map-span smap 4 13)))
+    (let ((span (djot-t--slice-map-span smap 4 13)))
       (should (equal (substring src (car span) (cdr span)) "_bar\n> baz_")))
     ;; Second line word "qux" is logical [14..17) -> raw [18..21).
-    (let ((span (djot--slice-map-span smap 14 17)))
+    (let ((span (djot-t--slice-map-span smap 14 17)))
       (should (equal (substring src (car span) (cdr span)) "qux"))))
   ;; CRLF multi-line paragraph keeps each line slice exact without CR drift.
   (let* ((src "ab\r\ncd\r\n")
          (blocks (car (djot--block-parse src)))
          (para (aref blocks 0))
-         (smap (djot--slice-map-create (djot--ir-slices para))))
+         (smap (djot--slice-map-create (djot-t--ir-slices para))))
     (should (vectorp smap))
     (should (= (djot--slice-map-pos smap 0) 0))
     (should (= (djot--slice-map-pos smap 2) 2))
@@ -4866,7 +4899,7 @@ and complete source path, allowing for the shift of the suffix."
          (src (concat (mapconcat #'identity (nreverse lines) "\n") "\n"))
          (blocks (car (djot--block-parse src)))
          (para (aref blocks 1))
-         (slices (djot--ir-slices para))
+         (slices (djot-t--ir-slices para))
          (text (djot--slices-text src slices "\n"))
          (smap (djot--slice-map-create slices)))
     (should (= (length smap) 12))
@@ -5219,10 +5252,10 @@ and complete source path, allowing for the shift of the suffix."
     (should (= (djot--slice-map-pos smap 0) 2))
     (should (= (djot--slice-map-pos smap 1) 4))
     (should (= (djot--slice-map-end smap txt 2) 5))
-    (should (equal (djot--slice-map-span smap 0 2) '(2 . 5))))
+    (should (equal (djot-t--slice-map-span smap 0 2) '(2 . 5))))
   (let* ((cell (cadr (djot--table-row "| *a*\\|*b* |" 0 nil t 0)))
          (smap (cdr cell)))
-    (should (equal (djot--slice-map-span smap 0 3) '(2 . 5)))
+    (should (equal (djot-t--slice-map-span smap 0 3) '(2 . 5)))
     (should (= (djot--slice-map-pos smap 3) 6)))
   (should-not (djot--slice-map-end nil "a" 1)))
 
@@ -5400,6 +5433,10 @@ and complete source path, allowing for the shift of the suffix."
     (goto-char 4)
     (should (equal (djot--link-at-point) "img.png"))))
 
+(defun djot-t--parse-inlines (str ctx start end)
+  "Return inline events for STR[START..END) in document order using CTX."
+  (nreverse (djot--push-inlines str ctx nil nil start end)))
+
 (ert-deftest djot-test-r2-block-and-inline-regressions ()
   "Regression tests for R2 checklist block and inline fixes."
   ;; R1: Thematic break inside or after a list is <hr>, not nested lists.
@@ -5458,8 +5495,9 @@ and complete source path, allowing for the shift of the suffix."
   (should (equal (djot-render-html "{-a \\$`x`{=html} b-}\n")
                  "<p><del>a $x b</del></p>\n"))
   ;; R12: Backtick count does not split at slice limit; bare CR rejects link.
-  (should (equal (djot--parse-inlines "`a``b" (cdr (djot--block-parse "")) 0 3)
-                 '((start code nil) (str "a`") (end code))))
+  (let ((ctx (cdr (djot--block-parse ""))))
+    (should (equal (djot-t--parse-inlines "`a``b" ctx 0 3)
+                   '((start code nil) (str "a`") (end code)))))
   (should (equal (djot-render-html "<https://a.com/x\ry>\n")
                  "<p>&lt;https://a.com/x\ry&gt;</p>\n")))
 
@@ -5771,7 +5809,7 @@ and complete source path, allowing for the shift of the suffix."
          (parsed (djot--block-parse doc))
          (blocks (car parsed))
          (para (cl-find 'paragraph blocks :key #'djot--ir-kind))
-         (smap (djot--slice-map-create (djot--ir-slices para))))
+         (smap (djot--slice-map-create (djot-t--ir-slices para))))
     (should (vectorp smap))
     (should (> (length smap) 8))
     (dotimes (i (length smap))
@@ -5782,18 +5820,18 @@ and complete source path, allowing for the shift of the suffix."
         (should (= (djot--slice-map-pos smap lbeg nil) rbeg))
         (should (= (djot--slice-map-pos smap (1+ lbeg) nil) (1+ rbeg)))
         (should (= (djot--slice-map-pos smap lend t) (+ rbeg (- lend lbeg))))))
-    ;; Also check `djot--ir-slices' on heading, code, term, caption, orphan.
+    ;; Also check `djot-t--ir-slices' on heading, code, term, caption, orphan.
     (let* ((mix (concat "# H\n\n^ orph\n\n```\nc\n```\n\n: t\n\n  b\n\n"
                         "|a|\n|-|\n\n^ cap\n"))
            (bs (car (djot--block-parse mix)))
            (tbl (cl-find 'table bs :key #'djot--ir-kind))
            (cap (and tbl (djot--table-meta-caption (djot--ir-meta tbl)))))
       (should cap)
-      (should (consp (djot--ir-slices cap)))
+      (should (consp (djot-t--ir-slices cap)))
       (dolist (k '(heading code term orphan-caption))
         (let ((ir (cl-find k bs :key #'djot--ir-kind)))
           (should ir)
-          (should (consp (djot--ir-slices ir)))))))
+          (should (consp (djot-t--ir-slices ir)))))))
   ;; 2. `djot--cstack-matching-div' does not cross blockquote or footnote-def.
   (should (equal (djot-render-html ":::\n> :::\n:::\n")
                  "<div>\n<blockquote>\n<div>\n</div>\n</blockquote>\n</div>\n"))
@@ -6072,8 +6110,8 @@ and complete source path, allowing for the shift of the suffix."
 (ert-deftest djot-test-inline-slice-boundaries ()
   "Keep markers inside their slice, including cells with escaped pipes."
   (let ((ctx (cdr (djot--block-parse ""))))
-    (should (equal (djot--parse-inlines "plain!" ctx 1 4) '((str "lai"))))
-    (should (equal (djot--parse-inlines "..." ctx 0 2) '((str "..")))))
+    (should (equal (djot-t--parse-inlines "plain!" ctx 1 4) '((str "lai"))))
+    (should (equal (djot-t--parse-inlines "..." ctx 0 2) '((str "..")))))
   (should (equal (djot-render-html "{---}") "<p><del>-</del></p>\n"))
   (with-temp-buffer
     (insert "|\\||\n")
@@ -6434,6 +6472,15 @@ and complete source path, allowing for the shift of the suffix."
         (let* ((src (concat "前[ " name "\t" end))
                (limit (- (length src) (length end))))
           (should (equal (djot--normalize-ref src 2 limit) key)))))))
+
+(ert-deftest djot-test-autolink-label-boundaries ()
+  "Keep markup visible only when a bracket can close the outer label."
+  ;; The second ] closes the label.  Pair the strong markers before it.
+  (should (equal (djot-render-html "[<s:*a*]x](u)>")
+                 "<p><a href=\"u\">&lt;s:<strong>a</strong>]x</a>&gt;</p>\n"))
+  ;; A bare ] cannot close this label.  The autolink hides the inner *.
+  (should (equal (djot-render-html "*[<s:a*]x>")
+                 "<p>*[<a href=\"s:a*]x\">s:a*]x</a></p>\n")))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

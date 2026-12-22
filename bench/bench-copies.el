@@ -234,9 +234,16 @@
       (setq i 1))
     (if (zerop i) text (substring text i))))
 
+(defsubst djot-copy--trim-left-hws (str)
+  "Strip leading spaces and tabs from STR for the second prefix copy."
+  (let ((i 0) (len (length str)))
+    (while (and (< i len) (djot--hspace-p (aref str i)))
+      (setq i (1+ i)))
+    (if (zerop i) str (substring str i))))
+
 (defun djot-copy--read-trimmed (text)
-  (djot--push-inlines (djot--trim-left-hws (djot-copy--strip-indent text 1))
-                      nil nil t))
+  (let ((body (djot-copy--strip-indent text 1)))
+    (djot--push-inlines (djot-copy--trim-left-hws body) nil nil t)))
 
 (defun djot-copy-slices ()
   "Compare two successive prefix copies with a bounded inline read."
