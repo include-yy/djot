@@ -3506,81 +3506,93 @@ point to the new definition."
              (pos (cdr (assoc choice cands))))
         (when pos (djot--visit-link (current-buffer) pos)))))))
 
+(defun djot--footnote-digits (key text beg)
+  "Locate the digits of numeric KEY in TEXT starting at BEG.
+The parser normalizes whitespace, so an all-digit key is one contiguous
+run even if the brackets span several lines with container prefixes."
+  (when (string-match-p "\\`[0-9]+\\'" key)
+    (string-search key text (+ beg 2))))
+
 (defun djot--collect-numeric-footnotes ()
-  "Collect numeric footnote references and definitions in the widened buffer.
-Return `(REF-ORDER DEF-ORDER EDITS)' where EDITS are `(BEG END KEY)'."
-  (let (ref-order def-order edits seen-pos)
+  "Collect (POSITION KEY AFTER-COLON) records and indentation-sensitive gaps.
+References come first, in event order, and have nil AFTER-COLON."
+  (let ((gaps (make-hash-table :test #'eql)) refs defs)
     (djot--scan-document
-     :on-block
-     (lambda (kind b _e _body _close)
-       (when (eq kind 'footnote-definition)
-         (save-excursion
-           (goto-char (1+ b))
-           (skip-chars-forward " \t")
-           (when (looking-at "\\[\\^\\([0-9]+\\)\\]:")
-             (let ((key (match-string-no-properties 1))
-                   (mb (match-beginning 1))
-                   (me (match-end 1)))
-               (unless (member mb seen-pos)
-                 (push mb seen-pos)
-                 (push key def-order)
-                 (push (list mb me key) edits)))))))
+     :on-def
+     (lambda (table key src pos)
+       ;; A nested table merge has no position.  The original definition
+       ;; already supplied one, even if shadowed later.
+       (when-let* ((_ (and pos (not (eq table 'heading))
+                           (eq (aref src (1+ pos)) ?^)))
+                   (digits (djot--footnote-digits key src pos))
+                   (colon (string-search "]:" src digits)))
+         (push (list (1+ digits) key (+ colon 3)) defs)))
      :on-ref
-     (lambda (text smap beg end cell)
-       (let ((ev (car cell)))
-         (when (and (eq (car ev) 'footnote-ref)
-                    (string-match-p "\\`[0-9]+\\'" (cadr ev)))
-           (when-let* ((a (and (< beg end) (djot--slice-map-pos smap beg)))
-                       (z (djot--slice-map-end smap text end))
-                       (mb (+ a 3))
-                       ((< mb z))
-                       ((not (member mb seen-pos)))
-                       ((save-excursion
-                          (goto-char (1+ a))
-                          (looking-at "\\[\\^\\([0-9]+\\)\\]"))))
-             (push (match-beginning 1) seen-pos)
-             (push (cadr ev) ref-order)
-             (push (list (match-beginning 1) (match-end 1) (cadr ev))
-                   edits)))))
+     (lambda (text smap beg _end cell)
+       (when-let* ((event (car cell))
+                   (_ (eq (car event) 'footnote-ref))
+                   (key (cadr event))
+                   (digits (djot--footnote-digits key text beg)))
+         (push (list (1+ (djot--slice-map-pos smap digits)) key nil) refs)))
+     :on-block
+     (lambda (kind beg _end _body _close)
+       ;; These openers set continuation indentation relative to their
+       ;; source column.  Record only the whitespace following a colon.
+       (when (memq kind '(code-block raw-block list footnote-definition))
+         (save-excursion
+           (goto-char (1+ beg))
+           (skip-chars-backward " \t")
+           (when (eq (char-before) ?:)
+             (puthash (point) (1+ beg) gaps)))))
      :unused-notes t)
-    (list (nreverse ref-order) (nreverse def-order) edits)))
+    ;; Definitions are reported on close, inner ones first.
+    (cons (nconc (nreverse refs) (sort defs :key #'car :lessp #'<)) gaps)))
+
+(defun djot--footnote-gap-edit (start end delta)
+  "Offset label growth DELTA in the gap START..END after the colon."
+  (cond
+   ((>= delta (- end start))
+    (user-error "Add space after the footnote colon to preserve indentation"))
+   ((> delta 0) (list start (+ start delta) ""))
+   (t (list start start (make-string (- delta) ?\s)))))
 
 (defun djot-renumber-footnotes ()
   "Renumber numeric Djot footnotes sequentially by first reference order.
-Named non-numeric footnotes remain unchanged."
+Keep same-line container indentation by adjusting space after the colon.
+Refuse the edit if there is too little space.  Leave named notes alone."
   (interactive "*")
   (barf-if-buffer-read-only)
   (save-match-data
-    (pcase-let* ((lower (point-min))
-                 (upper (point-max))
-                 (`(,ref-order ,def-order ,edits)
-                  (djot--collect-numeric-footnotes))
+    (pcase-let* ((`(,items . ,gaps) (djot--collect-numeric-footnotes))
                  (mapping (make-hash-table :test #'equal))
-                 (next 1)
+                 (count 0)
                  (changes nil))
-      (dolist (key (append ref-order def-order))
-        (unless (gethash key mapping)
-          (puthash key (number-to-string next) mapping)
-          (setq next (1+ next))))
-      (dolist (ed edits)
-        (pcase-let* ((`(,mb ,me ,old) ed)
-                     (new (gethash old mapping)))
-          (when (and new (not (equal old new)))
-            (unless (and (<= lower mb) (<= me upper))
-              (user-error "Footnote extends outside the restriction"))
-            (push (list mb me new) changes))))
+      (pcase-dolist (`(,beg ,key ,gap) items)
+        (let ((new (or (gethash key mapping)
+                       (puthash key (number-to-string
+                                     (1+ (hash-table-count mapping)))
+                                mapping))))
+          (unless (equal key new)
+            (push (list beg (+ beg (length key)) new) changes)
+            (cl-incf count)
+            (when-let* ((end (gethash gap gaps))
+                        (delta (- (length new) (length key)))
+                        (_ (/= delta 0)))
+              (push (djot--footnote-gap-edit gap end delta) changes)))))
+      (dolist (edit changes)
+        (unless (<= (point-min) (car edit) (cadr edit) (point-max))
+          (user-error "Footnote extends outside the restriction")))
       (when changes
-        (setq changes (sort changes (lambda (a b) (> (car a) (car b)))))
         (atomic-change-group
           (save-excursion
-            (dolist (c changes)
-              (goto-char (car c))
-              (delete-region (car c) (cadr c))
-              (insert (nth 2 c))))))
-      (message (if changes
-                   (format "Renumbered %d numeric footnote occurrence(s)"
-                           (length changes))
-                 "Numeric footnotes are already in order")))))
+            (pcase-dolist (`(,beg ,end ,text)
+                           (sort changes :key #'car :lessp #'>))
+              (goto-char beg)
+              (delete-region beg end)
+              (insert text)))))
+      (if changes
+          (message "Renumbered %d numeric footnote occurrence(s)" count)
+        (message "Numeric footnotes are already in order")))))
 
 (defun djot-footnote-action (&optional arg)
   "Perform a context-sensitive Djot footnote action at point.

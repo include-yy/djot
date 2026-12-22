@@ -4442,6 +4442,87 @@
     (setq buffer-read-only t)
     (should-error (djot-table-move-column-right) :type 'buffer-read-only)))
 
+(ert-deftest djot-mode-test-renumber-footnote-labels ()
+  "Edit only numeric label digits, with the same reference-to-body mapping."
+  (dolist (pair
+           '(("x[^2]\n\n[^ 2 ]: note\n" "x[^1]\n\n[^ 1 ]: note\n")
+             ("x[^ 2 ]\n\n[^2]: note\n" "x[^ 1 ]\n\n[^1]: note\n")
+             ("x[^2\n] y[^3] z[^4]\n\n[^4]: four\n\n[^2]: two\n\n[^3]: three\n"
+              "x[^1\n] y[^2] z[^3]\n\n[^3]: four\n\n[^1]: two\n\n[^2]: three\n")
+             ("> x[^\n> 20]{.n} y[^2\n> 3]\n\n[^ 20 ]: two\n\n[^2 3]: named\n"
+              "> x[^\n> 1]{.n} y[^2\n> 3]\n\n[^ 1 ]: two\n\n[^2 3]: named\n")
+             ("x[^007] [^ 007\t] [^n] `[^007]`\n\n[^n]: name\n\n[^007]: seven"
+              "x[^1] [^ 1\t] [^n] `[^007]`\n\n[^n]: name\n\n[^1]: seven")
+             ("[2]: /u\n\n|甲\\|乙[^ 9 ]|\n\n[^9]: [x][2]\n"
+              "[2]: /u\n\n|甲\\|乙[^ 1 ]|\n\n[^1]: [x][2]\n")))
+    (with-temp-buffer
+      (insert (car pair))
+      (djot-mode)
+      (buffer-enable-undo)
+      (let ((before (djot-render-html (buffer-string))))
+        (djot-renumber-footnotes)
+        (should (equal (buffer-string) (cadr pair)))
+        (should (equal (djot-render-html (buffer-string)) before))
+        (should (equal (djot-buffer-events) (djot-parse (cadr pair))))
+        (let ((tick (buffer-chars-modified-tick)))
+          (djot-renumber-footnotes)
+          (should (= tick (buffer-chars-modified-tick))))
+        (undo-boundary)
+        (undo 1)
+        (should (equal (buffer-string) (car pair)))))))
+
+(ert-deftest djot-mode-test-renumber-footnote-indent ()
+  "Keep same-line fence and list indentation stable as labels change width."
+  (dolist (start '("~~~" "~~~=html" "- ~~~" "- item"))
+    (with-temp-buffer
+      (let* ((rest (if (equal start "- item")
+                       "\n       - next\n"
+                     "\n         body\n         ~~~\n"))
+             (doc (concat "x[^20]\n\n[^20]: " start rest)))
+        (insert doc)
+        (djot-mode)
+        (buffer-enable-undo)
+        (djot-renumber-footnotes)
+        (should (equal (buffer-string)
+                       (concat "x[^1]\n\n[^1]:  " start rest)))
+        (should (equal (djot-render-html (buffer-string))
+                       (djot-render-html doc)))
+        (undo-boundary)
+        (undo 1)
+        (should (equal (buffer-string) doc)))))
+  ;; The tenth label grows.  Keep at least one space after its colon.
+  (dolist (space '("  " " "))
+    (with-temp-buffer
+      (let* ((refs "[^2][^3][^4][^5][^6][^7][^8][^9][^10][^1]")
+             (body "~~~\n       code\n       ~~~\n")
+             (doc (concat refs "\n\n[^1]:" space body)))
+        (insert doc)
+        (djot-mode)
+        (set-buffer-modified-p nil)
+        (if (equal space "  ")
+            (progn
+              (djot-renumber-footnotes)
+              (should (string-suffix-p (concat "[^10]: " body) (buffer-string)))
+              (should (equal (djot-render-html (buffer-string))
+                             (djot-render-html doc))))
+          (should-error (djot-renumber-footnotes) :type 'user-error)
+          (should-not (buffer-modified-p))
+          (should (equal doc (buffer-string))))))))
+
+(ert-deftest djot-mode-test-renumber-footnote-restriction ()
+  "A narrowed edit must not leave the definition or another reference behind."
+  (with-temp-buffer
+    (let ((doc "x[^2]\n\n[^ 2 ]: note\n\n> y[^\n> 2]\n"))
+      (insert doc)
+      (djot-mode)
+      (set-buffer-modified-p nil)
+      (dolist (end '(6 21))
+        (save-restriction
+          (narrow-to-region 1 end)
+          (should-error (djot-renumber-footnotes) :type 'user-error))
+        (should-not (buffer-modified-p))
+        (should (equal (buffer-string) doc))))))
+
 (ert-deftest djot-mode-test-footnotes-and-ordered-list-dwim ()
   "Jump and renumber footnotes, renumber ordered lists and insert todo items."
   (with-temp-buffer
