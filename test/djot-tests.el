@@ -6512,15 +6512,69 @@ and complete source path, allowing for the shift of the suffix."
 
 (ert-deftest djot-test-attribute-lookahead-context ()
   "A rejected continuation leaves other states and container prefixes valid."
-  (dolist (doc '("# H\n {k=\"\n {.ok}{\n .extra}\np"
-                 "> # H\n {%\n >  {.ok}{\n >  .extra}\n> p"))
-    (should (member '(start paragraph (("class" . "ok extra")))
-                    (djot-parse doc))))
+  ;; The first multiline failure enables tracking.  The next one must
+  ;; publish its path before the valid group tries the same lines.
+  (let ((next (symbol-function 'djot--next-attr-line)))
+    (dolist (prefix '("" "# P\n {%\n x\n\n"))
+      (dolist (doc '("# H\n {k=\"\n {.ok}{\n .extra}\np"
+                     "# H\n {%\n {.ok %\n x% .extra}\np"
+                     "# H\n {k=\"\n {.ok %\n x% .extra}\np"
+                     "> # H\n {%\n >  {.ok}{\n >  .extra}\n> p"))
+        (let (warm)
+          (cl-letf (((symbol-function 'djot--next-attr-line)
+                     (lambda (source state)
+                       (when-let* ((col (funcall next source state)))
+                         (let* ((bs (djot--attr-src-bs source))
+                                (table (djot--bstate-attr-misses bs)))
+                           (when (and table (> (hash-table-count table) 0))
+                             (setq warm t)))
+                         col))))
+            (should (member '(start paragraph (("class" . "ok extra")))
+                            (djot-parse (concat prefix doc))))
+            (unless (equal prefix "") (should warm)))))))
   ;; Reading through a quote prefix preserves indentation on a line join.
   (let ((doc "> # H\n>  {title=\"x\\\r\n>    中文\"}{.ok}\r\n> body"))
     (should (member '(start paragraph (("title" . "x   中文")
                                        ("class" . "ok")))
                     (djot-parse doc)))))
+
+(ert-deftest djot-test-attribute-div-boundaries ()
+  "Quotes and notes shield an outer div, but list items do not."
+  (let ((event '(start paragraph (("k" . "l ::: r"))))
+        (item "- :::: b\n  {k=\"l\n   :::\n   r\"}\n  body\n"))
+    (dolist (prefix '("" "# P\n {%}{%\n {%}{%\n x\n\n"))
+      (dolist (doc (list "::: a\n> {k=\"l\n>  :::\n>  r\"}\n> body\n"
+                         "a[^n]\n\n::: a\n[^n]: {k=\"l\n  :::\n  r\"}\n  body\n"
+                         (concat ":::: a\n" item)))
+        (should (member event (djot-parse (concat prefix doc)))))
+      (dolist (doc (list (concat "::: a\n" item)
+                         ":::: a\n::: b\n{k=\"l\n :::\n r\"}\nbody"))
+        (should-not (member event (djot-parse (concat prefix doc))))))))
+
+(ert-deftest djot-test-attribute-combined-indents ()
+  "Count adjacent item and note indents before the continuation space."
+  (dolist (prefix '("- - " "p[^a]\n\n- [^a]: "))
+    (dolist (indent '("   " "\t \t"))
+      (let ((start (concat prefix "{k=\"a\n" indent))
+            (end "b\"}\n    body")
+            (event '(start paragraph (("k" . "a b")))))
+        (should (member event (djot-parse (concat start " " end))))
+        (should-not (member event (djot-parse (concat start end))))))))
+
+(ert-deftest djot-test-incremental-empty-heading ()
+  "Erase a heading body without losing its explicit section ID."
+  (with-temp-buffer
+    (insert "{#kept}\n# Alpha\n\nBody\n")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (let ((index (djot-t--index)))
+      (goto-char (point-min))
+      (search-forward "Alpha")
+      (delete-char -5)
+      (djot-test--check-buffer-events)
+      (should (eq index (djot-t--index)))
+      (should (member '(start section (("id" . "kept")))
+                      (djot-buffer-events))))))
 
 (ert-deftest djot-test-multibyte-inline-boundaries ()
   "Keep URL, email, word and reference boundaries in the original string."
@@ -6535,6 +6589,39 @@ and complete source path, allowing for the shift of the suffix."
                    (concat "<p><a href=\"/u\">甲  乙</a> "
                            "<a href=\"/u\">中</a> <img alt=\"中\" src=\"/u\"> "
                            "<a>甲  乙</a></p>\n")))))
+
+(ert-deftest djot-test-multibyte-assembled-text ()
+  "Keep joins, trims and lookup keys distinct from the displayed text."
+  (let ((group "{k=\"中 \t\n  文  字\\\n   末\"}"))
+    (should (member '(start span (("k" . "中 文  字末")))
+                    (djot-parse (concat "甲" group))))
+    (should (member '(start paragraph (("k" . "中 文  字   末")))
+                    (djot-parse (concat group "\np")))))
+  (should (member '(start link (:href "甲`x文`乙" :attrs nil))
+                  (djot-parse "[文](甲`x\n文`乙)")))
+  (should (member '(start image (:src nil :reference "中 文" :attrs nil))
+                  (djot-parse "![ *中 文* ][]")))
+  (let ((events (djot-parse (concat "[[[*中*][] 文][] 尾][]\n\n"
+                                    "[中]: /a\n[中 文]: /b\n[中 文 尾]: /c"))))
+    (dolist (url '("/a" "/b" "/c"))
+      (should (member (list 'start 'link (list :href url :attrs nil))
+                      events))))
+  ;; Without definitions, each nested image still needs its own key.
+  (let ((events (djot-parse "![![![*中*][] 文][] 尾][]")))
+    (dolist (key '("中" "中 文" "中 文 尾"))
+      (should (member (list 'start 'image
+                            (list :src nil :reference key :attrs nil))
+                      events))))
+  ;; A raw eight-bit character is distinct from its unibyte counterpart.
+  (dolist (raw (list (string #x3ffff0) (unibyte-string 240) "😀"))
+    (let ((key (concat raw " " raw)))
+      (should (member (list 'start 'image
+                            (list :src nil :reference key :attrs nil))
+                      (djot-parse (concat "![ *" raw "  " raw "* ][]"))))
+      (should (equal (djot--join-lines (concat raw "\r\n" raw))
+                     (concat raw raw)))
+      (should (equal (djot--join-lines (concat raw "\t\n \n" raw) t)
+                     key)))))
 
 (ert-deftest djot-test-escaped-pipe-trim-offsets ()
   "Trim cell edges without moving an escaped pipe or escaped final space."

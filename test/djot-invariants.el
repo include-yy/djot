@@ -1272,17 +1272,22 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
 
 (ert-deftest djot-invariants-missing-attribute-closer ()
   "Stop trying attribute groups after ruling out a closing brace."
-  (let* ((text (apply #'concat (make-list 64 "{a=x ")))
-         (ctx (cdr (djot--block-parse "")))
-         (parse (symbol-function 'djot--parse-attrs-at))
-         (calls 0))
-    (cl-letf (((symbol-function 'djot--parse-attrs-at)
-               (lambda (&rest args)
-                 (cl-incf calls)
-                 (apply parse args))))
-      (should (equal (djot--push-inlines text ctx nil)
-                     (list (list 'str text)))))
-    (should (<= calls 1))))
+  (let ((ctx (cdr (djot--block-parse "")))
+        (parse (symbol-function 'djot--parse-attrs-at)))
+    (dolist (leaf '("" "*x*" "`x`" "$`x`"))
+      (let ((doc (apply #'concat (make-list 64 (concat leaf "{a=x "))))
+            (calls 0))
+        (cl-letf (((symbol-function 'djot--parse-attrs-at)
+                   (lambda (&rest args)
+                     (cl-incf calls)
+                     (apply parse args))))
+          (let ((events (djot--push-inlines doc ctx nil)))
+            (if (equal leaf "")
+                (progn
+                  (should (equal events (list (list 'str doc))))
+                  (should (<= calls 1)))
+              ;; The first brace can be tried as a suffix and on its own.
+              (should (<= calls 2)))))))))
 
 (ert-deftest djot-invariants-unused-label-text ()
   "Without lookup keys, an unresolved link needs no temporary label."
@@ -1397,26 +1402,85 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
           (should (member '(start link (:href "#H-1" :attrs nil)) new)))
         (should (equal saved (prin1-to-string old)))))))
 
+(ert-deftest djot-invariants-attribute-fence-threshold ()
+  "A failure below a narrow fence need not hold below a wider one."
+  ;; Retry the same cursor with fewer containers.  The first indented
+  ;; line is shared.  Only the following fence distinguishes the suffix.
+  (let* ((doc "{k=\"l\n middle\n :::\n r\"}\nbody")
+         (end (string-search "\n" doc))
+         (stack (vector (djot--make-cframe :kind 'doc)
+                        (djot--make-cframe :kind 'div :extra 4)
+                        (djot--make-cframe :kind 'div :extra 3)))
+         (bs (djot--make-bstate :src doc :next-pos (1+ end) :cstack stack
+                                :attr-misses (make-hash-table :test #'equal))))
+    (should-not (djot--try-block-attrs-src bs 0 end 3))
+    (should (= 1 (hash-table-count (djot--bstate-attr-misses bs))))
+    (dolist (depth '(2 1))
+      (should (equal (car (djot--try-block-attrs-src bs 0 end depth))
+                     '(("k" . "l middle ::: r")))))))
+
+(ert-deftest djot-invariants-attribute-prefix-identity ()
+  "Reaching the same offset does not imply the same future prefixes."
+  ;; Both prefixes reach the space before middle.  Only a quote without
+  ;; a surrounding list item matches the final continuation too.
+  (let* ((doc "{k=\"l\n  >  middle\n>  r\"}\nbody")
+         (end (string-search "\n" doc))
+         (root (djot--make-cframe :kind 'doc))
+         (quote-frame (djot--make-cframe :kind 'blockquote))
+         (stack (vector root (djot--make-cframe :kind 'list)
+                        (djot--make-cframe :kind 'list-item :min-indent 2)
+                        quote-frame))
+         (bs (djot--make-bstate :src doc :next-pos (1+ end) :cstack stack
+                                :attr-misses (make-hash-table :test #'equal))))
+    (should-not (djot--try-block-attrs-src bs 0 end 4))
+    (should (= 1 (hash-table-count (djot--bstate-attr-misses bs))))
+    (setf (djot--bstate-cstack bs) (vector root quote-frame))
+    (should (equal (car (djot--try-block-attrs-src bs 0 end 2))
+                   '(("k" . "l middle r"))))))
+
 (ert-deftest djot-invariants-block-attribute-lookahead ()
-  "Limit repeated lookahead even as headings or list items change."
-  (let ((next (symbol-function 'djot--next-attr-line))
-        (n 32))
-    (dolist (pair '(("# H\n" " {%}{%\n")
-                    ("> x\n" " {%}{%\n")
-                    ("> # H\n" " {%}{%\n >  {%}{%\n")
-                    ("# H\n" " {%}{%\n ## H\n {%}{%\n # H\n")
-                    ("  - x\n" " {%}{%\n  * x\n {%}{%\n  - x\n")))
-      (let* ((chunk (cadr pair))
-             (doc (concat (car pair) (apply #'concat (make-list n chunk))))
-             (calls 0))
+  "Bound repeated lookahead and cache size as container stacks change."
+  (let* ((next (symbol-function 'djot--next-attr-line))
+         (match (symbol-function 'djot--match-prefix-on-line))
+         (n 32)
+         (warm "# P\n {%\n x\n\n")
+         (narrowing (mapconcat (lambda (i)
+                                 (concat " " (make-string i ?:)
+                                         " a\n # H\n {%}{%\n"))
+                               (number-sequence 14 3 -1) "")))
+    (dolist (parts
+             (list '("# H\n" " {%}{%\n")
+                   '("> x\n" " {%}{%\n")
+                   '("> # H\n" " {%}{%\n >  {%}{%\n")
+                   '("# H\n" " {%}{%\n ## H\n {%}{%\n # H\n")
+                   '("  - x\n" " {%}{%\n  * x\n {%}{%\n  - x\n")
+                   '("::: a\n# H\n {%}{%\n" " ::: a\n # H\n {%}{%\n")
+                   '("::: a\n> x\n {%}{%\n" " ::: a\n > x\n {%}{%\n")
+                   (list (concat warm narrowing) " {%}{%\n")
+                   ;; A cache hit must also publish the path leading to it.
+                   (list (concat warm "# H\n {k=\"\n")
+                         " {%}{%\n" " \"}{%\n x\n")))
+      (let* ((doc (concat (car parts)
+                          (apply #'concat (make-list n (cadr parts)))
+                          (nth 2 parts)))
+             (lines (cl-count ?\n doc))
+             (calls 0) (steps 0) bs)
         (cl-letf (((symbol-function 'djot--next-attr-line)
-                   (lambda (source &rest args)
-                     (when source (cl-incf calls))
-                     (apply next source args))))
+                   (lambda (source state)
+                     (when source
+                       (cl-incf calls)
+                       (setq bs (djot--attr-src-bs source)))
+                     (funcall next source state)))
+                  ((symbol-function 'djot--match-prefix-on-line)
+                   (lambda (src col end prefix)
+                     (cl-incf steps (length prefix))
+                     (funcall match src col end prefix))))
           (djot--block-parse doc))
-        (ert-info ((format "Repeated lines %S" pair))
-          ;; One initial failure, one pass to record its path, then hits.
-          (should (<= calls (* 3 n (cl-count ?\n chunk)))))))))
+        (ert-info ((format "Repeated lines %S" parts))
+          (should (<= calls (* 3 lines)))
+          (should (<= steps (* 3 lines)))
+          (should (<= 1 (hash-table-count (djot--bstate-attr-misses bs))
+                      (* 3 lines))))))))
 
 (provide 'djot-invariants)
 ;;; djot-invariants.el ends here
