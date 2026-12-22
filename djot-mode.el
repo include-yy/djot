@@ -5931,6 +5931,11 @@ inline markup hiding and local image previews.
   (when (and djot-startup-with-inline-images (display-graphic-p))
     (djot--image-apply-state t)))
 
+;; Source checkouts have no generated package autoloads.  Keep the two
+;; key bindings usable without loading the renderer on entry to the mode.
+(autoload 'djot-render-buffer "djot-html" nil t)
+(autoload 'djot-export "djot-html" nil t)
+
 ;;;###autoload
 (add-to-list 'auto-mode-alist '("\\.dj\\(?:ot\\)?\\'" . djot-mode))
 

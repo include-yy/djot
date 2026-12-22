@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'djot-incremental)
+(require 'djot-html nil t)
 
 (declare-function djot-bench--elapsed "bench-scaling" (doc count op prepare))
 (declare-function djot-bench--event-allocations "bench-scaling" (doc op))

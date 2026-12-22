@@ -26,11 +26,14 @@
   - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 34 条显式边界裁决与 109 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
-  - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。现有 47 项 Python 单测，源码和字节码各运行 420 项 ERT。
+  - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。现有 48 项 Python 单测，源码和字节码各运行 453 项 ERT。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 
 ### 升级注意事项
 
+- **直接加载源码的用户**　`(require 'djot)` 只加载解析器。调用 HTML 渲染或导出函数时改用
+  `(require 'djot-html)`，它会一并加载解析器。主模式的预览和导出快捷键仍按需加载，
+  `package.el` 安装包的自动加载入口保持不变。见[源码加载示例](README.md#直接从源码检出加载)。
 - **最低版本提升至 Emacs 30.1**（原为 29.1），原生编译可选，详见[安装说明](README.md#安装)。
 - 返回的事件列表及嵌套元数据均视为**只读**；Pull 游标为单向消耗，需要重复渲染完整片段时请使用新游标或完整事件列表。
 - 标题自动 ID 现遵循 djot.js 标点规则，且软/硬换行在自动 ID 与纯文本隐式引用名中统一计为空格（例如 `# A/B` → `A-B`，`# a\` 换行 `b` → `a-b`）。需要固定外部锚点时请在标题上方添加显式 `{#stable-id}`。

@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'djot-mode)
+(require 'djot-html nil t)
 (require 'jit-lock)
 
 (declare-function djot-bench--repeat "bench-scaling" (n s))

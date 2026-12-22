@@ -14,6 +14,7 @@
 
 (require 'bytecomp)
 (require 'djot)
+(require 'djot-html nil t)
 
 (declare-function djot-bench--elapsed "bench-scaling"
                   (doc count operation prepare))

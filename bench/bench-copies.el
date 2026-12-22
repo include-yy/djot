@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'djot-mode)
+(require 'djot-html nil t)
 (require 'jit-lock)
 (defvar djot-copy--counts nil)
 (declare-function djot-bench--event-allocations "bench-scaling" (doc op))

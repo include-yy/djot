@@ -43,14 +43,14 @@ def jotdown_cases(repo):
                     yield f"{Path(path).name}#{number}", match[2], match[3]
 
 
-def verify_jotdown(repo, js, emacs, source):
+def verify_jotdown(repo, js, emacs, sources):
     cases = list(jotdown_cases(repo))
     if len(cases) != 52:
         raise ValueError(f"Expected 52 jotdown cases, got {len(cases)}")
     inputs = [text for _, text, _ in cases]
     data = check.compact(inputs)
     rust = compat.render(repo, inputs)
-    actual = check.render(data, emacs, source)
+    actual = check.render(data, emacs, *sources)
     reference = json.loads(subprocess.check_output(
         ["node", check.HERE / "reference.cjs", js], input=data))
     if len(actual) != len(cases) or len(reference) != len(cases):
@@ -89,13 +89,13 @@ def main():
         "519924b70c7b81561963b6b5a0622d9fb1ec98f43864377be86fdb7157046271",
     )
     emacs = check.find_emacs(args.emacs)
-    current = (check.ROOT / "djot.el").read_bytes()
+    current = check.current_sources()
     if args.jotdown:
         verify_jotdown(args.jotdown, args.djot_js, emacs, current)
-    revision, source = check.git_source(args.previous)
+    revision, previous = check.git_sources(args.previous)
     data = check.compact(inputs)
-    rows = report.compare(inputs, expected, check.render(data, emacs, source),
-                          check.render(data, emacs, current))
+    rows = report.compare(inputs, expected, check.render(data, emacs, *previous),
+                          check.render(data, emacs, *current))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("xb") as out:
         for row in rows:

@@ -55,6 +55,18 @@ class ReductionTests(unittest.TestCase):
             reduce.verify(rows, ["a"], None, None, None, None, {})
         self.assertEqual(rows[0]["minimal"]["source"], "a")
 
+    def test_renderer_only_change(self):
+        """Never reuse previous output just because djot.el is unchanged."""
+        old = (b"parser", b"old renderer")
+        current = (b"parser", b"new renderer")
+        with patch.object(reduce.subprocess, "check_output", return_value=b'["old"]'), \
+             patch.object(check, "render", side_effect=[["new"], ["old"]]) as render:
+            rows = reduce.evaluate(["x"], "emacs", "js", old, current, errors={})
+        self.assertEqual([c.args[2:] for c in render.call_args_list], [current, old])
+        self.assertEqual(rows[0]["status"], "regressions")
+        self.assertNotEqual(report.source_digest(old), report.source_digest(current))
+        self.assertEqual(report.source_digest((b"parser", None)), report.digest(b"parser"))
+
     def test_frozen_reductions(self):
         docs = json.loads(generate.corpus_bytes())
         rows, previous, current, errors = reduce.replay(docs)

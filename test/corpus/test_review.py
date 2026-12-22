@@ -44,8 +44,9 @@ class Review(unittest.TestCase):
         rows = report.compare(["["], ["js"], ["js"], ["el"])
         for html, signal in [("new", "unresolved"), ("el", "bracket")]:
             with patch.object(review, "node", side_effect=[[[]], [html]]), \
-                 patch.object(check, "render", return_value=[html]):
-                evidence = review.audit(rows, None, None, None)
+                 patch.object(check, "render", return_value=[html]) as render:
+                evidence = review.audit(rows, None, None, (b"parser", b"renderer"))
+            self.assertEqual(render.call_args.args[2:], (b"parser", b"renderer"))
             self.assertEqual(evidence["["]["signal"], signal)
 
     def test_symbol_control_restores_text(self):
@@ -53,13 +54,13 @@ class Review(unittest.TestCase):
         html = ["<p>XSYMBOLX</p>"]
         with patch.object(review, "node", side_effect=[[[]], html]), \
              patch.object(check, "render", return_value=html):
-            evidence = review.audit(rows, None, None, None)
+            evidence = review.audit(rows, None, None, (b"parser", b"renderer"))
         self.assertEqual(evidence[":x_y:"]["controls"]["symbol"]["actual"], "XSYMBOLX")
 
     def test_disagreeing_duplicates_fail(self):
         rows = report.compare(["x", "x"], ["js", "js"], ["js", "js"], ["A", "B"])
         with self.assertRaises(ValueError):
-            review.audit(rows, None, None, None)
+            review.audit(rows, None, None, (b"parser", b"renderer"))
 
 
 if __name__ == "__main__":

@@ -80,7 +80,7 @@ def edits(text, events):
         yield "symbol", text[:match.start()] + "XSYMBOLX" + text[match.end():]
 
 
-def audit(rows, js, emacs, source):
+def audit(rows, js, emacs, sources):
     """Return diagnostics for each distinct input. Group labels are evidence, not verdicts."""
     samples = {}
     for row in rows:
@@ -96,7 +96,7 @@ def audit(rows, js, emacs, source):
     if not batch:
         return {s: {"signal": "unresolved", "controls": {}} for s in texts}
     reference = node(js, batch, "--candidates")
-    actual = check.render(check.compact(batch), emacs, source)
+    actual = check.render(check.compact(batch), emacs, *sources)
     if len(actual) != len(batch):
         raise ValueError("Missing control output")
     rendered = dict(zip(batch, zip(reference, actual)))
@@ -164,11 +164,11 @@ def write_suite(root, name, rows, summary, meta):
     report.write_page(directory, rows, view)
 
 
-def compare_suite(inputs, js, emacs, before, current, current_html=None):
+def compare_suite(inputs, js, emacs, before, current):
     data = check.compact(inputs)
     reference = node(js, inputs)
     old = check.render(data, emacs, before)
-    new = check.render(data, emacs, current, current_html)
+    new = check.render(data, emacs, *current)
     return report.compare(inputs, reference, old, new)
 
 
@@ -185,15 +185,13 @@ def main():
         parser.error("Choose a new report directory")
     emacs = check.find_emacs(args.emacs)
     revision, before = check.git_source(check.BASELINE)
-    current = (check.ROOT / "djot.el").read_bytes()
-    html_path = check.ROOT / "djot-html.el"
-    current_html = html_path.read_bytes() if html_path.is_file() else None
+    current = check.current_sources()
     docs = documents(args.js_repo, args.jotdown)
     meta = {"baseline": revision, "before": report.digest(before),
-            "actual": report.digest(current + (current_html or b"")), "groups": {}}
+            "actual": report.source_digest(current), "groups": {}}
     suites = {}
     for key, inputs in groups():
-        rows = compare_suite(inputs, args.djot_js, emacs, before, current, current_html)
+        rows = compare_suite(inputs, args.djot_js, emacs, before, current)
         if key == "fixed":
             check.verify(check.compact([r["reference"] for r in rows]), check.JS_HTML,
                          "Fixed reference")
@@ -211,7 +209,7 @@ def main():
         row.update(evidence[row["source"]])
 
     inputs = list(docs.values())
-    files = compare_suite(inputs, args.djot_js, emacs, before, current, current_html)
+    files = compare_suite(inputs, args.djot_js, emacs, before, current)
     for row, path, html in zip(files, docs, compat.render(args.jotdown, inputs)):
         row.update(path=path, jotdown=html)
     suites["documents"] = files

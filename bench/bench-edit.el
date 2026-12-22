@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'djot-incremental)
+(require 'djot-html)
 
 (declare-function djot-bench--elapsed "bench-scaling"
                   (doc count operation prepare))

@@ -93,13 +93,10 @@ def main():
     inputs.extend(targets)
     data = check.compact(inputs)
     emacs = check.find_emacs(args.emacs)
-    previous, source = check.git_source(args.previous)
-    prev_html = check.git_html_source(previous)
-    cur_html_path = check.ROOT / "djot-html.el"
-    cur_html = cur_html_path.read_bytes() if cur_html_path.is_file() else None
+    previous, sources = check.git_sources(args.previous)
     print(f"Before: {previous}")
-    before = check.render(data, emacs, source, prev_html)
-    actual = check.render(data, emacs, (check.ROOT / "djot.el").read_bytes(), cur_html)
+    before = check.render(data, emacs, *sources)
+    actual = check.render(data, emacs, *check.current_sources())
     if len(inputs) != len(before) or len(inputs) != len(actual):
         raise ValueError("Missing renderer output")
     args.output.parent.mkdir(parents=True, exist_ok=True)

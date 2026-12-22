@@ -3,11 +3,15 @@
 ;; SPDX-License-Identifier: MIT
 
 ;;; Commentary:
-;; check.py loads the selected djot.el source before this file.
+;; The driver loads the selected renderer before this file.  Early
+;; revisions defined both functions in djot.el itself.
 
 ;;; Code:
 
 (require 'djot)
+
+(declare-function djot-render-html "djot-html" (str))
+(declare-function djot-events-to-html "djot-html" (events))
 
 (defun djot-corpus-render ()
   "Read input and output paths from the remaining batch arguments.

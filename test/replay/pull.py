@@ -121,7 +121,8 @@ def measure(work, emacs, libs, dest):
     """Balance run order and save allocations and raw milliseconds per call."""
     driver = work / "bench-scaling.el"
     driver.write_bytes((ROOT / "bench/bench-scaling.el").read_bytes())
-    subprocess.run([emacs, *FLAGS, "-l", ROOT / "djot.el", "--eval", STRICT,
+    subprocess.run([emacs, *FLAGS, "-l", ROOT / "djot.el", "-l", ROOT / "djot-html.el",
+                    "--eval", STRICT,
                     "-f", "batch-byte-compile", driver], cwd=work, check=True)
     docs = workloads()
     inputs = work / "bench.json"

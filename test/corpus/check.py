@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Reproduce the 1fab2fd comparison or measure the current djot.el."""
+"""Reproduce the 1fab2fd comparison or measure the current parser and renderer."""
 
 import argparse
 import gzip
@@ -86,15 +86,23 @@ def git_html_source(commit):
     return res.stdout if res.returncode == 0 else None
 
 
+def current_sources():
+    """Read the matching parser and renderer from the working tree."""
+    return (ROOT / "djot.el").read_bytes(), (ROOT / "djot-html.el").read_bytes()
+
+
+def git_sources(revision):
+    """Pair a parser with its own renderer, including single-file revisions."""
+    commit, parser = git_source(revision)
+    return commit, (parser, git_html_source(commit))
+
+
 def render(data, emacs, source_bytes, html_bytes=None):
+    """Load the supplied sources only. Pre-split parsers already include HTML."""
     with tempfile.TemporaryDirectory(prefix="djot-corpus-") as directory:
         work = Path(directory)
         source = work / "djot.el"
         source.write_bytes(source_bytes)
-        if html_bytes is None and b'(autoload \'djot-render-html "djot-html"' in source_bytes:
-            html_path = ROOT / "djot-html.el"
-            if html_path.is_file():
-                html_bytes = html_path.read_bytes()
         cmd = [emacs, "-Q", "--batch", "-L", work, "-l", source]
         if html_bytes is not None:
             html_source = work / "djot-html.el"
@@ -123,8 +131,8 @@ def main():
     data = corpus_bytes()
     docs = json.loads(data)
     expected = reference(data, args.rebuild_reference)
-    source = git_source(BASELINE)[1] if args.baseline else (ROOT / "djot.el").read_bytes()
-    actual = render(data, emacs, source)
+    sources = git_sources(BASELINE)[1] if args.baseline else current_sources()
+    actual = render(data, emacs, *sources)
     if len(actual) != len(docs) or len(expected) != len(docs):
         raise ValueError("Renderer output count differs from input count")
     different = [i for i, (a, b) in enumerate(zip(actual, expected), 1) if a != b]

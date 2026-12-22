@@ -128,16 +128,12 @@ def rejected(source, ref, errors):
 
 def candidates(rows, emacs, js, old, current, errors):
     with tempfile.TemporaryDirectory(prefix="djot-reduce-") as tmp, ExitStack() as stack:
-        def elisp(name, source, html=None):
+        def elisp(name, source, html):
             path = Path(tmp) / name / "djot.el"
             path.parent.mkdir()
             path.write_bytes(source)
             to_compile = [path]
             loads = ["-L", path.parent, "-l", path.with_suffix(".elc")]
-            if html is None and b'(autoload \'djot-render-html "djot-html"' in source:
-                html_path = check.ROOT / "djot-html.el"
-                if html_path.is_file():
-                    html = html_path.read_bytes()
             if html is not None:
                 hpath = path.with_name("djot-html.el")
                 hpath.write_bytes(html)
@@ -151,8 +147,8 @@ def candidates(rows, emacs, js, old, current, errors):
                 "-l", check.HERE / "render.el", "-f", "djot-corpus-stream",
             ], stop=b"\n"))
 
-        after = elisp("current", current)
-        before = after if old == current else elisp("previous", old)
+        after = elisp("current", *current)
+        before = after if old == current else elisp("previous", *old)
         oracle = stack.enter_context(worker([
             "node", check.HERE / "reference.cjs", js, "--stream",
         ]))
@@ -198,8 +194,8 @@ def evaluate(docs, emacs, js, old, current, *, errors=None):
         docs = [s for s, ref in valid]
         refs = [ref for s, ref in valid]
         data = check.compact(docs)
-    actual = check.render(data, emacs, current)
-    prior = actual if old == current else check.render(data, emacs, old)
+    actual = check.render(data, emacs, *current)
+    prior = actual if old == current else check.render(data, emacs, *old)
     return report.compare(docs, refs, prior, actual)
 
 
@@ -311,8 +307,8 @@ def main():
     if not args.djot_js:
         parser.error("Set DJOT_JS or pass --djot-js for candidate rendering")
     emacs = check.find_emacs(args.emacs)
-    commit, old = check.git_source(args.previous or check.BASELINE)
-    current = (check.ROOT / "djot.el").read_bytes()
+    commit, old = check.git_sources(args.previous or check.BASELINE)
+    current = check.current_sources()
     original = evaluate(docs, emacs, args.djot_js, old, current)
     rows = [r for r in original if r["status"] in ("regressions", "remaining")]
     if args.case:
@@ -328,8 +324,10 @@ def main():
     if rows:
         minimal = candidates(rows, emacs, args.djot_js, old, current, errors)
         verify(rows, minimal, emacs, args.djot_js, old, current, errors)
-    previous = report.version(commit, report.digest(old), [r["before"] for r in original])
-    now = report.version("工作区", report.digest(current), [r["actual"] for r in original])
+    previous = report.version(commit, report.source_digest(old),
+                              [r["before"] for r in original])
+    now = report.version("工作区", report.source_digest(current),
+                         [r["actual"] for r in original])
     save(args.output, rows, previous, now, errors)
 
 

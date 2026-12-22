@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'djot-mode)
+(require 'djot-html nil t)
 (require 'jit-lock)
 (declare-function igc--collect "igc.c" (&optional incremental))
 (declare-function igc--process-messages "igc.c" ())

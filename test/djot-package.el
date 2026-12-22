@@ -24,6 +24,7 @@
 (defvar imenu-create-index-function)
 (declare-function outline-hide-subtree "outline" (&optional event))
 (declare-function outline-show-subtree "outline" (&optional event))
+(declare-function djot-mode "djot-mode" ())
 (declare-function djot-follow-link "djot-mode" ())
 (declare-function djot-promote-heading "djot-mode" (&optional subtree))
 (declare-function djot-demote-heading "djot-mode" (&optional subtree))
@@ -67,13 +68,51 @@
                               (expand-file-name (concat lib ".elc") dir)))))
     (should (file-exists-p (expand-file-name "LICENSE" dir)))))
 
+(defconst djot-package--html-entries
+  '(djot-events-to-html
+    djot-render-html djot-render-buffer djot-render-region djot-render-file
+    djot-export-html djot-export djot-export-file))
+
+(defun djot-package--check-html-keys ()
+  "Check lazy HTML commands in a Djot buffer before the first render."
+  (should-not (featurep 'djot-html))
+  (dolist (binding '(("C-c C-v" . djot-render-buffer)
+                     ("C-c C-e" . djot-export)))
+    (let* ((command (key-binding (kbd (car binding))))
+           (definition (symbol-function command)))
+      (should (eq command (cdr binding)))
+      (should (commandp command))
+      (should (autoloadp definition))
+      (should (equal (cadr definition) "djot-html")))))
+
+(defun djot-package-check-source ()
+  "Check a source checkout without package activation or generated autoloads."
+  (require 'djot)
+  (should (equal (djot-parse "Hi") '((start paragraph nil) (str "Hi")
+                                     (end paragraph))))
+  (should-not (featurep 'djot-incremental))
+  (dolist (fn djot-package--html-entries)
+    (should-not (fboundp fn)))
+  (require 'djot-mode)
+  (with-temp-buffer
+    (djot-mode)
+    (insert "Hi")
+    (djot-package--check-html-keys)
+    (dolist (fn djot-package--html-entries)
+      (unless (memq fn '(djot-render-buffer djot-export))
+        (should-not (fboundp fn))))
+    (let ((preview (call-interactively (key-binding (kbd "C-c C-v")))))
+      (unwind-protect
+          (with-current-buffer preview
+            (should (equal (buffer-string) "<p>Hi</p>\n")))
+        (kill-buffer preview))))
+  (should (featurep 'djot-html)))
+
 (defun djot-package-check ()
   "Verify the installed core and buffer APIs without loading the mode."
   (djot-package--activate)
-  (dolist (group '(("djot" djot-parse djot-parser-create djot-parser-next)
-                   ("djot-html" djot-events-to-html djot-render-html
-                    djot-render-buffer djot-render-region djot-render-file
-                    djot-export-html djot-export djot-export-file)
+  (dolist (group `(("djot" djot-parse djot-parser-create djot-parser-next)
+                   ("djot-html" ,@djot-package--html-entries)
                    ("djot-incremental" djot-incremental-mode djot-buffer-events
                     djot-block-at-point djot-source-path-at-point)
                    ("djot-mode" djot-mode)))
@@ -114,6 +153,7 @@
       (unwind-protect
           (with-current-buffer buffer
             (should (eq major-mode 'djot-mode))
+            (djot-package--check-html-keys)
             (should (featurep 'djot))
             (should (featurep 'djot-incremental))
             (should (featurep 'djot-mode))

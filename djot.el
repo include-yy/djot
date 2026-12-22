@@ -31,21 +31,21 @@
 
 ;;; Commentary:
 
-;; A pure Emacs Lisp, zero-dependency, pull-style Djot parser and HTML5
-;; renderer inspired by `hellux/jotdown' and the official Djot
-;; specification (https://djot.net/).
+;; A pure Emacs Lisp pull parser inspired by `hellux/jotdown' and the
+;; official Djot specification (https://djot.net/).  Load `djot-html'
+;; separately for HTML rendering and export.
 ;;
 ;; Pass 1 parses blocks in a single open-container pass into a flat IR
-;; vector while collecting definitions and reserving IDs.  Pass 2 lazily
-;; expands IR blocks and inlines in reverse order.  Pull iteration
-;; reverses one complete block at a time, and full parsing reverses the
-;; entire body.  Footnote bodies follow in first-reference order.
+;; vector while collecting definitions and reserving IDs.  Pass 2 visits
+;; blocks in source order and pushes events onto a reversed list.
+;; Pull iteration reverses each batch.  Full parsing reverses the entire
+;; body at once.  Footnotes follow in order of first reference.
 ;;
 ;; Quick start
 ;;
 ;;   (require 'djot)
-;;   (djot-render-html "# Hello *Djot*")
 ;;   (djot-parse "Hello _world_!")
+;;   (funcall (djot-parser-create "Hello _world_!"))
 
 ;;; Code:
 
@@ -4731,33 +4731,6 @@ first reference.  Return nil when the source produces no events."
           (djot--parser-refill pstate)
           (setq events (djot--pstate-events pstate)))
         (apply #'nconc (nreverse batches))))))
-
-;;;; HTML renderer autoloads
-
-;; Keep `djot-html' decoupled so parser-only callers and `djot-mode' avoid
-;; loading the HTML backend until needed, while preserving the documented
-;; `(require 'djot)' entry points.
-(autoload 'djot-events-to-html "djot-html"
-  "Return an HTML5 fragment for a Djot event list or Pull parser EVENTS.")
-(autoload 'djot-render-html "djot-html"
-  "Return the HTML5 fragment for Djot string STR.")
-(autoload 'djot-render-region "djot-html"
-  "Display the Djot region from BEG to END and return buffer `*djot-html*'."
-  t)
-(autoload 'djot-render-buffer "djot-html"
-  "Display the accessible Djot text and return preview buffer `*djot-html*'."
-  t)
-(autoload 'djot-render-file "djot-html"
-  "Render Djot INPUT-FILE to OUTPUT-FILE and return the output file name."
-  t)
-(autoload 'djot-export-html "djot-html"
-  "Render Djot SOURCE into a standalone UTF-8 HTML5 document string.")
-(autoload 'djot-export "djot-html"
-  "Export the current buffer's accessible Djot text as a standalone HTML5 file."
-  t)
-(autoload 'djot-export-file "djot-html"
-  "Export Djot INPUT-FILE to standalone HTML5 OUTPUT-FILE and return its name."
-  t)
 
 (provide 'djot)
 ;;; djot.el ends here

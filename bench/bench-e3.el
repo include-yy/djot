@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'djot-mode)
+(require 'djot-html nil t)
 (require 'jit-lock)
 (defvar djot-e3--hits 0)
 (declare-function djot-copy--prepare "bench-copies" (name))

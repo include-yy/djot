@@ -120,7 +120,11 @@ Q0～Q5 在 `3f0859c` 的旧布局中运行。保留这些探针以核验历史�
 | `python3 test/corpus/check.py --baseline` | 用 `git show` 读取 `1fab2fd:djot.el`，工作区保持原样 | 校验语料、参考 HTML、Elisp 全部 HTML 和差异编号的 SHA-256 |
 | `python3 test/corpus/check.py` | 工作区的 `djot.el` 和 `djot-html.el`，包括尚未提交的修改 | 校验语料、参考 HTML 以及两条 Elisp 渲染路径，报告当前一致数与差异数 |
 
-两种方式都用 `emacs -Q --batch` 显式加载 `.el`。脚本逐例比较
+两种方式都用 `emacs -Q --batch` 显式加载 `.el`。工作区同时读取解析器与渲染器。
+对比历史提交时，`check.git_sources` 从同一提交取两份源码。拆分前的版本只载入其自带的
+`djot.el`。报告与缩减工具即使遇到只有渲染器变化的版本，也会分别运行两边的代码。
+
+脚本逐例比较
 `(djot-render-html s)` 和 `(djot-events-to-html (djot-parse s))`，两条路径不一致时
 报告样本编号并以非零状态退出。当前版本允许与 djot.js 有差异，这样可以观察修复后的变化。
 历史版本还要通过输出和差异编号的精确校验，只有总数相同也会报错。
@@ -149,7 +153,9 @@ python3 -B test/ci.py --expect-version 30.1
 指南启用严格比较。本地边界样本有独立的数量检查，新增样本时同步更新
 `djot-spec-boundaries`。需要 Node.js 的实时差分另按[测试说明](../../README.md#运行测试与基准)运行。
 
-- `installed package` 在临时目录运行[打包脚本](../release.py)。安装后在两个新进程中
+- `installed package` 在临时目录运行[打包脚本](../release.py)。先在未激活包的独立进程中
+  验证 `(require 'djot)` 不注册 HTML 入口。加载主模式后检查两个快捷键，执行预览并核对输出。
+  安装后在两个新进程中
   [验证加载顺序](../djot-package.el)。激活包时四个模块均未加载。第一条路径检查 16 个自动加载入口
   及其所属文件，先渲染、读取 Pull，再查块、路径和快照，全程不加载主模式。第二条路径直接访问
   `.dj` 和 `.djot`，检查命令、Imenu、Font Lock、Outline 折叠、标题锚点跳转、标题升降级和引用检查。

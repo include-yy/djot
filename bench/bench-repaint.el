@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'djot-mode)
+(require 'djot-html nil t)
 (require 'jit-lock)
 (declare-function djot-copy--prepare "bench-copies" (name))
 (declare-function djot-copy--undo "bench-copies" ())

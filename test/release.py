@@ -40,6 +40,9 @@ def main():
                  "djot-mode.el", "LICENSE")
         for file in files:
             (work / file).write_bytes((ROOT / file).read_bytes())
+        # No package-generated autoloads exist in the bare source directory.
+        subprocess.run([*command, "-L", work, "-f", "djot-package-check-source"],
+                       cwd=work, env=env, check=True)
         subprocess.run([*command, "-f", "djot-package-describe"], cwd=work,
                        env=env, check=True)
         archive = work / target.name

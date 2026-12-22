@@ -1,11 +1,11 @@
 ;;; djot-mode-tests.el --- Djot editing tests -*- lexical-binding: t; -*-
-
 ;; SPDX-License-Identifier: MIT
 
 ;;; Code:
 
 (require 'ert)
 (require 'djot-mode)
+(require 'djot-html)
 
 (defsubst djot-mt--owner ()
   (and djot--edit-cache (djot--cache-owner djot--edit-cache)))
@@ -1312,11 +1312,11 @@
         (should (<= (string-width line) 30)))
       (undo 1)
       (should (equal (buffer-string) src))))
-  ;; CJK and ASCII mixed text wraps cleanly and rejoins without extra spaces.
-  (with-temp-buffer
+  (with-temp-buffer                   ; Preserve spacing across CJK and ASCII.
     (djot-mode)
     (setq-local fill-column 24)
-    (let ((src "这是一段包含 English words 和中文标点的长段落用于测试自动折行。\n"))
+    (let ((src (concat "这是一段包含 English words 和中文标点"
+                       "的长段落用于测试自动折行。\n")))
       (insert src)
       (goto-char 5)
       (fill-paragraph)
@@ -2631,8 +2631,7 @@
     (djot-insert-link "https://example.org" "")
     (should (equal (buffer-string) "[](https://example.org)"))
     (should (= (point) 2))
-    ;; Footnote insertion: auto-label skips existing, pushes xref marker,
-    ;; avoids duplicate definitions, and respects narrowing & undo.
+    ;; Footnotes: unique labels, xref return, narrowing and undo.
     (erase-buffer)
     (insert "Alpha[^1] and beta.\n\n[^1]: First note.\n")
     (undo-boundary)
@@ -2649,7 +2648,8 @@
       (xref-go-back)
       (should (= (point) (+ ref-pos 4))))
     (undo 1)
-    (should (equal (buffer-string) "Alpha[^1] and beta.\n\n[^1]: First note.\n"))
+    (should (equal (buffer-string)
+                   "Alpha[^1] and beta.\n\n[^1]: First note.\n"))
     (goto-char 1)
     (search-forward "beta")
     (djot-insert-footnote "1")
@@ -2774,13 +2774,13 @@
     (backward-char 2)
     (djot-move-down)
     (undo-boundary)
-    (should (equal (buffer-string)
-                   "{#b}\n# Beta\n\nBody B.\n\n{#a}\n# Alpha\n\n## Sub\n\nChild."))
+    (should (equal (buffer-string) (concat "{#b}\n# Beta\n\nBody B.\n\n{#a}\n"
+                                           "# Alpha\n\n## Sub\n\nChild.")))
     (should (looking-at "ha"))
     ;; Single-step undo restores the original document.
     (undo 1)
-    (should (equal (buffer-string)
-                   "{#a}\n# Alpha\n\n## Sub\n\nChild.\n\n{#b}\n# Beta\n\nBody B."))
+    (should (equal (buffer-string) (concat "{#a}\n# Alpha\n\n## Sub\n\nChild."
+                                           "\n\n{#b}\n# Beta\n\nBody B.")))
     ;; Moving from the attribute line of Beta works too.
     (goto-char 1)
     (search-forward "{#b}")
@@ -3469,7 +3469,7 @@
     (djot-global-cycle)
     (should-not (djot-mode-test--hidden-p "(defun f () 1)"))
     (should-not (djot-mode-test--hidden-p "Inside div.")))
-  ;; Global cycle on a multi-level heading document: OVERVIEW -> CONTENTS -> ALL.
+  ;; Cycle multiple heading levels through OVERVIEW -> CONTENTS -> ALL.
   (with-temp-buffer
     (insert "# One\n\nBody 1.\n\n## Sub\n\nBody sub.\n\n# Two\n\nBody 2.\n")
     (djot-mode)
@@ -3521,7 +3521,7 @@
       (search-forward "Plain")
       (should (eq (key-binding (kbd "M-<left>")) word-left))
       (should (eq (key-binding (kbd "M-<right>")) word-right))
-      ;; On a heading, M-<left>/<right> promote/demote and M-RET inserts sibling.
+      ;; M-<left>/<right> change levels and M-RET inserts a sibling.
       (goto-char 1)
       (search-forward "## Heading")
       (should (eq (key-binding (kbd "M-<left>")) #'djot-promote-or-dedent))

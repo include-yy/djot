@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'djot-mode)
+(require 'djot-html)
 (require 'jit-lock)
 
 (declare-function djot-test--source-check "djot-tests" (source))

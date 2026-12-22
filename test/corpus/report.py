@@ -18,6 +18,12 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def source_digest(sources):
+    """Use both modules for split revisions and just the core for older ones."""
+    parser, html = sources
+    return digest(parser + (html or b""))
+
+
 def version(label, source_hash, outputs):
     return {"label": label, "source_sha256": source_hash,
             "html_sha256": digest(check.compact(outputs))}
@@ -121,20 +127,16 @@ def versions(args, data, docs, expected):
     if args.previous_report:
         previous = load_previous(args.previous_report, docs, expected)
     else:
-        commit, old = check.git_source(args.previous or check.BASELINE)
-        old_html = check.git_html_source(commit)
+        commit, old = check.git_sources(args.previous or check.BASELINE)
     emacs = check.find_emacs(args.emacs)
-    source = (check.ROOT / "djot.el").read_bytes()
-    html_path = check.ROOT / "djot-html.el"
-    cur_html = html_path.read_bytes() if html_path.is_file() else None
-    actual = check.render(data, emacs, source, cur_html)
-    current = version("工作区", digest(source + (cur_html or b"")), actual)
+    source = check.current_sources()
+    actual = check.render(data, emacs, *source)
+    current = version("工作区", source_digest(source), actual)
     if not args.previous_report:
-        same = (old == source and old_html == cur_html)
-        before = actual if same else check.render(data, emacs, old, old_html)
+        before = actual if old == source else check.render(data, emacs, *old)
         if commit == check.BASELINE:
             check.verify(check.compact(before), check.EL_HTML, "1fab2fd HTML")
-        previous = version(commit, digest(old + (old_html or b"")), before), before
+        previous = version(commit, source_digest(old), before), before
     return previous, (current, actual)
 
 

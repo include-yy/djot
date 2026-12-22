@@ -21,7 +21,7 @@
 
 ## 安装
 
-四个模块（`djot.el`、`djot-html.el`、`djot-incremental.el`、`djot-mode.el`）须保持同一提交版本；加载 `djot` 后会在需要时自动加载 `djot-html`。当前开发树版本号仍标记为 `0.1.0`，请用 Git 提交号区分不同构建。由于 `package-vc` 默认会克隆完整仓库历史与文档，且在当前根目录布局下会递归编译 `test/`、`bench/` 等子目录，此处不推荐使用 `package-vc` 安装。
+四个模块（`djot.el`、`djot-html.el`、`djot-incremental.el`、`djot-mode.el`）须保持同一提交版本。当前开发树版本号仍标记为 `0.1.0`，请用 Git 提交号区分不同构建。由于 `package-vc` 默认会克隆完整仓库历史与文档，且在当前根目录布局下会递归编译 `test/`、`bench/` 等子目录，此处不推荐使用 `package-vc` 安装。
 
 > 提示：若 Emacs 开启了原生编译（`native-comp`），首次安装或加载时后台原生编译 `djot.el` 可能需要较长时间，完成前会先以字节码运行。
 
@@ -31,12 +31,20 @@
 
 ```elisp
 (add-to-list 'load-path (expand-file-name "~/.emacs.d/site-lisp/djot/"))
-(require 'djot)
-;; 可选：主模式（会自动启用缓冲区增量缓存）
-(require 'djot-mode)
+(require 'djot-mode)  ; 编辑文档时自动启用增量缓存
 ```
 
-直接加载源码时建议先在仓库根目录字节编译，以获得正常吞吐：
+| 直接加载源码时的用途 | 加载入口 |
+|---|---|
+| 解析文本、拉取事件 | `(require 'djot)` |
+| 渲染、导出 HTML，同时获得解析接口 | `(require 'djot-html)` |
+| 编辑文档、用快捷键预览或导出 | `(require 'djot-mode)` |
+
+**从旧配置升级**　直接从源码调用 HTML 函数时，把 `(require 'djot)` 换成
+`(require 'djot-html)` 即可。只为编辑文档加载 `djot-mode` 时，
+`C-c C-v` 和 `C-c C-e` 仍会在首次调用时加载渲染器。由 `package.el` 激活的安装包保留自动加载。
+
+建议先在仓库根目录字节编译四个模块。
 
 ```sh
 emacs -Q --batch -L . -f batch-byte-compile djot.el djot-html.el djot-incremental.el djot-mode.el
@@ -45,7 +53,7 @@ emacs -Q --batch -L . -f batch-byte-compile djot.el djot-html.el djot-incrementa
 不改个人配置即可在仓库根目录快速试用（输出 `<p>Hello <strong>world</strong>!</p>`）：
 
 ```sh
-emacs -Q --batch -L . -l ./djot.el --eval '(princ (djot-render-html "Hello *world*!"))'
+emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el --eval '(princ (djot-render-html "Hello *world*!"))'
 ```
 
 ### 通过 package.el 安装
@@ -61,7 +69,7 @@ python3 -B test/release.py
 ## 快速上手
 
 ```elisp
-(require 'djot)
+(require 'djot-html)
 
 ;; 直接渲染为 HTML5 片段
 (djot-render-html "# Hello *Djot*\n\nA [span]{.note} and $`e^{i\\pi}+1=0`.\n")
@@ -214,7 +222,8 @@ flowchart LR
     P -->|djot-export-html| D
 ```
 
-通过 `(require 'djot)` 加载核心入口（`djot-html` 会在调用渲染或导出入口时自动按需加载）。默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
+直接加载源码时，解析入口由 `(require 'djot)` 提供，HTML 入口由 `(require 'djot-html)` 提供。
+默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
 
 **核心解析与 HTML 片段渲染**
 
@@ -314,6 +323,7 @@ flowchart LR
 每个 `djot-parser` 都是独立、单向的游标，按需读取原始字符串。在游标消费完毕前不要原地修改源字符串（如需修改请传入 `(copy-sequence source)`）。可将尚未消费完的游标直接交给 `djot-events-to-html` 渲染剩余部分：
 
 ```elisp
+(require 'djot-html)
 (let ((parser (djot-parser-create "One\n\nTwo")))
   (dotimes (_ 3) (djot-parser-next parser)) ; 跳过第一段：start、str、end
   (list (djot-events-to-html parser)
@@ -357,6 +367,7 @@ flowchart LR
 
 ```elisp
 (require 'djot-incremental)
+(require 'djot-html)  ; 用于下方的预览命令
 (djot-incremental-mode 1)
 (djot-buffer-events) ; 首次构建快照与索引
 ;; 编辑缓冲区后再次查询或预览
@@ -414,7 +425,7 @@ python3 -B test/ci.py
 可用 `--emacs` 指定可执行文件，用 `--expect-version 30.1` 校验版本。驱动会在 `scratch/` 下新建目录，保存 `ci.log` 与[逐例差分报告](test/corpus/README.md#持续集成)。
 各项检查的输入、命令与复现条件见[测试总览](test/README.md)。
 
-离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 47 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 35 项），
+离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 48 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 36 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
 源码和严格编译后的字节码各运行 453 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 

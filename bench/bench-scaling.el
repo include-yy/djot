@@ -4,7 +4,8 @@
 
 ;;; Commentary:
 
-;; Run from a checkout after byte-compiling djot.el.
+;; Run after compiling djot.el and djot-html.el.  Historical revisions
+;; used by guide_history.py have both sets of entry points in djot.el.
 ;;   emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-scaling
 ;; For block scans, also load bench/bench-depth.el.  Run
 ;; djot-bench-block-scans on djot.elc and djot-bench-block-visits on
@@ -20,6 +21,7 @@
 ;;; Code:
 
 (require 'djot)
+(require 'djot-html nil t)
 
 (declare-function djot-bench-depth-input "bench-depth" (family n))
 (declare-function djot--pstate-events "djot" (state))

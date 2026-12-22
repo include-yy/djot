@@ -5,7 +5,7 @@
 ;;; Code:
 
 (require 'ert)
-(require 'djot)
+(require 'djot-html)
 
 (defconst djot-spec--root
   (expand-file-name ".." (file-name-directory

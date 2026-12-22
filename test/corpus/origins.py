@@ -54,7 +54,7 @@ def examples(emacs, repo):
                 source, html = m[3].split("\n.\n", 1)
                 line = text.count("\n", 0, m.start()) + 2
                 js.append((f"js/{path.name}:{line}", source + "\n", html))
-    guide = batch(emacs, ["./djot.el", "./test/djot-guide.el"], r"""
+    guide = batch(emacs, ["./djot.el", "./djot-html.el", "./test/djot-guide.el"], r"""
       (princ (json-serialize
               (vconcat (mapcar (lambda (p) (vector (car p) (cdr p)))
                                (djot-guide--examples)))))""")

@@ -92,7 +92,7 @@ def label_checks(emacs, js, current):
                 batch.append("".join(("\\" if i in positions else "") + c
                                      for i, c in enumerate(text)))
     data = check.compact(batch)
-    el = check.render(data, emacs, current)
+    el = check.render(data, emacs, *current)
     ref = json.loads(subprocess.check_output(
         ["node", check.HERE / "reference.cjs", js], input=data))
     if len(el) != len(batch) or len(ref) != len(batch):
@@ -122,12 +122,12 @@ def main():
         "b594db9647975798cf76d55c5c3c7ad04e5411cd4b7fdeeee5ef3b449401e6cf",
     )
     emacs = check.find_emacs(args.emacs)
-    current = (check.ROOT / "djot.el").read_bytes()
-    revision, previous = check.git_source(args.previous)
+    current = check.current_sources()
+    revision, previous = check.git_sources(args.previous)
     print("Before:", revision)
     data = check.compact(inputs)
-    rows = report.compare(inputs, expected, check.render(data, emacs, previous),
-                          check.render(data, emacs, current))
+    rows = report.compare(inputs, expected, check.render(data, emacs, *previous),
+                          check.render(data, emacs, *current))
     label_checks(emacs, args.djot_js, current)
     edit_check(sources, emacs)
     args.output.parent.mkdir(parents=True, exist_ok=True)

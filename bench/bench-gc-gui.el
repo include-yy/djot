@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'djot-mode)
+(require 'djot-html nil t)
 (declare-function djot-gc--sites "bench-gc" (kind))
 (declare-function djot-gc--load-background "bench-gc" (file))
 (declare-function djot-gc--rss "bench-gc" ())
