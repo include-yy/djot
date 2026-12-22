@@ -50,6 +50,9 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | 文件 | 级别 | 输入、入口及预期 |
 |---|---|---|
 | [lean/AttrCache.lean](lean/AttrCache.lean)、[lean/lean-toolchain](lean/lean-toolchain) | 完整可复现 | FV1 的可选 Lean 4 证明和版本。见[模型前提与复现](../docs/formal-verification.md#lean-模型的前提与复现)。常规离线 CI 无需 Lean。 |
+| [fv_audit.py](fv_audit.py)、[fv-scan.el](fv-scan.el)、[fv-trace.el](fv-trace.el) | 完整可复现 | `python -B test/fv_audit.py --trace --history --output scratch/fv-review`。从原生 Lisp 读取器取得定义、字段和调用线索，逐项记录离线 ERT 实际命中的入口，匹配历史变异。输出目录须为新路径。见[审计报告与口径](../docs/fv-candidates.md)。 |
+| [test_fv_audit.py](test_fv_audit.py) | 完整可复现 | 随 Python 单测检查审计口径、调用图、继承字段、证据分层与缺失追踪数据。 |
+| [fv-examples.el](fv-examples.el) | 完整可复现 | 显式加载四个核心模块及此文件，调用 `djot-fv-examples-run`。单独校准标题树、HTML 属性与行内代码往返的前提，不计入 ERT 触达统计。 |
 | [coverage.el](coverage.el) | 完整可复现 | `emacs -Q --batch -l test/coverage.el -f djot-cov-run` 从源码插桩，要求 ERT 无意外失败。见[覆盖口径](corpus/tri_diff.md#源码覆盖率)。 |
 | [differential.cjs](differential.cjs) | 完整可复现 | 由 `djot-spec-differential` 调用 Node.js 生成 HTML 对照，输入由脚本和边界样本构造。常规 CI 排除此项。 |
 

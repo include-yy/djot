@@ -1017,6 +1017,7 @@ emacs -Q --batch -L . -L test \
   test/djot-tests.el test/djot-mode-tests.el test/djot-spec.el test/djot-guide.el \
   test/djot-invariants.el test/djot-fv.el test/djot-fv-prefix.el test/djot-fv-attrs.el \
   test/djot-package.el test/coverage.el \
+  test/fv-scan.el test/fv-trace.el test/fv-examples.el \
   test/corpus/render.el test/corpus/compare-rev.el test/corpus/tri-render.el \
   test/corpus/matklad.el bench/*.el
 emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./djot-incremental.elc \
