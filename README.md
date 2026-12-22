@@ -92,23 +92,26 @@ python3 -B test/release.py
 | `C-c C-f` / `b` | `djot-forward-heading-same-level` / `djot-backward-heading-same-level` | 在当前父节内跳到下一个/上一个同级标题。 |
 | `C-c C-u` / `j` | `djot-up-heading` / `djot-goto` | 跳到父级标题，或交互式面包屑补全跳转到任意章节（`M-,` 返回）。 |
 | `C-c C-o`       | `djot-follow-link`     | 跟随光标处最内层的链接、图片或脚注；`M-,` 返回。                           |
-| `C-c C-l`       | `djot-insert-link`     | 插入 `[text](url)` 链接模板，或对选区包裹、改链、剥离链接。                |
+| `C-c C-l`       | `djot-insert-link`     | 插入 `[text](url)` / `[text][ref]` 链接（支持 `#id` 与 `[ref]` 补全及剪贴板 URL 默认值），或包裹、改链、剥离选区。 |
 | `C-c '`         | `djot-edit-code-block` | 在对应语言的独立缓冲中编辑围栏代码块或原始块（`C-c '` / `C-c C-c` 写回关闭、`C-x C-s` 写回、`C-c C-k` 放弃）。 |
 | `C-c C-,`       | `djot-insert-structure-template` | 单键插入或包裹选区为结构块模板：`s` 代码块、`d` `:::` div、`q` 引用、`h` `=html`、`c` 注释、`t` 表格骨架。 |
 | `C-c C-s b/e/c` | `djot-toggle-strong` 等 | 对选区或光标处包裹/切换 `*strong*`、`_emph_`、`` `code` ``（自动选反引号长度）。 |
 | `C-c C-s m/d/i` | `djot-toggle-mark` 等  | 对选区或光标处包裹/切换 `{=mark=}`、`{-del-}`、`{+ins+}`。                 |
+| `C-c C-s ^/~/s` | `djot-toggle-superscript` 等 | 对选区或光标处包裹/切换 `^sup^`、`~sub~` 与 `[span]{}`。             |
 | `C-c C-s f / C` | `djot-insert-footnote` / `djot-insert-code-block` | 插入自动编号脚注并跳至文末定义（`M-,` 返回），或插入/包裹围栏代码块。 |
+| `C-c C-x f`     | `djot-footnote-action` | 上下文脚注操作：正文插入新脚注、引用↔定义双向跳转、`C-u` 按首次引用顺序重排纯数字脚注。 |
 | `C-c C-t a`     | `djot-table-align`     | 按显示宽度对齐管道表格各列与分隔行（兼容中文宽字符、转义与对齐冒号）。   |
 | `TAB` / `S-TAB` | `djot-cycle` / `djot-global-cycle` 等 | 上下文分发：管道表格行跳转单元格（末格 `TAB` 追加新行）；标题与代码块/div/引用/多行列表/脚注首行循环折叠；`S-TAB`（或 `C-u TAB`）在非表格行全局循环 `OVERVIEW → CONTENTS → SHOW ALL`；普通正文与空行回退正常缩进。 |
-| `C-c C-t r / R` | `djot-table-insert-row` / `djot-table-delete-row` | 在当前表格行下方插入空行（`C-u` 插上方）或删除当前行并重对齐。           |
-| `C-c C-t c / C` | `djot-table-insert-column` / `djot-table-delete-column` | 在当前列右侧插入空列（`C-u` 插左侧）或删除当前列并同步更新分隔行。         |
-| `C-c C-c`       | `djot-ctrl-c-ctrl-c`   | 上下文快捷操作：在管道表格行对齐表格，其余位置切换最内层任务列表复选框 `[ ]` / `[x]`。 |
+| `C-c C-t r / R` | `djot-table-insert-row` / `djot-table-delete-row` | 在当前表格行下方插入空行（`C-u` 插上方）或删除当前行并重对齐（表格内亦可用 `M-S-<down>` / `M-S-<up>`）。 |
+| `C-c C-t c / C` | `djot-table-insert-column` / `djot-table-delete-column` | 在当前列右侧插入空列（`C-u` 插左侧）或删除当前列并同步更新分隔行（表格内亦可用 `M-S-<right>` / `M-S-<left>`）。 |
+| `C-c C-c`       | `djot-ctrl-c-ctrl-c`   | 上下文快捷操作：对齐管道表格、脚注引用↔定义双向跳转、切换任务复选框 `[ ]` / `[x]` 或重排有序列表编号。 |
 | `M-RET`         | `djot-meta-return`     | 上下文插入：在列表项后续写同类列表项（任务项续为 `[ ]`，有序项自动递增），在标题行后插入同级新标题。 |
+| `M-S-RET`       | `djot-insert-todo-item` | 在当前列表项后插入未完成任务列表项 `- [ ] `（保留缩进、引用与无序标记符）。 |
 | `C-RET`         | `djot-insert-heading-respect-content` | 在当前章节子树末尾（自动跳过全部子节与内容）插入同级新标题并展开必要折叠。 |
-| `M-<left>` / `M-<right>` | `djot-promote-or-dedent` / `djot-demote-or-indent` | 在标题行升降级（支持 `C-u` 子树）、在列表项反缩进/缩进；正文、表格与代码块内保留 `text-mode` 按词移动。 |
-| `M-S-<left>` / `M-S-<right>` | `djot-promote-subtree-or-dedent` / `djot-demote-subtree-or-indent` | 在标题行一键升降整棵章节子树、在列表项反缩进/缩进；正文与代码块内不拦截。 |
+| `M-<left>` / `M-<right>` | `djot-promote-or-dedent` / `djot-demote-or-indent` | 在标题行升降级（支持 `C-u` 子树）、在列表项反缩进/缩进、在表格行左右交换列（连同对齐分隔符）；正文与代码块内保留 `text-mode` 按词移动。 |
+| `M-S-<left>` / `M-S-<right>` | `djot-promote-subtree-or-dedent` / `djot-demote-subtree-or-indent` | 在标题行一键升降整棵章节子树、在列表项反缩进/缩进、在表格行删列/左插列；正文与代码块内不拦截。 |
 | `C-c <right>` / `C-c <left>` | `djot-indent-item` / `djot-dedent-item` | 缩进/反缩进当前列表项及子项（紧邻兄项时自动补空行以符合 Djot 嵌套规则）。 |
-| `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 上下移动当前章节子树（含前置属性）或同级列表项。                           |
+| `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 上下移动当前章节子树（含前置属性）、同级列表项或管道表格数据行（保护表头与分隔行）。 |
 | `C-c <`         | `djot-promote-heading` | 当前标题升一级；带 `C-u` 连同子树一起升级。                                |
 | `C-c >`         | `djot-demote-heading`  | 当前标题降一级；带 `C-u` 连同子树一起降级。                                |
 | `C-c C-v`       | `djot-render-buffer`   | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。                          |

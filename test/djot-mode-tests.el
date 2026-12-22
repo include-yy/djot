@@ -3516,12 +3516,11 @@
               "|---|---|\n"
               "|1|2|\n")
       (djot-mode)
-      ;; In prose and table, M-<left>/<right> keep text-mode word motion.
-      (dolist (needle '("Plain" "|1|"))
-        (goto-char 1)
-        (search-forward needle)
-        (should (eq (key-binding (kbd "M-<left>")) word-left))
-        (should (eq (key-binding (kbd "M-<right>")) word-right)))
+      ;; In prose, M-<left>/<right> keep text-mode word motion.
+      (goto-char 1)
+      (search-forward "Plain")
+      (should (eq (key-binding (kbd "M-<left>")) word-left))
+      (should (eq (key-binding (kbd "M-<right>")) word-right))
       ;; On a heading, M-<left>/<right> promote/demote and M-RET inserts sibling.
       (goto-char 1)
       (search-forward "## Heading")
@@ -4110,5 +4109,188 @@
       (setq buffer-read-only t)
       (should-error (djot-insert-structure-template "comment")
                     :type 'buffer-read-only))))
+
+(ert-deftest djot-mode-test-table-motion-and-keys ()
+  "Move, insert and delete pipe table rows and columns via Org-style keys."
+  (with-temp-buffer
+    (insert "Prose.\n\n"
+            "| A | B | C |\n"
+            "|:--|---:|:-:|\n"
+            "| 1 | 2 | 3 |\n"
+            "| 4 | 5 | 6 |\n")
+    (djot-mode)
+    ;; Outside tables, M-S-<up>/<down> are not intercepted.
+    (goto-char 1)
+    (should-not (eq (key-binding (kbd "M-S-<up>")) #'djot-table-delete-row))
+    (should-not (eq (key-binding (kbd "M-S-<down>")) #'djot-table-insert-row))
+    ;; On data row 1 ("| 1 | 2 | 3 |"), verify bindings and move row down/up.
+    (search-forward "| 1 |")
+    (goto-char (+ (match-beginning 0) 2))
+    (should (eq (key-binding (kbd "M-<left>")) #'djot-promote-or-dedent))
+    (should (eq (key-binding (kbd "M-<right>")) #'djot-demote-or-indent))
+    (should (eq (key-binding (kbd "M-S-<left>"))
+                #'djot-promote-subtree-or-dedent))
+    (should (eq (key-binding (kbd "M-S-<right>"))
+                #'djot-demote-subtree-or-indent))
+    (should (eq (key-binding (kbd "M-S-<up>")) #'djot-table-delete-row))
+    (should (eq (key-binding (kbd "M-S-<down>")) #'djot-table-insert-row))
+    ;; Cannot cross separator row upward.
+    (should-error (djot-move-up) :type 'user-error)
+    (djot-move-down)
+    (should (string-search "| 4 | 5 | 6 |\n| 1 | 2 | 3 |" (buffer-string)))
+    (should-error (djot-move-down) :type 'user-error)
+    (djot-move-up)
+    (should (string-search "| 1 | 2 | 3 |\n| 4 | 5 | 6 |" (buffer-string)))
+    ;; Move column 0 right and verify alignment separator moves with it.
+    (djot-demote-or-indent)
+    (should (string-search "| B | A | C |\n|--:|:--|:-:|\n| 2 | 1 | 3 |"
+                           (buffer-string)))
+    ;; M-S-<right> inserts a column to the left; M-S-<left> deletes it back.
+    (let ((before (buffer-string)))
+      (setq buffer-undo-list nil)
+      (undo-boundary)
+      (djot-demote-subtree-or-indent)
+      (should (string-search "| B |   | A | C |" (buffer-string)))
+      (djot-promote-subtree-or-dedent)
+      (should (equal (buffer-string) before)))
+    ;; Move column back left and check read-only guard.
+    (djot-promote-or-dedent)
+    (should (string-search "| A | B | C |" (buffer-string)))
+    (setq buffer-read-only t)
+    (should-error (djot-table-move-column-right) :type 'buffer-read-only)))
+
+(ert-deftest djot-mode-test-footnotes-and-ordered-list-dwim ()
+  "Jump and renumber footnotes, renumber ordered lists and insert todo items."
+  (with-temp-buffer
+    (insert "Second[^5] then first[^2] again[^5] named[^note] `[^5]`.\n\n"
+            "```text\n[^5]\n```\n\n"
+            "3. alpha\n"
+            "9. beta\n"
+            "1. gamma\n\n"
+            "[^2]: def two\n\n"
+            "[^5]: def five\n\n"
+            "  - [ ] sub task\n\n"
+            "[^9]: unused\n\n"
+            "[^note]: keep\n")
+    (djot-mode)
+    (should (eq (key-binding (kbd "C-c C-x f")) #'djot-footnote-action))
+    (should (eq (key-binding (kbd "M-S-<return>")) #'djot-insert-todo-item))
+    ;; C-c C-c on footnote ref jumps to definition even when read-only.
+    (setq buffer-read-only t)
+    (goto-char 1)
+    (search-forward "[^2]")
+    (goto-char (match-beginning 0))
+    (djot-ctrl-c-ctrl-c)
+    (should (looking-at-p "\\[\\^2\\]: def two"))
+    ;; C-c C-c on single-ref footnote definition jumps back to ref.
+    (djot-ctrl-c-ctrl-c)
+    (should (looking-at-p "\\[\\^2\\]"))
+    ;; Multi-ref footnote definition prompts via completing-read.
+    (goto-char 1)
+    (search-forward "[^5]:")
+    (goto-char (match-beginning 0))
+    (let ((called nil))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_p cands &rest _)
+                   (setq called (length cands))
+                   (caar cands))))
+        (djot-footnote-action)
+        (should (= called 2))
+        (should (looking-at-p "\\[\\^5\\]"))))
+    ;; Unreferenced footnote definition signals user-error.
+    (goto-char 1)
+    (search-forward "[^9]:")
+    (goto-char (match-beginning 0))
+    (should-error (djot-ctrl-c-ctrl-c) :type 'user-error)
+    (setq buffer-read-only nil)
+    ;; Task checkbox inside footnote definition still toggles via C-c C-c.
+    (goto-char 1)
+    (search-forward "- [ ] sub task")
+    (djot-ctrl-c-ctrl-c)
+    (should (string-search "- [x] sub task" (buffer-string)))
+    ;; M-S-RET inserts an unchecked task item matching current bullet/indent.
+    (djot-insert-todo-item)
+    (insert "second task")
+    (should (string-search "  - [x] sub task\n  - [ ] second task"
+                           (buffer-string)))
+    ;; C-c C-c on ordered list renumbers preserving first item's start value.
+    (goto-char 1)
+    (search-forward "9. beta")
+    (djot-ctrl-c-ctrl-c)
+    (should (string-search "3. alpha\n4. beta\n5. gamma" (buffer-string)))
+    ;; Prefix argument resets starting number.
+    (djot-renumber-list 1)
+    (should (string-search "1. alpha\n2. beta\n3. gamma" (buffer-string)))
+    ;; C-u C-c C-x f renumbers numeric footnotes by first-reference order,
+    ;; preserving named footnotes and code literals, with single-step undo.
+    (let ((before (buffer-string)))
+      (setq buffer-undo-list nil)
+      (undo-boundary)
+      (djot-footnote-action '(4))
+      (should (string-search
+               "Second[^1] then first[^2] again[^1] named[^note] `[^5]`."
+               (buffer-string)))
+      (should (string-search "```text\n[^5]\n```" (buffer-string)))
+      (should (string-search "[^1]: def five" (buffer-string)))
+      (should (string-search "[^2]: def two" (buffer-string)))
+      (should (string-search "[^3]: unused" (buffer-string)))
+      (should (string-search "[^note]: keep" (buffer-string)))
+      (undo-boundary)
+      (undo)
+      (should (equal (buffer-string) before)))))
+
+(ert-deftest djot-mode-test-link-completion-and-extra-styles ()
+  "Support #id/[ref] link completion, clipboard URLs, and sup/sub/span styles."
+  (with-temp-buffer
+    (insert "{#intro}\n# Intro\n\n[guide]: https://djot.net\n\n"
+            "[^1]: note\n\nword")
+    (djot-mode)
+    (should (eq (key-binding (kbd "C-c C-s ^")) #'djot-toggle-superscript))
+    (should (eq (key-binding (kbd "C-c C-s ~")) #'djot-toggle-subscript))
+    (should (eq (key-binding (kbd "C-c C-s s")) #'djot-toggle-span))
+    ;; Completion candidates include #id and [ref], excluding [^1].
+    (let ((cands (djot--link-url-candidates)))
+      (should (member "#intro" cands))
+      (should (member "[guide]" cands))
+      (should-not (member "[^1]" cands)))
+    ;; Clipboard URL detection picks HTTP(S) URLs and ignores plain text.
+    (let ((kill-ring '("  https://example.org/post  ")))
+      (should (equal (djot--clipboard-url) "https://example.org/post")))
+    (let ((kill-ring '("not a url")))
+      (should-not (djot--clipboard-url)))
+    ;; Reference syntax [guide] and fragment #intro formatting.
+    (goto-char (point-max))
+    (insert "\n")
+    (djot-insert-link "[guide]" "Docs")
+    (should (string-suffix-p "[Docs][guide]" (buffer-string)))
+    (insert " ")
+    (djot-insert-link "#intro" "Top")
+    (should (string-suffix-p "[Top](#intro)" (buffer-string)))
+    ;; Superscript, subscript and span toggle on active region.
+    (let ((transient-mark-mode t))
+      (goto-char 1)
+      (search-forward "word")
+      (push-mark (match-beginning 0) t t)
+      (djot-toggle-superscript)
+      (should (string-search "^word^" (buffer-string)))
+      (search-backward "^word^")
+      (push-mark (match-beginning 0) t t)
+      (goto-char (match-end 0))
+      (djot-toggle-superscript)
+      (should-not (string-search "^word^" (buffer-string)))
+      (search-backward "word")
+      (push-mark (match-beginning 0) t t)
+      (goto-char (match-end 0))
+      (djot-toggle-subscript)
+      (should (string-search "~word~" (buffer-string)))
+      (search-backward "~word~")
+      (push-mark (match-beginning 0) t t)
+      (goto-char (match-end 0))
+      (djot-toggle-subscript)
+      (search-backward "word")
+      (push-mark (match-beginning 0) t t)
+      (goto-char (match-end 0))
+      (djot-toggle-span)
+      (should (string-search "[word]{}" (buffer-string))))))
 
 ;;; djot-mode-tests.el ends here
