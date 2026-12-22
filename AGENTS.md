@@ -4,7 +4,7 @@
 
 1. 先看 `git status --short --branch` 和 `git log -3 --oneline`，区分已有改动与本次工作，保留用户未提交的文件。
 2. 读[当前开发清单](docs/roadmap3.md)的“下一项”与验收条件。用户说“继续”时按清单一次推进一项；用户另有指定时按当次要求做。
-3. 改公开接口前看 [README](README.md)，改解析器或缓存前看[维护者架构指南](docs/architecture.md)；追查历史时从[历史索引](docs/history/README.md)进入，区分原始记录、实测行为与动机推断。
+3. 改公开接口前看 [README](README.md)，初读解析器看[源码阅读指南](docs/reading-djot.md)，改解析器或缓存前看[架构指南](docs/architecture.md)。追查历史时从[历史索引](docs/history/README.md)进入，区分原始记录、实测行为与动机推断。
 
 ## 目录约定
 

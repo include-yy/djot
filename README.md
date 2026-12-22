@@ -6,7 +6,7 @@
 
 - **快速入口**：[安装](#安装) · [公开接口](#公开接口) · [运行测试与基准](#运行测试与基准)
 - **规范与兼容**：[规范快照](spec/README.md) · [补漏规范](spec/clarifications.md) · [章节与测试对应表](spec/conformance.md)
-- **架构与历史**：[维护者架构指南](docs/architecture.md) · [演进历史与性能研究](docs/history/README.md)
+- **架构与历史**　[djot.el 源码阅读指南](docs/reading-djot.md) · [维护者架构指南](docs/architecture.md) · [演进历史与性能研究](docs/history/README.md)
 - **变更与计划**：[更新日志](CHANGELOG.md) · [开发清单（Roadmap 3）](docs/roadmap3.md)
 
 ## 特性概览
