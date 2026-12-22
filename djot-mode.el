@@ -2450,10 +2450,10 @@ return after a jump.  Widen if the destination is outside narrowing."
       (user-error "Unsupported link scheme"))
      (t (djot--follow-file target)))))
 
-(defun djot--xref-definitions-table ()
-  "Return a hash table mapping definition identifiers to buffer positions.
-Keys are normalized link labels, `[^name]' for footnotes, and `#id' for
-heading anchors, following the parser's effective definition rules."
+(defun djot--xref-definitions-table (&optional links-only)
+  "Map definition identifiers to buffer positions.
+With LINKS-ONLY, include just link labels and implicit heading aliases.
+Otherwise also add footnotes as `[^name]' and heading anchors as `#id'."
   (let* ((locations (make-hash-table :test #'eq))
          (ctx (djot--scan-document
                :on-def (lambda (table key source offset)
@@ -2474,16 +2474,18 @@ heading anchors, following the parser's effective definition rules."
       (maphash (lambda (k pos)
                  (when (integerp pos) (puthash k pos defs)))
                links-map))
-    (when-let* ((notes (gethash (djot--ctx-footnotes ctx) locations)))
-      (maphash (lambda (k pos)
-                 (when (integerp pos)
-                   (puthash (concat "[^" k "]") pos defs)))
-               notes))
-    (when heads
-      (maphash (lambda (k pos)
-                 (when (integerp pos)
-                   (puthash (concat "#" k) pos defs)))
-               heads))
+    ;; A reference label such as #A must keep its own definition.
+    (unless links-only
+      (when-let* ((notes (gethash (djot--ctx-footnotes ctx) locations)))
+        (maphash (lambda (k pos)
+                   (when (integerp pos)
+                     (puthash (concat "[^" k "]") pos defs)))
+                 notes))
+      (when heads
+        (maphash (lambda (k pos)
+                   (when (integerp pos)
+                     (puthash (concat "#" k) pos defs)))
+                 heads)))
     defs))
 
 (defun djot--definition-at-point (node)
@@ -2526,11 +2528,11 @@ NODE is a source-path entry of type `link-definition',
 (defun djot--xref-event-url (ev)
   "Return the effective link or image destination URL of opener event EV."
   (when (and (eq (car ev) 'start) (memq (cadr ev) '(link image)))
-    (let ((meta (nth 2 ev)))
-      (if (eq (cadr ev) 'image)
-          (plist-get meta :src)
-        (or (cdr (assoc "href" (plist-get meta :attrs)))
-            (plist-get meta :href))))))
+    (let* ((meta (nth 2 ev))
+           (image (eq (cadr ev) 'image))
+           (key (if image "src" "href")))
+      (or (cdr (assoc key (plist-get meta :attrs)))
+          (plist-get meta (if image :src :href))))))
 
 (defun djot--xref-inline-name (type text beg end from to ctx)
   "Read an autolink or reference name from an inline observer callback.
@@ -2719,22 +2721,29 @@ continuation or an escaped table cell."
     (sort keys #'string<)))
 
 (defun djot--xref-lookup-name (identifier)
-  "Resolve plain IDENTIFIER string against definitions in the current buffer."
-  (pcase-let* ((defs (djot--xref-definitions-table))
-               (`(,mode . ,want) (djot--xref-ref-mode identifier))
-               (norm (pcase mode
-                       ('footnote (concat "[^" want "]"))
-                       ('anchor (concat "#" want))
-                       (_ want)))
-               (pos (or (gethash identifier defs) (gethash norm defs))))
-    (if pos
-        (list (djot--xref-make-local (current-buffer) pos))
-      (djot--xref-resolve-file identifier))))
+  "Resolve IDENTIFIER by kind when no source position is needed or usable."
+  (pcase-let* ((`(,mode . ,want) (djot--xref-ref-mode identifier))
+               (kind (get-text-property 0 'djot--xref-kind identifier))
+               (pos (pcase mode
+                      ('anchor (djot--link-at-point want))
+                      ('footnote
+                       (gethash (concat "[^" want "]")
+                                (djot--xref-definitions-table)))
+                      ('link
+                       (gethash want (djot--xref-definitions-table
+                                      (eq kind 'reference)))))))
+    (cond
+     (pos (list (djot--xref-make-local (current-buffer) pos)))
+     ;; Only a direct URL or an untyped name may denote a file.
+     ((or (eq mode 'url) (and (eq mode 'link) (not kind)))
+      (djot--xref-resolve-file (substring-no-properties identifier))))))
 
 (cl-defmethod xref-backend-definitions ((_backend (eql djot)) identifier)
   "Find the Djot definition or anchor corresponding to IDENTIFIER."
-  (let ((ctx (get-text-property 0 'djot--xref identifier)))
-    (if (and ctx
+  (let ((ctx (get-text-property 0 'djot--xref identifier))
+        (kind (get-text-property 0 'djot--xref-kind identifier)))
+    ;; An inline identifier already includes any href or src override.
+    (if (and ctx (not (eq kind 'inline))
              (eq (car ctx) (current-buffer))
              (eq (nth 2 ctx) (buffer-chars-modified-tick)))
         (let ((target (save-excursion

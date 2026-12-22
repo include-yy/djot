@@ -147,6 +147,7 @@ python3 -B test/release.py
 - `[read *this*][guide]`、`[guide][]` 与 `[^note]` 支持在引用与有效定义间双向跳转。
 - `M-?`（`xref-find-references`）可从链接定义、脚注定义标记、标题或任意引用处反查全文所有引用点（含折叠格式化引用、隐式标题引用与未引用脚注内的引用，自动跳过代码块）。
   从链接处反查会区分参考式引用名、直接目标和标题锚点，支持带括号或跨行的地址和自动邮箱链接。
+  `xref` 使用行内链接和图片生效的 `href` 与 `src`。地址与引用名同名时，编辑后再跳转仍按原类型定位。
 - 标题引用与页内锚点（如 `[intro](#Introduction)`）会跳转到目标标题的 `#` 处，必要时自动展开折叠或解除缩窄。
 - `http`/`https`/`mailto` 链接交由 Emacs `browse-url` 打开；本地路径打开对应文件，支持 `notes.dj#Introduction` 跨文件定位到目标标题。
 - `M-,`（`xref-go-back`）可逐级退回位置（不恢复先前的折叠或缩窄；外部浏览器跳转不计入 Emacs 跳转栈）。
@@ -434,7 +435,7 @@ python3 -B test/ci.py
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 48 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 36 项），
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 493 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 496 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 

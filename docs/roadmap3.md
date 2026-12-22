@@ -543,21 +543,21 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M2 补全与代码块语言联动（CAPF 与 `major-mode-remap`）（2026-12-21）**
-  - **CAPF 补全**（[djot--completion-at-point](../djot-mode.el#L2994)）：在 `djot-mode` 局部注册
+  - **CAPF 补全**（[djot--completion-at-point](../djot-mode.el#L3003)）：在 `djot-mode` 局部注册
     `completion-at-point-functions`（`:exclusive 'no`，切换/关闭时清理），借助 `djot-source-path-at-point`
     跳过原始块、代码块正文、行内代码、数学与注释；在围栏开启行补全 `djot-code-block-mode-alist` 语言名（附重映射后模式名），
     在 `][`、`[^`、`](#` 处复用 `djot--xref-definitions-table` 补全链接定义/标题别名、脚注名与文内锚点 ID（附目标摘要，缩窄下自动放宽读取全文定义）。
   - **代码块语言联动**（[djot--code-block-modes](../djot-mode.el#L795)）：接入 `major-mode-remap`
     （`major-mode-remap-alist` / `major-mode-remap-defaults`）自动支持 `*-ts-mode`，并在 `-ts-mode` 缺少
     Tree-sitter grammar（无 `treesit-parser-list` 且无 `font-lock-defaults`）或初始化异常时首次着色即安全回退原基础模式。
-  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L2406)），同步
+  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L2477)），同步
     [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 426 项 ERT、
     14,500 份冻结语料零回退、97 份 Markdown 零断链、222 文件纯 LF），Emacs 32 双轨主模式测试与严格编译全绿，
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M3 行内/块级编辑辅助与结构化缩进（2026-12-21）**
-  - **格式包裹与模板插入**：在 [djot-mode.el](../djot-mode.el#L3258) 新增 `djot-style-map`（`C-c C-s`）与
+  - **格式包裹与模板插入**：在 [djot-mode.el](../djot-mode.el#L3267) 新增 `djot-style-map`（`C-c C-s`）与
     `C-c C-l`，复用 `djot-source-path-at-point` 与 `atomic-change-group` 提供 `*strong*`、`_emph_`、`` `code` ``
     （自动选择安全反引号长度并按规范加/去边界空格）、`{=mark=}`、`{-del-}`、`{+ins+}` 与 `[text](url)` 的一键包裹/切换；
     新增 `djot-insert-link`、`djot-insert-footnote`（自动最小编号、按需追加文末定义并压入 `xref` 返回栈）与
@@ -566,15 +566,15 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
     （`C-c <right>` / `C-c <left>`，紧邻兄项自动补空行以符合 Djot 子列表规则，保留引用前缀）、
     `djot-move-subtree-up` / `down`（连同前置属性与子章节一起移动并在可能合并相邻同级标题时补空行）、
     `djot-move-item-up` / `down`、上下文分派的 `djot-move-up` / `down`（`M-<up>` / `M-<down>`，不覆盖 `M-<left>/<right>` 词移动），
-    以及缓冲局部 `indent-line-function`（[djot--indent-line](../djot-mode.el#L4389)）对齐列表与引用续行并保护代码块、表格与标题。
-  - **本地验收**：新增 5 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L2571)），覆盖选区、单步撤销、缩窄、
+    以及缓冲局部 `indent-line-function`（[djot--indent-line](../djot-mode.el#L4398)）对齐列表与引用续行并保护代码块、表格与标题。
+  - **本地验收**：新增 5 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L2642)），覆盖选区、单步撤销、缩窄、
     只读与边界守卫；同步更新 [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 431 项 ERT、
     14,500 份冻结语料零回退、97 份 Markdown 零断链、222 文件纯 LF），Emacs 32 双轨主模式测试与严格编译全绿，
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M4 管道表格编辑辅助（2026-12-21）**
-  - **列宽自动对齐**：在 [djot-mode.el](../djot-mode.el#L4669) 复用 `djot-source-path-at-point`、`djot--table-code-end`、
+  - **列宽自动对齐**：在 [djot-mode.el](../djot-mode.el#L4678) 复用 `djot-source-path-at-point`、`djot--table-code-end`、
     `djot--table-separator-alignments` 与 `djot--slice-table-cell` 解析管道表格行，新增 `djot-table-map`（`C-c C-t`）与
     `djot-table-align`（`C-c C-t a`），按 `string-width` 对齐 ASCII/CJK 宽字符列与无前导空格的合法 Djot 分隔行（支持
     `default`/`left`/`right`/`center`），保护 `\|`、行内代码竖线、尾转义空格、前置属性、尾题注与引用/列表前缀。
@@ -583,20 +583,20 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
     末格自动追加新行，只读缓冲下仍支持导航；新增 `djot-table-insert-row`（`C-c C-t r`，`C-u` 插上方）、`djot-table-delete-row`
     （`C-c C-t R`）、`djot-table-insert-column`（`C-c C-t c`，`C-u` 插左侧）与 `djot-table-delete-column`（`C-c C-t C`），
     单步 `atomic-change-group` 撤销并拒绝删除最后一行/最后一列。
-  - **本地验收**：新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L3042)），同步更新
+  - **本地验收**：新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L3113)），同步更新
     [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 434 项 ERT、
     14,500 份冻结语料零回退、97 份 Markdown 零断链、222 文件纯 LF），Emacs 32 双轨主模式测试与严格编译全绿，
     四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M5 代码块专用编辑缓冲（`C-c '`）（2026-12-21）**
-  - **独立语言编辑缓冲**：在 [djot-mode.el](../djot-mode.el#L5231) 新增 `djot-edit-code-block`（`C-c '`）与
+  - **独立语言编辑缓冲**：在 [djot-mode.el](../djot-mode.el#L5240) 新增 `djot-edit-code-block`（`C-c '`）与
     `djot-src-edit-mode`（`C-c '` / `C-c C-c` 写回并关闭、`C-x C-s` 写回并继续编辑、`C-c C-k` 放弃退出）。
     复用 `djot-source-path-at-point` 与 `djot--code-block-modes` 识别围栏代码块及 `=html` 等原始块，支持 `major-mode-remap`
     与 `-ts-mode` 缺失 grammar 回退，同一块重复进入复用已有缓冲并保持相对光标位置。
   - **容器还原与安全写回**：剥离并按原样还原外层 `>` 引用与围栏缩进（引用内空行写出无尾空格的 `>`），支持空代码块与文末未闭合围栏；
     正文出现更长围栏符时自动原子加宽外层围栏；通过源修改计数拦截并发修改避免覆盖并保留编辑缓冲，切换主模式或关闭缓冲时自动清理覆盖层与标记。
-  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L3306)），同步更新
+  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L3377)），同步更新
     [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 436 项 ERT、
     14,500 份冻结语料零回退、97 份 Markdown 零断链、222 文件纯 LF），Emacs 32 双轨主模式测试与严格编译全绿，
@@ -616,7 +616,7 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
     - `M-<left>` / `M-<right>` 通过条件 `:filter` 绑定到 `djot-promote-or-dedent` / `djot-demote-or-indent`
       （标题行升降级、列表项反缩进/缩进，正文/表格/代码块保留 `text-mode` 词移动）；
     - `M-RET` 升级为 `djot-meta-return`（列表项沿用插入新项，标题行插入同级新标题并展开折叠）。
-  - **本地验收**：新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L3711)），同步更新
+  - **本地验收**：新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L3782)），同步更新
     [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 441 项 ERT、
     14,500 份冻结语料零回退、97 份 Markdown 零断链、222 文件纯 LF），Emacs 32 双轨主模式测试（82/82）与严格编译全绿，
@@ -634,7 +634,7 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
     与 `djot--font-lock-match` 协同，在普通正文按 `'djot-conceal` 常数时间零解析返回，光标进入可隐藏元素时
     复用 `djot-source-path-at-point` 按嵌套祖先路径差量显露与恢复标记；在展开态编辑时防闪烁，离开或切换主模式/关闭缓冲时彻底清理，
     支持只读缓冲、缩窄且不污染修改状态与撤销栈。
-  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4004)），同步更新
+  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4075)），同步更新
     [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 445 项 ERT、
     14,500 份冻结语料零回退、97 份 Markdown / 2,593 条链接零错误、222 文件纯 LF），Emacs 32 双轨主模式测试
@@ -651,51 +651,51 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
   - **子树操作**：新增 [djot-narrow-to-subtree](../djot-mode.el#L2335)（`C-x n s`）、`djot-mark-subtree`
     （`C-c @`，包含前置属性）、[djot-insert-heading-respect-content](../djot-mode.el#L2353)（`C-<return>`，
     在当前节末尾插入同级新标题并展开必要折叠、支持单步撤销），以及条件 `:filter` 绑定的 `M-S-<left>` / `M-S-<right>`
-    （[djot-promote-subtree-or-dedent](../djot-mode.el#L5843) / `djot-demote-subtree-or-indent`，正文不拦截）。
-  - **结构块模板**：新增 `djot-structure-template-alist` 与 [djot-insert-structure-template](../djot-mode.el#L3756)
+    （[djot-promote-subtree-or-dedent](../djot-mode.el#L5852) / `djot-demote-subtree-or-indent`，正文不拦截）。
+  - **结构块模板**：新增 `djot-structure-template-alist` 与 [djot-insert-structure-template](../djot-mode.el#L3765)
     （`C-c C-,`），支持单键插入或包裹选区为围栏代码块（`s`）、fenced div `:::`（`d`，自动加长防内层冒号冲突）、
     引用块 `>`（`q`，空行写无尾空格 `>`）、原始 HTML 块 `=html`（`h`）、注释块 `{% %}`（`c`）与管道表格骨架（`t`）。
-  - **本地验收**：更新方案 A 键位断言并新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4342)），
+  - **本地验收**：更新方案 A 键位断言并新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4413)），
     同步更新 [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 448 项 ERT、
     14,500 份冻结语料零回退、97 份 Markdown / 2,609 条链接零错误、222 文件纯 LF），Emacs 32 双轨主模式测试
     （88/88）与严格编译全绿，四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M9 表格方向键、上下文 `C-c C-c` 深化与链接/脚注工作流（2026-12-22）**
-  - **表格方向键对齐**：在 [djot-mode.el](../djot-mode.el#L5015) 新增 `djot-table-move-row-up`/`down` 与
-    [djot-table-move-column-left](../djot-mode.el#L5048)/`right`（同步移动分隔行对齐冒号并保护分隔行），
+  - **表格方向键对齐**：在 [djot-mode.el](../djot-mode.el#L5024) 新增 `djot-table-move-row-up`/`down` 与
+    [djot-table-move-column-left](../djot-mode.el#L5057)/`right`（同步移动分隔行对齐冒号并保护分隔行），
     通过条件 `:filter` 将表格行上的 `M-<left>/<right>`、`M-<up>/<down>`、`M-S-<left>/<right>` 与 `M-S-<up>/<down>`
     分别映射到换列、换行、删/左插列与删/插行，非表格行保持原有行为不变。
   - **`C-c C-c`、列表与脚注 DWIM**：
-    - [djot-ctrl-c-ctrl-c](../djot-mode.el#L5922)（`C-c C-c`）按“表格对齐 → 脚注引用跳定义 → 任务复选框 → 有序列表重排 →
+    - [djot-ctrl-c-ctrl-c](../djot-mode.el#L5931)（`C-c C-c`）按“表格对齐 → 脚注引用跳定义 → 任务复选框 → 有序列表重排 →
       脚注定义跳回引用”分派（只读缓冲仍可跳转脚注）；
-    - 新增 [djot-renumber-list](../djot-mode.el#L4530)（保留首项起始编号，支持数字与单字母，前缀可重置）、
-      [djot-insert-todo-item](../djot-mode.el#L4510)（`M-S-<return>` 插入 `- [ ] ` 任务项）、
-      [djot-footnote-action](../djot-mode.el#L3615)（`C-c C-x f` 正文插入/双向跳转/`C-u` 按序重排）与
-      [djot-renumber-footnotes](../djot-mode.el#L3577)（解析器驱动重排纯数字脚注，保留命名脚注与代码字面量，单步撤销）。
-  - **链接与行内格式增强**：[djot-insert-link](../djot-mode.el#L3381)（`C-c C-l`）升级为支持 `#id` 与 `[ref]`
+    - 新增 [djot-renumber-list](../djot-mode.el#L4539)（保留首项起始编号，支持数字与单字母，前缀可重置）、
+      [djot-insert-todo-item](../djot-mode.el#L4519)（`M-S-<return>` 插入 `- [ ] ` 任务项）、
+      [djot-footnote-action](../djot-mode.el#L3624)（`C-c C-x f` 正文插入/双向跳转/`C-u` 按序重排）与
+      [djot-renumber-footnotes](../djot-mode.el#L3586)（解析器驱动重排纯数字脚注，保留命名脚注与代码字面量，单步撤销）。
+  - **链接与行内格式增强**：[djot-insert-link](../djot-mode.el#L3390)（`C-c C-l`）升级为支持 `#id` 与 `[ref]`
     补全及剪贴板 HTTP(S) URL 默认值；`djot-style-map`（`C-c C-s`）补齐 `^`（`^sup^`）、`~`（`~sub~`）与 `s`（`[span]{}`）。
-  - **本地验收**：新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4548)），同步更新
+  - **本地验收**：新增 3 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4619)），同步更新
     [README.md](../README.md)、[architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)。
     Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各 451 项 ERT、
     14,500 份冻结语料零回退、97 份 Markdown / 2,625 条链接零错误、222 文件纯 LF），Emacs 32 双轨主模式测试
     （91/91）与严格编译全绿，四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。
 
 - [x] **M10 本地图片内联预览与 `C-c C-x` 视图前缀**（2026-12-22 完成）
-  - **本地图片内联预览**：在 [djot-mode.el](../djot-mode.el#L5748) 新增 `djot-toggle-inline-images`（`C-c C-x C-v`，
+  - **本地图片内联预览**：在 [djot-mode.el](../djot-mode.el#L5757) 新增 `djot-toggle-inline-images`（`C-c C-x C-v`，
     正前缀 `C-u` 强制刷新重载磁盘图片）、`djot-inline-image-max-width`（默认 `nil` 按窗口像素宽度自适应缩小，
     支持正整数与 `'original`）及 `djot-startup-with-inline-images`（默认 `nil`）。复用 `djot--edit-refresh` 与
     `djot--map-source-blocks`（不消费 Font Lock 专用 `djot--edit-take-damage`）定位真实 `image` 节点（跳过代码块、
     原始块、行内代码、注释、远程 URL 与缺失文件），单行行内/显式引用图片走局部提取与惰性 Pass 1 链接表，
-    隐式引用与跨行图片按需经 [djot--image-doc-targets](../djot-mode.el#L5478) 读取解析器 `on-ref` 最终 `:src`；
+    隐式引用与跨行图片按需经 [djot--image-doc-targets](../djot-mode.el#L5487) 读取解析器 `on-ref` 最终 `:src`；
     通过内置 `create-image` 与专属 `djot-image` overlay 原地显示本地相对/绝对/百分号编码路径图片（含 `![](./2.png)`
-    空标签），刷新时原地复用未变 overlay，编辑通过局部 `after-change-functions`（[djot--image-after-change](../djot-mode.el#L5706)）
+    空标签），刷新时原地复用未变 overlay，编辑通过局部 `after-change-functions`（[djot--image-after-change](../djot-mode.el#L5715)）
     合并至短缓冲局部 idle timer 局部刷新；支持只读与缩窄缓冲、非图形环境优雅降级，离开模式或关闭缓冲时由
     `djot--mode-cleanup` 彻底清理。
   - **视图前缀统一**：将 `djot-toggle-markup-hiding` 绑定至 `C-c C-x C-m`，与 `C-c C-x C-v`、`C-c C-x f` 共同构成
     Org 风格的 `C-c C-x` 扩展前缀，同步更新 `djot-mode` 帮助说明。
-  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4812)、
-    [L4377](../test/djot-mode-tests.el#L4964)），同步更新 [README.md](../README.md)、[architecture.md](architecture.md)
+  - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4883)、
+    [L4377](../test/djot-mode-tests.el#L5035)），同步更新 [README.md](../README.md)、[architecture.md](architecture.md)
     与 [CHANGELOG.md](../CHANGELOG.md)。Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各
     453 项 ERT、14,500 份冻结语料零回退、97 份 Markdown 本地链接零错误、222 文件纯 LF），Emacs 32 双轨主模式测试
     （93/93）与严格编译全绿，四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。

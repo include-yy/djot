@@ -2233,6 +2233,77 @@
                         (xref-backend-references 'djot id))
                        (cdr case)))))))
 
+(ert-deftest djot-mode-test-xref-target-overrides ()
+  "Use explicit lowercase destinations for both references and file lookup."
+  (dolist (case '(("![x](a.png){src=\"b.png\"}" "![y](b.png)" "![z](a.png)")
+                  ("[x](a.png){href=\"b.png\"}" "[y](b.png)" "[z](a.png)")))
+    (with-temp-buffer
+      (insert (mapconcat #'identity case "\n"))
+      (djot-mode)
+      (let ((xy (list 1 (+ 2 (length (car case)))))
+            (z (+ 3 (length (car case)) (length (cadr case))))
+            files)
+        (cl-letf (((symbol-function 'djot--xref-resolve-file)
+                   (lambda (file) (push file files) nil)))
+          (dolist (pos xy)
+            (goto-char pos)
+            (let ((id (xref-backend-identifier-at-point 'djot)))
+              (should (equal id "b.png"))
+              (should (equal (djot--xref-references id) xy))
+              (xref-backend-definitions 'djot id)))
+          (should (equal files '("b.png" "b.png")))
+          (should (equal (djot--xref-references "a.png") (list z))))))))
+
+(ert-deftest djot-mode-test-xref-stale-direct-target ()
+  "A stale URL stays a URL in the original buffer and in other buffers."
+  (with-temp-buffer
+    (insert "[direct](target) [named][target]\n\n[target]: /u\n")
+    (djot-mode)
+    (goto-char 2)
+    (let ((id (xref-backend-identifier-at-point 'djot)) files)
+      (cl-letf (((symbol-function 'djot--xref-resolve-file)
+                 (lambda (file) (push file files) nil)))
+        (should-not (xref-backend-definitions 'djot id))
+        (goto-char (point-max))
+        (insert "changed\n")
+        (should-not (xref-backend-definitions 'djot id))
+        (with-temp-buffer
+          (insert "[target]: /other\n")
+          (djot-mode)
+          (should-not (xref-backend-definitions 'djot id))
+          (should (equal (djot-mode-test--xref-positions
+                          (xref-backend-definitions 'djot "target"))
+                         '(1))))
+        (should (equal files '("target" "target" "target")))))))
+
+(ert-deftest djot-mode-test-xref-stale-reference-key ()
+  "Retain the reference namespace even when its label resembles an anchor."
+  (with-temp-buffer
+    (insert "# A\n\n[x][#A] [y](#A)\n\n[#A]: /url\n")
+    (djot-mode)
+    (cl-labels ((lookup (id)
+                  (djot-mode-test--xref-positions
+                   (xref-backend-definitions 'djot id))))
+      (goto-char 6)
+      (let ((key (xref-backend-identifier-at-point 'djot)))
+        (should (equal (lookup key) '(23)))
+        (goto-char 23)
+        (should (equal (lookup (xref-backend-identifier-at-point 'djot))
+                       '(23)))
+        (insert "extra\n\n")
+        (should (equal (lookup key) '(30)))
+        (should (equal (lookup "#A") '(1)))
+        (with-temp-buffer
+          (insert "# A\n")
+          (djot-mode)
+          (should-not (lookup key))
+          (should (equal (lookup "#A") '(1))))
+        (with-temp-buffer
+          (insert "[#A]: /other\n")
+          (djot-mode)
+          (should (equal (lookup key) '(1)))
+          (should-not (lookup "#A")))))))
+
 (ert-deftest djot-mode-test-heading-breadcrumbs ()
   "Report nested section paths via add-log and which-function."
   (require 'add-log)
