@@ -261,7 +261,7 @@
              (when (hash-table-p table)
                (puthash table (cons key (gethash table writes)) writes)))))
          (parser (djot--make-parser doc nil observer))
-         (links (djot--ctx-links (djot--parser-ctx parser)))
+         (links (djot--ctx-links (djot-parser--ctx parser)))
          (initial (hash-table-count links))
          (counts (make-hash-table :test #'equal))
          (notes (make-hash-table :test #'equal))

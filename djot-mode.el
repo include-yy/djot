@@ -512,7 +512,7 @@ with UNUSED-OBSERVER (or the primary observer)."
         (let* ((case-fold-search nil)
                (obs (djot--make-observer on-block on-inline on-def on-ref))
                (parser (djot--edit-parser (point-min) (point-max) obs))
-               (ctx (djot--parser-ctx parser))
+               (ctx (djot-parser--ctx parser))
                ev)
           (when init-ctx
             (funcall init-ctx ctx))
@@ -1890,7 +1890,7 @@ DELTA is the change to LEFT's level relative to RIGHT's level."
     (goto-char beg)
     ;; A continuation may omit the prefix or start with literal #tag.
     (mapc (lambda (line)
-            (when (djot--heading-match line)
+            (when (djot--heading-bounds line 0 (length line))
               (let ((start (+ (point) (djot--first-nonblank-pos line))))
                 (push (cons (+ start depth -1) (and (> delta 0) "#")) edits)))
             (forward-line 1))

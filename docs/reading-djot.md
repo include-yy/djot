@@ -48,17 +48,17 @@ Elisp 表达式。把光标放在右括号之后，按 `C-j` 查看值。若源�
 
 | 动作 | 从这里读 | 要找的答案 |
 |---|---|---|
-| 创建 | [`djot-parser-create`](../djot.el#L4620) → [`djot--make-parser`](../djot.el#L4604) → [`djot--block-parse`](../djot.el#L2513) | 第一次拉取之前已经做了什么？ |
-| 拉取 | [`djot-parser-next`](../djot.el#L4629) → [`djot--pstate-next`](../djot.el#L4577) → [`djot--parser-refill`](../djot.el#L4555) | 返回一个事件需要展开多少内容？ |
-| 收集 | [`djot-parse`](../djot.el#L4636) → [`djot--parse-blocks`](../djot.el#L4484) → [`djot--emit-ir-range`](../djot.el#L2811) | 一次性解析和逐条拉取在哪里共用代码？ |
+| 创建 | [`djot-parser-create`](../djot.el#L4606) → [`djot--make-parser`](../djot.el#L4590) → [`djot--block-parse`](../djot.el#L2505) | 第一次拉取之前已经做了什么？ |
+| 拉取 | [`djot-parser-next`](../djot.el#L4615) → [`djot--pstate-next`](../djot.el#L4563) → [`djot--parser-refill`](../djot.el#L4541) | 返回一个事件需要展开多少内容？ |
+| 收集 | [`djot-parse`](../djot.el#L4622) → [`djot--parse-blocks`](../djot.el#L4470) → [`djot--emit-ir-range`](../djot.el#L2803) | 一次性解析和逐条拉取在哪里共用代码？ |
 
-`djot-parser-create` 返回一个可调用的闭包，类型是 [`djot-parser`](../djot.el#L4414)。`oclosure` 为这个闭包声明了三个字段，
+`djot-parser-create` 返回一个可调用的闭包，类型是 [`djot-parser`](../djot.el#L4406)。`oclosure` 为这个闭包声明了三个字段，
 `blocks` 保存正文块，`ctx` 保存文档上下文，`state` 保存本次读取的进度。`djot-parser-next` 的函数体只有 `(funcall parser)`，
 所以上面两种写法推进的是同一个游标。传入的源串可能被借用，游标耗尽前请保持它不变。
 
 ## 第一遍　把文档变成可跳过的块
 
-先看 [`djot--block-parse`](../djot.el#L2513) 的最后一行 `(cons blocks ctx)`。`blocks` 是按源文顺序排列的
+先看 [`djot--block-parse`](../djot.el#L2505) 的最后一行 `(cons blocks ctx)`。`blocks` 是按源文顺序排列的
 块级中间表示（IR）向量，`ctx` 是这篇文档的解析上下文。前者告诉第二遍去哪里读，
 后者保存链接、脚注和已占用的 ID。创建游标时，第一遍就已经扫过全文。
 
@@ -71,7 +71,7 @@ Elisp 表达式。把光标放在右括号之后，按 `C-j` 查看值。若源�
           blocks))
 ```
 
-对照 [`djot--ir`](../djot.el#L1135) 里的字段读结果。这个结构用 `cl-defstruct` 的 `:type vector` 表示。
+对照 [`djot--ir`](../djot.el#L1127) 里的字段读结果。这个结构用 `cl-defstruct` 的 `:type vector` 表示。
 在调试器中会看到一排向量。用 `djot--ir-kind` 等访问器读字段，就不用记槽位的次序。
 表中原文区间按从 0 开始的**字符偏移**计算，右端不包含在内。
 这篇文档含末尾 LF，共 55 个字符、69 个 UTF-8 字节。把字节数当下标，读到第一个“茶”之后就会错位。
@@ -91,7 +91,7 @@ Elisp 表达式。把光标放在右括号之后，按 `C-j` 查看值。若源�
 | 10 | `footnote-def` | `[45, 54)` | — |
 
 `end` 和 `end-idx` 用的单位不同。前者可以传给 `substring`，后者指向向量中的闭合节点。
-从下标 1 跨过整个列表，[`djot--ir-next-top`](../djot.el#L4429) 只需算 `1 + 8 = 9`。
+从下标 1 跨过整个列表，[`djot--ir-next-top`](../djot.el#L4415) 只需算 `1 + 8 = 9`。
 列表嵌套再深，也不用遍历每个孩子才能找到下一个顶层块。
 
 最末两项标出了定义在原文中的位置。`link-def` 的地址已写入 `ctx` 的 `links` 表，
@@ -99,7 +99,7 @@ Elisp 表达式。把光标放在右括号之后，按 `C-j` 查看值。若源�
 
 ### 回到行循环，跟着两个列表项走
 
-在 [`djot--bstate`](../djot.el#L1227) 里先认三个字段。`cstack` 保存尚未关闭的容器，`cdepth` 是有效帧数，
+在 [`djot--bstate`](../djot.el#L1219) 里先认三个字段。`cstack` 保存尚未关闭的容器，`cdepth` 是有效帧数，
 `leaf` 是当前还在收集内容的叶子。下面只画读完相应行时仍开放的部分。
 
 ```text
@@ -109,26 +109,26 @@ Elisp 表达式。把光标放在右括号之后，按 `C-j` 查看值。若源�
 - [*茶*][]              doc → list → list-item  leaf = paragraph
 ```
 
-1. 文档根帧下，[`djot--pass1-open-blocks`](../djot.el#L2112) 根据首字符尝试开块。第一行开始一个标题。
-   遇到空行，[`djot--pass1-close-leaf`](../djot.el#L1622) 把标题写入 IR，留待统一分配 ID。
+1. 文档根帧下，[`djot--pass1-open-blocks`](../djot.el#L2104) 根据首字符尝试开块。第一行开始一个标题。
+   遇到空行，[`djot--pass1-close-leaf`](../djot.el#L1614) 把标题写入 IR，留待统一分配 ID。
 2. 第一个 `-` 打开列表和列表项。`next-col` 指向同一行的正文，所以开块循环再走一次，
    从偏移 9 开始收集段落。`[r]` 和 `[^n]` 此时仍是段落原文。
-3. 第二个 `-` 从行首开始，缩进不足以继续上一项。看 [`djot--pass1-process-line`](../djot.el#L2343) 的
-   Case D 和 E。列表标记排除了懒延续，[`djot--pass1-unwind-to`](../djot.el#L1835) 先收好段落再关闭第一项，
-   随后 [`djot--pass1-try-list-sibling`](../djot.el#L2321) 在原列表里打开第二项。
-4. 读到定义行时，外层列表关闭。[`djot--pass1-close-frame`](../djot.el#L1771) 把闭合节点的下标写回开头。
+3. 第二个 `-` 从行首开始，缩进不足以继续上一项。看 [`djot--pass1-process-line`](../djot.el#L2335) 的
+   Case D 和 E。列表标记排除了懒延续，[`djot--pass1-unwind-to`](../djot.el#L1827) 先收好段落再关闭第一项，
+   随后 [`djot--pass1-try-list-sibling`](../djot.el#L2313) 在原列表里打开第二项。
+4. 读到定义行时，外层列表关闭。[`djot--pass1-close-frame`](../djot.el#L1763) 把闭合节点的下标写回开头。
    所以表里两项的栈形状相同，`open-list-item` 对应的却是两个不同区间。
 
 读这一段时可以暂时跳过字符表和标记匹配器。需要追踪某种开头，再从分派回到
-[`djot--list-marker-match`](../djot.el#L838)、[`djot--code-fence-match`](../djot.el#L647) 或 [`djot--try-block-attrs-src`](../djot.el#L1363)。
+[`djot--list-marker-match`](../djot.el#L830)、[`djot--code-fence-match`](../djot.el#L639) 或 [`djot--try-block-attrs-src`](../djot.el#L1355)。
 容器有缩进、引用前缀和围栏时的完整判定顺序见[逐行算法](architecture.md#单遍开放容器栈逐行算法)。
 
 ### 定义行的右括号
 
 现在回头读 `[r]: /tea` 和 `[^n]: 趁热。`。行首的 `[` 让开块循环先试
-[`djot--link-def-match`](../djot.el#L1094)，再试
-[`djot--footnote-def-match`](../djot.el#L1115)。二者共用
-[`djot--definition-close`](../djot.el#L1075)，要求标签非空，右括号后有冒号，
+[`djot--link-def-match`](../djot.el#L1086)，再试
+[`djot--footnote-def-match`](../djot.el#L1107)。二者共用
+[`djot--definition-close`](../djot.el#L1067)，要求标签非空，右括号后有冒号，
 冒号后是水平空白或行尾。
 
 这里适合熟悉文件中常见的 `when-let*` 写法。`(close …)` 既检查结果又给它取名，
@@ -141,7 +141,7 @@ Elisp 中下标 0 和空字符串都是真值。`defsubst` 允许字节编译器
 
 ### 标题为什么有两次登记机会
 
-第一遍结束前，[`djot--resolve-pass1-headings`](../djot.el#L2496) 按文档顺序处理所有标题，此时后面的显式
+第一遍结束前，[`djot--resolve-pass1-headings`](../djot.el#L2488) 按文档顺序处理所有标题，此时后面的显式
 ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签的原文登记引用名。
 生成 ID 时，格式化标题已经可能调用行内解析器。这是理解“按需展开”的第一个例外。
 
@@ -157,8 +157,8 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 ```
 
 结果中前三项是 `"/tea"`、`"#茶"`、`nil`。第四项是首个事件，第五项变成 `"#茶"`。
-拉取首个事件时，[`djot--emit-heading-ir`](../djot.el#L2684) 已经展开整个标题，补上了纯文本别名 `茶`。
-两次登记都经过 [`djot--register-heading-link`](../djot.el#L2490)，已有的显式定义优先。
+拉取首个事件时，[`djot--emit-heading-ir`](../djot.el#L2676) 已经展开整个标题，补上了纯文本别名 `茶`。
+两次登记都经过 [`djot--register-heading-link`](../djot.el#L2482)，已有的显式定义优先。
 
 把下面两处完全相同的引用放在标题两侧，观察 `:href` 的变化。
 
@@ -173,14 +173,14 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 
 ## 第二遍　一次拉取与一次展开
 
-回到 [`djot--pstate-next`](../djot.el#L4577)。事件队列非空时，取出第一个事件并推进队列。队列空了，
-[`djot--parser-refill`](../djot.el#L4555) 才会调用 [`djot--emit-top-batch`](../djot.el#L4441)。在普通 Pull 路径上，
+回到 [`djot--pstate-next`](../djot.el#L4563)。事件队列非空时，取出第一个事件并推进队列。队列空了，
+[`djot--parser-refill`](../djot.el#L4541) 才会调用 [`djot--emit-top-batch`](../djot.el#L4427)。在普通 Pull 路径上，
 它跳过不产生事件的块，读到第一个有输出的完整顶层块为止。遇到本例的列表，
 一次展开会覆盖下标 1 至 8 的 IR。
 
 下面把几次调用后的状态保留下来。`cursor` 指向接下来要读取的 **IR 下标**，
 `events` 是已经生成但尚未交付的事件。`phase` 记录接下来从哪里补充事件。
-这几个字段都属于 [`djot--pstate`](../djot.el#L2578)，表里的数字只用于核对当前实现。
+这几个字段都属于 [`djot--pstate`](../djot.el#L2570)，表里的数字只用于核对当前实现。
 
 ```elisp
 (let* ((p (djot-parser-create djot-demo-source))
@@ -214,26 +214,26 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 
 ### 读懂反向累积的事件
 
-[`djot--emit-ir-range`](../djot.el#L2811) 按下标递增遍历 IR。遇到段落，看 [`djot--push-paragraph-slices`](../djot.el#L2638)，
-它先 `push` 开头，再让 [`djot--push-inlines`](../djot.el#L4247) 把行内事件压在同一条链表上，最后压入结尾。
+[`djot--emit-ir-range`](../djot.el#L2803) 按下标递增遍历 IR。遇到段落，看 [`djot--push-paragraph-slices`](../djot.el#L2630)，
+它先 `push` 开头，再让 [`djot--push-inlines`](../djot.el#L4239) 把行内事件压在同一条链表上，最后压入结尾。
 所以读完 `*茶*` 后，临时列表的头部依次是 `end strong`、`str`、`start strong`。
 交付前一次 `nreverse` 就恢复了阅读顺序。
 
 `djot-parse` 直接对整个正文调用这套展开逻辑，正文只需整体反转一次。
 普通 Pull 每批反转一次。两者的共同约束是只在构造期间改动私有链表。
 例如 `(start strong nil)` 可能是多个位置共享的常量，给某个元素加属性时，
-只能替换当前链表单元的内容。可对照 [`djot--attach-trailing-attrs`](../djot.el#L3124) 的 `setcar`。
+只能替换当前链表单元的内容。可对照 [`djot--attach-trailing-attrs`](../djot.el#L3116) 的 `setcar`。
 
 ## 行内解析　给第二个链接补上地址
 
 列表的两段正文分别是 `[喝 *茶*][r][^n]` 和 `[*茶*][]`。
 前者从后缀直接取键 `r`。后者后缀为空，必须先读出粗体里的文字，才知道要查哪个键。
 
-[`djot--push-inlines`](../djot.el#L4247) 先用 `djot--inline-special-re` 跳过普通文字。
+[`djot--push-inlines`](../djot.el#L4239) 先用 `djot--inline-special-re` 跳过普通文字。
 主循环的 `beg` 和 `len` 分别是当前切片的起点和排他终点，`len` 在子层也用绝对偏移。
 `i` 指向下一个触发字符，`run-start` 记住尚未输出的文字从哪里开始。
 单独解析 `*茶*` 时可以直接找到闭合符。当链接、引号、定界符彼此竞争时，
-[`djot--inline-pairs`](../djot.el#L3763) 才建立这段输入的配对索引。先单独观察一次索引。
+[`djot--inline-pairs`](../djot.el#L3755) 才建立这段输入的配对索引。先单独观察一次索引。
 
 ```elisp
 (let* ((text "[*茶*][]")
@@ -253,30 +253,30 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 “读完这段子串后，回到哪里继续”。
 
 1. **确定配对。** `heads` 保存各类最近的候选开头，`stack` 保存它们的打开次序。
-   [`djot--pair-delimiter`](../djot.el#L3689) 和 [`djot--pair-close-bracket`](../djot.el#L3600) 确认配对后，
-   [`djot--pop-through`](../djot.el#L3549) 撤掉不能跨越本次闭合的候选。试读 `_[bar_](url)`，
+   [`djot--pair-delimiter`](../djot.el#L3681) 和 [`djot--pair-close-bracket`](../djot.el#L3592) 确认配对后，
+   [`djot--pop-through`](../djot.el#L3541) 撤掉不能跨越本次闭合的候选。试读 `_[bar_](url)`，
    第二个下划线先关闭强调，内层 `[` 就失去了与后面 `]` 配对的资格。
-2. **生成事件。** [`djot--inline-read-label`](../djot.el#L3983) 先为链接开头留一个链表单元，
-   [`djot--inline-enter-child`](../djot.el#L4179) 把父层的结束事件、恢复位置和标签上下文压入 `frames`。
+2. **生成事件。** [`djot--inline-read-label`](../djot.el#L3975) 先为链接开头留一个链表单元，
+   [`djot--inline-enter-child`](../djot.el#L4171) 把父层的结束事件、恢复位置和标签上下文压入 `frames`。
    子层只读 `[1,4)`，也就是 `*茶*`，复用同一份索引。
-   [`djot--inline-exit-frame`](../djot.el#L4207) 关闭标签时调用 [`djot--finish-reference`](../djot.el#L3430)，
+   [`djot--inline-exit-frame`](../djot.el#L4199) 关闭标签时调用 [`djot--finish-reference`](../djot.el#L3422)，
    由子事件得到 `茶`，查到 `#茶`，把预留位置填为 `(start link (:href "#茶" :attrs nil))`。
    父层在偏移 7 恢复，跳过整个 `[]` 后缀。
 
 这里的 `nil` 占位只存在于构造中的批次。外部第一次读到这个链接时，地址已经确定。
-想继续追深层嵌套，可看 [`djot--label-text`](../djot.el#L3360) 与 [`djot--resolve-labels`](../djot.el#L3391) 如何让多个
+想继续追深层嵌套，可看 [`djot--label-text`](../djot.el#L3352) 与 [`djot--resolve-labels`](../djot.el#L3383) 如何让多个
 待解析的引用共用一份规范化文字，避免每层都重新拼接。
 
-如果跟读时找不到 `i` 的赋值，展开 [`djot--inline-call-reader`](../djot.el#L4238)。
+如果跟读时找不到 `i` 的赋值，展开 [`djot--inline-call-reader`](../djot.el#L4230)。
 它在首次需要时创建 `djot--istate`。读取器把新位置和待输出的文字写回该对象，
 宏再把它们同步到主循环的局部变量。进入子层则另存一帧
-[`djot--iframe`](../djot.el#L3839)，这样嵌套深度不会变成 Lisp 函数递归深度。
+[`djot--iframe`](../djot.el#L3831)，这样嵌套深度不会变成 Lisp 函数递归深度。
 
 ## 脚注　何时登记，何时输出
 
 拿第 16 次调用做分界。第一遍已经把 `n` 的正文保存在 `ctx` 的 `footnotes` 表中，
 第 7 次调用已经生成引用事件。直到第 16 次真正交付 `(footnote-ref "n")`，
-[`djot--record-footnote-ref`](../djot.el#L4512) 才给它编号并入队。下面先读 15 条，再读一条。
+[`djot--record-footnote-ref`](../djot.el#L4498) 才给它编号并入队。下面先读 15 条，再读一条。
 
 ```elisp
 (let* ((p (djot-parser-create djot-demo-source))
@@ -288,7 +288,7 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 ```
 
 结果为 `(nil (footnote-ref "n") ("n"))`。第一次读取脚注正文时，
-[`djot--next-footnote`](../djot.el#L4527) 从队首取出 `n`，用同一个 [`djot--emit-ir-range`](../djot.el#L2811) 展开
+[`djot--next-footnote`](../djot.el#L4513) 从队首取出 `n`，用同一个 [`djot--emit-ir-range`](../djot.el#L2803) 展开
 那份独立的 IR。脚注正文若引用另一条脚注，交付那条引用时还会向队尾追加。
 已经编过号的标签不会再次入队。删掉原文中的 `[^n]` 引用，保留定义，再读一次，最后一个事件就会变成 `(end section)`。
 
@@ -334,8 +334,8 @@ ID 也已预留。它根据可见文字生成 ID，同时用去掉脚注标签�
 开始的完整缓冲区中对应位置 8。只有一个连续切片时，映射只需保存整数起点。
 
 [`djot--make-observer`](../djot.el#L74) 允许调用方按需接收块、行内元素、定义和引用回调。
-例如 [`djot--push-paragraph-slices`](../djot.el#L2638) 只在要报告行内位置或引用时才调用
-[`djot--slice-map-create`](../djot.el#L1418)。回到编辑器时，再通过 [`djot--slice-map-pos`](../djot.el#L1440) 换算字符位置。
+例如 [`djot--push-paragraph-slices`](../djot.el#L2630) 只在要报告行内位置或引用时才调用
+[`djot--slice-map-create`](../djot.el#L1410)。回到编辑器时，再通过 [`djot--slice-map-pos`](../djot.el#L1432) 换算字符位置。
 完整的跨行和表格规则见[源码偏移换算](architecture.md#源码偏移换算)。
 
 ## 按文件顺序复读

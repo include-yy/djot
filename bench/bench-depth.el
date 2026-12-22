@@ -74,8 +74,8 @@
 
 (defun djot-bench-depth--check-scan (family n parser)
   "Check that PARSER reached the last declaration for FAMILY at N."
-  (let* ((ctx (if (fboundp 'djot--parser-ctx)
-                  (djot--parser-ctx parser)
+  (let* ((ctx (if (fboundp 'djot-parser--ctx)
+                  (djot-parser--ctx parser)
                 (aref parser 4)))
          (notes (djot--ctx-footnotes ctx))
          (url (car (gethash "r" (djot--ctx-links ctx)))))

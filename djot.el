@@ -630,14 +630,6 @@ Return (LEVEL TEXT-BEG . END) or nil.  Keep any trailing whitespace."
     (when (and (> stop beg) (or (= stop end) (djot--hspace-p (aref str stop))))
       (cons (- stop beg) (cons (djot--scan-hspace str stop end) end)))))
 
-(defun djot--heading-match (line &optional start end)
-  "Return heading (LEVEL . TEXT) for editors on LINE[START..END), or nil."
-  (when-let* ((b (djot--heading-bounds line (or start 0)
-                                       (or end (length line)))))
-    (let* ((tb (cadr b))
-           (te (djot--trim-content-end line tb (cddr b))))
-      (cons (car b) (if (= tb te) "" (substring line tb te))))))
-
 (defsubst djot--fence-end (line beg end ch)
   "Return the end of a fence of at least three CH in LINE[BEG..END)."
   (when (<= (+ beg 3) end)
@@ -4415,12 +4407,6 @@ Nested slices share one delimiter index and an explicit stack of frames."
   "Pull parser cursor for a Djot document.
 Consume events with `djot-parser-next', `funcall', or `djot-events-to-html'."
   ctx blocks state)
-
-(defsubst djot--parser-ctx (parser)
-  "Return the parse context of PARSER (oclosure or internal pstate)."
-  (if (djot-parser-p parser)
-      (djot-parser--ctx parser)
-    (djot--pstate-ctx parser)))
 
 (defsubst djot--parser-state (parser)
   "Return the internal mutable `djot--pstate' of PARSER."

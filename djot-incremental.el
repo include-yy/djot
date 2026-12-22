@@ -1139,6 +1139,14 @@ RULE carries the original code fence specification."
                 (djot--edit-code-body-safe-p
                  open-end beg end rend (car fence) (cadr fence)))))))))
 
+(defun djot--heading-match (line &optional start end)
+  "Return heading (LEVEL . TEXT) for editors on LINE[START..END), or nil."
+  (when-let* ((b (djot--heading-bounds line (or start 0)
+                                       (or end (length line)))))
+    (let* ((tb (cadr b))
+           (te (djot--trim-content-end line tb (cddr b))))
+      (cons (car b) (if (= tb te) "" (substring line tb te))))))
+
 (defun djot--edit-heading-match-line (beg end state)
   "Return heading text for single-line BEG..END matching STATE, or nil."
   (when (< beg end)

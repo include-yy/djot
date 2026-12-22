@@ -4930,7 +4930,7 @@ and complete source path, allowing for the shift of the suffix."
          (src "# Title\n\nSee *em* and [x][r].\n\n[r]: /u\n")
          (p (djot--make-parser src nil obs))
          evs ev)
-    (should-not (djot--ctx-observer (djot--parser-ctx plain-parser)))
+    (should-not (djot--ctx-observer (djot-parser--ctx plain-parser)))
     (should (djot--observer-p obs))
     (should (eq (oclosure-type obs) 'djot--observer))
     (while (setq ev (funcall p)) (push ev evs))
