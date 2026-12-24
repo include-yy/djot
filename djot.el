@@ -2535,19 +2535,25 @@ treat the resulting soft and hard breaks as whitespace."
       (puthash key (cons (concat "#" id) nil) links))))
 
 (defun djot--resolve-pass1-headings (headings ctx)
-  "Resolve reversed HEADINGS in CTX after Pass 1 reserves IDs and links."
+  "Resolve reversed HEADINGS in CTX after Pass 1 reserves IDs and links.
+Every raw label takes precedence over the plain text of formatted ones."
   (let ((used-ids (djot--ctx-used-ids ctx))
-        (links (djot--ctx-links ctx)))
+        (links (djot--ctx-links ctx))
+        aliases)
     (dolist (ir (nreverse headings))
       (let* ((hm (djot--ir-meta ir))
              (text (djot--heading-meta-text hm))
+             (plain (djot--heading-plain-text text ctx))
              (id (or (djot--heading-meta-explicit-id hm)
-                     (djot--slugify (djot--heading-plain-text text ctx)
-                                    used-ids))))
+                     (djot--slugify plain used-ids))))
         (setf (djot--heading-meta-id hm) id)
         ;; Reference normalization folds line breaks, including in raw labels.
         (djot--register-heading-link links (djot--heading-without-notes text)
-                                     id)))))
+                                     id)
+        (unless (eq plain text)
+          (push (cons plain id) aliases))))
+    (dolist (alias (nreverse aliases))
+      (djot--register-heading-link links (car alias) (cdr alias)))))
 
 ;;;; Pass 1: Document scan
 
@@ -2745,11 +2751,6 @@ Return (BLOCKS-VECTOR . CTX)."
     (djot--obs-block obs 'heading (djot--ir-beg ir) (djot--ir-end ir)
                      (djot--ir-body-beg ir))
     (djot--obs-def obs 'heading id src (djot--ir-beg ir))
-    ;; Pass 1 registered the raw label.  Only markup can supply a different
-    ;; plain-text alias, which becomes visible at this heading, not before it.
-    (when (string-match-p djot--heading-inline-re text)
-      (djot--register-heading-link
-       (djot--ctx-links ctx) (djot--heading-id-text text ctx) id))
     (unless nested
       (let ((sections (djot--pstate-sections pstate)))
         (while (and sections (>= (car sections) level))

@@ -636,7 +636,7 @@ Slots: [0:NOTE-TABLES 1:NOTE-ENTRIES 2:NOTE-TRANSFERS 3:NOTE-OBS
 
 (defun djot-fv-cost--make-ranges (n)
   "Build a clean range vector of length N with separated intervals."
-  (let ((rule (djot--make-rule 'paragraph 0))
+  (let ((rule (djot--make-rule 'paragraph))
         (vec (make-vector n nil)))
     (dotimes (i n)
       (aset vec i (djot--make-range (+ 1 (* 10 i)) (+ 9 (* 10 i))
@@ -859,7 +859,7 @@ reads their keys for removal from the paths table."
              n ops)))
         ;; 5. djot--edit-localize & djot--edit-overwrite (delta +3, -2, 0).
         (let* ((slot (/ n 3))
-               (rule (djot--make-rule 'paragraph 0)))
+               (rule (djot--make-rule 'paragraph)))
           (dolist (delta '(3 -2 0))
             ;; Keep the first begin and move the last end by DELTA.
             (let* ((bounds (djot-fv-cost--bounds r-real))
@@ -911,7 +911,7 @@ reads their keys for removal from the paths table."
                    n delta ops-o))))))
         ;; 6. djot--edit-resize:
         ;; (a) 1 -> 2 split at slot 0 with cdelta=1 and delta=0.
-        (let* ((rule (djot--make-rule 'paragraph 0))
+        (let* ((rule (djot--make-rule 'paragraph))
                (split-p (list (djot--make-range 1 4 0 0 rule nil)
                               (djot--make-range 5 9 0 1 rule nil)))
                (split-r (copy-tree split-p t))
@@ -931,7 +931,7 @@ reads their keys for removal from the paths table."
         (let* ((clean-p (djot-fv-cost--make-ranges n))
                (clean-r (copy-tree clean-p t))
                (base (+ 1 (* 10 (1- n))))
-               (rule (djot--make-rule 'paragraph 0))
+               (rule (djot--make-rule 'paragraph))
                (ins-p (list (djot--make-range base (+ base 3) 0 (1- n)
                                               rule nil)
                             (djot--make-range (+ base 4) (+ base 8) 0 n
@@ -959,7 +959,7 @@ reads their keys for removal from the paths table."
                (src-r (copy-tree src-p t))
                (paths-p (make-hash-table :test #'eq))
                (paths-r (make-hash-table :test #'eq))
-               (rule (djot--make-rule 'paragraph 0))
+               (rule (djot--make-rule 'paragraph))
                (merged-p (list (djot--make-range 11 24 0 1 rule nil)))
                (merged-r (copy-tree merged-p t)))
           (djot--edit-shift src-p 1 -3)

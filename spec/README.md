@@ -57,7 +57,7 @@ ERT 默认读取本地快照与自维护补漏套件。复现基准时请清除�
 
 后三类只保存并校验文件完整性。以下三组检查另计，不计入上游的 311 例。
 
-- `djot-spec-clarifications` 验证 50 条补漏规则的 217 个示例。
+- `djot-spec-clarifications` 验证 51 条补漏规则的 223 个示例。
 - `djot-spec-boundaries` 验证 194 份[固定边界样本](../test/fixtures/inline-boundaries.json)，并核对逐事件 Pull 与全量解析的一致性。
 - `djot-spec-documents` 验证[第一阶段清单](../test/corpus/stage-one.json)中 7 份整篇文档的事件、渲染路径与 HTML 摘要。
 

@@ -24,7 +24,7 @@ b
 [a b][] [ab][] [a\
 b][]
 .
-<p><a>a b</a> <a href="#a-b">x</a></p>
+<p><a href="#a-b">a b</a> <a href="#a-b">x</a></p>
 <section id="a-b">
 <h1>a<br>
 b</h1>
@@ -228,4 +228,96 @@ b</h1>
 <blockquote>
 <h1 id="z" class="c">a</h1>
 </blockquote>
+```
+
+## HEADING-05
+
+```
+[a b][] [x][a b]
+
+# a *b*
+.
+<p><a href="#a-b">a b</a> <a href="#a-b">x</a></p>
+<section id="a-b">
+<h1>a <strong>b</strong></h1>
+</section>
+```
+
+```
+[a b][]
+
+# a *b*
+
+# a b
+.
+<p><a href="#a-b-1">a b</a></p>
+<section id="a-b">
+<h1>a <strong>b</strong></h1>
+</section>
+<section id="a-b-1">
+<h1>a b</h1>
+</section>
+```
+
+```
+[a b][]
+
+# *a* b
+
+# a *b*
+.
+<p><a href="#a-b">a b</a></p>
+<section id="a-b">
+<h1><strong>a</strong> b</h1>
+</section>
+<section id="a-b-1">
+<h1>a <strong>b</strong></h1>
+</section>
+```
+
+```
+[a b][]
+
+# a *b*
+
+[a b]: /u
+.
+<p><a href="/u">a b</a></p>
+<section id="a-b">
+<h1>a <strong>b</strong></h1>
+</section>
+```
+
+```
+[^n]
+
+[^n]: [Use foo][]
+
+# Use `foo`
+.
+<p><a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a></p>
+<section id="Use-foo">
+<h1>Use <code>foo</code></h1>
+</section>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p><a href="#Use-foo">Use foo</a><a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
+```
+[^u]: # *a*
+
+# _a_
+
+[a][]
+.
+<section id="a-1">
+<h1><em>a</em></h1>
+<p><a href="#a">a</a></p>
+</section>
 ```

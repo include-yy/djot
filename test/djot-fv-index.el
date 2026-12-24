@@ -265,7 +265,7 @@ If PATHS is non-nil, compare its values with EXP-PATHS."
         (paths (make-hash-table :test #'eq))
         (exp-paths (make-vector n nil))
         (pos 1)
-        (rule (djot--make-rule 'paragraph 0)))
+        (rule (djot--make-rule 'paragraph)))
     (dotimes (i n)
       (let* ((width (pcase layout
                       ('sep (+ 3 (mod i 4)))
@@ -432,7 +432,7 @@ Check against EXPECTED coordinates, CHUNKS and PATHS updated from EXP-PATHS."
   (let* ((first-beg (car (aref expected slot)))
          (last-end (+ (cdr (aref expected (+ slot count -1))) delta))
          (fresh-spans (djot-fv--idx-make-fresh-spans first-beg last-end count))
-         (rule (djot--make-rule 'paragraph 0))
+         (rule (djot--make-rule 'paragraph))
          (c0 (aref chunks slot))
          new-ranges new-blocks new-tags)
     (let ((k 0))
@@ -482,7 +482,7 @@ PATHS against EXP-PATHS, and preservation of the old indexes."
                     (t (+ first-beg (max 0 delta)))))
          (fresh-spans (djot-fv--idx-make-fresh-spans
                        first-beg span-end new-count))
-         (rule (djot--make-rule 'paragraph 0))
+         (rule (djot--make-rule 'paragraph))
          (base-chunk (if (< slot n) (aref chunks slot) n))
          (cdelta (- new-count count))
          new-ranges new-blocks new-tags)
@@ -728,7 +728,7 @@ Draw up to MAX-OPS extra operations after the first four."
 
 (ert-deftest djot-fv-index-chunk-only-resize ()
   "Split a range without moving the suffix or changing pending offsets."
-  (let* ((rule (djot--make-rule 'paragraph 0))
+  (let* ((rule (djot--make-rule 'paragraph))
          (tail (djot--make-range 7 11 0 1 rule nil))
          (ranges (vector (djot--make-range 1 5 0 0 rule nil) tail))
          (before (djot-fv--idx-snapshot ranges))
