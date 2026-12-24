@@ -44,6 +44,10 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [djot-fv-attrs.el](djot-fv-attrs.el) | 完整可复现 | FV1 续行历史穷举、启用与禁用失败缓存的差分。扩展运行 `djot-fv-attr-check-full`。 |
 | [djot-fv-stack.el](djot-fv-stack.el) | 完整可复现 | FV2 前驱恢复、方括号降级和连续定界符的独立配对表枚举。扩展运行 `djot-fv-stack-check-full`。 |
 | [djot-fv-inline.el](djot-fv-inline.el) | 完整可复现 | FV2 提前建表、重搜、切片与实际分派对照。从本检出读取行内主循环，核心改动后重新编译此测试。扩展运行 `djot-fv-inline-check-full`。 |
+| [djot-fv-text.el](djot-fv-text.el) | 完整可复现 | FV3 多字节字符切片、行连接、引用名规范化、源码切片映射与表格转义竖线对照。扩展运行 `djot-fv-text-check-full`。 |
+| [djot-fv-index.el](djot-fv-index.el) | 完整可复现 | FV4 延迟偏移区间代数、工作量计数、覆盖与重分段对照。扩展运行 `djot-fv-index-check-full`。 |
+| [djot-fv-edits.el](djot-fv-edits.el) | 完整可复现 | FV5 编辑序列冷启动差分、旧快照保护、撤销重做、缩窄、中断恢复与结构化缩减。扩展运行 `djot-fv-edits-check-full`。 |
+| [djot-fv-events.el](djot-fv-events.el) | 完整可复现 | FV6 Pull 全交接点独立尾部渲染对照、只读复用、观察者无干扰、多缓冲隔离与重绘范围保护。扩展运行 `djot-fv-events-check-full`。 |
 | [djot-guide.el](djot-guide.el)、[fixtures/guide-differences.json](fixtures/guide-differences.json) | 完整可复现 | [内置指南](../spec/djot/doc/syntax.html)的 74 个示例。CI 设置 `DJOT_GUIDE_STRICT=1`，要求全部匹配。 |
 | [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、107、194 例，另核对七份整篇文档摘要。 |
 
@@ -52,6 +56,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | 文件 | 级别 | 输入、入口及预期 |
 |---|---|---|
 | [lean/Inline.lean](lean/Inline.lean) | 完整可复现 | FV2 可选证明，覆盖游标复用、扫描位置数上界、头槽降级、退栈和重新挂回。见[证明与复现](../docs/formal-verification.md#fv2-的复现与证明边界)。 |
+| [lean/IntervalIndex.lean](lean/IntervalIndex.lean) | 完整可复现 | FV4 可选证明，覆盖隐式二分树延迟偏移展开、任意步更新等价、对数步数上界、按槽/按位置查找、同数覆盖与重分段。见[证明与复现](../docs/formal-verification.md#fv4-的复现与证明边界)。 |
 | [lean/AttrCache.lean](lean/AttrCache.lean)、[lean/lean-toolchain](lean/lean-toolchain) | 完整可复现 | FV1 的可选 Lean 4 证明和版本。见[模型前提与复现](../docs/formal-verification.md#lean-模型的前提与复现)。常规离线 CI 无需 Lean。 |
 | [fv_audit.py](fv_audit.py)、[fv-scan.el](fv-scan.el)、[fv-trace.el](fv-trace.el) | 完整可复现 | `python -B test/fv_audit.py --trace --history --output scratch/fv-review`。从原生 Lisp 读取器取得定义、字段和调用线索，逐项记录离线 ERT 实际命中的入口，匹配历史变异。输出目录须为新路径。见[审计报告与口径](../docs/fv-candidates.md)。 |
 | [test_fv_audit.py](test_fv_audit.py) | 完整可复现 | 随 Python 单测检查审计口径、调用图、继承字段、证据分层与缺失追踪数据。 |
