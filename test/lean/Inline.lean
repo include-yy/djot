@@ -210,6 +210,41 @@ theorem reattach_spec (above kept : List Frame) (f : Frame)
   funext k
   simp [put, nearest, live]
 
+-- Compose the four stack operations from the empty state. Each step
+-- reads actual head slots. Only the conclusion compares them to nearest.
+inductive Reachable : List Frame → Heads → Prop where
+  | empty : Reachable [] (fun _ => none)
+  | push {fs h} (key id : Nat) (r : Reachable fs h) (fresh : id ∉ fs.map Frame.id) :
+      Reachable (⟨key, id, h key, true⟩ :: fs) (put h key (some id))
+  | demote {h} (above below : List Frame) (f : Frame)
+      (r : Reachable (above ++ f :: below) h) (head : h f.key = some f.id) :
+      Reachable (above ++ {f with live := false} :: below) (put h f.key f.prev)
+  | pop {h} (removed kept : List Frame) (r : Reachable (removed ++ kept) h) :
+      Reachable kept (removed.foldl guardedRestore h)
+  | reattach {h} (above kept : List Frame) (f : Frame)
+      (r : Reachable (above ++ f :: kept) h) (head : h f.key = some f.id) :
+      Reachable (f :: kept)
+        (put (guardedRestore (above.foldl guardedRestore h) f) f.key (some f.id))
+
+theorem multi_step_spec {fs h} (r : Reachable fs h) :
+    Linked fs ∧ h = nearest fs := by
+  induction r with
+  | empty => exact ⟨trivial, rfl⟩
+  | push key id _ fresh ih =>
+    obtain ⟨ok, rfl⟩ := ih
+    obtain ⟨valid, effect⟩ := push_spec ok key id fresh
+    exact ⟨valid, effect.symm⟩
+  | demote above below f _ head ih =>
+    obtain ⟨ok, rfl⟩ := ih
+    obtain ⟨_, valid, effect⟩ := demote_spec above below f ok head
+    exact ⟨valid, effect.symm⟩
+  | pop removed kept _ ih =>
+    obtain ⟨ok, rfl⟩ := ih
+    exact (pop_spec removed kept ok).symm
+  | reattach above kept f _ head ih =>
+    obtain ⟨ok, rfl⟩ := ih
+    exact (reattach_spec above kept f ok head).symm
+
 -- At the closing star in [[*x[]]*](u), the bracket at 4 still points to 1.
 -- Both are ineligible. Writing back every prev would expose 1 instead of 0.
 example :
@@ -226,5 +261,6 @@ example :
 #print axioms demote_spec
 #print axioms pop_spec
 #print axioms reattach_spec
+#print axioms multi_step_spec
 
 end Djot.Inline

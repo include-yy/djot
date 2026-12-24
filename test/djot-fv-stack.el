@@ -153,6 +153,8 @@ STARS holds individual offsets, even when the parser uses one run frame."
              ("{*a *b 'c* d*}" (0 . 12) (4 . 9))
              ;; The reinserted run discards the crossing underscore.
              ("**a* _b* c_" (0 . 7) (1 . 3))
+             ;; The partial run must retain the older star as its predecessor.
+             ("*a **b* c* d*" (0 . 12) (3 . 9) (4 . 6))
              ;; A bare inner bracket gives way to the outer label.
              ("[a[b]c _x_](u)" (0 . 10) (7 . 9) (11 . ("u" . 14)))
              ;; Popping an ineligible [ must not revive its predecessor.
@@ -160,9 +162,18 @@ STARS holds individual offsets, even when the parser uses one run frame."
              ("[[*x[]]*](u)" (0 . 8) (2 . 7) (9 . ("u" . 12)))
              ("[a [b *x [c] d] y* e](u)" (0 . 20) (6 . 17) (21 . ("u" . 24)))
              ("[[**x[]]*y*](u)" (0 . 11) (3 . 8) (2 . 10) (12 . ("u" . 15)))
+             ;; Discarding a demoted bracket must preserve the underscore.
+             ("_a [[*x[]]*] b_" (0 . 14) (5 . 10))
              ;; A pending target cannot close a marker outside the link.
              ("*a [b]((c* d)")
              ("*a [b]((c* d))" (3 . 5) (6 . ("(c* d)" . 14)))
+             ;; A bare [ in the target blocks confirmation.  If a star
+             ;; discards it, confirmation restores the saved bracket balance
+             ;; so the later bare ] can demote the bracket at 3.
+             ("[a]([b)")
+             ("[a [b [c](*x [y*) d] e](u)"
+              (0 . 22) (6 . 8) (9 . ("*x [y*" . 17)) (10 . 15)
+              (23 . ("u" . 26)))
              ;; Only parentheses inside the complete span disappear.
              ("[x](a*(b*c)" (0 . 2) (3 . ("a*(b*c" . 11)) (5 . 8))
              ("[x]((a*(b*c)" (6 . 9))))
