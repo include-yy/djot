@@ -1,9 +1,9 @@
 # djot.el 形式化验证计划
 
 基线为 `b2acc6e7fd42390426176f684f60a2f636165b32`，FV0 至 FV2 在 `codex/quality-audit-5-neon` 完成。
-FV3 起在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续。
+FV3 至 FV6 在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续，FV7 和 FV8 由 Neon 完成。
 [主线清单](roadmap3.md)记录进度、验收结果与下一项。本页定义验证目标和证据边界。
-[第五轮质量专项](roadmap-special-gpt-5.md)继续由父分支推进 K6 及后续编辑器工作。
+[第五轮质量专项](roadmap-special-gpt-5.md)记录父分支 K6～K11 的编辑器修复与基础模块维护边界。
 
 ## 阶段进度
 
@@ -248,7 +248,7 @@ Pull 事件、由事件生成的 HTML 以及四类观察者回调。检查分三
 中放宽阈值或改变前缀后应当成功的正例。
 
 测试在显式加载的 `.el` 和严格编译的 `.elc` 下运行，通过 `cl-letf` 临时替换普通函数。
-检查实际进入的状态和命中数，防止探针没执行却误报通过。尚未验证原生编译的直接调用路径。
+检查实际进入的状态和命中数，防止探针没执行却误报通过。原生模块的补充验证见[搜索计数](#原生编译下的搜索计数)。
 
 ### 重放与缩减
 
@@ -400,7 +400,7 @@ lean -DwarningAsError=true Inline.lean
 更新 `djot.el` 后要重新编译解析器和测试。测试字节码加载时核对编译时与当前的解析器源码摘要，
 不同则报错。这个检查不能验证任意路径下加载的解析器字节码是否也是最新的。
 字节码可能内联 `string-match-p`，只临时替换这个函数会漏计。
-逐步计数来自插桩副本。[深层嵌套的距离测试](../test/djot-invariants.el#L1317)另在实际加载的正式函数上
+逐步计数来自插桩副本。[深层嵌套的距离测试](../test/djot-invariants.el#L1408)另在实际加载的正式函数上
 观察 `string-match`，要求三类输入各自都有分派搜索，且没有两次检查同一位置。
 每条批量输入比较以下五路的事件、行内回调和引用回调，坐标统一减去切片起点。
 先用空定义表。凡是含 `][` 的输入，再用六项定义重跑五路。另用三层嵌套的普通隐式引用，
@@ -427,7 +427,7 @@ lean -DwarningAsError=true Inline.lean
 要求多次未闭合开头只搜一次 `]`、一次 `}`，后续强调、代码和数学仍能识别。
 没有左花括号时，所选简单标签不建表。所选竞争开头只建一次。计数对照也检查清除标志确实增加了搜索和属性试读。
 连续 8 或 256 个未配对星号应只调用一次定界符读取器，末尾再接 `*x*` 时恰好两次。
-这些操作计数针对源码及字节码，尚未验证原生编译直接调用时能否截获相同入口。
+这些操作计数以源码和字节码为准。原生编译下截获搜索原语需要[额外准备](#原生编译下的搜索计数)。
 五路共享正式读取器和配对算法，无法排除共同的错误。
 
 [栈测试](../test/djot-fv-stack.el)通过正式压栈函数混合普通星号、显式星号、单引号和双引号，
@@ -552,8 +552,8 @@ lean -DwarningAsError=true IntervalIndex.lean
 | `resize_spec`、`multi_step_index_spec` | [djot--edit-resize](../djot-incremental.el#L1634) 及上述四种更新的任意有限组合 | **实现边界**：`djot--edit-resize` 循环 `0 ≤ i < n`，要求 `slot < n` 且 `slot + count ≤ n`。覆盖与重分段以朴素更新后的区间合法为前提。`paths`、`chunk-delta`、共享与复制由 Elisp 核对 |
 
 **发现的前提边界。** 测试曾尝试对 `djot--edit-resize` 执行 `slot = n, count = 0`（尾部插入及空表重建），
-暴露其 `(dotimes (i n) (when (= i slot) ...))` 循环仅在 `slot < n` 时插入新项。当前仓库的仅有两个调用点
-（[djot--edit-prepare-prose](../djot-incremental.el#L1843)）均满足 `count ≥ 1` 故必然 `slot < n`，
+暴露其 `(dotimes (i n) (when (= i slot) ...))` 循环仅在 `slot < n` 时插入新项。[djot--edit-prepare-prose](../djot-incremental.el#L1799)
+中的[两个调用点](../djot-incremental.el#L1843-L1844)均满足 `count ≥ 1` 故必然 `slot < n`，
 因此模型与测试限定 `slot < n`。另一个反例从四槽树的 `[2, 4)` 开始展开且祖先偏移传零，
 会漏掉根枢轴 2 上的偏移。此区间没有按根的二分规则排除枢轴。
 
@@ -630,7 +630,7 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 整页导出对标题样本的 18 个交接点检查正文、自动标题及转义。已读取起始事件的标题不再入选，
 还检查显式标题和默认回退。另查重复消费不改事件及列表骨架、观察者四类回调无干扰、
 双缓冲和挂起游标隔离、预览不消费 Font Lock 重绘范围。操作探针验证了源码和严格字节码，
-原生编译直接调用时的探针行为未验证。
+原生模块也通过了这组短检查，扩展计数仍以源码和字节码为准。
 
 ## FV7 与 FV8 的复现与检查边界
 
@@ -694,6 +694,29 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 图片额外遍历按当前 `cursor` 的对象身份及访问操作计量，可识别同一对象的别名。
 对另取的尾表、未登记辅助函数、任意宏展开和原生编译直接调用没有完整覆盖。
 确定性操作计数只约束给定输入族，探针自身的开销不用于性能计时。
+
+### 原生编译下的搜索计数
+
+常规离线 CI 只运行源码和严格字节码。额外对照使用 Windows x64、Emacs 32.0.50 build 7，
+以 `native-comp-speed` 2 将四个核心模块编译到临时目录。独立进程显式加载同一批 `.eln`，
+用 `native-comp-function-p` 确认四模块的 11 个入口，再显式加载测试源码。
+
+测试在 `cl-letf` 期间将 `native-comp-enable-subr-trampolines` 绑定为 `nil`。
+若进程尚未安装跳板，原生代码直接调用搜索原语，临时替换的计数函数收不到调用。
+此时 `djot-invariants-unclosed-label-search`、`djot-invariants-inline-search-distance`、
+`djot-fv-inline-shortcuts` 和 `djot-fv-cost-inline-work` 均因零计数失败。
+同一构建在未装跳板时对照 11,573 份输入，事件、Pull 和 HTML 仍与 `40bfb34` 逐字节相同。
+
+仅在做这项原生对照的批处理进程中，于运行 ERT 前执行下列代码。该内部接口依赖 Emacs 版本。
+
+```elisp
+(require 'comp-run)
+(mapc #'comp-subr-trampoline-install '(string-search string-match))
+```
+
+只装 `string-search` 时上述四项通过两项，只装 `string-match` 时通过一项。
+两者同时安装后，543 项离线 ERT 全部通过。此结果只说明该构建能观察这两个入口，
+无法保证所有原生内联调用都可观察。运行包和常规离线 CI 无需安装跳板。
 
 ### FV8 可复现变异复核与交接
 

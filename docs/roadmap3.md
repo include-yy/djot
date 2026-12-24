@@ -7,8 +7,8 @@
 
 本轮已完成**Djot 标准补漏与自维护一致性规范（Djot Clarified Profile）**（S1～S4）及四轮独立质量审查与热点研究。
 **W 阶段**已完成工作区清理、文档同步、测试资产审计与全仓库体检。
-主线转入 **`djot-mode` 编辑体验补完（M 阶段）**，随后推进**渲染扩展性与实时预览（E 阶段）**，
-再按实际需求评估 F 阶段的远期候选。
+**M 阶段**已完成 `djot-mode` 编辑体验补完。[第五轮质量专项](roadmap-special-gpt-5.md)与下列形式化验证均已验收。
+接下来推进**渲染扩展与实时预览（E 阶段）**，再按实际需求评估 F 阶段的远期候选。
 
 **当前下一项是 [E1 渲染器扩展接口与公共事件消费抽象](#e-渲染扩展性与实时预览后移承接自-roadmap-2)。**
 
@@ -16,7 +16,7 @@
 
 **已完成 10 / 10**　[专项计划与证明边界](formal-verification.md)　[变异复核与证据交接](fv-mutations.md)
 专项以 `b2acc6e` 为基线，FV0 至 FV2 在 `codex/quality-audit-5-neon` 上完成，
-FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在本分支完成收官。
+FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 由 Neon 完成。
 
 - [x] [FV0　基线与反例复现](formal-verification.md#fv0基线与反例复现)
 - [x] [FV0.5　形式化候选审计](formal-verification.md#fv05形式化候选审计)　[审计报告](fv-candidates.md)
@@ -198,6 +198,19 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
     两版 Emacs（30.1、32.0.50）的源码及严格字节码各通过 46 项 FV 测试、FV2 行内及 FV6、FV7 扩展。
     30.1 本地离线 CI 通过，源码和严格字节码各 529/529，14,500 份语料零新增回退。
     四个核心模块保持原样。原生编译直接调用未验证。
+
+- **第五轮父分支合并验收（2026-12-25，`40bfb34` 与 `9975e90`）**　保留 K6～K11 和 FV 全部阶段。
+  解析器沿用 Neon 的 `d01fa4a` 修复。Emacs 30.1 严格字节码对照 87,381 个方括号样本，
+  链接起点错误从 208 例降到 0。旧语料没有覆盖这组反例，`compare_rev.py 40bfb34` 的 11,573 份输出一致。
+  - Windows x64、Emacs 30.1 与 32.0.50 完整离线 CI 均通过。每版源码和严格字节码各 543 项 ERT，
+    含 46 项 FV 测试，另跑全部九个扩展入口。14,500 份语料零新增回退。四模块 `checkdoc`、80 列和 LF 检查通过。
+  - 30.1 额外源码插桩 543 项通过，解析器和增量模块覆盖 1,195 / 1,214 个显式分支。
+    `fv_audit.py --trace --history` 单独追踪四个模块，触达 711 / 712 个入口、2,260 / 2,421 个显式分支。
+    [FV0.5](fv-candidates.md)保留原快照数据。
+  - Lean 4.22.0 严格检查三份证明，53 项公理输出及临时补查的其余 44 项仅依赖标准公理。
+    FV8 字节码与 Lean 共检出 72 项、等价 3 项，源码检出 63 项、等价 3 项。66 项 Elisp 的失败测试名单逐项一致。
+  - 32.0.50 另做[原生调用对照](formal-verification.md#原生编译下的搜索计数)。
+    未运行远程 CI、Linux 或 macOS。下一项仍为 E1。
 
 ## 前期质量审查记录
 
@@ -695,7 +708,7 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
   - **视图前缀统一**：将 `djot-toggle-markup-hiding` 绑定至 `C-c C-x C-m`，与 `C-c C-x C-v`、`C-c C-x f` 共同构成
     Org 风格的 `C-c C-x` 扩展前缀，同步更新 `djot-mode` 帮助说明。
   - **本地验收**：新增 2 组主模式测试（[djot-mode-tests.el](../test/djot-mode-tests.el#L4883)、
-    [L4377](../test/djot-mode-tests.el#L5035)），同步更新 [README.md](../README.md)、[architecture.md](architecture.md)
+    [图片生命周期测试](../test/djot-mode-tests.el#L5035)），同步更新 [README.md](../README.md)、[architecture.md](architecture.md)
     与 [CHANGELOG.md](../CHANGELOG.md)。Windows x64、Emacs 30.1 完整离线 CI 全绿（47 项 Python 单测、源码与严格字节码各
     453 项 ERT、14,500 份冻结语料零回退、97 份 Markdown 本地链接零错误、222 文件纯 LF），Emacs 32 双轨主模式测试
     （93/93）与严格编译全绿，四个核心模块 `checkdoc` 零警告且 ≤ 80 列。未运行远程 CI。

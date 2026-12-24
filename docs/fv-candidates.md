@@ -7,6 +7,7 @@
 快照取自 `codex/quality-audit-5-neon` 的 `42d21aa` 加 FV1 收尾后的测试。
 四个核心文件逐字节等于该提交。进度见[开发清单](roadmap3.md#形式化验证进度)，
 长期目标见[专项计划](formal-verification.md)。本文给出本次实测与人工判断。
+主模式、对应测试与退栈实现的行号链接固定到 `42d21aa`，保留 K8 前的标记插入函数和 FV2 前的退栈逻辑。
 以后源码变化时，重新运行工具取得新证据，不沿用本页计数。
 
 ## 审计发现
@@ -50,8 +51,8 @@
 | 优先顺序与性质 | 直接证据与适用前提 | 难度 | 建议验收 |
 |---|---|---|---|
 | 1 · FV4 延迟偏移等价 | [shift](../djot-incremental.el#L257)（118）、[locate](../djot-incremental.el#L235)（199）、[展开](../djot-incremental.el#L283)（38）。[已有朴素模型](../test/djot-tests.el#L2529)只取 8 个规模、每种 2n 步 | 低／中／中／中 | 证明任意合法更新的展开等于绝对坐标更新，查找等于线性下界。另测相邻端点、负增量和重分段 |
-| 2 · FV2 下一命中复用 | [行内游标](../djot.el#L4279)（452）。[距离断言](../test/djot-invariants.el#L1317)检查三类构造。搜索须与起点无关且游标单调 | 低／低／低／中 | 对移动前后重新搜索建立等价关系，同时证明跳过区间不重叠。实测嵌套切片、间隙和退栈的真实游标 |
-| 3 · FV2 同类前驱恢复 | [pop-through](../djot.el#L3586)（197）。[已有建表次数测试](../test/djot-invariants.el#L732)无法保证每个槽始终正确 | 中／中／中／中 | 每次压栈和弹栈后普通槽等于栈上最近同类帧。圆括号另有专用槽。检查丢弃跨层候选及每帧出入次数 |
+| 2 · FV2 下一命中复用 | [行内游标](../djot.el#L4279)（452）。[距离断言](../test/djot-invariants.el#L1408)检查三类构造。搜索须与起点无关且游标单调 | 低／低／低／中 | 对移动前后重新搜索建立等价关系，同时证明跳过区间不重叠。实测嵌套切片、间隙和退栈的真实游标 |
+| 3 · FV2 同类前驱恢复 | [pop-through](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot.el#L3586)（197）。[已有建表次数测试](../test/djot-invariants.el#L732)无法保证每个槽始终正确 | 中／中／中／中 | 每次压栈和弹栈后普通槽等于栈上最近同类帧。圆括号另有专用槽。检查丢弃跨层候选及每帧出入次数 |
 | 4 · FV3 切片端点 | [slice-map-pos](../djot.el#L1488)（118）。[转义管道符](../test/djot-tests.el#L6627)会产生共享逻辑边界 | 低／低／中／低 | 分别证明起点、排他终点的线性与二分选择等价。检查 7、8、9 段和零宽段，裁空白另立性质 |
 | 5 · FV3/FV6 属性合并 | [attrs-merge](../djot.el#L406)（159），7 个静态调用方。[顺序](../test/djot-tests.el#L431)和[共享](../test/djot-tests.el#L535)已有回归 | 低／低／中／中 | 每组精确键唯一时，快速合并与依次累积等价，保持首次顺序、普通键后值优先、class 按序连接、输入不变。跨越 8 键索引切换点 |
 
@@ -62,11 +63,11 @@
 
 | 候选 | 证据和待验证契约 | 难度 | 推荐手段 |
 |---|---|---|---|
-| 标题树与折叠 | [Imenu](../djot-mode.el#L1408)（6）、[子树终点](../djot-mode.el#L1626)（8）、[直接子项](../djot-mode.el#L1644)（5）应共享最近更浅父节点。允许跳级，输入标题按位置有序 | 低／低／中／低 | 对照朴素向前找父节点、向后找首个同级或更浅标题，再证逆序栈 |
+| 标题树与折叠 | [Imenu](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L1408)（6）、[子树终点](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L1626)（8）、[直接子项](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L1644)（5）应共享最近更浅父节点。允许跳级，输入标题按位置有序 | 低／低／中／低 | 对照朴素向前找父节点、向后找首个同级或更浅标题，再证逆序栈 |
 | HTML 属性折叠 | [html-fold-attrs](../djot-html.el#L82)（4）。[大小写测试](../test/djot-tests.el#L5994)与历史 R06～R08 | 低／低／中／低 | 按 ASCII 分组的独立模型，验证类名顺序、小写优先、无新增派生类时幂等和输入不变 |
-| 代码着色区间投影 | [paint-code-runs](../djot-mode.el#L918)（6），[行映射回归](../test/djot-mode-tests.el#L2316)。输入跨度有序，行映射不交叠 | 中／低／中／高 | 对照逐字符投影与窗口裁剪。单独测试第三方语言模式，避免把其行为当成纯函数 |
-| 表格物理管道与逻辑单元格 | [表格编辑](../djot-mode.el#L4560)（7）与[拆格](../djot.el#L1002)（64）。转义竖线、反引号和末端可见性关联两份代码 | 中／中／中／中 | 对两边都接受的数据行比较有效边界及源码映射，另测分隔行、题注和未闭合代码跨度 |
-| 标记区间插入 | [markup-insert-span](../djot-mode.el#L1075)（1），相同区间去重分支未触达 | 低／低／低／中 | 证明按起点再按终点排序、去重和集合保持。深层输入另查 Lisp 调用栈与复制量，跟父分支 K8 协调 |
+| 代码着色区间投影 | [paint-code-runs](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L918)（6），[行映射回归](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/test/djot-mode-tests.el#L2316)。输入跨度有序，行映射不交叠 | 中／低／中／高 | 对照逐字符投影与窗口裁剪。单独测试第三方语言模式，避免把其行为当成纯函数 |
+| 表格物理管道与逻辑单元格 | [表格编辑](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L4560)（7）与[拆格](../djot.el#L1002)（64）。转义竖线、反引号和末端可见性关联两份代码 | 中／中／中／中 | 对两边都接受的数据行比较有效边界及源码映射，另测分隔行、题注和未闭合代码跨度 |
+| 标记区间插入 | [markup-insert-span](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L1075)（1），相同区间去重分支未触达 | 低／低／低／中 | 证明按起点再按终点排序、去重和集合保持。深层输入另查 Lisp 调用栈与复制量，跟父分支 K8 协调 |
 | 换行尾部判定 | [html-ends-newline-p](../djot-html.el#L337)（62），[分块边界测试](../test/djot-tests.el#L6153) | 低／低／低／低 | 反向输出与已刷出片段拼接后，末字符是否 LF 应与分块方式无关。有限穷举足够，低于交接状态优先级 |
 | 标题 ID 与引用依赖 | [slugify](../djot.el#L319)（139）和[引用追踪](../djot-incremental.el#L1036)（147）。[跨段引用](../test/djot-invariants.el#L1156)是关键边界 | 中／高／高／高 | 先验证预留 ID、空词干和重名后缀的分配。跨编辑失效用冷启动差分，不能只证明分配器 |
 
@@ -76,8 +77,8 @@
   仍需专门检查**剩余输出是否完整**。[部分交接测试](../test/djot-tests.el#L2971)只要求后缀关系，
   单凭该断言空串也能通过。已有精确输出例要保留。先独立推导紧列表、图片吞吐、表格、脚注回链的剩余状态，
   再做 FV6 的短流枚举。规格／建模／证明／对应为高／中／高／高。
-- [图片局部刷新](../djot-mode.el#L5648)的 [调用方](../djot-mode.el#L5684)有一项
-  [生命周期测试](../test/djot-mode-tests.el#L4741)触达，却没进入局部刷新分支。
+- [图片局部刷新](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L5648)的 [调用方](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L5684)有一项
+  [生命周期测试](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/test/djot-mode-tests.el#L4741)触达，却没进入局部刷新分支。
   在临时缓冲区先建缓存并消费初始重绘范围，启用刷新后在第二段普通文字连续插入，实测能进入该分支。
   应检查合并范围覆盖两次编辑、标记端点的插入偏置、升级全文刷新、关闭模式后的清理和多缓冲隔离。
   规格／建模／证明／对应为中／高／高／高。先用 ERT 测真实 marker 与定时器回调，未验证图形显示。
@@ -94,8 +95,8 @@
 
 取级别 1、3、4，枚举长度 0～7 的所有序列，包含跳级、同级兄弟和连续回退。
 共 3,280 个序列、21,324 个位置。用线性查找得到期望父节点、子树终点和直接子节点，
-对照 Imenu 树的先序及折叠结果，均一致。现有 [Imenu](../test/djot-mode-tests.el#L550) 和
-[折叠](../test/djot-mode-tests.el#L3621)测试各自检查功能。它们背后其实有一个可共享的栈性质。
+对照 Imenu 树的先序及折叠结果，均一致。现有 [Imenu](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/test/djot-mode-tests.el#L550) 和
+[折叠](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/test/djot-mode-tests.el#L3621)测试各自检查功能。它们背后其实有一个可共享的栈性质。
 这里给 Imenu 的是新建列表，允许它对列表骨架执行 `nreverse`。显示名去重另计。
 
 ### 属性合并的顺序
@@ -111,8 +112,8 @@
 
 ### 行内代码往返
 
-[包裹](../djot-mode.el#L3177)与[剥离](../djot-mode.el#L3186)在现有离线 ERT 中
-仅由[一次切换测试](../test/djot-mode-tests.el#L2481)触达。
+[包裹](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L3177)与[剥离](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/djot-mode.el#L3186)在现有离线 ERT 中
+仅由[一次切换测试](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/test/djot-mode-tests.el#L2481)触达。
 在字符表 `a`、空格和反引号上穷举长度 1～7 的 3,279 个字符串，使用已知围栏边界，
 2,592 个精确往返，687 个仅满足边界空格规范化后的往返。
 脚本还对下面两组输入调用真实的 `djot-toggle-code`，再次选择完整跨度并切换。
@@ -179,7 +180,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el \
   例如 `djot--edit-shift` 只有 3 项复核提示、1 项成本提示，仍是最值得证明的基础操作之一。
   相反，`djot--html-resume` 只有 1 项成本提示，写出与嵌套渲染一致的独立规格却很难。
 
-两版实测入口和显式分支总数一致。逐项比较时，[标题路径测试](../test/djot-mode-tests.el#L2146)
+两版实测入口和显式分支总数一致。逐项比较时，[标题路径测试](https://github.com/include-yy/djot/blob/42d21aa7bfe6694359b6fc641dda928af2b84639/test/djot-mode-tests.el#L2146)
 在 30.1 走失效处理，在 32.0.50 走局部更新，影响 4 个入口的触达数。
 独立重跑该例时也观察到替换文本附近的 before/after 钩子顺序有别。两边输出断言都通过。
 因此正式验收要保留版本号和测试名，不能拿总体比例代替路径核对。

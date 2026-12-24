@@ -433,9 +433,11 @@ python3 -B test/ci.py
 可用 `--emacs` 指定可执行文件，用 `--expect-version 30.1` 校验版本。驱动会在 `scratch/` 下新建目录，保存 `ci.log` 与[逐例差分报告](test/corpus/README.md#持续集成)。
 各项检查的输入、命令与复现条件见[测试总览](test/README.md)。
 
-离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它运行 48 项 Python 单元测试（`test/` 顶层 12 项、`test/corpus/` 36 项），
+离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它发现 86 项 Python 单元测试（`test/` 顶层 50 项、`test/corpus/` 36 项），
+默认运行 84 项，另两项按需启用[真实 Lean 对照](docs/fv-mutations.md#可复现变异工具)。CI 还会
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 496 项 ERT，另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
+源码和严格编译后的字节码各运行 543 项 ERT，含 46 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
+另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
 
@@ -481,7 +483,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 ## 后续计划
 
 当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
-核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。接下来按 M、E、F 的顺序推进。
+核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。M 阶段与[第五轮质量专项](docs/roadmap-special-gpt-5.md)已完成，下一项为 E1。
 
 - **M 阶段（`djot-mode` 体验补完，已完成）**　M1～M10（导航与上下文提示、CAPF 补全与代码块 `major-mode-remap` 联动、行内/块级编辑辅助与缩进、管道表格编辑、代码块专用编辑缓冲 `C-c '`、原生章节与块级折叠、可选行内标记隐藏与自动展开、Org 风格章节导航/子树/结构模板/表格方向键/脚注工作流，以及本地图片内联预览与 `C-c C-x` 视图前缀）已全部收口。
 - **E 阶段（渲染扩展与实时预览）**：下一步推进渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。

@@ -9,6 +9,7 @@
 - **核心解析器与 Pull 事件流**：
   - 首遍开放容器栈扫描建立块级 IR、引用定义与文档序标题自动 ID；Pull 游标（`oclosure`）按块惰性吐出只读事件，并支持消费中途无缝交接给 `djot-events-to-html` 或 `djot-export-html`（保留待闭合标签与脚注编号上下文）。
   - 行内与块级嵌套全部改用显式栈，消除深层递归限制；修复定界符竞争、嵌套链接/图片、属性归属、同行嵌套列表基线、列表紧密度渲染栈、fenced div 跨宽闭合、表格分隔行与多行定义词条内部空白等大量边界问题。
+  - 修复跨层退栈时重新启用已失效方括号的问题，保留 `[[*[]]*]()` 等输入中[外层链接的完整标签](docs/formal-verification.md#为什么退栈要先检查头槽)。
   - **性能与复杂度改进**：嵌套脚注作用域改为 Pass 1 末尾按开启顺序一次性合并（消除二次转移）；非空引用表下的深层嵌套隐式引用按外层组一次性规范化（消除重复拼接）；表格行校验与拆格合并为单遍 C 级扫描（宽表提速 19%～27%，分配 +0）。
 - **HTML5 渲染与整页导出（`djot-html.el`）**：
   - 新增独立 HTML5 页面导出接口与命令：`djot-export-html`、`djot-export`、`djot-export-file` 及定制项 `djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。
@@ -29,7 +30,8 @@
   - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 34 条显式边界裁决与 109 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
-  - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。现有 48 项 Python 单测，源码和字节码各运行 496 项 ERT。
+  - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。
+  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 543 项 ERT，Python 单测默认运行 84 项，另有 2 项可选 Lean 集成测试。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 
 ### 升级注意事项
