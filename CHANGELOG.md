@@ -30,10 +30,10 @@
   - 本地图片预览跳过网络共享路径。`xref` 反查支持嵌套括号、跨行引用、自动邮箱链接与图片 `src` 覆盖。修复过期或跨缓冲标识符跳到同名定义的问题。修复深层标记显露时的递归溢出，保留其他包设置的不可见属性。复用代码着色缓冲时允许语言模式清除旧状态。
 - **标准补漏与质量保障**：
   - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 34 条显式边界裁决与 109 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
-  - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
+  - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[五轮独立质量审查](docs/history/README.md#五轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
   - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。
-  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 543 项 ERT，Python 单测默认运行 84 项，另有 2 项可选 Lean 集成测试。
+  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 552 项 ERT，Python 单测默认运行 84 项，另有 2 项可选 Lean 集成测试。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 
 ### 升级注意事项
@@ -52,4 +52,4 @@
 - [公开接口](README.md#公开接口)会原样透传原始 HTML；嵌入不可信内容前请自行做安全清洗。
 - 在容器内部交接 Pull 游标可能产出未配对的闭合标签或独立段落中的脚注回链。
 - Pull 游标初始化仍需扫描全文；极端深层容器与多链全命中嵌套引用仍存在[超线性边界](docs/complexity.md)。
-- 实时 HTML 预览仍在规划中（[Roadmap 3 E2～E4](docs/roadmap3.md)），目前在 `djot-mode` 中按 `C-c C-v` 可按需刷新预览。
+- [实时排版预览](docs/roadmap-pesudo.md)已暂缓。`C-c C-v` 按需显示 HTML 片段源码，本地图片内联预览不受影响。后续工作见[第四轮开发清单](docs/roadmap4.md)。

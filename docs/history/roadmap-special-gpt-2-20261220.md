@@ -13,7 +13,7 @@
 
 复核前先运行 `git status --short --branch`、`git log -3 --oneline` 和 `git worktree list`，
 确认在上述独立工作区。沿用[协作指南](../../AGENTS.md)和[上轮审计](roadmap-special-gpt-20261219.md)
-的复核原则。[第三轮功能清单](../roadmap3.md)仍从 E1 开始，本专项只提供研究依据。
+的复核原则。当时[第三轮功能清单](../roadmap3.md#e1-渲染器扩展与事件消费)计划从 E1 开始，本专项只提供研究依据。
 
 ## 范围和取舍
 

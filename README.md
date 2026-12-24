@@ -7,7 +7,7 @@
 - **快速入口**：[安装](#安装) · [公开接口](#公开接口) · [运行测试与基准](#运行测试与基准)
 - **规范与兼容**：[规范快照](spec/README.md) · [补漏规范](spec/clarifications.md) · [章节与测试对应表](spec/conformance.md)
 - **架构与历史**　[djot.el 源码阅读指南](docs/reading-djot.md) · [维护者架构指南](docs/architecture.md) · [演进历史与性能研究](docs/history/README.md)
-- **变更与计划**：[更新日志](CHANGELOG.md) · [开发清单（Roadmap 3）](docs/roadmap3.md)
+- **变更与计划**　[更新日志](CHANGELOG.md) · [第四轮开发清单](docs/roadmap4.md)
 
 ## 特性概览
 
@@ -124,7 +124,7 @@ python3 -B test/release.py
 | `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 上下移动当前章节子树（含前置属性）、同级列表项或管道表格数据行（保护表头与分隔行）。 |
 | `C-c <`         | `djot-promote-heading` | 当前标题升一级；带 `C-u` 连同子树一起升级。                                |
 | `C-c >`         | `djot-demote-heading`  | 当前标题降一级；带 `C-u` 连同子树一起降级。                                |
-| `C-c C-v`       | `djot-render-buffer`   | 将当前可见区域预览为 HTML 片段（`*djot-html*`）。                          |
+| `C-c C-v`       | `djot-render-buffer`   | 在 `*djot-html*` 中按需查看当前可见区域的 HTML 源码。                          |
 | `C-c C-e`       | `djot-export`          | 将当前可见区域（含未保存编辑）导出为独立 UTF-8 HTML5 页面。                |
 | `M-x djot-lint` | `djot-lint`            | 检查全文缺失引用、脚注与本地锚点，生成 `*Djot Lint*` 报告。                |
 
@@ -424,9 +424,12 @@ flowchart LR
 
 - 首次整篇查询（包括 HTML 预览）会一并构建可编辑区间与顶层块索引；嵌套源码路径按块惰性计算。
 - 两个索引均存储整型字符偏移（延迟累加偏移，不在缓冲区挂载大量 marker），详见[整型偏移索引测量](docs/history/editing/integer-offsets.md)。
-- 编辑变动会累积到下次查询时一次性处理：独立的普通段落（含附带属性与多段连续替换）、结构稳定的管道表格、闭合围栏代码块正文，以及简单顶层列表/显式引用块内的单行文本编辑，均可局部重解析并复用未变块的事件。
-- 修改对齐行、题注、围栏边界、引用/脚注定义、标题、首次脚注引用顺序，或涉及列表缩进/标记/空行等结构变化时，自动回退全量重建。
-- 缩窄缓冲区的查询按独立文档处理；`M-x djot-render-buffer` 在开启缓存时会直接复用缓存事件。
+- 编辑变动累积到下次查询时一次处理。独立普通段落（含附带属性与多段连续替换）、结构稳定的管道表格、
+  符合条件的[单行顶层标题](docs/architecture.md#单行顶层标题的局部更新)、闭合围栏代码块正文，
+  以及简单顶层列表或显式引用块内的单行文本编辑，均可局部重解析并复用未变块的事件。
+- 修改对齐行、题注、围栏边界、引用或脚注定义、首次脚注引用顺序，或改变列表缩进、标记、空行等结构时，
+  会回退到全量重建。标题改名涉及冲突的自动 ID 或隐式引用时也会重建。
+- `M-x djot-render-buffer` 仅在启用增量缓存且缓冲区未缩窄时复用事件。缩窄后按独立文档解析可访问范围。
 
 ### 定位顶层块
 
@@ -521,12 +524,14 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 
 ## 后续计划
 
-当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
-核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。M 阶段与[第五轮质量专项](docs/roadmap-special-gpt-5.md)已完成。
+当前进度见[第四轮开发清单](docs/roadmap4.md)。下一项是 **E1.5 复用 HTML 渲染配置**，
+计划让交互命令和程序调用共享默认配置。现在可以用 `options` [为单次调用配置五种回调](#自定义-html-输出)。
 
-- **M 阶段（`djot-mode` 体验补完，已完成）**　M1～M10（导航与上下文提示、CAPF 补全与代码块 `major-mode-remap` 联动、行内/块级编辑辅助与缩进、管道表格编辑、代码块专用编辑缓冲 `C-c '`、原生章节与块级折叠、可选行内标记隐藏与自动展开、Org 风格章节导航/子树/结构模板/表格方向键/脚注工作流，以及本地图片内联预览与 `C-c C-x` 视图前缀）已全部收口。
-- **E 阶段（渲染扩展与实时预览）**　E1 提供[渲染回调](#自定义-html-输出)和[共用的事件消费逻辑](docs/architecture.md#共享事件消费)。E2～E4 将比较排版方案，再评估局部更新和交互刷新。
-- **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
+[实时排版预览](docs/roadmap-pesudo.md)已暂缓。现有的 `C-c C-v` 查看 HTML 源码、
+`C-c C-e` 导出独立页面和 `C-c C-x C-v` 本地图片内联预览均可继续使用。
+
+过往工作见[第一轮](docs/roadmap.md)、[第二轮](docs/roadmap2.md)和[第三轮](docs/roadmap3.md)归档。
+[五轮质量专项](docs/history/README.md#五轮质量专项)和[形式化验证](docs/formal-verification.md)均已验收。
 
 ## 许可
 

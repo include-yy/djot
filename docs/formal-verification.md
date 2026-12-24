@@ -2,7 +2,7 @@
 
 基线为 `b2acc6e7fd42390426176f684f60a2f636165b32`，FV0 至 FV2 在 `codex/quality-audit-5-neon` 完成。
 FV3 至 FV6 在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续，FV7 和 FV8 由 Neon 完成。
-[主线清单](roadmap3.md)记录进度、验收结果与下一项。本页定义验证目标和证据边界。
+[第三轮归档](roadmap3.md#形式化验证进度)记录各阶段的验收结果。当前进度和下一项见[第四轮开发清单](roadmap4.md)。
 [第五轮质量专项](roadmap-special-gpt-5.md)记录父分支 K6～K11 的编辑器修复与基础模块维护边界。
 
 ## 阶段进度
@@ -157,7 +157,7 @@ FV3 至 FV6 在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续，F
 ### FV6　事件消费契约
 
 枚举短事件流的 Pull 交接位置，核对列表、游标和 HTML 的剩余输出。检查观察者不干扰解析、
-重复消费不改写共享载荷、多缓冲及多版本隔离。后续预览不得消费 Font Lock 的重绘范围。
+重复消费不改写共享载荷、多缓冲及多版本隔离。按需预览不得消费 Font Lock 的重绘范围。
 
 ### FV7　复杂度与资源
 

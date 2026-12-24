@@ -36,8 +36,8 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [README.md](README.md) | 完整可复现 | 本索引。按上表重跑链接和清单测试。 |
 | [ci.py](ci.py) | 完整可复现 | 全套离线入口，串联快照、包安装、Python 单测、差分、ERT 和编辑回放。 |
 | [check_docs.py](check_docs.py)、[test_check_docs.py](test_check_docs.py)、[test_inventory.py](test_inventory.py) | 完整可复现 | 自维护 Markdown、临时样本及 Git 文件清单。文档单测不需要 Emacs。 |
-| [release.py](release.py)、[djot-package.el](djot-package.el) | 完整可复现 | CI 在临时目录先核对源码直载与主模式快捷键，再打包安装，检查生成的自动加载入口。单独运行 `python -B test/release.py --output scratch/release-check` 需使用新输出路径。 |
-| [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.md#验证修改)分别验证源码及字节码。 |
+| [release.py](release.py)、[djot-package.el](djot-package.el) | 完整可复现 | CI 在临时目录先核对源码直载与主模式快捷键，再打包安装，检查生成的自动加载入口及带渲染回调的首次调用。单独运行 `python -B test/release.py --output scratch/release-check` 需使用新输出路径。 |
+| [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、五种回调的参数隔离与失败恢复、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.md#验证修改)分别验证源码及字节码。 |
 | [djot-invariants.el](djot-invariants.el) | 完整可复现 | 同一套 ERT 检查 IR、事件与坐标、快慢路径、旧快照、编辑历史和深度边界。 |
 | [djot-fv.el](djot-fv.el) | 完整可复现 | FV0 的独立种子流、重放、按失败类别缩减及自测。通过 `djot-fv-fail` 区分性质失败与运行时异常。 |
 | [djot-fv-prefix.el](djot-fv-prefix.el) | 完整可复现 | FV1 逐帧与压缩前缀对照。扩展运行 `djot-fv-prefix-check-full`。 |
@@ -47,10 +47,10 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [djot-fv-text.el](djot-fv-text.el) | 完整可复现 | FV3 多字节字符切片、行连接、引用名规范化、源码切片映射、实际编码与表格词表枚举。扩展运行 `djot-fv-text-check-full`。 |
 | [djot-fv-index.el](djot-fv-index.el) | 完整可复现 | FV4 延迟偏移区间代数、全槽快照、额外展开检查、覆盖与重分段对照。扩展运行 `djot-fv-index-check-full`。 |
 | [djot-fv-edits.el](djot-fv-edits.el) | 完整可复现 | FV5 编辑序列冷启动差分、按规则统计局部范围发布、旧快照保护、连续撤销重做、缩窄、中断恢复与结构化缩减。扩展运行 `djot-fv-edits-check-full`。 |
-| [djot-fv-events.el](djot-fv-events.el) | 完整可复现 | FV6 短流全部交接点、独立状态恢复与手写 HTML 对照、长流刷新、标题和共享状态隔离。扩展运行 `djot-fv-events-check-full`。 |
-| [djot-fv-cost.el](djot-fv-cost.el) | 完整可复现 | FV7 源码级插桩成本与资源测试：块属性缓存真实循环/写入/路径峰值与双阶梯、行内真实栈/搜索距离/未闭合反引号与双否定缓存、增量索引 8 函数读写复制与高阶扫描、脚注真实表项访问与图片单遍链表遍历、真实物理帧峰值与固定槽位。任一核心模块改动后重编此测试。扩展运行 `djot-fv-cost-check-full`。 |
+| [djot-fv-events.el](djot-fv-events.el) | 完整可复现 | FV6 短流全部交接点，检查共享游标的容器快照、紧列表栈及剩余事件，五种回调返回 `nil` 时的片段和整页，另核对手写 HTML、长流刷新、标题和共享状态隔离。扩展运行 `djot-fv-events-check-full`。 |
+| [djot-fv-cost.el](djot-fv-cost.el) | 完整可复现 | FV7 源码级插桩成本与资源测试：块属性缓存真实循环/写入/路径峰值与双阶梯、行内真实栈/搜索距离/未闭合反引号与双否定缓存、增量索引 8 函数读写复制与高阶扫描、脚注真实表项访问、图片描述单遍消费及未解析命名图片省略 `alt` 时零文字提取、真实物理帧峰值与固定槽位。任一核心模块改动后重编此测试。扩展运行 `djot-fv-cost-check-full`。 |
 | [djot-guide.el](djot-guide.el)、[fixtures/guide-differences.json](fixtures/guide-differences.json) | 完整可复现 | [内置指南](../spec/djot/doc/syntax.html)的 74 个示例。CI 设置 `DJOT_GUIDE_STRICT=1`，要求全部匹配。 |
-| [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、107、194 例，另核对七份整篇文档摘要。 |
+| [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、109、194 例，另核对七份整篇文档摘要。 |
 
 ### 按需差分与压测工具
 
