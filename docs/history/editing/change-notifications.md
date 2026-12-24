@@ -74,7 +74,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./test/djot-tests
 python -B bench/commands.py --baseline fec4d06 --output scratch/notifications-run
 ```
 
-- [选区回放](../../../test/djot-tests.el#L3751)在六段样文中枚举所有非空选区，分别转换为大写、小写和首字母大写。
+- [选区回放](../../../test/djot-tests.el#L3750)在六段样文中枚举所有非空选区，分别转换为大写、小写和首字母大写。
   三套构建的源码和字节码均通过 2,334 组事件、HTML、源码路径、重画范围和旧快照检查。
   其中 689 组保留原解析上下文。已是目标大小写的选区可能没有修改后通知，仍由版本检查决定重建。
 - [命令回放](../../../bench/commands.py)另检查实际高亮和撤销，核对等价操作及两个版本的最终文本。

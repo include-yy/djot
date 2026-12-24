@@ -35,18 +35,17 @@ auto-generated section ID changes."
 
 (cl-defstruct (djot--rule (:type vector) (:copier nil)
                           (:constructor djot--make-rule
-                           (kind links &optional slot extra single)))
+                           (kind &optional slot extra single)))
   "Reparse metadata for an editable range.
 KIND is `paragraph', `attributed', `table', `code', `heading',
-`definition', `item', or `quote'.  LINKS is the reference-table count at
-block entry.  SLOT is the container item index, if any.  EXTRA stores
-fence data for `code', a layout signature for `table', a
-`djot--heading-state' (whose ID field may update on publish) for
+`definition', `item', or `quote'.  SLOT is the container item index, if
+any.  EXTRA stores fence data for `code', a layout signature for `table',
+a `djot--heading-state' (whose ID field may update on publish) for
 `heading', or marker width for `item'.  SINGLE marks a single-line list
 item paragraph.  Ordinary paragraphs share a rule by identity only when
 the intervening source cannot hide a dependency, such as a discarded
 block ID."
-  kind links slot extra single)
+  kind slot extra single)
 
 (cl-defstruct (djot--range (:type vector) (:include djot--node) (:copier nil)
                            (:constructor djot--make-range
@@ -330,22 +329,21 @@ current buffer to avoid random multibyte string indexing."
                   (substring text cbeg cend)
                 (buffer-substring-no-properties (1+ cbeg) (1+ cend))))))))
 
-(defun djot--edit-prose-rule (beg links previous)
+(defun djot--edit-prose-rule (beg previous)
   "Reuse the rule of PREVIOUS across a blank separator before BEG.
-LINKS is the current link count.  Offsets are zero during this build.
+Offsets are zero during this build.
 A discarded attribute can reserve a heading ID without emitting a block."
   (let ((rule (and previous (djot--range-rule previous))))
     (if (and rule (eq (djot--rule-kind rule) 'paragraph)
-             (= links (djot--rule-links rule))
              (progn
                (goto-char (djot--range-end previous))
                (skip-chars-forward " \t\r\n" beg)
                (= (point) beg)))
         rule
-      (djot--make-rule 'paragraph links))))
+      (djot--make-rule 'paragraph))))
 
-(defun djot--edit-heading-rule (ir body-beg blk-end links ctx)
-  "Build a local heading rule for IR at BODY-BEG..BLK-END with LINKS and CTX."
+(defun djot--edit-heading-rule (ir body-beg blk-end ctx)
+  "Build a local heading rule for IR at BODY-BEG..BLK-END with CTX."
   (let* ((hm (djot--ir-meta ir))
          (level (djot--heading-meta-level hm))
          (explicit-id (djot--heading-meta-explicit-id hm))
@@ -361,12 +359,12 @@ A discarded attribute can reserve a heading ID without emitting a block."
       (goto-char body-beg)
       (skip-chars-forward " \t" blk-end)
       (djot--make-rule
-       'heading links nil
+       'heading nil
        (djot--make-heading-state
         level (- (point) body-beg) (not (null explicit-id)) sec-id)))))
 
-(defun djot--edit-code-rule (ir body-beg links)
-  "Return `(FINISH . RULE)' for a closed code block IR at BODY-BEG with LINKS."
+(defun djot--edit-code-rule (ir body-beg)
+  "Return `(FINISH . RULE)' for a closed code block IR at BODY-BEG."
   (let* ((open-end (djot--buf-line-after body-beg))
          (close-beg (djot--buf-line-beg (1+ (djot--ir-close-beg ir))))
          (fence-end (djot--buf-trim-cr
@@ -375,13 +373,13 @@ A discarded attribute can reserve a heading ID without emitting a block."
     (when (<= open-end close-beg)
       (cons close-beg
             (djot--make-rule
-             'code links nil (djot--code-fence-match fence-line))))))
+             'code nil (djot--code-fence-match fence-line))))))
 
-(defun djot--edit-range (ir blk-beg blk-end chunk opener links previous
+(defun djot--edit-range (ir blk-beg blk-end chunk opener previous
                             &optional ctx)
   "Index top-level IR at BLK-BEG..BLK-END in buffer with event CHUNK.
-OPENER is the first event in CHUNK.  LINKS is the link-table count at
-block entry.  PREVIOUS is the previous editable range, if any.
+OPENER is the first event in CHUNK.  PREVIOUS is the previous editable
+range, if any.
 CTX provides heading plain-text resolution for unique auto-IDs."
   (let* ((kind (djot--ir-kind ir))
          (body-beg (djot--buf-line-beg (1+ (djot--ir-beg ir))))
@@ -394,12 +392,12 @@ CTX provides heading plain-text resolution for unique auto-IDs."
                   (null (cdr (djot--heading-meta-slices hm)))))
            (or (= blk-end (point-max)) (djot--buf-blank-at-p blk-end))
            (< body-beg blk-end))
-      (setq rule (djot--edit-heading-rule ir body-beg blk-end links ctx)))
+      (setq rule (djot--edit-heading-rule ir body-beg blk-end ctx)))
      ((and (eq kind 'code)
            (djot--code-meta-closed-p (djot--ir-meta ir))
            (djot--ir-close-beg ir)
            (or (eq (car opener) 'raw-block) (eq (cadr opener) 'code-block)))
-      (when-let* ((code (djot--edit-code-rule ir body-beg links)))
+      (when-let* ((code (djot--edit-code-rule ir body-beg)))
         (setq finish (car code)
               rule (cdr code))))
      ((and (eq kind 'table) (eq (car opener) 'start) (eq (cadr opener) 'table)
@@ -408,7 +406,7 @@ CTX provides heading plain-text resolution for unique auto-IDs."
       (skip-chars-forward " \t" blk-end)
       (when (eq (char-after) ?|)
         (setq rule (djot--make-rule
-                    'table links nil (djot--edit-table-sig ir)))))
+                    'table nil (djot--edit-table-sig ir)))))
      ((and (eq kind 'paragraph) (eq (car opener) 'start)
            (eq (cadr opener) 'paragraph)
            (or (= blk-beg (point-min))
@@ -418,8 +416,8 @@ CTX provides heading plain-text resolution for unique auto-IDs."
            (< body-beg blk-end)
            (not (djot--hspace-p (char-after body-beg))))
       (setq rule (if (= blk-beg body-beg)
-                     (djot--edit-prose-rule body-beg links previous)
-                   (djot--make-rule 'attributed links)))))
+                     (djot--edit-prose-rule body-beg previous)
+                   (djot--make-rule 'attributed)))))
     (when rule
       ;; Deleting the final LF may join two blocks.  Code ranges
       ;; instead end at the beginning of the closing fence.
@@ -506,10 +504,10 @@ to CHUNKS-REV from CHUNK-COUNT and accumulate ranges into RANGES."
   (djot--make-char-table nil '(?\{ ?\[ ?- ?* ?# ?` ?~ ?: ?> ?| ?^))
   "Leading characters that rule out local edits to a container paragraph.")
 
-(defun djot--edit-def-item-ranges (ir-blocks start limit slot anchor links)
+(defun djot--edit-def-item-ranges (ir-blocks start limit slot anchor)
   "Collect editable paragraph ranges for definition IR-BLOCKS[START..LIMIT).
-Records item SLOT and LINKS count while advancing event ANCHOR.  Return
-nil if the item contains non-paragraph blocks or lazy lines."
+Records item SLOT while advancing event ANCHOR.  Return nil if the item
+contains non-paragraph blocks or lazy lines."
   (let ((idx start) ranges)
     (catch 'complex
       (while (< idx limit)
@@ -531,13 +529,13 @@ nil if the item contains non-paragraph blocks or lazy lines."
                 (let ((pend (djot--buf-trim-lf pbeg pend-after)))
                   (push (djot--make-range
                          pbeg pend 0 (cons anchor last)
-                         (djot--make-rule 'definition links slot) nil)
+                         (djot--make-rule 'definition slot) nil)
                         ranges))))
             (setq anchor last idx (1+ idx)))))
       (and (equal (cadr anchor) '(end definition)) (nreverse ranges)))))
 
-(defun djot--edit-definitions (ir-blocks cursor next links ev block)
-  "Analyze top-level definition list IR-BLOCKS[CURSOR..NEXT) with LINKS and EV.
+(defun djot--edit-definitions (ir-blocks cursor next ev block)
+  "Analyze top-level definition list IR-BLOCKS[CURSOR..NEXT) with EV.
 Return `(PARTS . ITEMS)' in reverse source order with item coordinates
 relative to the public outer BLOCK, or nil when unsupported."
   (let* ((base (djot--block-beg block))
@@ -569,16 +567,15 @@ relative to the public outer BLOCK, or nil when unsupported."
                 (push (djot--make-block (- ibeg base) (- iend base) 0 'list)
                       items)
                 (dolist (r (djot--edit-def-item-ranges
-                            ir-blocks (1+ idx) eidx slot cur links))
+                            ir-blocks (1+ idx) eidx slot cur))
                   (push r parts))
                 (setq cur (djot--edit-skip-event-block (cdr cur) 'definition)
                       idx (1+ eidx) slot (1+ slot))))
              (t (throw 'unsupported nil)))))
         (when parts (cons parts items))))))
 
-(defun djot--edit-quote-parts (ir-blocks idx limit anchor links)
-  "Collect `(ANCHOR PARTS ITEMS)' for a blockquote in IR-BLOCKS[IDX..LIMIT).
-Each range rule records LINKS."
+(defun djot--edit-quote-parts (ir-blocks idx limit anchor)
+  "Collect `(ANCHOR PARTS ITEMS)' for a blockquote in IR-BLOCKS[IDX..LIMIT)."
   (let (parts)
     (while (< idx limit)
       (let ((pir (aref ir-blocks idx)))
@@ -595,15 +592,15 @@ Each range rule records LINKS."
             (throw 'unsupported nil))
           (push (djot--make-range
                  pbeg pend 0 (cons anchor last)
-                 (djot--make-rule 'quote links) nil)
+                 (djot--make-rule 'quote) nil)
                 parts)
           (setq anchor last idx (1+ idx)))))
     (list anchor parts nil)))
 
-(defun djot--edit-list-item-parts (ir-blocks idx eidx anchor links slot marker
+(defun djot--edit-list-item-parts (ir-blocks idx eidx anchor slot marker
                                              parts)
   "Append paragraph ranges for list item IR-BLOCKS[IDX..EIDX) onto PARTS.
-Use ANCHOR, LINKS, SLOT and MARKER; return `(ANCHOR . PARTS)' or throw."
+Use ANCHOR, SLOT and MARKER; return `(ANCHOR . PARTS)' or throw."
   (let ((first-para t)
         (j idx))
     (while (< j eidx)
@@ -630,16 +627,16 @@ Use ANCHOR, LINKS, SLOT and MARKER; return `(ANCHOR . PARTS)' or throw."
                              (equal (cadr last) '(end list-item)))))
             (push (djot--make-range
                    pbeg pend 0 (cons anchor last)
-                   (djot--make-rule 'item links slot
+                   (djot--make-rule 'item slot
                                     (and first-para marker) single)
                    nil)
                   parts))
           (setq anchor last first-para nil j (1+ j)))))
     (cons anchor parts)))
 
-(defun djot--edit-list-parts (ir-blocks idx limit anchor base links)
+(defun djot--edit-list-parts (ir-blocks idx limit anchor base)
   "Collect `(ANCHOR PARTS ITEMS)' for a list in IR-BLOCKS[IDX..LIMIT).
-Item offsets are relative to BASE; each rule records LINKS count."
+Item offsets are relative to BASE."
   (let ((slot 0) items parts)
     (while (< idx limit)
       (let ((iir (aref ir-blocks idx)))
@@ -663,7 +660,7 @@ Item offsets are relative to BASE; each rule records LINKS count."
             (throw 'unsupported nil))
           (let ((res (djot--edit-list-item-parts
                       ir-blocks (1+ idx) eidx (cdr anchor)
-                      links slot marker parts)))
+                      slot marker parts)))
             (setq anchor (car res)
                   parts (cdr res)))
           (unless (equal (cadr anchor) '(end list-item))
@@ -672,8 +669,8 @@ Item offsets are relative to BASE; each rule records LINKS count."
           (setq anchor (cdr anchor) idx (1+ eidx) slot (1+ slot)))))
     (list anchor parts items)))
 
-(defun djot--edit-container (ir-blocks cursor next links ev block)
-  "Analyze top-level quote or list IR-BLOCKS[CURSOR..NEXT) with LINKS and EV.
+(defun djot--edit-container (ir-blocks cursor next ev block)
+  "Analyze top-level quote or list IR-BLOCKS[CURSOR..NEXT) with EV.
 Return `(PARTS . ITEMS)' in reverse source order relative to BLOCK, or
 nil on lazy continuations or `]:' definitions."
   (let* ((top (aref ir-blocks cursor))
@@ -687,31 +684,31 @@ nil on lazy continuations or `]:' definitions."
         (pcase-let ((`(,anchor ,parts ,items)
                      (if quote-p
                          (djot--edit-quote-parts
-                          ir-blocks (1+ cursor) (1- next) ev links)
+                          ir-blocks (1+ cursor) (1- next) ev)
                        (djot--edit-list-parts
-                        ir-blocks (1+ cursor) (1- next) ev base links))))
+                        ir-blocks (1+ cursor) (1- next) ev base))))
           (when (and parts (null (cddr anchor))
                      (equal (cadr anchor)
                             (if quote-p '(end blockquote) '(end list))))
             (cons parts items)))))))
 
-(defun djot--edit-rebuild-container (ir-blocks cursor next link-count ev blk)
+(defun djot--edit-rebuild-container (ir-blocks cursor next ev blk)
   "Analyze top-level list or quote IR-BLOCKS[CURSOR..NEXT) if partitionable.
-Uses LINK-COUNT, EV and BLK.  Return `(PARTS . ITEMS)' or nil."
+Uses EV and BLK.  Return `(PARTS . ITEMS)' or nil."
   (let ((opener (car ev)))
     (cond
      ((and (eq (car opener) 'start)
            (eq (cadr opener) 'list)
            (eq (plist-get (nth 2 opener) :kind) 'definition)
            (not (plist-get (nth 2 opener) :attrs)))
-      (djot--edit-definitions ir-blocks cursor next link-count ev blk))
+      (djot--edit-definitions ir-blocks cursor next ev blk))
      ((and (eq (car opener) 'start)
            (or (equal opener '(start blockquote nil))
                (and (eq (cadr opener) 'list)
                     (memq (plist-get (nth 2 opener) :kind)
                           '(bullet ordered task))
                     (not (plist-get (nth 2 opener) :attrs)))))
-      (djot--edit-container ir-blocks cursor next link-count ev blk)))))
+      (djot--edit-container ir-blocks cursor next ev blk)))))
 
 (defun djot--edit-drain-tail (pstate has-notes)
   "Drain closing section and footnote tail events from PSTATE.
@@ -788,7 +785,6 @@ keeping nested source positions lazy."
                (abeg (or (djot--ir-attr-beg ir) (djot--ir-beg ir)))
                (blk-beg (djot--buf-line-beg (1+ abeg)))
                (blk-end (djot--buf-ir-line-after abeg (djot--ir-end ir)))
-               (link-count (hash-table-count (djot--ctx-links ctx)))
                (blk (djot--make-block
                      blk-beg blk-end 0 (djot--edit-ir-block-type ir)))
                (ev (nreverse (djot--emit-ir-range
@@ -797,7 +793,7 @@ keeping nested source positions lazy."
           (when ev
             (when has-notes (djot--edit-record-notes pstate ev))
             (if-let* ((split (djot--edit-rebuild-container
-                              ir-blocks cursor next link-count ev blk)))
+                              ir-blocks cursor next ev blk)))
                 (pcase-let ((`(,new-chunks ,new-count ,new-ranges ,items)
                              (djot--edit-partition
                               ev (car split) (cdr split)
@@ -812,7 +808,7 @@ keeping nested source positions lazy."
                 (setq chunk-count (1+ chunk-count))
                 (when-let* ((range (djot--edit-range
                                     ir blk-beg blk-end cid (car ev)
-                                    link-count (car ranges) ctx)))
+                                    (car ranges) ctx)))
                   (push range ranges)))))
           (setq cursor next))))
     (setf (djot--pstate-cursor pstate) ir-count)
@@ -1354,12 +1350,6 @@ change the queue, even if an earlier group has already used the label."
         (when (eq (car event) 'footnote-ref) (push (cadr event) labels))))
     (if (cdr labels) (delete-dups (nreverse labels)) labels)))
 
-(defsubst djot--edit-text-links-safe-p (ctx text link-count)
-  "Can TEXT use CTX's final link table given LINK-COUNT at block entry?"
-  ;; Later headings can add plain-text aliases.  The namespace only grows.
-  (or (= link-count (hash-table-count (djot--ctx-links ctx)))
-      (not (string-search "][" text))))
-
 (defun djot--edit-strip-container (raw kind)
   "Strip container continuation prefixes from RAW for KIND (`quote' or indent).
 Return nil if any continuation line lacks its required prefix."
@@ -1435,7 +1425,7 @@ Return nil if any continuation line lacks its required prefix."
             (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
       (nreverse (djot--emit-ir-range blocks 0 1 pctx nil nil)))))
 
-(defun djot--edit-paragraph (ctx beg end link-count &optional attrs kind)
+(defun djot--edit-paragraph (ctx beg end &optional attrs kind)
   "Reparse BEG..END via `djot--block-parse' reusing CTX and optional ATTRS.
 KIND is nil for top-level paragraphs, `quote' for blockquotes, `indent'
 for list/definition paragraphs, or `single' for a single-line list item."
@@ -1447,8 +1437,7 @@ for list/definition paragraphs, or `single' for a single-line list item."
     (when (and text
                (> (length text) 0)
                (not (djot--hspace-p (aref text 0)))
-               (not (memq (aref text 0) '(?\n ?\r)))
-               (djot--edit-text-links-safe-p ctx text link-count))
+               (not (memq (aref text 0) '(?\n ?\r))))
       (if (and (eq kind 'single) (not (eq (char-before limit) ?\n)))
           (djot--edit-single-list-paragraph ctx text)
         (djot--edit-plain-paragraph ctx text attrs)))))
@@ -1457,41 +1446,39 @@ for list/definition paragraphs, or `single' for a single-line list item."
   "Read BEG..END as a table with CTX, unchanged ATTRS and RULE.
 If PATH is supplied, save source rows in its cdr during emission."
   (let* ((sig (djot--rule-extra rule))
-         (link-count (djot--rule-links rule))
          (stop (djot--buf-include-lf end))
          (text (buffer-substring-no-properties beg stop)))
-    (when (djot--edit-text-links-safe-p ctx text link-count)
-      (let* ((parsed (djot--block-parse text))
-             (blocks (car parsed))
-             (tctx (cdr parsed)))
-        (when (and (= (length blocks) 1)
-                   (let ((ir (aref blocks 0)))
-                     (and (eq (djot--ir-kind ir) 'table)
-                          (null (djot--ir-attrs ir))
-                          (null (djot--ir-attr-spans ir))
-                          (zerop (djot--str-line-beg text (djot--ir-beg ir)))
-                          (= (djot--str-ir-line-after
-                              text 0 (djot--ir-end ir) (length text))
-                             (length text))))
-                   (djot--edit-clean-ctx-p tctx)
-                   (equal sig (djot--edit-table-sig (aref blocks 0) text)))
-          (let ((ir (aref blocks 0)))
-            ;; Share `used-ids' too because table captions can query IDs.
-            (setf (djot--ir-attrs ir) attrs
-                  (djot--ctx-links tctx) (djot--ctx-links ctx)
-                  (djot--ctx-footnotes tctx) (djot--ctx-footnotes ctx)
-                  (djot--ctx-used-ids tctx) (djot--ctx-used-ids ctx))
-            (if (not path)
-                (nreverse (djot--emit-table-ir text ir tctx nil))
-              (let (events)
-                (setcdr path
-                        (djot--source-collect
-                         text 'table
-                         (lambda (src obs)
-                           (setf (djot--ctx-observer tctx) obs)
-                           (setq events
-                                 (djot--emit-table-ir src ir tctx nil)))))
-                (nreverse events)))))))))
+    (let* ((parsed (djot--block-parse text))
+           (blocks (car parsed))
+           (tctx (cdr parsed)))
+      (when (and (= (length blocks) 1)
+                 (let ((ir (aref blocks 0)))
+                   (and (eq (djot--ir-kind ir) 'table)
+                        (null (djot--ir-attrs ir))
+                        (null (djot--ir-attr-spans ir))
+                        (zerop (djot--str-line-beg text (djot--ir-beg ir)))
+                        (= (djot--str-ir-line-after
+                            text 0 (djot--ir-end ir) (length text))
+                           (length text))))
+                 (djot--edit-clean-ctx-p tctx)
+                 (equal sig (djot--edit-table-sig (aref blocks 0) text)))
+        (let ((ir (aref blocks 0)))
+          ;; Share `used-ids' too because table captions can query IDs.
+          (setf (djot--ir-attrs ir) attrs
+                (djot--ctx-links tctx) (djot--ctx-links ctx)
+                (djot--ctx-footnotes tctx) (djot--ctx-footnotes ctx)
+                (djot--ctx-used-ids tctx) (djot--ctx-used-ids ctx))
+          (if (not path)
+              (nreverse (djot--emit-table-ir text ir tctx nil))
+            (let (events)
+              (setcdr path
+                      (djot--source-collect
+                       text 'table
+                       (lambda (src obs)
+                         (setf (djot--ctx-observer tctx) obs)
+                         (setq events
+                               (djot--emit-table-ir src ir tctx nil)))))
+              (nreverse events))))))))
 
 (defun djot--edit-code-slices (text pos len ch cnt)
   "Collect body line slices of TEXT[POS..LEN) unless closed by CH/CNT.
@@ -1602,29 +1589,28 @@ Store any deferred `(STATE OLD-ID NEW-ID)' auto-ID swap in ID-SLOT."
   "Read BEG..END under CTX and RULE if note order matches OLD.
 Pass PATH to the table reader for a pending source query.  CACHE and
 ID-SLOT support safe local single-line heading reparsing."
-  (let* ((links (djot--rule-links rule))
-         (events
-          (pcase (djot--rule-kind rule)
-            ('paragraph (djot--edit-paragraph ctx beg end links))
-            ('attributed
-             (djot--edit-paragraph ctx beg end links (nth 2 (car old))))
-            ('definition
-             (djot--edit-paragraph ctx beg end links nil 'indent))
-            ('item
-             (djot--edit-paragraph ctx beg end links nil
-                                   (if (djot--rule-single rule)
-                                       'single 'indent)))
-            ('quote
-             (djot--edit-paragraph ctx beg end links nil 'quote))
-            ('table (djot--edit-table ctx beg end (nth 2 (car old)) rule path))
-            ('heading
-             (and cache
-                  (djot--edit-reparse-heading
-                   ctx beg end old rule cache id-slot)))
-            ('code (djot--edit-code
-                    beg end (djot--rule-extra rule)
-                    (and (eq (caar old) 'start)
-                         (plist-get (nth 2 (car old)) :attrs)))))))
+  (let ((events
+         (pcase (djot--rule-kind rule)
+           ('paragraph (djot--edit-paragraph ctx beg end))
+           ('attributed
+            (djot--edit-paragraph ctx beg end (nth 2 (car old))))
+           ('definition
+            (djot--edit-paragraph ctx beg end nil 'indent))
+           ('item
+            (djot--edit-paragraph ctx beg end nil
+                                  (if (djot--rule-single rule)
+                                      'single 'indent)))
+           ('quote
+            (djot--edit-paragraph ctx beg end nil 'quote))
+           ('table (djot--edit-table ctx beg end (nth 2 (car old)) rule path))
+           ('heading
+            (and cache
+                 (djot--edit-reparse-heading
+                  ctx beg end old rule cache id-slot)))
+           ('code (djot--edit-code
+                   beg end (djot--rule-extra rule)
+                   (and (eq (caar old) 'start)
+                        (plist-get (nth 2 (car old)) :attrs)))))))
     (when (and events (equal (djot--edit-note-order old)
                              (djot--edit-note-order events)))
       events)))
@@ -1760,20 +1746,19 @@ Return a `djot--prose-parts' struct, or nil if any block is not plain prose."
 Compare footnote order against CHUNKS[C0..C1].  Assign fresh chunk
 indices starting at C0.  Reject the entire span on any non-paragraph."
   (let ((text (buffer-substring-no-properties beg limit)))
-    (when (djot--edit-text-links-safe-p ctx text (djot--rule-links rule))
-      (let* ((parsed (djot--block-parse text))
-             (ir-blocks (car parsed))
-             (pctx (cdr parsed)))
-        (when (and (> (length ir-blocks) 0)
-                   (djot--edit-clean-ctx-p pctx))
-          (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
-                (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
-          (when-let* ((parts (djot--edit-collect-prose
-                              text ir-blocks beg pctx rule c0))
-                      ((equal (djot--edit-chunks-notes chunks c0 c1)
-                              (djot--edit-list-notes
-                               (djot--prose-parts-events parts)))))
-            parts))))))
+    (let* ((parsed (djot--block-parse text))
+           (ir-blocks (car parsed))
+           (pctx (cdr parsed)))
+      (when (and (> (length ir-blocks) 0)
+                 (djot--edit-clean-ctx-p pctx))
+        (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
+              (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
+        (when-let* ((parts (djot--edit-collect-prose
+                            text ir-blocks beg pctx rule c0))
+                    ((equal (djot--edit-chunks-notes chunks c0 c1)
+                            (djot--edit-list-notes
+                             (djot--prose-parts-events parts)))))
+          parts)))))
 
 (defun djot--edit-localize (index slot entries)
   "Convert fresh ENTRIES to the existing offsets of INDEX from SLOT.
@@ -2328,7 +2313,6 @@ Return `(inline . URL)', `(reference . TARGET-OR-NIL)', or nil."
 
 (defun djot--navigation-target (ctx locations type text beg end from to)
   "Resolve TYPE link at TEXT[BEG..END) (label FROM..TO) via CTX and LOCATIONS.
-Resolve references now, before later headings add plain-text aliases.
 Only the occurrence at point needs its suffix and implicit label read."
   (if (eq type 'footnote-ref)
       (djot--navigation-lookup locations (djot--ctx-footnotes ctx)

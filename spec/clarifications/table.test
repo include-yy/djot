@@ -98,3 +98,77 @@
 </tr>
 </table>
 ```
+
+```
+|a|
+^ c
+|b|
+.
+<table>
+<caption>c
+|b|</caption>
+<tr>
+<td>a</td>
+</tr>
+</table>
+```
+
+```
+|a|
+
+[r]: u
+
+^ c
+.
+<table>
+<tr>
+<td>a</td>
+</tr>
+</table>
+```
+
+```
+x
+
+^ lost
+# bar
+
+y
+.
+<p>x</p>
+<p>y</p>
+```
+
+## TABLE-04
+
+```
+|a|
+|-|
+|:-|
+|b|
+.
+<table>
+<tr>
+<th style="text-align: left;">a</th>
+</tr>
+<tr>
+<td style="text-align: left;">b</td>
+</tr>
+</table>
+```
+
+```
+|a|
+|:-|
+|-|
+|b|
+.
+<table>
+<tr>
+<th>a</th>
+</tr>
+<tr>
+<td>b</td>
+</tr>
+</table>
+```

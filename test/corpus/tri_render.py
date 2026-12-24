@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: MIT
 """Build the S1 references from pinned Git objects in an isolated directory."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +16,13 @@ from compat import JOTDOWN
 
 DJOT_JS = "e495774859f6a6a2e21311ece3cdff03b044b379"
 DEFAULT_REFS = check.ROOT / "scratch/ref"
+# Bound the time and memory of every renderer process.
+BATCH = 5000
+JOBS = min(6, os.cpu_count() or 1)
+
+
+def batches(docs):
+    return [docs[i:i + BATCH] for i in range(0, len(docs), BATCH)]
 
 
 def extract(repo, revision, dest):
@@ -96,9 +105,9 @@ def prepare(args, work):
         subprocess.run([*cmd, "--eval", "(setq byte-compile-error-on-warn t)",
                         "-f", "batch-byte-compile", *sources], cwd=work, check=True)
         sources = [path.with_suffix(".elc") for path in sources]
-    inputs, output = work / "in.json", work / "out.json"
 
-    def render(docs):
+    def render_batch(index, docs):
+        inputs, output = work / f"in-{index}.json", work / f"out-{index}.json"
         # One process per batch. communicate drains stdout during writes,
         # even when both the request and the response exceed pipe capacity.
         data = check.compact(docs)
@@ -116,5 +125,11 @@ def prepare(args, work):
         ], cwd=work, check=True, timeout=180)
         elisp = json.loads(output.read_bytes())
         return list(zip(map(tuple, elisp), javascript, jotdown, strict=True))
+
+    def render(docs):
+        parts = batches(docs)
+        with ThreadPoolExecutor(JOBS) as pool:
+            return [row for rows in pool.map(render_batch, range(len(parts)), parts)
+                    for row in rows]
 
     return render, hashes

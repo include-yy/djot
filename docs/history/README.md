@@ -101,6 +101,7 @@ Q0–Q3 的报告分别讨论[源码索引](query/query-index.md)、[节点遍�
 - **第五轮**（`1a20c9f..9c70a4a`）　[专项清单](../roadmap-special-gpt-5.md)记录编辑命令、增量一致性、
   按需加载和基础模块维护边界。[形式化验证](../formal-verification.md)与[变异复核](../fv-mutations.md)
   同期完成。分支提交号与线性历史中同文件树提交的对照见 `git show -s --format=%B 9c70a4a`。
+- **第六轮**（基于 `9c70a4a`）　[规范空白、证明与测试复核](quality-audit-6.md)。
 
 ## 早期 60 提交吞吐演化
 

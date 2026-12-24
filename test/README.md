@@ -9,9 +9,33 @@ Python 脚本的 [Emacs 查找顺序](corpus/README.md#选择-emacs)也适用于
 | 本次改动符合主线约束吗？ | `python -B test/ci.py` | 末行 `All checks passed.`，退出码 0 |
 | 文档链接与资产清单正确吗？ | `python -B test/check_docs.py` 和 `python -B -m unittest discover -s test -p "test_*.py"` | 无断链，文档与清单测试通过 |
 | 固定语料出现回退了吗？ | `python -B test/corpus/report.py --previous 86b0e07 --fail-on-regression --output scratch/verify` | 使用新目录，14,500 例中回退数为 0 |
-| 纯重构是否改变公开输出？ | `python -B test/corpus/compare_rev.py HEAD` | 工作区对照当前提交，11,573 份事件和 HTML 一致 |
+| 纯重构是否改变公开输出？ | `python -B test/corpus/compare_rev.py HEAD` | 工作区对照当前提交，11,573 份事件和 HTML 一致。加 `--enum` 扩至约 53 万份 |
 | 真实文档编辑仍然正确吗？ | `python -B test/corpus/matklad.py` | [准备固定语料](corpus/README.md#matklad-真实文档)后核对 211 篇，不需要设置 `EMACSLOADPATH` |
 | 哪条路径影响性能？ | [J7 与 F2](../bench/README.md#第四轮代表性负载) | 合成输入无需下载，实测时间与分配随构建和机器变化 |
+
+## 何时跑什么
+
+按改动触发，不按日历触发。代码、输入和 Emacs 都没变时，重跑不会得到新信息。
+
+| 时机 | 要跑的检查 | 要求 |
+|---|---|---|
+| 每个 PR | `python -B test/ci.py --full`，即离线 CI 加各 FV 套件的扩展检查。远端由 Emacs 31.1 作业带 `--full`，其余版本只跑常规项 | 全部通过 |
+| 改了解析器或渲染器 | `python -B test/corpus/compare_rev.py REVISION --enum`，对照改动前的版本，约 53 万份输入 | 纯重构须为零差异。其他改动逐类说明每种差异，并各补一条最小用例 |
+| 有意改变行为，或准备发布 | `python -B test/corpus/tri_diff.py --with-spec --compiled --enum`，见[三方枚举](corpus/tri_diff.md#穷举短输入) | 新出现的 B1（仅 djot.el 不同）逐类归因，有歧义的交维护者裁决 |
+
+Lean 证明和 FV8 变异目录只在其所涉函数或证明改动时重跑。
+
+**停止规则**　不设夜间模糊测试，也不用现有生成器反复换种子。2026-12-25 的实测如下。
+
+- 用新种子经 `djot-inv--generate-fuzz` 和编辑会话生成 15,000 份文档、700 段会话，零失败。
+  另一轮 36,000 份文档、1,680 段会话同样零失败。
+- 这个零**不能当作安全信号**。把同一生成器放到缺陷 `f2d4fc7` 修复之前的版本上，
+  24,000 份文档、1,120 段会话也是零失败。它生成不出触发该缺陷的编辑，
+  干净的结果只说明生成器已经用尽。
+- 历史上的缺陷来自新的独立判据或新的输入分布，例如三方差分、独立配对表、长编辑历史。
+  要继续找缺陷，先扩充字母表、种子文档或判据，并确认它能在旧版本上重新发现一个已知缺陷。
+
+每个找到的缺陷只留一条最小的永久用例。
 
 ## 清单和分级
 
@@ -34,7 +58,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | 文件 | 级别 | 输入、入口及预期 |
 |---|---|---|
 | [README.md](README.md) | 完整可复现 | 本索引。按上表重跑链接和清单测试。 |
-| [ci.py](ci.py) | 完整可复现 | 全套离线入口，串联快照、包安装、Python 单测、差分、ERT 和编辑回放。 |
+| [ci.py](ci.py) | 完整可复现 | 全套离线入口，串联核心模块 `checkdoc`、Lisp 80 列、快照、包安装、Python 单测、差分、ERT、编辑回放和 LF 检查。`--full` 另跑各 FV 套件的 `*-check-full`。 |
 | [check_docs.py](check_docs.py)、[test_check_docs.py](test_check_docs.py)、[test_inventory.py](test_inventory.py) | 完整可复现 | 自维护 Markdown、临时样本及 Git 文件清单。文档单测不需要 Emacs。 |
 | [release.py](release.py)、[djot-package.el](djot-package.el) | 完整可复现 | CI 在临时目录先核对源码直载与主模式快捷键，再打包安装，检查生成的自动加载入口及带渲染回调的首次调用。单独运行 `python -B test/release.py --output scratch/release-check` 需使用新输出路径。 |
 | [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、五种回调的参数隔离与失败恢复、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.md#验证修改)分别验证源码及字节码。 |
@@ -49,8 +73,9 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [djot-fv-edits.el](djot-fv-edits.el) | 完整可复现 | FV5 编辑序列冷启动差分、按规则统计局部范围发布、旧快照保护、连续撤销重做、缩窄、中断恢复与结构化缩减。扩展运行 `djot-fv-edits-check-full`。 |
 | [djot-fv-events.el](djot-fv-events.el) | 完整可复现 | FV6 短流全部交接点，检查共享游标的容器快照、紧列表栈及剩余事件，五种回调返回 `nil` 时的片段和整页，另核对手写 HTML、长流刷新、标题和共享状态隔离。扩展运行 `djot-fv-events-check-full`。 |
 | [djot-fv-cost.el](djot-fv-cost.el) | 完整可复现 | FV7 源码级插桩成本与资源测试：块属性缓存真实循环/写入/路径峰值与双阶梯、行内真实栈/搜索距离/未闭合反引号与双否定缓存、增量索引 8 函数读写复制与高阶扫描、脚注真实表项访问、图片描述单遍消费及未解析命名图片省略 `alt` 时零文字提取、真实物理帧峰值与固定槽位。任一核心模块改动后重编此测试。扩展运行 `djot-fv-cost-check-full`。 |
+| [djot-fv-model.el](djot-fv-model.el)、[fixtures/lean-vectors.json](fixtures/lean-vectors.json) | 完整可复现 | 重放由 Lean 定义算出的 400 个容器栈和 96 步索引更新，不需要 Lean。失败表示模型与代码不再对应，先复查证明再更新向量。另以朴素模型核对属性合并、标题 ID 分配和标题改名。扩展运行 `djot-fv-model-check-full`。 |
 | [djot-guide.el](djot-guide.el)、[fixtures/guide-differences.json](fixtures/guide-differences.json) | 完整可复现 | [内置指南](../spec/djot/doc/syntax.html)的 74 个示例。CI 设置 `DJOT_GUIDE_STRICT=1`，要求全部匹配。 |
-| [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、109、194 例，另核对七份整篇文档摘要。 |
+| [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、223、194 例，另核对七份整篇文档摘要。 |
 
 ### 按需差分与压测工具
 
@@ -59,6 +84,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [lean/Inline.lean](lean/Inline.lean) | 完整可复现 | FV2 可选证明，覆盖游标复用、扫描位置数上界、头槽降级、退栈和重新挂回。见[证明与复现](../docs/formal-verification.md#fv2-的复现与证明边界)。 |
 | [lean/IntervalIndex.lean](lean/IntervalIndex.lean) | 完整可复现 | FV4/FV7 可选证明，覆盖隐式二分树延迟偏移展开、任意步更新等价、统一结果与步数递归（`locateLoopTraced`、`expandOffsetsTraced`、外叶深度精确等式与对数上界）、按槽/按位置查找、单独调整末端、同数覆盖与重分段。见[证明与复现](../docs/formal-verification.md#fv4-的复现与证明边界)。 |
 | [lean/AttrCache.lean](lean/AttrCache.lean)、[lean/lean-toolchain](lean/lean-toolchain) | 完整可复现 | FV1 的可选 Lean 4 证明和版本。见[模型前提与复现](../docs/formal-verification.md#lean-模型的前提与复现)。常规离线 CI 无需 Lean。 |
+| [lean/Vectors.lean](lean/Vectors.lean)、[test_fv_vectors.py](test_fv_vectors.py) | 完整可复现 | 前者导入两份 Lean 定义并打印向量。`python -B test/test_fv_vectors.py --write` 重新生成，需要 Lean 4.22.0。常规单测只核对定义摘要，定义改动后未重新生成即失败。 |
 | [fv_audit.py](fv_audit.py)、[fv-scan.el](fv-scan.el)、[fv-trace.el](fv-trace.el) | 完整可复现 | `python -B test/fv_audit.py --trace --history --output scratch/fv-review`。从原生 Lisp 读取器取得定义、字段和调用线索，逐项记录离线 ERT 实际命中的入口，匹配历史变异。输出目录须为新路径。见[审计报告与口径](../docs/fv-candidates.md)。 |
 | [test_fv_audit.py](test_fv_audit.py) | 完整可复现 | 随 Python 单测检查审计口径、调用图、继承字段、证据分层与缺失追踪数据。 |
 | [fv_mutations.py](fv_mutations.py)、[test_fv_mutations.py](test_fv_mutations.py) | 完整可复现 | FV8 可复现变异验证框架与 Python 单测/子进程集成测试。在隔离临时副本中对 FV1～FV7（源码/严格字节码）与 Lean 4 证明执行符号作用域限定变异，采集结构化 ERT 诊断、声明级 Lean 诊断与运行时触达，严格区分七类状态。常规 CI 无需 Lean；真实 Lean 集成可设 `DJOT_FV8_TEST_LEAN=1`。见[变异复核与证据清单](../docs/fv-mutations.md)。 |

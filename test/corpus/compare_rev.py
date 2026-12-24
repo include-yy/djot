@@ -2,8 +2,10 @@
 """Compare full events, Pull stream and HTML against a Git revision."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from itertools import product
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +16,8 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import check
 import tri_diff
+import tri_enum
+import tri_render
 
 
 def adversarial():
@@ -60,54 +64,103 @@ def adversarial():
                            + "::::\n" * (2 * depth) + "x [^n]\n")
 
 
-def render(emacs, inputs, parser, html):
+def render(emacs, docs, parser, html):
+    """Return one (events, HTML) pair of printed Lisp values per input."""
     with tempfile.TemporaryDirectory(prefix="djot-compare-") as tmp:
         work = Path(tmp)
         (work / "djot.el").write_bytes(parser)
         (work / "djot-html.el").write_bytes(html)
         (work / "compare-rev.el").write_bytes((HERE / "compare-rev.el").read_bytes())
-        (work / "docs.json").write_bytes(inputs)
         cmd = [emacs, "-Q", "--batch", "-L", ".",
                "--eval", "(setq native-comp-jit-compilation nil)"]
         subprocess.run([*cmd, "--eval",
                         "(setq byte-compile-warnings t byte-compile-error-on-warn t)",
                         "-f", "batch-byte-compile", "djot.el", "djot-html.el",
                         "compare-rev.el"], cwd=work, check=True, timeout=180)
-        subprocess.run([*cmd, "-l", "./djot.elc", "-l", "./djot-html.elc",
-                        "-l", "./compare-rev.elc", "-f", "djot-corpus-compare-rev"],
-                       cwd=work, check=True, timeout=180)
-        return (work / "events.txt").read_bytes()
+        load = [arg for name in ("djot", "djot-html", "compare-rev")
+                for arg in ("-l", work / f"{name}.elc")]
+
+        def batch(index, part):
+            cwd = work / str(index)
+            cwd.mkdir()
+            (cwd / "docs.json").write_bytes(check.compact(part))
+            subprocess.run([*cmd, *load, "-f", "djot-corpus-compare-rev"],
+                           cwd=cwd, check=True, timeout=180)
+            lines = (cwd / "events.txt").read_bytes().decode().split("\n")
+            if len(lines) != 2 * len(part) + 1:
+                raise ValueError("Incomplete event/HTML records")
+            return list(zip(lines[::2], lines[1::2]))
+
+        parts = tri_render.batches(docs)
+        with ThreadPoolExecutor(tri_render.JOBS) as pool:
+            return [row for rows in pool.map(batch, range(len(parts)), parts)
+                    for row in rows]
+
+
+def changes(docs, old, new):
+    """List the inputs whose output changed, shortest first."""
+    rows = [dict(input=doc, old_events=a[0], new_events=b[0], old_html=a[1],
+                 new_html=b[1])
+            for doc, a, b in zip(docs, old, new, strict=True) if a != b]
+    return sorted(rows, key=lambda r: (len(r["input"]), r["input"]))
+
+
+def show(row):
+    kind = "html" if row["old_html"] != row["new_html"] else "events"
+    print(f"\n{row['input']!r} ({kind})")
+    print("  old", row[f"old_{kind}"])
+    print("  new", row[f"new_{kind}"])
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("Usage: python -B test/corpus/compare_rev.py REVISION")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("revision", help="Git revision with a separate djot-html.el")
+    parser.add_argument("--enum", action="store_true",
+                        help="add all short inputs from tri_enum.py")
+    parser.add_argument("--show", type=int, default=10, metavar="N",
+                        help="print the N shortest changed inputs (default: 10)")
+    args = parser.parse_args()
+    sys.stdout.reconfigure(errors="backslashreplace")
     emacs = check.find_emacs(None)
     if Path(emacs).is_file():
         emacs = str(Path(emacs).resolve())
-    revision, source = check.git_source(sys.argv[1])
+    revision, source = check.git_source(args.revision)
     html = check.git_html_source(revision)
     if html is None:
         sys.exit("Choose a revision with a separate djot-html.el")
     opts = argparse.Namespace(with_spec=True, legacy_filters=True,
-                              s1_fuzz=True, with_fuzz=None)
+                              s1_fuzz=True, with_fuzz=None, enum=False)
     base = [doc for _, doc in tri_diff.cases(opts)]
     docs = list(dict.fromkeys([*base, *adversarial()]))
-    inputs = check.compact(docs)
     print(f"{len(base)} S1 + {len(docs) - len(base)} adversarial = {len(docs)} inputs")
-    print("Input SHA-256", hashlib.sha256(inputs).hexdigest(), flush=True)
-    old = render(emacs, inputs, source, html)
-    new = render(emacs, inputs, (ROOT / "djot.el").read_bytes(),
-                 (ROOT / "djot-html.el").read_bytes())
-    if old.count(b"\n") != 2 * len(docs) or new.count(b"\n") != 2 * len(docs):
-        sys.exit("Incomplete event/HTML records")
-    if old != new:
-        for i, (a, b) in enumerate(zip(old.split(b"\n"), new.split(b"\n"))):
-            if a != b:
-                kind = "HTML" if i % 2 else "events"
-                sys.exit(f"Changed {kind} at input {i // 2}: {docs[i // 2]!r}")
-    print(f"Events and HTML match {revision}", hashlib.sha256(new).hexdigest())
+    if args.enum:
+        docs = list(dict.fromkeys([*docs, *(doc for _, doc in tri_enum.generate())]))
+        print(f"With enumeration: {len(docs)} inputs")
+    print("Input SHA-256", hashlib.sha256(check.compact(docs)).hexdigest(), flush=True)
+    # Read the checkout first, so that edits during a long run cannot mix versions.
+    current = [(ROOT / name).read_bytes() for name in ("djot.el", "djot-html.el")]
+    old = render(emacs, docs, source, html)
+    new = render(emacs, docs, *current)
+    rows = changes(docs, old, new)
+    if not rows:
+        digest = hashlib.sha256()
+        for events, text in new:
+            digest.update(f"{events}\n{text}\n".encode())
+        print(f"Events and HTML match {revision}", digest.hexdigest())
+        return 0
+    for row in rows[:args.show]:
+        show(row)
+    scratch = ROOT / "scratch"
+    scratch.mkdir(exist_ok=True)
+    dest = Path(tempfile.mkdtemp(dir=scratch, prefix="compare-rev-")) / "changes.jsonl"
+    with dest.open("w", encoding="utf-8", newline="\n") as out:
+        for row in rows:
+            out.write(json.dumps(row, ensure_ascii=False) + "\n")
+    visible = sum(row["old_html"] != row["new_html"] for row in rows)
+    print(f"\n{len(rows)} of {len(docs)} inputs changed ({visible} in HTML). "
+          f"Full list: {dest}")
+    return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

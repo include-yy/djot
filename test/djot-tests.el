@@ -1952,7 +1952,7 @@
         (should-not (eq context (djot-t--ctx)))))))
 
 (ert-deftest djot-test-incremental-heading-alias-order ()
-  "A new reference before a formatted heading must see the earlier namespace."
+  "References added on both sides of a formatted heading resolve alike."
   (with-temp-buffer
     (insert "First plain paragraph.\n\n# *Formatted*\n\nLater paragraph.")
     (djot-incremental-mode 1)
@@ -2667,7 +2667,6 @@
                   ("{.grid}\n|a|" ".grid" ".other")
                   ("|a|\n\nAfter" "a|\n\nA" "b")
                   ("|a[^x][^y]|\n\n[^x]: X\n[^y]: Y" "[^x][^y]" "[^y][^x]")
-                  ("|a|\n\n# *Later*" "a" "[x][Later]")
                   ("|[a][r]|\n\n[r]: /old" "/old" "/new")))
     (with-temp-buffer
       (insert (car case))
@@ -4723,7 +4722,7 @@ and complete source path, allowing for the shift of the suffix."
                   ("See [x][Twin].\n\n# Twin\n\n{#Late}\n# End"
                    "#Late" "#Twin" ("#Twin-1") ("Twin-1" "Twin"))
                   ("See [x][Title].\n\n# *Other*\n\nSee [x][Title]."
-                   "Other" "Title" (nil "#Title") ("Title"))))
+                   "Other" "Title" ("#Title" "#Title") ("Title"))))
     (with-temp-buffer
       (insert (car case))
       (djot-incremental-mode 1)
@@ -4998,8 +4997,8 @@ and complete source path, allowing for the shift of the suffix."
 
 (ert-deftest djot-test-quote-body-safe-edges ()
   "Handle short quote and list lines without moving past end of buffer."
-  (let ((qrule (djot--make-rule 'quote 0))
-        (irule (djot--make-rule 'item 0 0 4)))
+  (let ((qrule (djot--make-rule 'quote))
+        (irule (djot--make-rule 'item 0 4)))
     (dolist (sample '(">" ">x" ">\n>" "x"))
       (with-temp-buffer
         (insert sample)
@@ -6292,14 +6291,14 @@ and complete source path, allowing for the shift of the suffix."
     (should (member '(str "中 \ny") (djot-buffer-events)))))
 
 (ert-deftest djot-test-nested-reference-scope ()
-  "Use only the heading aliases available at the current block."
+  "Resolve nested references with the same aliases before and after a heading."
   (let* ((s "[a[[*x*][]][]][]")
          (doc (concat s "\n\n# *ax*\n\n" s))
          (links (cl-loop for e in (djot-parse doc)
                          when (and (eq (car e) 'start)
                                    (eq (cadr e) 'link))
                          collect (plist-get (nth 2 e) :href))))
-    (should (equal links '(nil nil nil "#ax" nil nil))))
+    (should (equal links '("#ax" nil nil "#ax" nil nil))))
   (let ((doc (concat "[left[[*x*][]{#id}][]{.mid}right][]{.a}\n\n"
                      "{.ref}\n[x]: /inside\n[leftxright]: /outside")))
     (should (equal (djot-render-html doc)
@@ -6350,7 +6349,7 @@ and complete source path, allowing for the shift of the suffix."
     (should (member '(str "中 \ny") (djot-buffer-events)))))
 
 (ert-deftest djot-test-heading-break-edit ()
-  "Keep the raw forward reference distinct from the later plain alias."
+  "References on both sides follow a heading whose break type changes."
   (with-temp-buffer
     (insert "[a b][]\n\n# a\nb\n\n[a b][]")
     (djot-incremental-mode 1)
@@ -6363,8 +6362,7 @@ and complete source path, allowing for the shift of the suffix."
           ('soft (delete-char 1)))
         (djot-test--check-buffer-events)
         (goto-char (point-min))
-        (should (equal (djot--link-at-point)
-                       (unless (eq op 'hard) heading)))
+        (should (equal (djot--link-at-point) heading))
         (goto-char (point-max))
         (should (equal (djot--link-at-point) heading))))))
 
@@ -7044,6 +7042,90 @@ and complete source path, allowing for the shift of the suffix."
      (djot-render-html ":ok: $`x` `y`{=html} [d](u)\n\n~~~\nz\n~~~\n"
                        (list key (lambda (&rest _) 42)))
      :type 'wrong-type-argument)))
+
+;;;; Sixth audit regressions
+
+(ert-deftest djot-test-backtick-fence-interruption ()
+  "A backtick fence ends a list item or quote paragraph."
+  (dolist (case '(("- a\n" . "<ul>\n<li>\na\n</li>\n</ul>\n")
+                  ("> a\n" . "<blockquote>\n<p>a</p>\n</blockquote>\n")))
+    (should (equal (djot-render-html (concat (car case) "```\nb\n```\n"))
+                   (concat (cdr case) "<pre><code>b\n</code></pre>\n")))))
+
+(ert-deftest djot-test-bullet-list-start-event ()
+  "Bullet lists have a nil style, whether tight or loose."
+  (should (equal (car (djot-parse "- a\n"))
+                 '(start list (:kind bullet :tight t
+                                     :style nil :start nil :attrs nil))))
+  (should (equal (car (djot-parse "- a\n\n- b\n"))
+                 '(start list (:kind bullet :tight nil
+                                     :style nil :start nil :attrs nil)))))
+
+(ert-deftest djot-test-short-raw-formats ()
+  "Raw formats can be one letter long or contain digits."
+  (should (equal (djot-parse "``` =a\nx\n```\n") '((raw-block "a" "x\n"))))
+  (should (equal (djot-parse "`x`{=h0}\n")
+                 '((start paragraph nil) (raw-inline "h0" "x")
+                   (end paragraph)))))
+
+(ert-deftest djot-test-quote-openers ()
+  "A tab permits a single quote to open, and a brace forces a double one."
+  (should (equal (djot-render-html "a\t'b'") "<p>a\t‘b’</p>\n"))
+  (should (equal (djot-render-html "{\"a\"}") "<p>“a”</p>\n")))
+
+(ert-deftest djot-test-destination-backslash-tab ()
+  "Keep a backslash before a tab unless only a line break follows."
+  (should (equal (djot-render-html "[a](b\\\ta\nc)")
+                 "<p><a href=\"b\\\tac\">a</a></p>\n")))
+
+(ert-deftest djot-test-forward-heading-references ()
+  "A reference can precede a formatted heading in the document."
+  (dolist (case '(("[a b][]\n\n# a *b*" "#a-b")
+                  ("[Using foo][]\n\n# Using `foo`" "#Using-foo")
+                  ("[a _b_][]\n\n{#id}\n# *a* b" "#id")
+                  ("[^n]\n\n[^n]: [a b][]\n\n# a *b*" "#a-b")
+                  ;; An explicit definition or raw label wins, then the
+                  ;; first formatted heading.
+                  ("[a b][]\n\n# a *b*\n\n[a b]: /u" "/u")
+                  ("[a b][]\n\n# a *b*\n\n# a b" "#a-b-1")
+                  ("[a b][]\n\n# *a* b\n\n# a *b*" "#a-b")))
+    (should (equal (cl-loop for event in (djot-parse (car case))
+                            when (eq (cadr event) 'link)
+                            return (plist-get (nth 2 event) :href))
+                   (cadr case)))))
+
+(ert-deftest djot-test-edit-forward-heading-reference ()
+  "Track a formatted heading below its reference through local edits."
+  (with-temp-buffer
+    (insert "[a b][] |\n\n|t|\n\n# a *b*\n")
+    (djot-incremental-mode 1)
+    (let ((ctx (progn (djot-buffer-events) (djot-t--ctx))))
+      ;; Later headings no longer add names, so both edits stay local.
+      (goto-char 8)
+      (insert "x")
+      (search-forward "|t")
+      (insert "[x][a b]")
+      (djot-test--check-draft)
+      (should (eq ctx (djot-t--ctx))))
+    (goto-char (point-max))
+    (search-backward "b")
+    (insert "c")
+    (djot-test--check-draft)
+    (delete-char -1)
+    (djot-test--check-draft)))
+
+(ert-deftest djot-test-edit-list-style-and-separators ()
+  "Edits that revise a list style or table alignment match a cold parse."
+  (dolist (case '(("c. a\nd. b\n" . "e. c\n")
+                  ("|a|\n|-|\n" . "|:-|\n|b|\n")
+                  ("<tel" . ":>\n")))
+    (with-temp-buffer
+      (insert (car case))
+      (djot-incremental-mode 1)
+      (djot-buffer-events)
+      (insert (cdr case))
+      (should (equal (djot-buffer-events)
+                     (djot-parse (concat (car case) (cdr case))))))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

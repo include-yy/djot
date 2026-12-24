@@ -968,7 +968,8 @@ theorem shift_preserves_prefix_offsets (nodes : Nat → Node) (n last : Nat)
             simp [show k ≠ (lo + hi) / 2 by omega]
     · rw [shiftLoop, dif_neg hlt]
 
--- Exact model of djot--edit-localize followed by djot--edit-overwrite.
+-- Model of the coordinates left by djot--edit-localize followed by
+-- djot--edit-overwrite. Paths and sharing are outside the model.
 def editLocalizeOverwrite (nodes : Nat → Node) (n slot count : Nat)
     (entries : Nat → Interval) (delta : Int) : Nat → Node :=
   let shifted :=
@@ -1057,10 +1058,12 @@ theorem localize_overwrite_spec (nodes : Nat → Node) (n slot count : Nat)
 
 /-! ### Length-changing splice: djot--edit-resize -/
 
--- Exact model of djot--edit-resize (valid for slot < n and slot + count <= n,
--- matching its `(dotimes (i n) (when (= i slot) ...))` loop, which does not
--- fire when slot = n): expands all pending offsets, splices `newCount` fresh
--- absolute entries (shift = 0) at `slot`, and shifts the suffix by `delta`.
+-- Model of the coordinates left by djot--edit-resize. Its loop inserts at
+-- i = slot, so slot < n. Expand all pending offsets, splice newCount fresh
+-- absolute entries at slot, and shift the suffix by delta. The code stores
+-- each new entry unchanged. Setting shift := 0 here therefore assumes that
+-- callers pass entries with shift 0, as every constructor call does.
+-- Paths, chunk-delta and object sharing are outside the model.
 def editResize (nodes : Nat → Node) (n slot count newCount : Nat)
     (entries : Nat → Interval) (delta : Int) : Nat → Node :=
   let offs := expandOffsets nodes 0 n 0 (fun _ => 0)
@@ -1449,6 +1452,22 @@ example :
     expandOffsets after 0 4 0 (fun _ => 0) 3 = 10 ∧
     expandOffsets after 2 4 0 (fun _ => 0) 3 = 0 := by
   simp [editShift, shiftLoop, expandOffsets]
+
+-- A reachable history: IndexReachable's side conditions can hold together.
+example : ∃ nodes ivs, IndexReachable 4 nodes ivs := by
+  let three : Nat → Interval := fun i => ⟨10 * i, 10 * i + 8⟩
+  have a := IndexReachable.init 3 three (by
+    constructor <;> intro i _ <;> simp [three] <;> omega)
+  have b := (a.shift 0 3 (by omega) (by simp [three])).trim 1 1 (by omega)
+    (by simp [eagerShift, eagerShiftAt, three])
+    (by intro _; simp [eagerShift, eagerShiftAt, three])
+  exact ⟨_, _, b.resize 0 1 2 (fun k => ⟨3 * k, 3 * k + 2⟩) 0 (by omega)
+    (by omega) (by
+      constructor <;> intro i hi <;>
+        obtain rfl | rfl | rfl | rfl : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by
+          omega
+      all_goals simp [eagerResize, eagerTrimEnd, eagerShift, eagerShiftAt,
+        three] at *)⟩
 
 #print axioms expandOffsets_eq_expandOff
 #print axioms shift_expand_commute

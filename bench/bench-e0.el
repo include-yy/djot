@@ -90,10 +90,10 @@ a correspondence between inline output and input by text search."
           (when (and (<= beg (point)) (< (point) end))
             (unless (equal (car pieces)
                            (djot--edit-paragraph (djot--cache-context cache)
-                                                 beg end 0))
+                                                 beg end))
               (error "Body cannot reuse paragraph reader")))
           (push (djot--make-range beg end 0 cidx
-                                  (djot--make-rule 'paragraph 0) nil)
+                                  (djot--make-rule 'paragraph) nil)
                 ranges))))
     (unless (and piece (not paragraphs)) (error "Unmatched event groups"))
     (push (nreverse piece) pieces)

@@ -58,7 +58,7 @@ Verified 1fab2fd HTML and difference IDs.
 
 ## 文件清单
 
-本目录共 49 个文件，以下按主要用途各登记一次。CI 也会编译部分按需工具，并用小样本或
+本目录共 50 个文件，以下按主要用途各登记一次。CI 也会编译部分按需工具，并用小样本或
 固定摘要检查其逻辑。完整可复现指能按给定版本和步骤重跑表中明确的检查，外部语料需先准备。
 部分可复现指只能核对保留的样本或中间输出。仅保留研究结论指原实验缺少必要输入或驱动。
 这三个级别描述可核对的证据，不保证不同机器得出相同耗时。
@@ -81,7 +81,7 @@ Verified 1fab2fd HTML and difference IDs.
 | [jotdown-13f17f6.json.gz](jotdown-13f17f6.json.gz)、[test_compat.py](test_compat.py) | 完整可复现 | [三方兼容性对照](#三方兼容性对照)，验证冻结结果和 57 份边界输入 |
 | [stage-one.json](stage-one.json)、[test_review.py](test_review.py) | 完整可复现 | [第一阶段复核](#第一阶段复核)，检查七组共 57,314 份输入、编号及摘要 |
 | [test_matklad.py](test_matklad.py) | 完整可复现 | [博客入口](#matklad-真实文档)，校验清单、允许差异及临时目录中的单篇编译渲染 |
-| [test_tri_diff.py](test_tri_diff.py) | 完整可复现 | 固定矩阵、上游样例、补充变异的顺序与摘要，检查分类、缩减和错误记录 |
+| [test_tri_diff.py](test_tri_diff.py) | 完整可复现 | 固定矩阵、上游样例、补充变异与短输入枚举的顺序和摘要，检查分类、差异归组、缩减、错误记录和版本差异列表 |
 
 ### 按需差分与压测工具
 
@@ -97,6 +97,7 @@ Verified 1fab2fd HTML and difference IDs.
 | [review.py](review.py) | 完整可复现 | [第一阶段复核](#第一阶段复核)，用 `86b0e07` 核对已冻结结果，另需两个固定版上游仓库 |
 | [tri_diff.md](tri_diff.md)、[tri_diff.py](tri_diff.py) | 完整可复现 | 三方实时比较与缩减，按同名指南准备 djot.js `e495774` 和 jotdown `13f17f6` |
 | [tri_matrix.py](tri_matrix.py)、[tri_fuzz.py](tri_fuzz.py) | 完整可复现 | `python -B test/corpus/tri_matrix.py` 输出 2,358 份去重输入的计数，`--s1-fuzz` 由三方入口追加 1,500 份 |
+| [tri_enum.py](tri_enum.py) | 完整可复现 | 八组小字母表的短输入穷举，共 518,776 份，由 `tri_diff.py --enum` 和 `compare_rev.py --enum` 使用。见[穷举短输入](tri_diff.md#穷举短输入) |
 | [tri_render.py](tri_render.py)、[tri-render.el](tri-render.el)、[tri_render.rs](tri_render.rs) | 完整可复现 | 三方入口在临时目录构建参考实现，核对本地两条渲染路径。Rust 按 UTF-8 字节长度收发，支持 NUL |
 
 ### 历史研究原型与阶段回放
@@ -137,10 +138,17 @@ Q0～Q5 在 `3f0859c` 的旧布局中运行。保留这些探针以核验历史�
 逐篇核对 Pull 与事件列表、直接 HTML 与事件渲染，再比较两版完整事件及 HTML。
 成功时打印 `Events and HTML match` 与摘要。这里不启动 Node.js 或 Rust。
 
+有差异时退出码为 1。终端给出差异输入的总数和最短的 10 例（`--show N` 调整），
+附新旧 HTML，HTML 相同时改列事件。完整列表按长度排序，写入新建的
+`scratch/compare-rev-*/changes.jsonl`，每行一例，含输入及新旧事件与 HTML。
+
+改动解析器或渲染器后加 `--enum`，追加[短输入穷举](tri_diff.md#穷举短输入)，
+去重后共 526,591 份，本机约 40 秒。默认输入及其摘要不受此选项影响。
+
 ## 持续集成
 
-[工作流](../../.github/workflows/ci.yml)在 Emacs 30.1、30.2 上分别调用同一份
-[离线脚本](../ci.py)。从仓库根目录运行以下命令，按失败作业选择 Emacs，
+[工作流](../../.github/workflows/ci.yml)在 Emacs 30.1、30.2、31.1 上分别调用同一份
+[离线脚本](../ci.py)，其中 31.1 带 `--full`，另跑各 FV 套件的 `*-check-full` 扩展检查。从仓库根目录运行以下命令，按失败作业选择 Emacs，
 把 `--expect-version` 换成相应版本。省略该选项也可测试其他本机版本。
 
 ```sh
@@ -153,6 +161,7 @@ python3 -B test/ci.py --expect-version 30.1
 指南启用严格比较。本地边界样本有独立的数量检查，新增样本时同步更新
 `djot-spec-boundaries`。需要 Node.js 的实时差分另按[测试说明](../../README.md#运行测试与基准)运行。
 
+- `Lisp style` 对四个核心模块运行 `checkdoc`，并按 Emacs 显示宽度检查全部 Lisp 文件不超过 80 列。
 - `installed package` 在临时目录运行[打包脚本](../release.py)。先在未激活包的独立进程中
   验证 `(require 'djot)` 不注册 HTML 入口。加载主模式后检查两个快捷键，执行预览并核对输出。
   安装后在两个新进程中
@@ -171,7 +180,7 @@ python3 -B test/ci.py --expect-version 30.1
   `remaining_changed` 单列两版都与参考不同、但输出有变化的数量。
 
 本地默认输出到新建的 `scratch/ci-…/`，也可以用 `--output` 指定尚不存在的目录。
-GitHub 的 `djot-ci-30.1` 和 `djot-ci-30.2` 附件保留 14 天。先看 `ci.log` 的失败步骤、
+GitHub 的 `djot-ci-30.1`、`djot-ci-30.2` 和 `djot-ci-31.1` 附件保留 14 天。先看 `ci.log` 的失败步骤、
 执行参数和 ERT 回溯。报告生成后，即使有回退也会写出 `report/regressions.jsonl`，
 日志列出前 20 个编号。解压后可在 `report/index.html` 按编号核对输入和三份输出。
 如果渲染本身中断，报告可能尚未生成，应先看日志中的错误。用同一提交和同一 Emacs 版本复测。

@@ -20,6 +20,42 @@
 <p><a href="mailto:a@b.com">a@b.com</a></p>
 ```
 
+```
+<user@localhost>
+.
+<p><a href="mailto:user@localhost">user@localhost</a></p>
+```
+
+```
+<o'brien@example.com>
+.
+<p><a href="mailto:o'brien@example.com">o'brien@example.com</a></p>
+```
+
+```
+<a@例子.公司>
+.
+<p><a href="mailto:a@例子.公司">a@例子.公司</a></p>
+```
+
+```
+<a@b@c>
+.
+<p>&lt;a@b@c&gt;</p>
+```
+
+```
+<tel:>
+.
+<p><a href="tel:">tel:</a></p>
+```
+
+```
+<10:30>
+.
+<p>&lt;10:30&gt;</p>
+```
+
 ## INLINE-02
 
 ```
@@ -90,6 +126,12 @@ x\
 </p>
 ```
 
+``` no-eol
+a\  
+.
+<p>a&nbsp; </p>
+```
+
 ## INLINE-04
 
 ``` no-eol cr
@@ -128,4 +170,184 @@ a\rb
 "" ''
 .
 <p>““ ’’</p>
+```
+
+```
+*{}*
+.
+<p><strong></strong></p>
+```
+
+## INLINE-06
+
+```
+\\$$`x`
+.
+<p>\<span class="math display">\[x\]</span></p>
+```
+
+```
+\\![a](u)
+.
+<p>\<img alt="a" src="u"></p>
+```
+
+```
+\$$`x`
+.
+<p>$<span class="math inline">\(x\)</span></p>
+```
+
+```
+\\\*a*
+.
+<p>\*a*</p>
+```
+
+```
+a{"}
+.
+<p>a“}</p>
+```
+
+## INLINE-07
+
+```
+12:30:45
+.
+<p>12:30:45</p>
+```
+
+```
+:a+b_c-d:
+.
+<p>:a+b_c-d:</p>
+```
+
+```
+:中:
+.
+<p>:中:</p>
+```
+
+```
+![at 12:30:45](u)
+.
+<p><img alt="at 1245" src="u"></p>
+```
+
+```
+# at 12:30:45
+.
+<section id="at-1245">
+<h1>at 12:30:45</h1>
+</section>
+```
+
+## INLINE-08
+
+```
+[a](http://e.com/a 
+b)
+.
+<p><a href="http://e.com/a b">a</a></p>
+```
+
+```
+[a]( u )
+.
+<p><a href=" u ">a</a></p>
+```
+
+```
+[a](F_(x))
+.
+<p><a href="F_(x)">a</a></p>
+```
+
+```
+[a](F_(x_y))
+.
+<p><a href="F_(x_y">a</a>)</p>
+```
+
+```
+[a](F_\(x_y\))
+.
+<p><a href="F_(x_y)">a</a></p>
+```
+
+```
+*[a](b* c
+.
+<p>*[a](b* c</p>
+```
+
+```
+[a](http://e.com/a
+     b)
+.
+<p><a href="http://e.com/ab">a</a></p>
+```
+
+## INLINE-09
+
+```
+w[sic][^a]
+
+[^a]: n
+.
+<p>w<a>sic</a></p>
+```
+
+```
+w\[sic\][^a]
+
+[^a]: n
+.
+<p>w[sic]<a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a></p>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p>n<a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
+## INLINE-10
+
+```
+a
+
+b
+.
+<p>a
+
+b</p>
+```
+
+```
+a{.x.y}
+.
+<p>a{.x.y}</p>
+```
+
+```
+a{.x .y}
+.
+<p>a{.x .y}</p>
+```
+
+```
+ # a
+.
+<p> # a</p>
+```
+
+```
+<http://a b>
+.
+<p><a href="http://a b">http://a b</a></p>
 ```

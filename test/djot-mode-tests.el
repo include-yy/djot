@@ -853,7 +853,7 @@
   (dolist (text '("[x][missing]" "[x](#missing)" "[^missing]" "[x]()"
                   "~~~\n[x](url)\n~~~" "`[x](url)`" "[x](javascript:bad)"
                   "[x](no-such-djot-test-file.dj)" "[x](unfinished"
-                  "[a][]\n\n# *a*" "[x](#Hidden)\n\n[^n]: # Hidden"))
+                  "[*a*][]\n\n# *b*" "[x](#Hidden)\n\n[^n]: # Hidden"))
     (with-temp-buffer
       (insert text)
       (djot-mode)
@@ -1144,17 +1144,19 @@
           (djot--lint-collect)))
 
 (ert-deftest djot-mode-test-lint-resolution ()
-  "Check the actual resolution order, including late plain-text aliases."
+  "Check the actual resolution order, including plain-text aliases."
   (with-temp-buffer
     (insert "[plain][] [*plain*][] [see][forward] ![good][pic] [^note]\n\n"
             "# *plain*\n\n[plain][] [a *word*][] [*missing*][]\n\n"
             "[forward]: #gone\n\n> [forward]: #plain\n\n"
             "[a word]: /ok\n\n[pic]: image.png\n\n[^note]: OK")
     (let ((html (djot-render-html (buffer-string))))
-      (should (string-search "<a>plain</a> <a><strong>plain</strong></a>" html))
+      (should (string-search (concat "<a href=\"#plain\">plain</a> <a href="
+                                     "\"#plain\"><strong>plain</strong></a>")
+                             html))
       (should (string-match-p (regexp-quote "href=\"#plain\">see") html))
       (should (equal (djot-mode-test--lint-text)
-                     '("[plain][]" "[*plain*][]" "[*missing*][]"))))))
+                     '("[*missing*][]"))))))
 
 (ert-deftest djot-mode-test-lint-empty-and-literal ()
   "An empty URL is defined.  Literal syntax and remote paths need no I/O."

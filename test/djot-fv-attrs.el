@@ -211,7 +211,7 @@ Return just the final offsets.  Prior values need not be identical."
                  (push (list 'ref text map beg end cell) log))))
          (parsed (djot--block-parse doc obs))
          (ctx (cdr parsed))
-         ;; Copy the tables before Pull adds formatted heading aliases.
+         ;; Copy the tables as Pass 1 left them.
          (defs (mapcar #'djot-fv--attr-entries
                        (list (djot--ctx-links ctx)
                              (djot--ctx-footnotes ctx)

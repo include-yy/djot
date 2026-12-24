@@ -97,7 +97,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el -l ./test/djot-tests
 python -B bench/containers.py --output scratch/container-edits-run
 ```
 
-- [边界回放](../../../test/djot-tests.el#L4625)在每个字符位置插入或删除，核对全量事件、HTML、路径、
+- [边界回放](../../../test/djot-tests.el#L4624)在每个字符位置插入或删除，核对全量事件、HTML、路径、
   旧快照和重画范围，列表路径还与未按项切分的读取结果核对。三套构建的字节码均通过 8,095 次操作，
   其中 2,059 次保留解析上下文。
 - [命令与着色](../../../bench/bench-containers.el)核对逐字符高亮。三套构建的源码和字节码各通过原有 182 条和

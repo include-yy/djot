@@ -3,8 +3,9 @@
 
 import argparse
 from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 import hashlib
-from itertools import islice, zip_longest
+from itertools import groupby, islice, zip_longest
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import sys
 import tempfile
 
 import check
+import tri_enum
 import tri_fuzz
 import tri_matrix
 import tri_render
@@ -59,6 +61,8 @@ def cases(args):
         if not isinstance(extra, list) or not all(isinstance(s, str) for s in extra):
             raise ValueError("--with-fuzz needs a JSON array of strings")
         rows.extend(("FUZZ", doc) for doc in extra)
+    if args.enum:
+        rows.extend(tri_enum.generate())
     first = {}
     for cat, doc in rows:
         first.setdefault(doc, cat)
@@ -154,6 +158,57 @@ def shrink(rows, render, errors, rounds=12):
         r["bucket"], r["cat"], len(r["input"]), r["input"]))
 
 
+HTML_TOKEN = re.compile(r"<[^>]*>|[^\W_]+|.", re.S)
+ATTRIBUTE = re.compile(r'([\w-]+)="([^"]*)"')
+
+
+def change(old, new):
+    """Describe how two HTML strings differ, ignoring words and attribute values."""
+    def tokens(html):
+        for token in HTML_TOKEN.findall(html):
+            if len(token) > 1 and token[0] == "<":
+                yield re.sub('"[^"]*"', '""', token)
+            else:
+                yield "x" if token[0].isalnum() else token
+
+    def brief(part):
+        text = ""
+        for markup, run in groupby(part, lambda t: t == "\n" or len(t) > 1):
+            run = "".join(run)
+            text += run if markup or len(run) == 1 else "..."
+        return text
+
+    a, b = list(tokens(old)), list(tokens(new))
+    edits = {f"{brief(a[i:j])!r} -> {brief(b[k:n])!r}"
+             for op, i, j, k, n in SequenceMatcher(None, a, b, False).get_opcodes()
+             if op != "equal"}
+    if edits:
+        return ", ".join(sorted(edits))
+    names = {x[0] for x, y in zip(ATTRIBUTE.findall(old), ATTRIBUTE.findall(new))
+             if x != y}
+    return "values of " + ", ".join(sorted(names)) if names else "words only"
+
+
+def by_change(rows):
+    """Group disagreements with djot.js, whatever jotdown does.
+
+    B1 counts cases where djot.el is alone. In B2C jotdown differs from
+    both, often by a quirk of its own on top of a B1 or B2B difference.
+    """
+    groups = defaultdict(list)
+    for row in rows:
+        if row["el"] != row["js"]:
+            groups[change(row["el"], row["js"])].append(row)
+    result = []
+    for name, members in groups.items():
+        example = min(members, key=lambda r: (len(r["input"]), r["input"]))
+        result.append(dict(change=name, total=len(members),
+                           counts=Counter(r["bucket"] for r in members),
+                           example=example["input"]))
+    return sorted(result, key=lambda g: (-g["counts"]["B1_EL_ONLY"], -g["total"],
+                                         g["example"]))
+
+
 def scan(inputs, render, limit, reduce):
     errors = {}
     counts = Counter()
@@ -172,7 +227,8 @@ def scan(inputs, render, limit, reduce):
         for group in (b1, sample(b2, limit)):
             reduced.extend(shrink(group, render, errors))
     return dict(total_inputs=len(inputs), counts=counts, by_module=modules,
-                errors=list(errors.values()), differences=diffs, reduced=reduced)
+                errors=list(errors.values()), groups=by_change(diffs),
+                differences=diffs, reduced=reduced)
 
 
 def save(dest, report):
@@ -186,7 +242,13 @@ def save(dest, report):
         values = " | ".join(str(counts.get(key, 0)) for key in BUCKETS)
         lines.append(f"| {group} | {values} |")
     lines.extend(["", f"Errors including reductions: {len(report['errors'])}",
-                  "", "## Reduced examples", ""])
+                  "", "## Differences between djot.el and djot.js", "",
+                  "Changes read djot.el -> djot.js. The input is the shortest one.", ""])
+    for row in report["groups"]:
+        counts = " ".join(f"{key.split('_')[0]}={row['counts'][key]}" for key in BUCKETS
+                          if key in row["counts"])
+        lines.append(f"    {counts}  {row['example']!r}  {row['change']}")
+    lines.extend(["", "## Reduced examples", ""])
     for row in report["reduced"]:
         lines.extend([f"### {row['bucket']} / {row['cat']}", ""])
         for key in ("input", "el", "js", "jd"):
@@ -206,6 +268,8 @@ def main():
     parser.add_argument("--legacy-filters", action="store_true", help="include S1 Lua inputs")
     parser.add_argument("--s1-fuzz", action="store_true", help="add the 1,500 S1 mutations")
     parser.add_argument("--with-fuzz", type=Path, help="additional JSON array of strings")
+    parser.add_argument("--enum", action="store_true",
+                        help="add all short inputs from tri_enum.py, implies --no-shrink")
     parser.add_argument("--no-shrink", action="store_true")
     parser.add_argument("--max-shrink-b2", type=int, default=250)
     parser.add_argument("--out-dir", type=Path)
@@ -216,6 +280,8 @@ def main():
         parser.error("--max-shrink-b2 must be nonnegative")
     if args.out_dir and args.out_dir.exists():
         parser.error(f"Choose a new report directory: {args.out_dir}")
+    # The shortest member of an exhaustive set needs no reduction.
+    args.no_shrink |= args.enum
     inputs = cases(args)
     with tempfile.TemporaryDirectory(prefix="djot-tri-") as directory:
         render, hashes = tri_render.prepare(args, Path(directory))
@@ -224,7 +290,7 @@ def main():
                   jotdown_commit=tri_render.JOTDOWN, compiled=args.compiled,
                   input_sha256=hashlib.sha256(check.compact(inputs)).hexdigest(),
                   with_spec=args.with_spec, legacy_filters=args.legacy_filters,
-                  s1_fuzz=args.s1_fuzz, shrink=not args.no_shrink,
+                  s1_fuzz=args.s1_fuzz, enum=args.enum, shrink=not args.no_shrink,
                   max_shrink_b2=args.max_shrink_b2)
     dest = args.out_dir
     if dest is None:
@@ -233,6 +299,8 @@ def main():
         dest = Path(tempfile.mkdtemp(dir=scratch, prefix="tri-diff-"))
     save(dest, report)
     print(f"{len(inputs)} inputs: {dict(report['counts'])}")
+    print(f"{len(report['groups'])} kinds of difference from djot.js, "
+          f"listed in {dest / 'summary.md'}")
     print(f"Report: {dest / 'report.json'}")
     return int(bool(report["errors"]))
 

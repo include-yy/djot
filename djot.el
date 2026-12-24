@@ -2337,7 +2337,9 @@ When single-letter Roman/alpha disambiguation triggers, update LIST-CF."
       (cond
        ((not (eq kind 'ordered)) t)
        ((eq (djot--lm-style lm) style)
-        (setf (djot--list-meta-disambig-char lmeta) nil)
+        ;; In `c. d. e.' only the third item rules out Roman numerals.
+        (when (> (length (djot--lm-inner lm)) 1)
+          (setf (djot--list-meta-disambig-char lmeta) nil))
         t)
        ;; Single Roman letter continuing an alphabetic list (tight or loose).
        ((and (memq style '(lower-alpha upper-alpha))
@@ -2533,19 +2535,25 @@ treat the resulting soft and hard breaks as whitespace."
       (puthash key (cons (concat "#" id) nil) links))))
 
 (defun djot--resolve-pass1-headings (headings ctx)
-  "Resolve reversed HEADINGS in CTX after Pass 1 reserves IDs and links."
+  "Resolve reversed HEADINGS in CTX after Pass 1 reserves IDs and links.
+Every raw label takes precedence over the plain text of formatted ones."
   (let ((used-ids (djot--ctx-used-ids ctx))
-        (links (djot--ctx-links ctx)))
+        (links (djot--ctx-links ctx))
+        aliases)
     (dolist (ir (nreverse headings))
       (let* ((hm (djot--ir-meta ir))
              (text (djot--heading-meta-text hm))
+             (plain (djot--heading-plain-text text ctx))
              (id (or (djot--heading-meta-explicit-id hm)
-                     (djot--slugify (djot--heading-plain-text text ctx)
-                                    used-ids))))
+                     (djot--slugify plain used-ids))))
         (setf (djot--heading-meta-id hm) id)
         ;; Reference normalization folds line breaks, including in raw labels.
         (djot--register-heading-link links (djot--heading-without-notes text)
-                                     id)))))
+                                     id)
+        (unless (eq plain text)
+          (push (cons plain id) aliases))))
+    (dolist (alias (nreverse aliases))
+      (djot--register-heading-link links (car alias) (cdr alias)))))
 
 ;;;; Pass 1: Document scan
 
@@ -2743,11 +2751,6 @@ Return (BLOCKS-VECTOR . CTX)."
     (djot--obs-block obs 'heading (djot--ir-beg ir) (djot--ir-end ir)
                      (djot--ir-body-beg ir))
     (djot--obs-def obs 'heading id src (djot--ir-beg ir))
-    ;; Pass 1 registered the raw label.  Only markup can supply a different
-    ;; plain-text alias, which becomes visible at this heading, not before it.
-    (when (string-match-p djot--heading-inline-re text)
-      (djot--register-heading-link
-       (djot--ctx-links ctx) (djot--heading-id-text text ctx) id))
     (unless nested
       (let ((sections (djot--pstate-sections pstate)))
         (while (and sections (>= (car sections) level))
@@ -2839,7 +2842,9 @@ CTX, OBS, IN-FN and NEED-MAP carry inline parsing and observer state."
         (if (eq (car row) 'sep)
             (setq aligns (cdr row))
           (let ((head (eq (caar rows) 'sep)))
-            (when head (setq aligns (cdr (pop rows))))
+            ;; The last of several consecutive separators sets the alignment.
+            (while (eq (caar rows) 'sep)
+              (setq aligns (cdr (pop rows))))
             (setq events (djot--emit-table-row
                           (cadr row) (cddr row) head aligns ctx events
                           obs in-fn need-map))))))
@@ -3054,24 +3059,20 @@ Optional IN-FN and SMAP notify the inline observer."
                           str pos resume body close)
         (vector raw display (car group) resume)))))
 
-(defconst djot--autolink-start-table
-  (djot--make-char-table '((?a . ?z) (?A . ?Z) (?0 . ?9)) '(?. ?_ ?% ?+ ?-))
-  "Lookup char-table for characters that may begin an autolink target.")
-
 (defconst djot--autolink-re
-  (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*\\(:\\)[^ \t\r\n<>]+"
-          "\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
+  (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*\\(:\\)[^ \t\r\n\f\v<>]*"
+          "\\|[^ \t\r\n\f\v<>:@]+@[^ \t\r\n\f\v<>:@]+\\)>"
           "\\|<")
   "Match an autolink or just the opening angle bracket.
+A URI is a scheme, a colon and any text.  An email address is one `@'
+with text on both sides.  Neither contains whitespace or angle brackets.
 The fallback keeps a failed match from searching the rest of the paragraph.")
 
 (defsubst djot--match-autolink (str pos end)
   "Match an autolink at the opening angle bracket POS in STR before END.
 Group 1 holds the destination.  Group 2 marks a URI's colon so the
 caller need not index a multibyte copy to distinguish it from email."
-  (and (< (1+ pos) end)
-       (aref djot--autolink-start-table (aref str (1+ pos)))
-       (string-match djot--autolink-re str pos)
+  (and (string-match djot--autolink-re str pos)
        (match-beginning 1)
        (<= (match-end 0) end)))
 
