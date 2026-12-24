@@ -23,7 +23,8 @@ SUITES = ("djot", "djot-html", "djot-incremental", "djot-mode",
           "test/djot-fv-prefix", "test/djot-fv-attrs",
           "test/djot-fv-stack", "test/djot-fv-inline",
           "test/djot-fv-text", "test/djot-fv-index",
-          "test/djot-fv-edits", "test/djot-fv-events")
+          "test/djot-fv-edits", "test/djot-fv-events",
+          "test/djot-fv-cost")
 
 
 def lf_files(root):

@@ -281,7 +281,12 @@ the unread tail starting from an empty output buffer."
                  "<sup>1</sup></a>.</p>\n<section role=\"doc-endnotes\">\n"
                  "<hr>\n<ol>\n<li id=\"fn1\">\n<p>end."
                  "<a href=\"#fnref1\" role=\"doc-backlink\">"
-                 "\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
+                 "\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n"))
+   (cons "$`x`{CLASS=foo}\n\n{DATA-X=1}\n- [x] a\n"
+         (concat "<p><span class=\"math inline foo\">\\(x\\)</span></p>\n"
+                 "<ul class=\"task-list\" DATA-X=\"1\">\n<li>\n"
+                 "<input disabled=\"\" type=\"checkbox\" checked=\"\"/>\n"
+                 "a\n</li>\n</ul>\n")))
   "Hand-written HTML for case folding, nested alt text and note IDs.")
 
 (defconst djot-fv--ev-handoff-docs
@@ -597,7 +602,7 @@ immediately follows an output flush, so its pending output must be empty."
 
 (ert-deftest djot-fv-events-literal-fragments ()
   "Check shared HTML helpers against fixed outputs and every handoff."
-  (should (equal (djot-fv--ev-literal-cuts) '(3 53))))
+  (should (equal (djot-fv--ev-literal-cuts) '(4 66))))
 
 (ert-deftest djot-fv-events-page-title ()
   "Check the first unread heading, fallback and explicit titles."

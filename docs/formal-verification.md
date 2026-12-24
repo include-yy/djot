@@ -7,7 +7,7 @@ FV3 起在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续。
 
 ## 阶段进度
 
-**已完成 8 / 10**　[验收记录](roadmap3.md#形式化验证验收记录)
+**已完成 10 / 10**　[验收记录](roadmap3.md#形式化验证验收记录)　[变异复核与证据清单](fv-mutations.md)
 
 - [x] [FV0　基线与反例复现](#fv0基线与反例复现)
 - [x] [FV0.5　形式化候选审计](#fv05形式化候选审计)　[审计报告](fv-candidates.md)
@@ -17,8 +17,8 @@ FV3 起在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续。
 - [x] [FV4　增量索引的区间代数](#fv4增量索引的区间代数)
 - [x] [FV5　编辑序列与快照](#fv5编辑序列与快照)
 - [x] [FV6　事件消费契约](#fv6事件消费契约)
-- [ ] **[FV7　复杂度与资源](#fv7复杂度与资源)**　← 下一项
-- [ ] [FV8　变异复核与交接](#fv8变异复核与交接)
+- [x] [FV7　复杂度与资源](#fv7复杂度与资源)
+- [x] [FV8　变异复核与交接](#fv8变异复核与交接)
 
 ## 目的与边界
 
@@ -537,7 +537,7 @@ lean -DwarningAsError=true IntervalIndex.lean
 
 [IntervalIndex.lean](../test/lean/IntervalIndex.lean) 仅导入 `Std`，覆盖与隐式二分分区树
 `mid = (lo + hi) / 2` 共享状态的平移、单独调整末端、等量覆盖和重分段。
-17 项 `#print axioms` 检查均只依赖标准公理。`intervalInduction` 以区间长度递减提供共用归纳步骤。
+19 项 `#print axioms` 检查均只依赖标准公理。`intervalInduction` 以区间长度递减提供共用归纳步骤。
 
 | 定理 | 对应的 Elisp 实现 | 前提与未证明项 |
 |---|---|---|
@@ -545,7 +545,7 @@ lean -DwarningAsError=true IntervalIndex.lean
 | `shift_expand_commute`、`shifts_expand_commute` | [djot--edit-shift](../djot-incremental.el#L257) 任意有限步延迟平移后展开等于逐项绝对坐标平移 | 每次更新 `slot < n`。含相反增量抵消 `shift_cancel` 与可交换性 `shift_commute` |
 | `editShift_steps_log` | `djot--edit-shift` 访问及修改的节点数不超过 `⌊log₂ n⌋ + 1` | 度量模型树步数，不含内存分配与常数时间 |
 | `trimEnd_preserves_offsets`、`trimEnd_spec`、`trimEnd_preserves_valid` | [借入换行](../djot-incremental.el#L979)或[裁掉尾部换行](../djot-incremental.el#L1933)只增减本槽末端，展开偏移和后续区间都不变 | 多步模型要求槽有效，调整后末端不早于本段起点且不越过下一段起点。范围和块各自的增量及同步更新由 FV5 验证 |
-| `locateBySlot_spec`、`locateByPos_spec` | [djot--edit-locate](../djot-incremental.el#L235) 按槽恢复精确偏移，按位置等价于独立线性首末端 `≥ key` 查找 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
+| `locateBySlot_spec`、`locateByPos_spec`、`editLocateSteps_log`、`expandOffsetsSteps_eq` | [djot--edit-locate](../djot-incremental.el#L235) 按槽恢复精确偏移、按位置等价于独立线性首末端 `≥ key` 查找且步数不超过 `⌊log₂ n⌋ + 1`；[展开偏移](../djot-incremental.el#L283)精确访问 `n` 个节点 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
 | `containing_spec`、`containing_unique_separated` | [djot--edit-containing](../djot-incremental.el#L275) 的精确刻画：相邻共享边界优先前项，严格分离时唯一定位 | 需 `OrderedEnds` 与 `beg ≤ end` |
 | `localize_overwrite_spec` | [djot--edit-localize](../djot-incremental.el#L1778) 与 [djot--edit-overwrite](../djot-incremental.el#L1787) 的组合：先移末槽不改前缀偏移，再保留各枢轴 `shift` | `count > 0` 且 `slot + count ≤ n` |
 | `resize_spec`、`multi_step_index_spec` | [djot--edit-resize](../djot-incremental.el#L1634) 及上述四种更新的任意有限组合 | **实现边界**：`djot--edit-resize` 循环 `0 ≤ i < n`，要求 `slot < n` 且 `slot + count ≤ n`。覆盖与重分段以朴素更新后的区间合法为前提。`paths`、`chunk-delta`、共享与复制由 Elisp 核对 |
@@ -592,8 +592,8 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 | 短检查 | 154 | 126 | 28 | 24 | 78 | 45 |
 | 扩展检查 | 2,453 | 2,028 | 425 | 256 | 1,353 | 630 |
 
-另有十条定向历史，要求普通段落、带属性段落、定义、列表项、引用、表格、标题和代码八类规则均真正发布。
-在相互独立的缓冲区中，标题改名后分别测试新 ID 冲突、旧 ID 复用和首次新增隐式引用。
+另有十一条定向历史，要求普通段落、带属性段落、定义、列表项、引用、表格、标题和代码八类规则均真正发布。
+在相互独立的缓冲区中，标题改名后分别测试新 ID 冲突、旧 ID 复用、后缀占位拒绝（`# a-1 / # a / # a`）和首次新增隐式引用。
 代码块先安全编辑，再插入闭合围栏，要求拒绝局部重读并重建。
 
 撤销和重做传递上一步的命令状态，查询不打断该序列。仅在历史用尽且缓冲区没有变化时允许预期的无效操作。
@@ -608,12 +608,12 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 
 [交接测试](../test/djot-fv-events.el)对短文档逐一枚举 `0..N`，检查已消费前缀、剩余 HTML、
 游标耗尽及再次消费。常规短测 16 篇 280 个交接点，扩展 18 篇 505 个交接点。
-两轮都另加三篇带手写 HTML 的文档共 53 点，因此合计分别为 19 篇 333 点、21 篇 558 点。
+两轮都另加四篇带手写 HTML 的文档共 66 点，因此合计分别为 20 篇 346 点、22 篇 571 点。
 
 尾部模型独立恢复闭合栈、紧列表状态、图片嵌套和脚注编号，按子事件自行收集嵌套图片替代文字，
 不调用 `djot--html-resume` 或 `djot--push-image`。部分无状态标签、属性合并和序列化仍复用正式实现。
 用手写 HTML 单独检查 [HTML-02](../spec/clarifications.md#html-02-html-派生属性与用户属性唯一性)
-中的大小写冲突、图片文字与转义、重复脚注的 ID 归属。五种输出片段取长度 0、1、2 的列表，
+中的大小写冲突、派生类（`math inline`、`task-list`）与用户大写属性合并、图片文字与转义、重复脚注的 ID 归属。五种输出片段取长度 0、1、2 的列表，
 两侧各 31 种，逐一核对 961 种互异分块组合。
 
 **另测真实的分批读取与输出刷新。** 两者阈值分别为 2,048 个源字符和 1,024 次渲染循环。
@@ -630,3 +630,53 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 还检查显式标题和默认回退。另查重复消费不改事件及列表骨架、观察者四类回调无干扰、
 双缓冲和挂起游标隔离、预览不消费 Font Lock 重绘范围。操作探针验证了源码和严格字节码，
 原生编译直接调用时的探针行为未验证。
+
+## FV7 与 FV8 的复现与检查边界
+
+### 复杂度文档结论分层审计
+
+按[复杂度说明](complexity.md)的推导和实测，将主要资源性质分为四类：
+
+1. **已有 Lean 数学证明的上界**：失败缓存不同键数 `≤ 3N`（`AttrCache.lean` `runDynamic_size`）；
+   行内游标单调查询累计扫描位置含命中 `≤ n - beg`（`Inline.lean` `run_spec`）；
+   增量索引延迟平移与二分定位步数 `≤ ⌊log₂ n⌋ + 1`、展开偏移精确访问 `n` 节点
+   （`IntervalIndex.lean` `editShift_steps_log`、`editLocateSteps_log`、`expandOffsetsSteps_eq`）。
+2. **有明确算法推导且现由 FV7 机检的操作数上界**：块属性缓存惰性建表、上下文 `eq` 共享、
+   线性族续行 `≤ 3L`；简单行内零次建表、自动链接停在 `>`、连续未配对定界符单次折叠、
+   缺失 `]` 否定缓存 `≤ 2` 次全文查找、隐式嵌套链接单次规范化；
+   增量索引原始向量读写与字段读写次数；嵌套脚注合并转移精确 `F - 1`、成环/重复引用不重复入队、
+   独立段 Pull 批队列 `≤ 4`、HTML 真实刷新阈值与单遍图片 `alt` 提取；显式栈深度峰值与索引槽位 `6R / 5B`。
+3. **仅有经验基准支持的指标**：真实指南与语料的墙钟耗时、分配量（`memory-use-counts` 须经校准，
+   Emacs 32.0.50 MPS 自动标为 `NA (unmeasurable)`）、GC 次数与多字节 C 级位置缓存抖动。
+4. **已知超线性或按规范保留二次的区域**：混合引用与列表阶梯前缀检查（`O(D × L)`）；
+   单个顶层 `div` 覆盖全文时的 Pull 批队列（`Q = E`）；未解析嵌套图片 `:reference` 载荷（`n² + 2n`）；
+   共享长网址的 HTML 输出展开（`n(n + 17) + 8`）。这些区域在 FV7 中明确对照，不宣称全局线性。
+
+### FV7 复杂度与资源复现
+
+[复杂度与资源测试](../test/djot-fv-cost.el)将确定性操作数检查纳入常规 CI，
+耗时较大的普通文档对照与分配报告保留在扩展入口。
+
+```sh
+emacs -Q --batch -L . -L test -l ./djot.el -l ./djot-html.el \
+  -l ./djot-incremental.el -l ./test/djot-fv-cost.el \
+  --eval '(ert-run-tests-batch-and-exit "^djot-fv-cost-")'
+
+emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
+  -l ./djot-incremental.elc -l ./test/djot-fv-cost.elc \
+  -f djot-fv-cost-check-full
+```
+
+**FV7.3 增量索引低侵入插桩边界。** 在编译/加载期读取 [djot-incremental.el](../djot-incremental.el)
+中的七个索引函数与内联辅助 `djot--edit-slot-offset`，在测试私有命名空间内重写并计数原始向量读取
+（`aref`）、向量写入（`aset`）、节点字段读写与所有循环/递归步，彻底捕获绕过 `djot--edit-expand-offsets`
+的手写只读 `O(n)` 遍历。通过三道护栏保持可靠：
+
+- **同源校验**：编译时记录 `djot-incremental.el` 的 SHA-256 摘要，加载 `.elc` 时不匹配立即报错。
+- **行为同步**：每次操作同时执行插桩副本与正式已加载函数，逐槽断言返回值与最终索引完全一致。
+- **探针自检**：展开期检查目标函数存在且直接站点非零，执行期要求循环步与向量读大于零。
+
+### FV8 可复现变异复核与交接
+
+完整的变异分类规则、53 项跨阶段变异结果、三个 Lean 证明的最终公理审计与长期维护的验证证据清单
+见[变异复核与证据交接](fv-mutations.md)。核心模块在 FV7、FV8 实施期间均保持零改动。

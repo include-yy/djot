@@ -48,6 +48,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [djot-fv-index.el](djot-fv-index.el) | 完整可复现 | FV4 延迟偏移区间代数、全槽快照、额外展开检查、覆盖与重分段对照。扩展运行 `djot-fv-index-check-full`。 |
 | [djot-fv-edits.el](djot-fv-edits.el) | 完整可复现 | FV5 编辑序列冷启动差分、按规则统计局部范围发布、旧快照保护、连续撤销重做、缩窄、中断恢复与结构化缩减。扩展运行 `djot-fv-edits-check-full`。 |
 | [djot-fv-events.el](djot-fv-events.el) | 完整可复现 | FV6 短流全部交接点、独立状态恢复与手写 HTML 对照、长流刷新、标题和共享状态隔离。扩展运行 `djot-fv-events-check-full`。 |
+| [djot-fv-cost.el](djot-fv-cost.el) | 完整可复现 | FV7 块属性缓存计数、行内游标/配对/标签工作量、增量索引低侵入源码插桩计数、脚注/Pull/HTML 边界与栈峰值。核心增量改动后重编此测试。扩展运行 `djot-fv-cost-check-full`。 |
 | [djot-guide.el](djot-guide.el)、[fixtures/guide-differences.json](fixtures/guide-differences.json) | 完整可复现 | [内置指南](../spec/djot/doc/syntax.html)的 74 个示例。CI 设置 `DJOT_GUIDE_STRICT=1`，要求全部匹配。 |
 | [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、107、194 例，另核对七份整篇文档摘要。 |
 
@@ -56,10 +57,11 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | 文件 | 级别 | 输入、入口及预期 |
 |---|---|---|
 | [lean/Inline.lean](lean/Inline.lean) | 完整可复现 | FV2 可选证明，覆盖游标复用、扫描位置数上界、头槽降级、退栈和重新挂回。见[证明与复现](../docs/formal-verification.md#fv2-的复现与证明边界)。 |
-| [lean/IntervalIndex.lean](lean/IntervalIndex.lean) | 完整可复现 | FV4 可选证明，覆盖隐式二分树延迟偏移展开、任意步更新等价、对数步数上界、按槽/按位置查找、单独调整末端、同数覆盖与重分段。见[证明与复现](../docs/formal-verification.md#fv4-的复现与证明边界)。 |
+| [lean/IntervalIndex.lean](lean/IntervalIndex.lean) | 完整可复现 | FV4/FV7 可选证明，覆盖隐式二分树延迟偏移展开、任意步更新等价、平移/查找对数步数与展开节点数、按槽/按位置查找、单独调整末端、同数覆盖与重分段。见[证明与复现](../docs/formal-verification.md#fv4-的复现与证明边界)。 |
 | [lean/AttrCache.lean](lean/AttrCache.lean)、[lean/lean-toolchain](lean/lean-toolchain) | 完整可复现 | FV1 的可选 Lean 4 证明和版本。见[模型前提与复现](../docs/formal-verification.md#lean-模型的前提与复现)。常规离线 CI 无需 Lean。 |
 | [fv_audit.py](fv_audit.py)、[fv-scan.el](fv-scan.el)、[fv-trace.el](fv-trace.el) | 完整可复现 | `python -B test/fv_audit.py --trace --history --output scratch/fv-review`。从原生 Lisp 读取器取得定义、字段和调用线索，逐项记录离线 ERT 实际命中的入口，匹配历史变异。输出目录须为新路径。见[审计报告与口径](../docs/fv-candidates.md)。 |
 | [test_fv_audit.py](test_fv_audit.py) | 完整可复现 | 随 Python 单测检查审计口径、调用图、继承字段、证据分层与缺失追踪数据。 |
+| [fv_mutations.py](fv_mutations.py)、[test_fv_mutations.py](test_fv_mutations.py) | 完整可复现 | FV8 可复现变异验证框架与 Python 单测。在隔离临时副本中对 FV1～FV7（源码/严格字节码）与 Lean 4 证明执行定向变异，严格区分 `Killed`/`Survived`/`Equivalent`/`Unreached`/`Invalid`/`Timeout`/`Infrastructure error`。见[变异复核与证据清单](../docs/fv-mutations.md)。 |
 | [fv-examples.el](fv-examples.el) | 完整可复现 | 显式加载四个核心模块及此文件，调用 `djot-fv-examples-run`。单独校准标题树、HTML 属性与行内代码往返的前提，不计入 ERT 触达统计。 |
 | [coverage.el](coverage.el) | 完整可复现 | `emacs -Q --batch -l test/coverage.el -f djot-cov-run` 从源码插桩，要求 ERT 无意外失败。见[覆盖口径](corpus/tri_diff.md#源码覆盖率)。 |
 | [differential.cjs](differential.cjs) | 完整可复现 | 由 `djot-spec-differential` 调用 Node.js 生成 HTML 对照，输入由脚本和边界样本构造。常规 CI 排除此项。 |

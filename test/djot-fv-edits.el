@@ -732,6 +732,8 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
                       (insert 3 "New ") (delete 19 1))
              (heading stale "# Head\n\n# Head2\n\nAlpha\n"
                       (insert 3 "New ") (insert 27 " [New Head][]"))
+             (heading reject "# a-1\n\n# a\n\n# a\n"
+                      (replace 3 3 "b"))
              (code reject "~~~\nAlpha\nBeta\n~~~\n"
                    (insert 9 "!") (insert 12 "~~~\n"))))
     (pcase-let ((`(,kind ,fallback . ,case) row)

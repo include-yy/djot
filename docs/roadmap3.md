@@ -14,9 +14,9 @@
 
 ## 形式化验证进度
 
-**已完成 8 / 10**　[专项计划与证明边界](formal-verification.md)
-专项以 `b2acc6e` 为基线，FV0 至 FV2 在 `codex/quality-audit-5-neon` 上完成。
-FV3 起在 `codex/quality-audit-5-carbon` 上从 `270f758` 继续，和父分支的 K6～K11 分开推进。
+**已完成 10 / 10**　[专项计划与证明边界](formal-verification.md)　[变异复核与证据交接](fv-mutations.md)
+专项以 `b2acc6e` 为基线，FV0 至 FV2 在 `codex/quality-audit-5-neon` 上完成，
+FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在本分支完成收官。
 
 - [x] [FV0　基线与反例复现](formal-verification.md#fv0基线与反例复现)
 - [x] [FV0.5　形式化候选审计](formal-verification.md#fv05形式化候选审计)　[审计报告](fv-candidates.md)
@@ -26,8 +26,8 @@ FV3 起在 `codex/quality-audit-5-carbon` 上从 `270f758` 继续，和父分支
 - [x] [FV4　增量索引的区间代数](formal-verification.md#fv4增量索引的区间代数)
 - [x] [FV5　编辑序列与快照](formal-verification.md#fv5编辑序列与快照)
 - [x] [FV6　事件消费契约](formal-verification.md#fv6事件消费契约)
-- [ ] **[FV7　复杂度与资源](formal-verification.md#fv7复杂度与资源)**　← 下一项
-- [ ] [FV8　变异复核与交接](formal-verification.md#fv8变异复核与交接)
+- [x] [FV7　复杂度与资源](formal-verification.md#fv7复杂度与资源)
+- [x] [FV8　变异复核与交接](formal-verification.md#fv8变异复核与交接)
 
 ### 形式化验证验收记录
 
@@ -158,6 +158,25 @@ FV3 起在 `codex/quality-audit-5-carbon` 上从 `270f758` 继续，和父分支
   - [FV6](formal-verification.md#fv6-事件交接与渲染边界) 短测 333、扩展 558 个交接点，另查 18 个整页标题交接点。
     1,026 事件脚注保留段内回链。4,100 事件长文实测 4 次刷新与 4 次带预算读取。
     7 个定向变异均被检出，含属性折叠、嵌套图片、标题丢失、禁用刷新和错误读取预算。
+
+- **FV7 复杂度与资源（2026-12-24，基于 `7b4a418`）**　[复现、分层审计与插桩边界](formal-verification.md#fv7-与-fv8-的复现与检查边界)。
+  新增 [djot-fv-cost.el](../test/djot-fv-cost.el)（5 项短测与扩展入口），覆盖块属性缓存计数/共享/3N/阶梯对照、
+  行内游标零重叠扫描距离/懒建表/连串折叠/否定缓存/自动链接停扫与二次对照组、
+  增量索引 8 函数源码插桩（校验 SHA-256 与实时输出等价，区分原始向量读写、字段读写、循环步与净改写槽，捕获手写只读 `O(n)` 扫描）、
+  脚注合并转移（精确 `F - 1`）/Pull 批界/HTML 真实刷新/共享复用，以及 `max-lisp-eval-depth = 400` 下的 256 层栈峰值与索引槽位 `6R/5B`。
+  [IntervalIndex.lean](../test/lean/IntervalIndex.lean) 增补 `editLocateSteps_log` 与 `expandOffsetsSteps_eq`。
+  Emacs 30.1（源码/严格字节码）与 32.0.50（源码）均通过 5 项短测与扩展检查，30.1 校准后报告三份指南分配，32.0.50 MPS 自动标为 `NA (unmeasurable)`。
+  四个核心模块零改动。
+
+- **FV8 变异复核与最终交接（2026-12-24，基于 `7b4a418`）**　[变异报告与证据矩阵](fv-mutations.md)。
+  新增可复现变异框架 [fv_mutations.py](../test/fv_mutations.py) 与 6 项 [Python 单测](../test/test_fv_mutations.py)，
+  在隔离临时副本中登记并运行 53 项跨阶段变异（47 Elisp + 6 Lean）。首轮检出 2 处真实测试盲点（`FV5-08` 标题后缀占位与 `FV6-07` 派生类大写属性合并），
+  分别于 [djot-fv-edits.el](../test/djot-fv-edits.el) 和 [djot-fv-events.el](../test/djot-fv-events.el) 补齐定向例后，
+  终轮 53 项全量（Emacs 30.1 严格 `.elc` + Lean 4.22.0）结果 52 `Killed`、1 `Equivalent`（`FV6-EQ1`）、0 `Survived`、0 `Invalid`；
+  12 项 `cost` 变异在源码 `.el` 模式下 12/12 `Killed`。三个 Lean 文件共 2,546 行、88 定理、46 项公理检查全为标准公理、零 `sorry`。
+  Emacs 30.1 本地完整离线 CI 通过（源码、严格字节码与 `coverage.el` 插桩各 529/529 ERT；函数 351/352、显式分支 1,195/1,214；
+  23 项文档/清单/变异单测与 36 项语料单测通过；2,996 条链接 0 错；14,500 份冻结语料零新增回退；248 文件纯 LF）。
+  Emacs 32.0.50 源码与严格字节码均通过 FV5～FV7 全部 18 项短测及 FV7 扩展检查。四个核心模块零改动。
 
 ## 前期质量审查记录
 
