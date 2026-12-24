@@ -182,6 +182,8 @@ Unresolved named references omit alt text; empty references keep it."
 (defun djot--consume-image-alt (cursor pstate &optional omit)
   "Consume image description events from CURSOR and PSTATE to `(end image)'.
 Nested images contribute their description to the outer alt text.
+Keep symbols and non-breaking spaces in alt text without changing
+heading IDs or reference keys.
 Return a fresh (NEXT-CURSOR . ALT) pair.  When OMIT is non-nil, skip
 all children without building text and return nil for ALT."
   (let ((depth 1) pieces event)
@@ -191,7 +193,10 @@ all children without building text and return nil for ALT."
         ('start (when (eq (cadr event) 'image) (setq depth (1+ depth))))
         ('end (when (eq (cadr event) 'image) (setq depth (1- depth))))
         (_ (unless omit
-             (when-let* ((piece (djot--label-piece event)))
+             (when-let* ((piece (pcase (car event)
+                                  ('symbol (concat ":" (cadr event) ":"))
+                                  ('non-breaking-space "\u00a0")
+                                  (_ (djot--label-piece event)))))
                (push piece pieces))))))
     (cons cursor (unless omit (apply #'concat (nreverse pieces))))))
 

@@ -100,6 +100,15 @@
 [增量复用评估 F2](history/quality-audit-4/rebuild.md)已经完成。保留现有策略，有可复现的编辑瓶颈时再评估。
 [解析器与缓存的维护边界](architecture.md#基础模块的维护边界)继续适用。
 
+## 第六轮规范裁决
+
+2026-12-25 完成 [PR #1](../spec/clarifications.md#待裁决事项) 提出的四项裁决，随后再更新两条并行分支。
+
+- [x] **脚注内的链接定义（[REF-03](../spec/clarifications.md#ref-03-脚注定义内的链接定义全局生效)）**　在 `djot.el` 放开脚注隔离，含未引用与嵌套脚注内的 `[r]: /u` 按文档顺序全局登记。
+- [x] **行内 raw 格式名（[INLINE-11](../spec/clarifications.md#inline-11-行内-raw-的格式名字符集)）**　在 `djot.el` 放宽至可打印 ASCII，排除 `=`、反引号、`{`、`}` 与空白。
+- [x] **图片描述与纯文本（[INLINE-07](../spec/clarifications.md#inline-07-符号的字符集与边界)）**　仅在 `djot-html.el` 的图片 `alt` 提取中保留符号原文与 `U+00A0`，标题自动 ID 与省略引用名保持不变。
+- [x] **孤立题注提示（[TABLE-03](../spec/clarifications.md#table-03-孤立表格题注与多份题注取最后一份)）**　解析器与指南第 66 例不变，在 `djot-mode.el` 的 `djot-lint` 中报告孤立题注。
+
 ## 查阅记录
 
 - [第一轮](roadmap.md) · [第二轮](roadmap2.md) · [第三轮](roadmap3.md) · [暂缓的实时排版预览](roadmap-pesudo.md)

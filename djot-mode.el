@@ -3082,9 +3082,25 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
 (defun djot--lint-collect ()
   "Read the widened buffer once and return (BEG END MESSAGE) in source order."
   (let* ((refs nil)
+         (problems nil)
+         (table-beg nil)
+         (table-end nil)
          (ids (make-hash-table :test #'equal))
          (images 0)
          (ctx (djot--scan-document
+               :on-block
+               (lambda (type beg end _body _close)
+                 (cond
+                  ((eq type 'table)
+                   (setq table-beg beg
+                         table-end end))
+                  ((and (eq type 'caption)
+                        (not (and table-end
+                                  (>= beg table-beg)
+                                  (<= end table-end))))
+                   (push (list (1+ beg) (1+ end)
+                               "Orphan caption (ignored without a table)")
+                         problems))))
                :on-ref (lambda (text smap beg end cell)
                          (when-let* ((a (and (< beg end)
                                              (djot--slice-map-pos smap beg)))
@@ -3099,8 +3115,7 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
                                              (if (eq (car event) 'start)
                                                  1 -1)))))
                :unused-notes t))
-         (notes (djot--ctx-footnotes ctx))
-         problems)
+         (notes (djot--ctx-footnotes ctx)))
     (dolist (ref refs)
       (pcase-let ((`(,beg ,end ,cell) ref))
         (when-let* ((problem (djot--lint-problem (car cell) notes ids)))
@@ -3169,10 +3184,10 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
   djot--lint-report)
 
 (defun djot-lint ()
-  "Check the entire current Djot buffer for unresolved references.
-Check links, images, footnotes and local anchors without accessing
-external resources.  In the report, press RET to visit a reference,
-\\[xref-go-back] to return, g to refresh and q to quit."
+  "Check the entire current Djot buffer for lint issues.
+Check links, images, footnotes, local anchors and orphan captions
+without accessing external resources.  In the report, press RET to visit
+a finding, \\[xref-go-back] to return, g to refresh and q to quit."
   (interactive)
   (let ((source (or djot--lint-source (current-buffer))))
     (unless (buffer-live-p source)

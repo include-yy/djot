@@ -15,7 +15,7 @@
 - **HTML5 渲染与整页导出（`djot-html.el`）**　支持片段渲染、缓冲区与选区预览、文件写出和独立 UTF-8 HTML5 页面导出。可[自定义符号、公式、代码块、原始内容和链接的输出](#自定义-html-输出)。
 - **无标记增量缓存（`djot-incremental.el`）**：不依赖 overlay/marker，基于延迟偏移索引在局部编辑时复用未变动块事件，支持块级查询与嵌套源码路径定位。
 - **一体化编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供解析器驱动的高亮与围栏代码块语言着色、Imenu / Outline 导航、`C-c C-o` / `xref` 跳转、`djot-lint` 引用检查，以及列表、标题、注释与折行辅助。
-- **完整 Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等完整规范；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 51 条[自维护补漏规范](spec/clarifications.md)（238 个可执行示例）。
+- **完整 Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等完整规范；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 53 条[自维护补漏规范](spec/clarifications.md)（247 个可执行示例）。
 
 各入口的时间与空间复杂度见[复杂度说明](docs/complexity.md)：Pull 游标在初始化阶段会执行一次全文扫描建立块级 IR、引用定义与标题 ID；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次开销。
 
@@ -406,7 +406,7 @@ flowchart LR
 - 自动标题 ID 按 djot.js 标点规则生成（如 `# A/B` → `A-B`，`# That's all!` → `That's-all`）。标题内的软换行与硬换行在自动 ID 与纯文本隐式引用名中均计为空格（例如 `# a\` 换行 `b` 生成 `a-b`，正文仍渲染 `<br>`，标题前后的 `[a b][]` 都指向它）。需要固定公开锚点时，可在标题上方放置显式 `{#id}`。
 - 同一 HTML 标签内的属性名按 ASCII 大小写无关去重：`class` 按事件顺序拼接，其余键优先保留精确小写拼写，缺少小写时取首个出现项（例如 `[x](u){HREF=v}` 保留生成的 `href="u"`）。公开事件列表及 Djot 显式 ID 自身的大小写敏感规则保持不变。
 - 链接或图片目标中的未转义 `[` 可启动新标签（`[x](a[^n])` 目标为 `a[^n]` 且不创建脚注；`[x](a[b](u))` 内层链接胜出）。URL 中的字面方括号请转义，如 `[local](http://\[::1\]/)`。
-- 更多歧义边界裁决见[自维护补漏规范（51 条规则）](spec/clarifications.md)，尚未定论的四项见其末尾的[待裁决事项](spec/clarifications.md#待裁决事项)。
+- 更多歧义边界裁决见[自维护补漏规范（53 条规则）](spec/clarifications.md)，第六轮列出的四项均已裁决归档（见其末尾的[待裁决事项](spec/clarifications.md#待裁决事项)）。
 
 ### 缓冲区增量解析
 
@@ -478,7 +478,7 @@ python3 -B test/ci.py
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它发现 91 项 Python 单元测试（`test/` 顶层 52 项、`test/corpus/` 39 项），
 默认运行 88 项，另三项按需启用[真实 Lean 对照](docs/fv-mutations.md#可复现变异工具)。CI 还会
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 566 项 ERT，含 51 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
+源码和严格编译后的字节码各运行 568 项 ERT，含 51 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
 另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
@@ -491,7 +491,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./test/djot-invariants.el -f ert-run-tests-batch-and-exit
 ```
 
-**规范快照、章节索引与离线规范套件（311 条上游 HTML 例 + 238 条补漏例 + 边界例 + 文档摘要）**：
+**规范快照、章节索引与离线规范套件（311 条上游 HTML 例 + 247 条补漏例 + 边界例 + 文档摘要）**：
 
 ```sh
 python3 -B spec/snapshot.py

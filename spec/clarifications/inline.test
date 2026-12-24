@@ -233,7 +233,13 @@ a{"}
 ```
 ![at 12:30:45](u)
 .
-<p><img alt="at 1245" src="u"></p>
+<p><img alt="at 12:30:45" src="u"></p>
+```
+
+```
+![a\ b](u)
+.
+<p><img alt="a b" src="u"></p>
 ```
 
 ```
@@ -362,4 +368,30 @@ a{.x .y}
 <http://a b>
 .
 <p><a href="http://a b">http://a b</a></p>
+```
+
+## INLINE-11
+
+```
+`x`{=html5+x}
+.
+<p></p>
+```
+
+```
+`x`{=a`b}
+.
+<p><code>x</code>{=a<code>b}</code></p>
+```
+
+```
+`x`{=a=b}
+.
+<p><code>x</code>{=a=b}</p>
+```
+
+```
+`x`{=html #id}
+.
+<p><code>x</code>{=html #id}</p>
 ```

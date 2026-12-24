@@ -5137,4 +5137,33 @@
                                (point-min) (point-max))))))))
       (delete-directory dir t))))
 
+(ert-deftest djot-mode-test-lint-orphan-caption ()
+  "Report orphan captions in `djot-lint' while sparing table captions."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "intro\n\n^ lost\n\n|a|\n|-|\n^ kept\n\n[r]: /u\n\n"
+              "^ detached\n\n> ^ quoted\n\n[^u]: ^ unused\n")
+      (djot-mode)
+      (let (report)
+        (unwind-protect
+            (progn
+              (should (equal (mapcar
+                              (lambda (item)
+                                (list (nth 2 item)
+                                      (buffer-substring-no-properties
+                                       (car item) (cadr item))))
+                              (djot--lint-collect))
+                             '(("Orphan caption (ignored without a table)"
+                                "^ lost")
+                               ("Orphan caption (ignored without a table)"
+                                "^ detached")
+                               ("Orphan caption (ignored without a table)"
+                                "^ quoted")
+                               ("Orphan caption (ignored without a table)"
+                                "^ unused"))))
+              (setq report (djot-lint))
+              (should (string-search "Orphan caption" (buffer-string))))
+          (when (buffer-live-p report) (kill-buffer report)))))))
+
 ;;; djot-mode-tests.el ends here

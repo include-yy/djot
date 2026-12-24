@@ -1327,7 +1327,8 @@
                   ("a {\"quoted\"} word" . "a quoted word")
                   ("\"open" . "&quot;open")
                   ("{\"one 'two\"} three'" . "one 'two three'")
-                  ("*bold* [label](x)" . "bold label") ("a:smile:b\\ c" . "abc")
+                  ("*bold* [label](x)" . "bold label")
+                  ("a:smile:b\\ c" . "a:smile:b\u00a0c")
                   ("``a`b``" . "a`b") ("a`raw`{=latex}b" . "arawb")
                   ("first\\\nsecond" . "first\nsecond")
                   ("first\nsecond" . "first\nsecond")
@@ -5366,17 +5367,20 @@ and complete source path, allowing for the shift of the suffix."
 
 (ert-deftest djot-test-observer-consistency-edges ()
   "Keep observer callbacks aligned for note defs, def-list notes and images."
-  ;; Footnote-local link definitions do not fire on-def.
+  ;; REF-03: link defs inside footnotes register globally and fire on-def.
   (let* ((defs nil)
          (obs (djot--make-observer
                nil nil (lambda (tbl name _src _pos) (push (cons tbl name) defs))
                nil))
          (parsed (djot--block-parse "[^n]:\n  [x]: https://example.com\n\n[^n]"
                                     obs)))
-    (should (= (length defs) 1))
+    (should (= (length defs) 2))
     (should (equal (cdar defs) "n"))
     (should (eq (caar defs) (djot--ctx-footnotes (cdr parsed))))
-    (should-not (gethash "x" (djot--ctx-links (cdr parsed)))))
+    (should (equal (cdr (cadr defs)) "x"))
+    (should (eq (car (cadr defs)) (djot--ctx-links (cdr parsed))))
+    (should (equal (car (gethash "x" (djot--ctx-links (cdr parsed))))
+                   "https://example.com")))
   ;; Empty table caption does not fire caption block observer.
   (let* ((blocks nil)
          (obs (djot--make-observer
@@ -6191,7 +6195,8 @@ and complete source path, allowing for the shift of the suffix."
                  "b\n</li>\n</ul>\n"))
   (let ((doc "![a ![b](u)\nc\\\n:smile:\"d\"`<q>`{=html}](v) z"))
     (should (equal (djot-render-html doc)
-                   "<p><img alt=\"a b\nc\nd&lt;q&gt;\" src=\"v\"> z</p>\n"))
+                   (concat "<p><img alt=\"a b\nc\n:smile:d&lt;q&gt;\" "
+                           "src=\"v\"> z</p>\n")))
     (should (equal (djot-test--render-rest doc 2) " z</p>\n"))))
 
 (ert-deftest djot-test-export-title-fallback ()
@@ -6811,8 +6816,8 @@ and complete source path, allowing for the shift of the suffix."
     (should (equal events saved))
     (should (string-search "<h1>Title 😄</h1>\n" frag))
     (should (string-search "<p>😄 <i class=\"w\">!</i>  :other: " frag))
-    ;; Image alt stays plain literal text per Djot label rules.
-    (should (string-search "<img alt=\"\" src=\"p\">" frag))
+    ;; Image alt keeps literal symbol text per INLINE-07.
+    (should (string-search "<img alt=\":smile:\" src=\"p\">" frag))
     ;; Page `<title>' stays tag-free plain text while body uses custom handler.
     (should (string-search "<title>Title :smile:</title>\n" page))
     (should (string-search "<h1>Title 😄</h1>\n" page)))
@@ -7142,6 +7147,48 @@ and complete source path, allowing for the shift of the suffix."
       (insert (cdr case))
       (should (equal (djot-buffer-events)
                      (djot-parse (concat (car case) (cdr case))))))))
+
+(ert-deftest djot-test-sixth-audit-rulings ()
+  "Verify REF-03, INLINE-11 and image alt text preservation under INLINE-07."
+  ;; REF-03: link definitions inside footnotes register globally in order.
+  (dolist (case '(("[r][]\n\n[^f]: [r]: /u" . "<p><a href=\"/u\">r</a></p>\n")
+                  ("[r][]\n\n[^f]: [^g]: [r]: /u"
+                   . "<p><a href=\"/u\">r</a></p>\n")
+                  ("[r][]\n\n[r]: /a\n\n[^f]: [r]: /b"
+                   . "<p><a href=\"/b\">r</a></p>\n")
+                  ("[r][]\n\n[^f]: [r]: /a\n\n[r]: /b"
+                   . "<p><a href=\"/b\">r</a></p>\n")))
+    (should (equal (djot-render-html (car case)) (cdr case)))
+    (should (equal (djot-events-to-html (djot-parse (car case))) (cdr case))))
+  ;; Edits affecting footnote link definitions match a cold parse.
+  (with-temp-buffer
+    (insert "[r][]\n\n[^f]: [r]: /old\n")
+    (djot-incremental-mode 1)
+    (djot-buffer-events)
+    (search-backward "/old")
+    (replace-match "/new" t t)
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string)))))
+  ;; INLINE-11: printable ASCII except `=', backtick, braces and whitespace.
+  (dolist (fmt '("html5+x" "text/plain" "a.b" "c++" "ns:v1" "a|b"))
+    (should (equal (djot-parse (format "`x`{=%s}" fmt))
+                   `((start paragraph nil) (raw-inline ,fmt "x")
+                     (end paragraph)))))
+  (dolist (fmt '("a=b" "a`b" "a{b" "html #id" "a\tb" ""))
+    (should (equal (car (nth 1 (djot-parse (format "`x`{=%s}" fmt))))
+                   'start)))
+  ;; `}' ends the format token immediately; trailing text remains literal.
+  (should (equal (djot-parse "`x`{=a}b}")
+                 '((start paragraph nil) (raw-inline "a" "x") (str "b}")
+                   (end paragraph))))
+  ;; INLINE-07: keep symbols and NBSP in image alt, not in heading IDs.
+  (let* ((doc "![at 12:30:45 and a\\ b](u) ![x :s:][missing]\n\n# at 12:30:45")
+         (want (concat "<p><img alt=\"at 12:30:45 and a\u00a0b\" src=\"u\"> "
+                       "<img></p>\n"
+                       "<section id=\"at-1245\">\n"
+                       "<h1>at 12:30:45</h1>\n</section>\n")))
+    (should (equal (djot-render-html doc) want))
+    (should (equal (djot-events-to-html (djot-parse doc)) want))
+    (should (equal (djot-events-to-html (djot-parser-create doc)) want))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

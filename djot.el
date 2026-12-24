@@ -1773,16 +1773,15 @@ CLOSED-CODE-P marks a closed code fence spanning CLOSE-BEG..CLOSE-END."
                              :meta slices)))
         ('link-def
          (let* ((ld (djot--leaf-extra leaf))
-                (label (djot--link-def-leaf-label ld)))
-           (unless (djot--pass1-in-note-p bs)
-             (let* ((root (aref (djot--bstate-cstack bs) 0))
-                    (links (djot--fn-scope-links (djot--cframe-extra root)))
-                    (url0 (djot--link-def-leaf-url0 ld))
-                    (url (if slices
-                             (concat url0 (djot--slices-text src slices ""))
-                           url0)))
-               (djot--obs-def (djot--bstate-observer bs) links label src beg)
-               (puthash label (cons url attrs) links)))
+                (label (djot--link-def-leaf-label ld))
+                (root (aref (djot--bstate-cstack bs) 0))
+                (links (djot--fn-scope-links (djot--cframe-extra root)))
+                (url0 (djot--link-def-leaf-url0 ld))
+                (url (if slices
+                         (concat url0 (djot--slices-text src slices ""))
+                       url0)))
+           (djot--obs-def (djot--bstate-observer bs) links label src beg)
+           (puthash label (cons url attrs) links)
            (djot--ir-push
             out (djot--make-ir :kind 'link-def :beg beg :end end
                                :body-beg (djot--leaf-body-beg leaf)
@@ -2990,7 +2989,10 @@ When CLOSE is nil, even a backslash cannot protect trailing spaces."
   (if (= start end) "" (substring str start end)))
 
 (defconst djot--raw-format-table
-  (djot--make-char-table '((?a . ?z) (?A . ?Z) (?0 . ?9)) '(?- ?_))
+  (let ((table (djot--make-char-table '((?! . ?~)) nil)))
+    (dolist (ch '(?= ?` ?\{ ?\}))
+      (aset table ch nil))
+    table)
   "Characters allowed in raw inline format names.")
 
 (defsubst djot--raw-format-end (str pos limit)
