@@ -99,3 +99,12 @@ x[^a]
 <h7>a</h7>
 </section>
 ```
+
+```
+{#a}
+[r]: /u
+
+[r][] [r][]
+.
+<p><a href="/u" id="a">r</a> <a href="/u" id="a">r</a></p>
+```

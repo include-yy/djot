@@ -73,9 +73,9 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [djot-fv-edits.el](djot-fv-edits.el) | 完整可复现 | FV5 编辑序列冷启动差分、按规则统计局部范围发布、旧快照保护、连续撤销重做、缩窄、中断恢复与结构化缩减。扩展运行 `djot-fv-edits-check-full`。 |
 | [djot-fv-events.el](djot-fv-events.el) | 完整可复现 | FV6 短流全部交接点，检查共享游标的容器快照、紧列表栈及剩余事件，五种回调返回 `nil` 时的片段和整页，另核对手写 HTML、长流刷新、标题和共享状态隔离。扩展运行 `djot-fv-events-check-full`。 |
 | [djot-fv-cost.el](djot-fv-cost.el) | 完整可复现 | FV7 源码级插桩成本与资源测试：块属性缓存真实循环/写入/路径峰值与双阶梯、行内真实栈/搜索距离/未闭合反引号与双否定缓存、增量索引 8 函数读写复制与高阶扫描、脚注真实表项访问、图片描述单遍消费及未解析命名图片省略 `alt` 时零文字提取、真实物理帧峰值与固定槽位。任一核心模块改动后重编此测试。扩展运行 `djot-fv-cost-check-full`。 |
-| [djot-fv-model.el](djot-fv-model.el)、[fixtures/lean-vectors.json](fixtures/lean-vectors.json) | 完整可复现 | 重放由 Lean 定义算出的 400 个容器栈和 96 步索引更新，不需要 Lean。失败表示模型与代码不再对应，先复查证明再更新向量。另以朴素模型核对属性合并、标题 ID 分配和标题改名。扩展运行 `djot-fv-model-check-full`。 |
+| [djot-fv-model.el](djot-fv-model.el)、[fixtures/lean-vectors.json](fixtures/lean-vectors.json) | 完整可复现 | 重放由 Lean 定义算出的 400 个容器栈和 96 步索引更新，不需要 Lean。失败表示模型与代码不再对应，先复查证明再更新向量。另以朴素模型核对属性合并、标题 ID 分配、标题改名和脚注编号。扩展运行 `djot-fv-model-check-full`。 |
 | [djot-guide.el](djot-guide.el)、[fixtures/guide-differences.json](fixtures/guide-differences.json) | 完整可复现 | [内置指南](../spec/djot/doc/syntax.html)的 74 个示例。CI 设置 `DJOT_GUIDE_STRICT=1`，要求全部匹配。 |
-| [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、223、194 例，另核对七份整篇文档摘要。 |
+| [djot-spec.el](djot-spec.el)、[fixtures/inline-boundaries.json](fixtures/inline-boundaries.json) | 完整可复现 | [内置上游测试](../spec/djot.js/test/)、[补漏规则](../spec/clarifications/)和固定边界输入，分别核对 311、238、194 例，另核对七份整篇文档摘要。 |
 
 ### 按需差分与压测工具
 

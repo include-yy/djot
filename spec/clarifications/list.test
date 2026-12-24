@@ -257,6 +257,40 @@ b
 </ol>
 ```
 
+```
+iiii. a
+v. b
+.
+<ol start="4" type="i">
+<li>
+a
+</li>
+<li>
+b
+</li>
+</ol>
+```
+
+```
+vx. a
+.
+<ol start="5" type="i">
+<li>
+a
+</li>
+</ol>
+```
+
+```
+iix. a
+.
+<ol start="10" type="i">
+<li>
+a
+</li>
+</ol>
+```
+
 ## LIST-07
 
 ```

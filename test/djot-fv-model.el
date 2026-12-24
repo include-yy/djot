@@ -11,8 +11,9 @@
 ;; therefore fail here: the proof then describes code that is gone.
 ;; Regenerate with `python -B test/test_fv_vectors.py --write'.
 ;;
-;; Attribute merging and heading IDs have no proof in the tree.  Compare
-;; them with short models that omit the index and the suffix counters.
+;; Attribute merging, heading IDs and footnote order have no proof in the
+;; tree.  Compare them with short models that omit the index, the suffix
+;; counters and the incremental collection of notes.
 
 ;;; Code:
 
@@ -225,13 +226,79 @@ Compare with a cold parse.  Return counts of edits and kept caches."
     ;; A rebuild allocates afresh, so some edits must avoid it.
     (should (> kept 0))))
 
+(defun djot-fv--model-notes (body notes)
+  "Return the notes reachable from BODY, in the order they are found.
+NOTES maps each label to the labels its definition refers to.  Return
+a list of entries (LABEL NUMBER . REFERENCES)."
+  (let ((queue (delete-dups (copy-sequence body))) (result nil) (n 0))
+    (while queue
+      (let* ((label (pop queue)) (refs (cdr (assoc label notes))))
+        (push (cons label (cons (cl-incf n) refs)) result)
+        (dolist (ref refs)
+          (unless (or (assoc ref result) (member ref queue))
+            (setq queue (append queue (list ref)))))))
+    (nreverse result)))
+
+(defun djot-fv--model-endnotes (events)
+  "Return the endnotes in EVENTS, as in `djot-fv--model-notes'."
+  (let ((notes nil))
+    (dolist (event events)
+      (pcase event
+        (`(start footnote-item ,plist)
+         (push (list (plist-get plist :num) (plist-get plist :label)) notes))
+        (`(footnote-ref ,label . ,_)
+         (when notes (push label (car notes))))))
+    ;; Each entry was collected backward, as (REF... NUMBER LABEL).
+    (nreverse (mapcar #'nreverse notes))))
+
+(defun djot-fv--model-check-notes (labels)
+  "Check every document whose body and notes hold up to two references.
+Each of LABELS names one note.  Return the number of documents."
+  (let* ((singles (mapcar #'list labels))
+         (bodies (append '(nil) singles
+                         (cl-loop for a in labels nconc
+                                  (cl-loop for b in labels
+                                           collect (list a b)))))
+         (cases 0))
+    (cl-labels
+        ((text (refs) (concat "t" (mapconcat (lambda (ref)
+                                               (format "[^%s]" ref))
+                                             refs "")))
+         (walk (rest notes)
+           (if rest
+               (dolist (refs bodies)
+                 (walk (cdr rest) (cons (cons (car rest) refs) notes)))
+             (dolist (body bodies)
+               (let* ((source
+                       (concat (text body) "\n\n"
+                               (mapconcat (lambda (note)
+                                            (format "[^%s]: %s\n\n" (car note)
+                                                    (text (cdr note))))
+                                          notes "")))
+                      (want (djot-fv--model-notes body notes))
+                      (got (djot-fv--model-endnotes (djot-parse source))))
+                 (cl-incf cases)
+                 (unless (equal got want)
+                   (djot-fv-fail "Notes in %S expected=%S got=%S"
+                                 source want got)))))))
+      (walk labels nil))
+    cases))
+
+(ert-deftest djot-fv-model-footnotes ()
+  "Number exactly the reachable notes, once each, in breadth-first order."
+  (should (equal (djot-fv--model-notes
+                  '("a") '(("a" "c" "b") ("b") ("c" "a") ("d" "a")))
+                 '(("a" 1 "c" "b") ("c" 2 "a") ("b" 3))))
+  (should (= (djot-fv--model-check-notes '("a" "b")) 343)))
+
 (defun djot-fv-model-check-full ()
-  "Extend ID allocation to four headings and retitling to more titles."
-  (princ (format "FV ids=%d retitles=%S\n"
+  "Extend the enumerations of IDs, retitled headings and footnotes."
+  (princ (format "FV ids=%d retitles=%S notes=%d\n"
                  (djot-fv--model-check-ids
                   4 '("a" "a-1" "a-2" "s" "s-1" "s-2" ""))
                  (djot-fv--model-check-retitle
-                  4 '("a" "a-1" "a-2" "s-1" "!")))))
+                  4 '("a" "a-1" "a-2" "s-1" "!"))
+                 (djot-fv--model-check-notes '("a" "b" "c")))))
 
 (provide 'djot-fv-model)
 ;;; djot-fv-model.el ends here
