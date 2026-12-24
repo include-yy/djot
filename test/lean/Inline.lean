@@ -256,6 +256,20 @@ example :
     removed.foldl (fun a f => put a f.key f.prev) h 1 = some 1 := by
   simp [Linked, nearest, guardedRestore, put]
 
+-- Witness Legal and a history that demotes twice before a pop.
+example : Legal 12 0 [(2, 5), (7, 12)] ∧
+    run (fun i => i == 9) 12 2 5 [(7, 12)] = ([5, 9], 8) := by
+  simp [Legal, run, replay, search, scan]
+
+example : ∃ fs h, Reachable fs h ∧ fs.length = 1 ∧ h 1 = some 0 := by
+  have a := Reachable.push 1 0 .empty (by simp)
+  have b := Reachable.push 1 1 a (by simp)
+  have c := Reachable.push 8 2 b (by simp)
+  have d := Reachable.push 1 4 c (by simp)
+  have e := Reachable.demote [] _ _ d (by simp [put])
+  have f := Reachable.demote [_, _] [_] _ e (by simp [put])
+  exact ⟨_, _, .pop [_, _, _] [_] f, by simp, by simp [guardedRestore, put]⟩
+
 #print axioms run_spec
 #print axioms push_spec
 #print axioms demote_spec

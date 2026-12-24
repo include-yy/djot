@@ -741,6 +741,29 @@ Draw up to MAX-OPS extra operations after the first four."
     (should-not (eq tail (aref next 2)))
     (djot-fv--idx-verify next [(1 . 3) (3 . 5) (7 . 11)] [0 1 2])))
 
+(ert-deftest djot-fv-index-fresh-entries ()
+  "Check the premise of editResize: new entries carry no pending shift."
+  (let ((resize (symbol-function 'djot--edit-resize)) (fresh 0))
+    (cl-letf (((symbol-function 'djot--edit-resize)
+               (lambda (index slot count entries &rest args)
+                 (dolist (entry entries)
+                   (cl-incf fresh)
+                   (unless (zerop (djot--node-shift entry))
+                     (djot-fv-fail "FV4 fresh entry has a shift: %S" entry)))
+                 (apply resize index slot count entries args))))
+      (with-temp-buffer
+        (insert "a\n\nb\n\nc\n")
+        (djot-incremental-mode 1)
+        (djot-buffer-events)
+        ;; Leave a pending shift before splitting and joining paragraphs.
+        (pcase-dolist (`(,pos ,old ,new) '((1 0 "x") (6 0 "\n\ny") (3 2 " ")))
+          (goto-char pos)
+          (delete-char old)
+          (insert new)
+          (should (equal (djot-buffer-events)
+                         (djot-parse (buffer-string)))))))
+    (should (> fresh 0))))
+
 (ert-deftest djot-fv-index-overwrite-and-resize ()
   "Verify localize+overwrite and resize preserve bounds, chunks and paths."
   (should (= (djot-fv--idx-check-overwrite-and-resize) 57)))

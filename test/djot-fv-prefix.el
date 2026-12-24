@@ -9,6 +9,8 @@
 ;; A second reader strips one frame at a time from an isolated line and
 ;; tests individual visible fences.  Compare the final decision because
 ;; a blank line can be rejected either during or after prefix matching.
+;; Compare the exact div that a fence closes with a search for the widest
+;; fit, then for the innermost of those.
 
 ;;; Code:
 
@@ -32,12 +34,21 @@
     (walk nil limit)))
 
 (defun djot-fv--prefix-visible (frames)
-  "Collect widths visible after entering FRAMES from outside in."
-  (let (widths)
-    (dolist (frame frames widths)
+  "Collect (WIDTH . INDEX) of divs visible inside FRAMES, listed outside in."
+  (let ((index 0) divs)
+    (dolist (frame frames divs)
+      (cl-incf index)
       (pcase (car frame)
-        ('div (push (cdr frame) widths))
-        ((or 'blockquote 'footnote-def) (setq widths nil))))))
+        ('div (push (cons (cdr frame) index) divs))
+        ((or 'blockquote 'footnote-def) (setq divs nil))))))
+
+(defun djot-fv--prefix-target (divs width)
+  "Return the innermost index of the widest of DIVS fitting WIDTH, or -1."
+  (let* ((fits (cl-remove-if (lambda (div) (> (car div) width)) divs))
+         (widest (apply #'max 0 (mapcar #'car fits))))
+    (cl-loop for (w . index) in fits
+             when (= w widest) maximize index into target
+             finally return (or target -1))))
 
 (defun djot-fv--prefix-model (frames widths line)
   "Return the body offset on LINE under FRAMES and WIDTHS, or nil."
@@ -115,7 +126,8 @@ Return counts of stacks, fence comparisons and continuation calls."
        (cl-incf stacks)
        (let* ((stack (djot-fv--prefix-stack frames))
               (depth (1+ (length frames)))
-              (widths (djot-fv--prefix-visible frames))
+              (divs (djot-fv--prefix-visible frames))
+              (widths (mapcar #'car divs))
               (minimum (car (djot--attr-context stack depth)))
               (prefix (djot-fv--prefix-witness frames))
               (rows lines))
@@ -123,13 +135,13 @@ Return counts of stacks, fence comparisons and continuation calls."
            (djot-fv-fail
             "FV1.3 frames=%S visible=%S min=%S" frames widths minimum))
          (dolist (w '(3 4 5 6))
-           (let ((expected (cl-some (lambda (n) (<= n w)) widths))
+           (let ((expected (djot-fv--prefix-target divs w))
                  (index (djot--cstack-matching-div stack depth w)))
-             (unless (and (eq expected (>= index 0))
-                          (eq expected (and minimum (<= minimum w))))
+             (unless (and (= expected index)
+                          (eq (> index 0) (and minimum (<= minimum w))))
                (djot-fv-fail
-                "FV1.3 frames=%S width=%d visible=%S min=%S index=%S"
-                frames w widths minimum index))
+                "FV1.3 frames=%S width=%d min=%S expected=%d index=%d"
+                frames w minimum expected index))
              (cl-incf fences)))
          (dolist (tail '(" 中" "\t中" " ::" " :::" " :::: " " :::::\t"
                          " ::::::" " ::: a" "  :::" " \t:::" " \t ::: \t"

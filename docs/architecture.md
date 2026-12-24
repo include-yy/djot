@@ -1047,7 +1047,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./test/djot-fv-stack.el -l ./test/djot-fv-inline.el \
   -l ./test/djot-fv-text.el -l ./test/djot-fv-index.el \
   -l ./test/djot-fv-edits.el -l ./test/djot-fv-events.el \
-  -l ./test/djot-fv-cost.el \
+  -l ./test/djot-fv-cost.el -l ./test/djot-fv-model.el \
   --eval "(ert-run-tests-batch-and-exit '(not (member djot-spec-differential)))"
 emacs -Q --batch -L . -L test \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
@@ -1057,6 +1057,7 @@ emacs -Q --batch -L . -L test \
   test/djot-fv-stack.el test/djot-fv-inline.el \
   test/djot-fv-text.el test/djot-fv-index.el \
   test/djot-fv-edits.el test/djot-fv-events.el test/djot-fv-cost.el \
+  test/djot-fv-model.el \
   test/djot-package.el test/coverage.el \
   test/fv-scan.el test/fv-trace.el test/fv-examples.el \
   test/corpus/render.el test/corpus/compare-rev.el test/corpus/tri-render.el \
@@ -1068,7 +1069,7 @@ emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./djot-incremental.elc
   -l ./test/djot-fv-stack.elc -l ./test/djot-fv-inline.elc \
   -l ./test/djot-fv-text.elc -l ./test/djot-fv-index.elc \
   -l ./test/djot-fv-edits.elc -l ./test/djot-fv-events.elc \
-  -l ./test/djot-fv-cost.elc \
+  -l ./test/djot-fv-cost.elc -l ./test/djot-fv-model.elc \
   --eval "(ert-run-tests-batch-and-exit '(not (member djot-spec-differential)))"
 emacs -Q --batch -L . -l ./djot.elc -l ./bench/bench-scaling.elc -f djot-bench-scaling
 ```

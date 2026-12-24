@@ -64,6 +64,7 @@ FV_TESTS_EL = (
     "test/djot-fv-edits.el",
     "test/djot-fv-events.el",
     "test/djot-fv-cost.el",
+    "test/djot-fv-model.el",
 )
 # Tests that read core source files at compile/load time and must be
 # recompiled whenever their target core module changes.
@@ -300,6 +301,38 @@ MUTATIONS: tuple[Mutation, ...] = (
             "djot-fv-cost-attr-cache",
             "djot-fv-attribute-reuse-guards",
         ),
+    ),
+    Mutation(
+        id="FV1-07",
+        stage="FV1",
+        category="correctness",
+        file="djot.el",
+        symbol="djot--cstack-matching-div",
+        property="A fence closes the innermost of the widest fitting divs",
+        summary="Let an equally wide outer div replace the inner one",
+        before="(> w best-w)",
+        after="(>= w best-w)",
+        suites=("test/djot-fv-prefix.el", "test/djot-fv-model.el"),
+        selector=r"^djot-fv-\(prefix\|model-lean\)",
+        expected_tests=("djot-fv-prefix-equivalence", "djot-fv-model-lean-vectors"),
+    ),
+    Mutation(
+        id="FV1-08",
+        stage="FV1",
+        category="state",
+        file="djot.el",
+        symbol="djot--attr-context",
+        property="The Lean model of the prefix still describes the code",
+        summary="Keep consecutive indents separate, with the same public output",
+        before=(
+            "             (if (integerp (car prefix))\n"
+            "                 (cl-incf (car prefix) need)\n"
+            "               (push need prefix))"
+        ),
+        after="             (push need prefix)",
+        suites=("test/djot-fv-model.el",),
+        selector="^djot-fv-model-lean-vectors$",
+        expected_tests=("djot-fv-model-lean-vectors",),
     ),
     # ---- FV2: Inline cursor reuse and opener stack invariants ----
     Mutation(
@@ -1643,6 +1676,20 @@ MUTATIONS: tuple[Mutation, ...] = (
         kind="lean",
         expected_theorems=("locateLoop_depth", "editLocateSteps_16_positions"),
     ),
+    Mutation(
+        id="LEAN-10",
+        stage="LEAN",
+        category="lean",
+        file="test/lean/AttrCache.lean",
+        symbol="matchingDiv",
+        property="A fence closes the innermost of the widest fitting divs",
+        summary="Let an equally wide outer div replace the inner one",
+        before="    if d ≤ w ∧ best < d then",
+        after="    if d ≤ w ∧ best ≤ d then",
+        kind="lean",
+        # The private lemma carries the induction for matchingDiv_closes.
+        expected_theorems=("matchingDiv_closes", "matchingDiv_frame"),
+    ),
 )
 
 
@@ -2124,7 +2171,7 @@ def _file_sha256(path: Path) -> str:
 
 
 def _copy_elisp_workspace(root: Path, dest: Path) -> None:
-    """Copy minimal core modules, FV tests, and guide fixtures for isolation."""
+    """Copy core modules, FV tests, guide fixtures and Lean vectors."""
     (dest / "test").mkdir(parents=True, exist_ok=True)
     for rel in CORE_EL + FV_TESTS_EL:
         src = root / rel
@@ -2133,6 +2180,10 @@ def _copy_elisp_workspace(root: Path, dest: Path) -> None:
     doc_src = root / "spec/djot/doc"
     if doc_src.is_dir():
         shutil.copytree(doc_src, dest / "spec/djot/doc")
+    vectors = "test/fixtures/lean-vectors.json"
+    if (root / vectors).is_file():
+        (dest / vectors).parent.mkdir(exist_ok=True)
+        shutil.copy2(root / vectors, dest / vectors)
 
 
 def _elisp_escape(s: str) -> str:

@@ -255,14 +255,109 @@ theorem matchingDiv_spec (fs : List Frame) (w best : Nat)
     | list | listItem => exact ih _ _ inv
     | _ => simp [matchingDiv, visibleWidths]
 
--- The reader needs existence only. This does not specify which index
--- the main parser should close if several fences qualify.
+-- The reader needs existence only. matchingDiv_closes specifies the index.
 theorem cstack_div_equiv (fs : List Frame) (w : Nat) :
     (matchingDiv w fs 0 none).isSome =
       blocks (attrContext fs).limit (some w) := by
   apply Bool.eq_iff_iff.mpr
   rw [matchingDiv_spec _ _ _ _ (by simp), attrContext_limit, minimum_spec]
   simp
+
+-- DIV-01. The main parser closes the innermost of the widest visible
+-- divs that the fence can close, and every frame inside it.
+structure Closes (w : Nat) (fs above : List Frame) (d : Nat)
+    (below : List Frame) : Prop where
+  frame : ∃ valid, fs = above ++ .div d valid :: below
+  inside : ∀ f ∈ above, f ≠ .blockquote ∧ ∀ need, f ≠ .footnoteDef need
+  fits : d ≤ w
+  innermost : ∀ x ∈ visibleWidths above, x ≤ w → x < d
+  widest : ∀ x ∈ visibleWidths below, x ≤ w → x ≤ d
+
+private theorem matchingDiv_frame (fs : List Frame) (w best : Nat)
+    (found : Option Nat) :
+    (matchingDiv w fs best found = found ∧
+      ∀ x ∈ visibleWidths fs, x ≤ w → x ≤ best) ∨
+    ∃ above d below, Closes w fs above d below ∧ best < d ∧
+      matchingDiv w fs best found = some (below.length + 1) := by
+  -- A frame that is not a better match only extends the part above.
+  have skip (f : Frame) (fs : List Frame) (best : Nat) (r : Option Nat)
+      (inside : f ≠ .blockquote ∧ ∀ need, f ≠ .footnoteDef need)
+      (small : ∀ above, ∀ x ∈ visibleWidths (f :: above), x ≤ w →
+        x ≤ best ∨ x ∈ visibleWidths above) :
+      (∃ above d below, Closes w fs above d below ∧ best < d ∧
+        r = some (below.length + 1)) →
+      ∃ above d below, Closes w (f :: fs) above d below ∧ best < d ∧
+        r = some (below.length + 1) := by
+    rintro ⟨above, d, below, c, lt, e⟩
+    obtain ⟨valid, eq⟩ := c.frame
+    refine ⟨f :: above, d, below, ⟨⟨valid, by rw [eq]; rfl⟩, ?_, c.fits,
+      fun x m le => ?_, c.widest⟩, lt, e⟩
+    · intro g m
+      obtain rfl | m := List.mem_cons.mp m
+      · exact inside
+      · exact c.inside g m
+    · obtain le' | m := small above x m le
+      · omega
+      · exact c.innermost x m le
+  induction fs generalizing best found with
+  | nil => exact .inl ⟨rfl, by simp [visibleWidths]⟩
+  | cons f fs ih =>
+    cases f with
+    | div d hd =>
+      have here (rest : ∀ x ∈ visibleWidths fs, x ≤ w → x ≤ d)
+          (le : d ≤ w) : Closes w (.div d hd :: fs) [] d fs :=
+        ⟨⟨hd, rfl⟩, by simp, le, by simp [visibleWidths], rest⟩
+      rw [matchingDiv]
+      split
+      · next h =>
+        split
+        · next e => exact .inr ⟨[], d, fs, here (by omega) h.1, h.2, rfl⟩
+        · obtain ⟨e, rest⟩ | ⟨above, d', below, c, lt, e⟩ :=
+            ih d (some (fs.length + 1))
+          · exact .inr ⟨[], d, fs, here rest h.1, h.2, e⟩
+          · obtain ⟨a, d'', b, c, lt, e⟩ := skip (.div d hd) fs d _
+              (by simp) (fun _ x m _ => (List.mem_cons.mp m).imp
+                Nat.le_of_eq id)
+              ⟨above, d', below, c, lt, e⟩
+            exact .inr ⟨a, d'', b, c, by omega, e⟩
+      · next h =>
+        have small (x : Nat) (le : x ≤ w) (e : x = d) : x ≤ best := by omega
+        split
+        · exact .inl ⟨rfl, fun x _ le => by omega⟩
+        · exact (ih best found).imp
+            (fun ⟨e, rest⟩ => ⟨e, fun x m le =>
+              (List.mem_cons.mp m).elim (small x le) fun m => rest x m le⟩)
+            (skip _ _ _ _ (by simp) fun _ x m le =>
+              (List.mem_cons.mp m).imp (small x le) id)
+    | list | listItem =>
+      exact (ih best found).imp id
+        (skip _ _ _ _ (by simp) fun _ _ m _ => .inr m)
+    | _ => exact .inl ⟨rfl, by simp [visibleWidths]⟩
+
+-- none means no visible div fits. For some k, popping down to depth k
+-- as in djot--pass1-process-line leaves exactly the frames below.
+theorem matchingDiv_closes (fs : List Frame) (w : Nat) :
+    match matchingDiv w fs 0 none with
+    | none => ∀ x ∈ visibleWidths fs, w < x
+    | some k => ∃ above d below, Closes w fs above d below ∧
+        k = below.length + 1 ∧ fs.drop (fs.length + 1 - k) = below := by
+  obtain ⟨e, rest⟩ | ⟨above, d, below, c, _, e⟩ :=
+    matchingDiv_frame fs w 0 none
+  · rw [e]
+    intro x m
+    have pos : ∀ {fs x}, x ∈ visibleWidths fs → 3 ≤ x := by
+      intro fs
+      induction fs with
+      | nil => simp [visibleWidths]
+      | cons f fs ih => cases f <;> simp_all [visibleWidths]
+    have := pos m
+    have := rest x m
+    omega
+  · rw [e]
+    refine ⟨above, d, below, c, rfl, ?_⟩
+    obtain ⟨valid, eq⟩ := c.frame
+    rw [eq, List.append_cons]
+    exact List.drop_left' (by simp; omega)
 
 /-! ## An attempt with tracking enabled -/
 
@@ -922,9 +1017,24 @@ theorem runDynamic_size (d : Scanner) (driver : Driver σ α)
   table_bound keys distinct d.size fun k hk =>
     (runDynamic_spec d driver fuel s (cold_safe _ _)).2.2 k (present k hk)
 
+-- Three failing requests leave a key that the next query hits.
+example :
+    let doc : Scanner := ⟨20, fun k => if k.col = 5 then .needNext 8 .quoted
+      else .fail, fun _ => " x".toList, fun _ => none, fun _ => none⟩
+    let ask : Driver Nat Unit := ⟨fun s => if s < 3 then
+      some ⟨[], 1, .needNext 5 .quoted, fun _ => ()⟩ else none,
+      fun s _ => s + 1⟩
+    let r := runDynamic doc ask 5 0 none
+    r.1 = ([none, none, none], 3) ∧
+      hit (materialize r.2) (attrContext []) ⟨5, .quoted⟩ = true := by
+  simp [runDynamic, attemptLazy, attempt, plain, walk, crossed, hit,
+    materialize, Candidate.trace, traceWithPayload, Scanner.nextPhys,
+    attrContext, attrAux, consume, hspace, blocks, tighter]
+
 #print axioms attrContext_prefix_equiv
 #print axioms attrContext_limit
 #print axioms cstack_div_equiv
+#print axioms matchingDiv_closes
 #print axioms failure_mono
 #print axioms attempt_spec
 #print axioms hit_iff

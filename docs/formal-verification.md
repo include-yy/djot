@@ -20,6 +20,38 @@ FV3 至 FV6 在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续，F
 - [x] [FV7　复杂度与资源](#fv7复杂度与资源)
 - [x] [FV8　变异复核与交接](#fv8变异复核与交接)
 
+## 证明了什么，没有证明什么
+
+「10 / 10」指本专项的阶段清单，不表示解析器已被证明正确。Lean 定理描述手写的模型，
+[模型向量](#模型向量与代码漂移)把其中一部分与代码逐例对照。
+
+**已证明（对模型内任意规模成立）**
+
+- [AttrCache.lean](../test/lean/AttrCache.lean)　失败缓存不改变试读结果，键数不超过 3N。
+  闭合围栏关闭的是能闭合的可见 div 中最宽的，同宽取最内层（[DIV-01](../spec/clarifications.md#div-01-围栏-div-同宽单层闭合与更宽向上闭合)，`matchingDiv_closes`）。
+- [Inline.lean](../test/lean/Inline.lean)　复用下一命中等价于重新搜索，栈中同类前驱在任意步后保持正确。
+- [IntervalIndex.lean](../test/lean/IntervalIndex.lean)　延迟偏移展开后等于逐项更新的绝对坐标，按槽和按位置查找正确，步数有对数上界。
+
+**只有测试**　哪个定界符与哪个配对、列表结构、表格、脚注、标题 ID、属性合并、HTML 输出、字符与换行的读取、
+编辑历史、中断恢复和 Pull 交接。它们由枚举、种子差分、语料和手写预期覆盖，结论限于所列输入。
+
+**决定不证明**
+
+| 对象 | 理由 |
+|---|---|
+| 完整的行内配对 | 规格要重抄待定目标、脚注、引用和重放等分支，模型与代码会犯同样的错。歧义来自语言规则，适合三方枚举 |
+| 字符读取、CRLF 与原始字节 | 取决于 Emacs 的字符串表示。FV3 已在 Emacs 中直接比较 143,646 个切片 |
+| 事件良好嵌套 | 由显式帧栈直接得到，枚举也未发现反例 |
+| 编辑钩子、撤销、`quit` 与 HTML 续传 | 主要风险在缓冲区语义，FV5 与 FV6 测试真实实现 |
+| 整个解析器的线性时间 | 命题不成立，例如混合容器前缀为 `O(D × L)`，见[复杂度说明](complexity.md) |
+| 更多精确步数 | 只会把证明绑在一种二分取法上，与结果是否正确无关 |
+| 切片端点、属性合并 | 独立线性模型和跨 8 键的朴素对照已足够，见[候选 4 与 5 的结论](fv-candidates.md#候选-4-与-5-的结论) |
+
+**标题 ID 的证明草稿没有合入。** 草稿共 554 行，证明分配结果互异，且原地改名等于冷启动分配。
+它没有找到缺陷，试过的五个标题 ID 变异也都能被原有测试检出，而长期维护的篇幅超过 AttrCache 的一半。
+改用 [djot-fv-model.el](../test/djot-fv-model.el) 中的有界枚举，核对无计数缓存的分配器和单次改名。
+短检查为 6,400 个分配序列和 576 次改名，扩展为 358,528 个和 10,000 次。
+
 ## 目的与边界
 
 基线已通过 482 项离线 ERT。现有[不变量测试](../test/djot-invariants.el)覆盖事件结构、
@@ -119,7 +151,7 @@ FV3 至 FV6 在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续，F
 |---|---|---|
 | FV1.1 | 相同入口的成败不依赖已收集的值和已闭合的组 | 对照实际解析器启用与禁用失败表的结果，覆盖三种状态及行尾转义 |
 | FV1.2 | 压缩物理前缀与逐帧读取产生相同的续行判定 | 穷举短栈、空白行、混合缩进与引用，比较最终偏移或拒绝 |
-| FV1.3 | 存在可闭合的可见 div 等价于闭合宽度至少为 m | 对照原栈查找，区分引用、脚注屏障和普通列表项 |
+| FV1.3 | 存在可闭合的可见 div 等价于闭合宽度至少为 m，关闭的是最宽者中最内层的一个 | 与独立的朴素查找比较确切槽号，区分引用、脚注屏障和普通列表项 |
 | FV1.4 | 同一入口和前缀在 m 下失败，则在 m′ ≤ m 下也失败 | 证明失败单调性，保留反方向的反例 |
 | FV1.5 | 失败后回填所经路径、命中后回填此前路径都保持表项正确 | 证明回填不变量，验证真实命中、阈值收紧及有待回填路径的命中 |
 | FV1.6 | 每个空格位置最多有三个键，同一路径共享上下文 | 核对键域、表大小及共享方式，分别说明表项、临时路径、前缀总空间 |
@@ -194,7 +226,7 @@ emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc \
 |---|---:|---:|
 | 独立逐帧模型，栈深上限 | 3 | 4 |
 | 包含空栈的栈数 | 400 | 2,801 |
-| 闭合围栏宽度 3～6 的判定 | 1,600 | 11,204 |
+| 闭合围栏宽度 3～6 所关闭的槽号 | 1,600 | 11,204 |
 | 比较实际续行偏移、行末和下一个行首 | 47,600 | 787,081 |
 | 固定后缀，改变已读历史和围栏条件的试读次数 | 27,544 | 324,544 |
 | 固定种子生成的整篇文档 | 128 | 4,096 |
@@ -287,7 +319,8 @@ lean -DwarningAsError=true AttrCache.lean
 | 模型与主要定理 | 对应的 Elisp 行为 | 仍需检查的条件 |
 |---|---|---|
 | `Frame`、`attrContext_prefix_equiv` | [压缩上下文](../djot.el#L1330)从内向外读实际匹配的栈段，连续缩进相加，按原文顺序消费 | 栈段与缩进由调用方提供。两边使用同一个引用读取函数，耗尽行还需外层非空检查 |
-| `attrContext_limit`、`cstack_div_equiv` | [逐帧围栏查找](../djot.el#L1292)包含最宽候选、等宽早退、引用和脚注屏障。其能否找到帧与最小宽度判定等价 | 只证明存在性。实际围栏宽度的提取和具体应关闭哪一帧另计 |
+| `attrContext_limit`、`cstack_div_equiv` | [逐帧围栏查找](../djot.el#L1292)包含最宽候选、等宽早退、引用和脚注屏障。其能否找到帧与最小宽度判定等价 | 试读只需要存在性。实际围栏宽度的提取另计 |
+| `matchingDiv_closes` | 同一查找返回的槽号。无结果时每个可见 div 都宽于围栏。有结果时该帧能被闭合，内侧能闭合的都更窄，外侧能闭合的都不更宽，退到该深度恰好留下它外侧的帧 | 退栈以 `List.drop` 表示，关闭各帧时生成的 IR 不在模型内 |
 | `LineStep`、`derived_aligned` | [引号值](../djot.el#L447)、[属性组](../djot.el#L505)和[相邻组循环与行尾检查](../djot.el#L1403)共同决定失败、成功终点或下一行的位置及模式 | 实际字符扫描必须满足确定性接口，不得在后组失败时恢复为前组成功 |
 | `hit_iff`、`failure_mono`、`attempt_spec` | [续行准入](../djot.el#L1367)和[整次试读](../djot.el#L1403)在相同前缀、相同或更严格的条件下复用失败，保留无缓存结果 | 哈希表按键值相等查找，试读不得影响无关的调用方状态 |
 | `walk_path_exact`、`attempt_effect`、`attempt_remembers_all` | 由整条潜在轨迹独立取出首次阻断前的键。失败时该前缀的每个键都可复用，路径外的键保持不变 | 路径的独立定义仍依赖围栏和命中判据 |
@@ -317,10 +350,35 @@ lean -DwarningAsError=true AttrCache.lean
 只写首键会漏掉其余前缀，命中后继续遍历也可能保持答案正确，因此需要分别检查路径和访问数。
 
 **剩余边界。** Lean 没有读取或翻译 Elisp 函数。它证明满足上述接口的算法性质。
+容器上下文和围栏查找另由[模型向量](#模型向量与代码漂移)与代码对照。
 历史值不改变后续控制流、宽度识别正确、候选起点与实际匹配栈段正确、外部副作用隔离，
 仍需源码审查和有限对照。两条状态区分样例能说明三个状态不可随意合并，不能单凭它们证明三态充分。
 `3N` 只约束不同键数。实际空格数的更紧上界和上下文共享由 Elisp 测试检查，
 前缀总空间、临时路径和时间开销另见[复杂度推导](complexity.md#多行块属性的失败试读)。
+
+### 模型向量与代码漂移
+
+代码换一种等价写法后，行为测试照常通过，证明却可能仍在描述旧算法。
+[Vectors.lean](../test/lean/Vectors.lean) 导入 AttrCache 和 IntervalIndex，直接执行定理所用的定义，
+打印 400 个容器栈和 12 段共 96 步的索引更新。[向量文件](../test/fixtures/lean-vectors.json)入库，
+由 `djot-fv-model-lean-vectors` 重放，不需要 Lean。
+
+| 对照的定义 | 对应的 Elisp |
+|---|---|
+| `attrContext`、`matchingDiv` | `djot--attr-context`、`djot--cstack-matching-div`（围栏宽 3～6） |
+| `editShift`、`editLocalizeOverwrite`、`editResize` | 平移、等量覆盖、重分段后每个槽的原始坐标与延迟偏移 |
+| `expandOffsets`、`editLocate`、`editContaining` | 展开、按位置与按槽查找、区间包含 |
+
+失败信息为 `Lean model and code differ`。它不一定是缺陷。把相邻缩进分开存放、或把二分中点改成
+`(lo + hi - 1) / 2` 都不改变解析结果，也会在此失败。先判断哪一侧应当改，复查对应定理，再重新生成。
+
+```sh
+LEAN=/path/to/lean python -B test/test_fv_vectors.py --write
+```
+
+文件内的摘要取自两份模型和生成器的定义，忽略注释与证明。定义改动后没有重新生成时，
+[Python 单测](../test/test_fv_vectors.py)会失败，这一步也不需要 Lean。
+行内栈、游标、失败表和缓存阈值不在向量之内，仍由 FV1、FV2 的 Elisp 检查核对。
 
 ## FV2 的复现与证明边界
 
@@ -329,7 +387,7 @@ lean -DwarningAsError=true AttrCache.lean
 输入 `{-x-}*a*`，从 0 开始编号。处理显式删除标记后进入子片 `[2, 3)`。
 从 2 开始搜，首个触发符是位置 5 的星号。子片只能前进到 3，缓存保留 5。
 退出这一层，父片恰好从 5 恢复，已有命中可以直接分派。
-把[游标](../djot.el#L4279)中的 `(< next-hit i)` 改成 `(<= next-hit i)`，
+把[游标](../djot.el#L4280)中的 `(< next-hit i)` 改成 `(<= next-hit i)`，
 事件不变，第二次搜索却重复检查了 5。[测试](../test/djot-fv-inline.el)会报告 `rescan`。
 批量测试在左边加了四个字符，报告里的两个位置都是 9。
 
@@ -353,7 +411,7 @@ lean -DwarningAsError=true AttrCache.lean
 
 关键在最后一步。位置 4 的帧还记着前驱 1，旧实现弹出它时把 1 写回头槽，
 使随后位置 8 的 `](u)` 错配到 1。新实现按对象身份检查所弹帧是否仍是当前头，失格的帧只离栈。
-[公开事件与渲染回归](../test/djot-tests.el#L6639)还覆盖图片、引用、span、未闭合目标和待定链接目标。
+[公开事件与渲染回归](../test/djot-tests.el#L6637)还覆盖图片、引用、span、未闭合目标和待定链接目标。
 对照固定的 djot.js `e495774` 和 jotdown `13f17f6`，前者也把最外层 `[` 留在链接外，
 后者保留外层链接但把星号当作文字。这里沿用已有的标签归属裁决及[字面括号的配对规则](../test/djot-tests.el#L912)。
 
@@ -409,7 +467,7 @@ lean -DwarningAsError=true Inline.lean
 1. 保持原分支的插桩副本。在每次搜索处用独立的逐字符判定核对首个命中，检查两次实搜不重叠。
    每次跳过普通字符后检查缓存仍指向整串的下一命中，只有游标受当前片尾限制。
 2. 同一外层切片上实际加载的 `djot--push-inlines`。
-3. 在首次分派前为整个外层切片建好[配对索引](../djot.el#L3800)，包括首个触发符为代码或数学的情形。
+3. 在首次分派前为整个外层切片建好[配对索引](../djot.el#L3801)，包括首个触发符为代码或数学的情形。
 4. 每次续扫都从当前点逐字符重查，未建表时每步清掉两种缺右括号的记录。
 5. 把外层切片复制出来，用相同的行末策略 `none`、同样的定义和初始事件再次调用正式函数。
    另对照原串和副本的完整配对表，包括按位置平移键、闭合位置、目标或属性后的恢复位置。
@@ -454,9 +512,9 @@ lean -DwarningAsError=true Inline.lean
 | `reuse` | 从旧起点与旧命中之间任一点重新搜索，命中不变，包含两端与串尾哨兵 | 整串固定，是否命中只依赖位置，不依赖起搜点和当前片尾 |
 | `replay_spec`、`run_spec` | 任意有限合法查询序列逐步等于重搜后按片尾截断，含首次搜索的检查位置总数至多为 `n - beg` | 非空外层片，起点非降，每次 `i < stop ≤ n`。片尾可变，`n` 为整串长度。计入命中本身，哨兵不占字符 |
 | `push_spec` | 新开头记住当前槽指向的前驱，再把自己放入头槽 | 帧标识代表对象身份，新标识不能与栈中已有帧重复 |
-| `demote_spec` | [裸右方括号](../djot.el#L3637)令当前方括号失去资格，头槽改为它的前驱，所有帧留在原处 | 选中帧确实是该槽当前头，上方可有其他种类或已失格的帧 |
-| `pop_spec` | [退栈](../djot.el#L3586)时逐帧检查身份再写回。弹出任意前缀后，所有槽等于独立扫描保留栈的结果 | 初始头槽正确，栈满足 `Linked` |
-| `reattach_spec` | [连续定界符部分闭合](../djot.el#L3726)或暂存链接目标时，弹到匹配帧后把它重新放回原位 | 匹配帧原为同类头，允许改变位置或附加信息，身份、种类和链保持不变 |
+| `demote_spec` | [裸右方括号](../djot.el#L3638)令当前方括号失去资格，头槽改为它的前驱，所有帧留在原处 | 选中帧确实是该槽当前头，上方可有其他种类或已失格的帧 |
+| `pop_spec` | [退栈](../djot.el#L3587)时逐帧检查身份再写回。弹出任意前缀后，所有槽等于独立扫描保留栈的结果 | 初始头槽正确，栈满足 `Linked` |
+| `reattach_spec` | [连续定界符部分闭合](../djot.el#L3727)或暂存链接目标时，弹到匹配帧后把它重新放回原位 | 匹配帧原为同类头，允许改变位置或附加信息，身份、种类和链保持不变 |
 
 `nearest` 跳过已失格帧。`live` 只供规格记录资格，正式帧无需增加字段，`guardedRestore` 也不读取它。
 `Linked` 要求身份互异，且只有仍有资格的帧必须指向更老的最近有效同类。
@@ -541,19 +599,19 @@ lean -DwarningAsError=true IntervalIndex.lean
 
 | 定理 | 对应的 Elisp 实现 | 前提与未证明项 |
 |---|---|---|
-| `expandOffsets_eq_expandOff` | [djot--edit-expand-offsets](../djot-incremental.el#L283) 递归展开等于根到槽路径累计右转偏移 | 须从整棵树 `[0, n)` 或带正确祖先偏移的真二分子区间出发（文件末尾含反例） |
-| `shift_expand_commute`、`shifts_expand_commute` | [djot--edit-shift](../djot-incremental.el#L257) 任意有限步延迟平移后展开等于逐项绝对坐标平移 | 每次更新 `slot < n`。含相反增量抵消 `shift_cancel` 与可交换性 `shift_commute` |
+| `expandOffsets_eq_expandOff` | [djot--edit-expand-offsets](../djot-incremental.el#L282) 递归展开等于根到槽路径累计右转偏移 | 须从整棵树 `[0, n)` 或带正确祖先偏移的真二分子区间出发（文件末尾含反例） |
+| `shift_expand_commute`、`shifts_expand_commute` | [djot--edit-shift](../djot-incremental.el#L256) 任意有限步延迟平移后展开等于逐项绝对坐标平移 | 每次更新 `slot < n`。含相反增量抵消 `shift_cancel` 与可交换性 `shift_commute` |
 | `editShift_steps_log` | `djot--edit-shift` 访问及修改的节点数不超过 `⌊log₂ n⌋ + 1` | 度量模型树步数，不含内存分配与常数时间 |
-| `trimEnd_preserves_offsets`、`trimEnd_spec`、`trimEnd_preserves_valid` | [借入换行](../djot-incremental.el#L979)或[裁掉尾部换行](../djot-incremental.el#L1933)只增减本槽末端，展开偏移和后续区间都不变 | 多步模型要求槽有效，调整后末端不早于本段起点且不越过下一段起点。范围和块各自的增量及同步更新由 FV5 验证 |
-| `locateBySlot_spec`、`locateByPos_spec`、`editLocateSteps_log`、`expandOffsetsTraced_snd` | [djot--edit-locate](../djot-incremental.el#L235) 按槽恢复精确偏移、按位置等价于独立线性首末端 `≥ key` 查找且步数不超过 `⌊log₂ n⌋ + 1`；[展开偏移](../djot-incremental.el#L283)精确访问 `n` 个节点 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
+| `trimEnd_preserves_offsets`、`trimEnd_spec`、`trimEnd_preserves_valid` | [借入换行](../djot-incremental.el#L975)或[裁掉尾部换行](../djot-incremental.el#L1918)只增减本槽末端，展开偏移和后续区间都不变 | 多步模型要求槽有效，调整后末端不早于本段起点且不越过下一段起点。范围和块各自的增量及同步更新由 FV5 验证 |
+| `locateBySlot_spec`、`locateByPos_spec`、`editLocateSteps_log`、`expandOffsetsTraced_snd` | [djot--edit-locate](../djot-incremental.el#L234) 按槽恢复精确偏移、按位置等价于独立线性首末端 `≥ key` 查找且步数不超过 `⌊log₂ n⌋ + 1`；[展开偏移](../djot-incremental.el#L282)精确访问 `n` 个节点 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
 | `editLocateSteps_eq_depth`、`editLocateSteps_16_positions` | 两种查询的步数都等于返回槽在半开二分树中的外叶深度，未命中取槽 `n`。16 槽样例中，位置 1 走 5 步，位置 160 和槽 16 都走 4 步 | 计数等式不要求末端有序。正确定位的语义仍用上行前提。Elisp 到模型的对应由人工核对和实测支持 |
-| `containing_spec`、`containing_unique_separated` | [djot--edit-containing](../djot-incremental.el#L275) 的精确刻画：相邻共享边界优先前项，严格分离时唯一定位 | 需 `OrderedEnds` 与 `beg ≤ end` |
-| `localize_overwrite_spec` | [djot--edit-localize](../djot-incremental.el#L1778) 与 [djot--edit-overwrite](../djot-incremental.el#L1787) 的组合：先移末槽不改前缀偏移，再保留各枢轴 `shift` | `count > 0` 且 `slot + count ≤ n` |
-| `resize_spec`、`multi_step_index_spec` | [djot--edit-resize](../djot-incremental.el#L1634) 及上述四种更新的任意有限组合 | **实现边界**：`djot--edit-resize` 循环 `0 ≤ i < n`，要求 `slot < n` 且 `slot + count ≤ n`。覆盖与重分段以朴素更新后的区间合法为前提。`paths`、`chunk-delta`、共享与复制由 Elisp 核对 |
+| `containing_spec`、`containing_unique_separated` | [djot--edit-containing](../djot-incremental.el#L274) 的精确刻画：相邻共享边界优先前项，严格分离时唯一定位 | 需 `OrderedEnds` 与 `beg ≤ end` |
+| `localize_overwrite_spec` | [djot--edit-localize](../djot-incremental.el#L1763) 与 [djot--edit-overwrite](../djot-incremental.el#L1772) 的组合：先移末槽不改前缀偏移，再保留各枢轴 `shift` | `count > 0` 且 `slot + count ≤ n` |
+| `resize_spec`、`multi_step_index_spec` | [djot--edit-resize](../djot-incremental.el#L1620) 及上述四种更新的任意有限组合 | **实现边界**：模型把新项的 `shift` 写为 0，代码原样存入，因此要求调用方传入的新项 `shift` 为 0，由 `djot-fv-index-fresh-entries` 在真实编辑中核对。`djot--edit-resize` 循环 `0 ≤ i < n`，要求 `slot < n` 且 `slot + count ≤ n`。覆盖与重分段以朴素更新后的区间合法为前提。`paths`、`chunk-delta`、共享与复制由 Elisp 核对 |
 
 **发现的前提边界。** 测试曾尝试对 `djot--edit-resize` 执行 `slot = n, count = 0`（尾部插入及空表重建），
-暴露其 `(dotimes (i n) (when (= i slot) ...))` 循环仅在 `slot < n` 时插入新项。[djot--edit-prepare-prose](../djot-incremental.el#L1799)
-中的[两个调用点](../djot-incremental.el#L1843-L1844)均满足 `count ≥ 1` 故必然 `slot < n`，
+暴露其 `(dotimes (i n) (when (= i slot) ...))` 循环仅在 `slot < n` 时插入新项。[djot--edit-prepare-prose](../djot-incremental.el#L1784)
+中的[两个调用点](../djot-incremental.el#L1828-L1829)均满足 `count ≥ 1` 故必然 `slot < n`，
 因此模型与测试限定 `slot < n`。另一个反例从四槽树的 `[2, 4)` 开始展开且祖先偏移传零，
 会漏掉根枢轴 2 上的偏移。此区间没有按根的二分规则排除枢轴。
 
@@ -584,7 +642,7 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 独立冷启动的事件、HTML、标题列表，并抽查首尾、焦点及相邻位置的块和源码路径。
 另对裁尾后的空行直接查询。旧事件列表保留原对象和递归复制的列表、向量及字符串，复查内容和文本属性。
 
-**计数只看逐步查询的目标缓冲区。** 统计实际完成的[局部范围发布](../djot-incremental.el#L1962)，
+**计数只看逐步查询的目标缓冲区。** 统计实际完成的[局部范围发布](../djot-incremental.el#L1947)，
 每个发布的范围按规则计一次。重读成功后若整批放弃，不计入发布。拒绝重读、首次建表、后续重建、
 文本发生变化和文本未变分别记录，不能用操作数减重建数估算局部命中。
 
@@ -599,7 +657,7 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 
 撤销和重做传递上一步的命令状态，查询不打断该序列。仅在历史用尽且缓冲区没有变化时允许预期的无效操作。
 五个中断场景覆盖多脏块刷新、拆段、合段、全量解析和裁尾后重读前的 `quit`，重试后与冷启动核对。
-[提交重分段结果](../djot-incremental.el#L1847)时受 `inhibit-quit` 保护的区间没有强行注入中断。
+[提交重分段结果](../djot-incremental.el#L1832)时受 `inhibit-quit` 保护的区间没有强行注入中断。
 
 重放扩展样本 0 可用 `(djot-fv-edits-run-case (djot-fv-edits-sample 501501 0 18))`，短测将 18 换为 10。
 结构化缩减按块删除操作、缩短初稿与载荷，保持保留查询的相对顺序和失败类别。
@@ -721,5 +779,5 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 ### FV8 可复现变异复核与交接
 
 [变异复核与证据交接](fv-mutations.md)列出分类规则、分轮结果、证明公理检查及复现实验。
-首轮 `776cdda` 登记 53 项，第二轮 `6b0f568` 登记 65 项，当前目录为 75 项。
-这三轮都未改动四个核心模块。
+首轮 `776cdda` 登记 53 项，第二轮 `6b0f568` 登记 65 项，第三轮为 75 项，当前目录为 78 项。
+前三轮都未改动四个核心模块。LEAN 变异只检验证明是否依赖模型，不涉及 Elisp。
