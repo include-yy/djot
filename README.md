@@ -276,7 +276,7 @@ flowchart LR
 
 - `(djot-export-html source &optional options)`
 
-  将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。除了渲染回调，`options` plist 还支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang`（转义属性），以及原样插入的 `:head`、`:preamble`、`:postamble`。
+  将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。除了渲染回调，`options` plist 还支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang` 与 `:viewport`（转义属性；`:viewport` 默认输出 `width=device-width, initial-scale=1`，传 `nil` 或 `""` 可省略），以及原样插入的 `:head`、`:preamble`、`:postamble`。
 
 - `(djot-export &optional output-file options)`
 
@@ -286,7 +286,7 @@ flowchart LR
 
   读取 UTF-8 `input-file` 并写出独立 UTF-8 HTML5 页面，沿用 `djot-render-file` 的默认命名与防覆盖规则。
 
-导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。在 `options` plist 中显式传入键会覆盖对应定制项（传入 `nil` 可单次清空默认值）。
+导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-export-language`、`djot-export-viewport`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。在 `options` plist 中显式传入键会覆盖对应定制项（传入 `nil` 可单次清空默认值）。
 
 **预览与写文件安全保证**：
 - 预览命令支持只读源缓冲区与缩窄；复用 `*djot-html*` 但拒绝覆盖只读、关联文件、间接或与源缓冲区共享文本的目标；渲染中断或报错时自动恢复原有预览内容、光标与缩窄状态。

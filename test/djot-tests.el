@@ -5064,6 +5064,10 @@ and complete source path, allowing for the shift of the suffix."
          (page (djot-export-html src)))
     (should (string-prefix-p "<!DOCTYPE html>\n<html>\n<head>\n" page))
     (should (string-search "<meta charset=\"utf-8\">\n" page))
+    (should (string-search
+             (concat "<meta name=\"viewport\" "
+                     "content=\"width=device-width, initial-scale=1\">\n")
+             page))
     (should (string-search "<title>标题 &amp; &lt;Djot&gt;</title>\n" page))
     (should (string-search (concat "<body>\n" frag "</body>\n</html>\n") page))
     ;; Event list and Pull parser inputs match string input verbatim.
@@ -5077,11 +5081,16 @@ and complete source path, allowing for the shift of the suffix."
            (djot-export-html "## Sub & *Title*\n\nBody.\n")))
   ;; Custom variables and per-call options: escaped text vs verbatim HTML.
   (let ((djot-export-language "zh-CN")
+        (djot-export-viewport "width=device-width, \"cover\"")
         (djot-export-head "<link rel=\"stylesheet\" href=\"a.css\">")
         (djot-export-preamble "<header><nav>Top</nav></header>")
         (djot-export-postamble "<footer>End</footer>"))
     (let ((page (djot-export-html "Hello.\n" '(:title "A <B> & \"C\""))))
       (should (string-search "<html lang=\"zh-CN\">\n" page))
+      (should (string-search
+               (concat "<meta name=\"viewport\" "
+                       "content=\"width=device-width, &quot;cover&quot;\">\n")
+               page))
       (should (string-search "<title>A &lt;B&gt; &amp; \"C\"</title>\n" page))
       (should (string-search
                "<link rel=\"stylesheet\" href=\"a.css\">\n</head>\n" page))
@@ -5089,10 +5098,17 @@ and complete source path, allowing for the shift of the suffix."
                "<body>\n<header><nav>Top</nav></header>\n<p>Hello.</p>\n"
                page))
       (should (string-search "<footer>End</footer>\n</body>\n</html>\n" page)))
+    ;; Per-call :viewport overrides the custom default; empty omits the tag.
+    (should (string-search
+             "<meta name=\"viewport\" content=\"initial-scale=2\">\n"
+             (djot-export-html "Hello.\n" '(:viewport "initial-scale=2"))))
+    (should-not (string-search
+                 "name=\"viewport\""
+                 (djot-export-html "Hello.\n" '(:viewport ""))))
     ;; Explicit nil options override custom defaults; lang is attr-escaped.
     (let ((page (djot-export-html
                  ""
-                 '(:title "" :lang "en\"x" :head nil
+                 '(:title "" :lang "en\"x" :viewport nil :head nil
                           :preamble nil :postamble nil))))
       (should (equal page
                      (concat "<!DOCTYPE html>\n"

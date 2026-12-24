@@ -26,6 +26,14 @@ Plain text; escaped as an HTML attribute when non-nil and non-empty."
                  (string :tag "Language tag"))
   :group 'djot)
 
+(defcustom djot-export-viewport "width=device-width, initial-scale=1"
+  "Default content for `<meta name=\"viewport\" content=\"...\">' in exports.
+Plain text; escaped as an HTML attribute when non-nil and non-empty.
+When nil or empty, omit the viewport meta tag."
+  :type '(choice (const :tag "None" nil)
+                 (string :tag "Viewport content"))
+  :group 'djot)
+
 (defcustom djot-export-head nil
   "Raw HTML inserted verbatim inside `<head>' after `<title>' on export."
   :type '(choice (const :tag "None" nil)
@@ -1224,9 +1232,12 @@ Write a temporary file beside the destination before replacing it."
 
 (defun djot--wrap-html-page (body title options)
   "Wrap HTML fragment BODY in a standalone UTF-8 HTML5 page with TITLE.
-OPTIONS is an optional plist supporting `:lang', `:head', `:preamble'
-and `:postamble', falling back to `djot-export-*' custom variables."
+OPTIONS is an optional plist supporting `:lang', `:viewport', `:head',
+`:preamble' and `:postamble', falling back to `djot-export-*' custom
+variables."
   (let* ((lang (djot--plist-default options :lang djot-export-language))
+         (viewport (djot--plist-default options :viewport
+                                        djot-export-viewport))
          (head (djot--plist-default options :head djot-export-head))
          (preamble (djot--plist-default options :preamble djot-export-preamble))
          (postamble (djot--plist-default options :postamble
@@ -1236,7 +1247,12 @@ and `:postamble', falling back to `djot-export-*' custom variables."
               (concat "<html lang=\"" (djot--escape-attr-str lang) "\">\n")
             "<html>\n")
           out)
-    (push "<head>\n<meta charset=\"utf-8\">\n<title>" out)
+    (push "<head>\n<meta charset=\"utf-8\">\n" out)
+    (when (and (stringp viewport) (not (string-empty-p viewport)))
+      (push (concat "<meta name=\"viewport\" content=\""
+                    (djot--escape-attr-str viewport) "\">\n")
+            out))
+    (push "<title>" out)
     (push (djot--escape-html-str (or title "")) out)
     (push "</title>\n" out)
     (setq out (djot--export-append-raw out head))
@@ -1262,6 +1278,9 @@ from `djot-events-to-html' (`:symbol-handler', `:math-handler',
              `:default-title' or the empty string.
   :lang      Plain-text `<html lang=\"...\">' attribute (defaults to
              `djot-export-language').
+  :viewport  Plain-text `<meta name=\"viewport\" content=\"...\">'
+             value (defaults to `djot-export-viewport'; nil or \"\"
+             omits the tag).
   :head      Raw HTML inserted verbatim inside `<head>' after `<title>'
              (defaults to `djot-export-head').
   :preamble  Raw HTML inserted verbatim before the body HTML (defaults
