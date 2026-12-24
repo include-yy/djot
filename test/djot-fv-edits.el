@@ -525,10 +525,10 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
                    ;; Atomicity: quit mid-refresh must not half-publish chunks.
                    (unless (equal (djot--cache-chunks djot--edit-cache)
                                   chunks-before)
-                     (error "FV5 reparse quit partially mutated chunks"))
+                     (djot-fv-fail "FV5 reparse quit partially mutated chunks"))
                    (unless (equal (djot--cache-dirty djot--edit-cache)
                                   dirty-before)
-                     (error "FV5 reparse quit corrupted dirty queue")))
+                     (djot-fv-fail "FV5 reparse quit corrupted dirty queue")))
                  (djot-fv--edits-check-snapshots snaps 'after-reparse-quit)
                  (let ((s1 (djot-fv--edits-cold-check (buffer-string) (point))))
                    (setq snaps (djot-fv--edits-record-snapshot s1 snaps)))
@@ -607,7 +607,7 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
                  (djot-fv--edits-cold-check (buffer-string) 7)
                  (djot-fv--edits-check-snapshots snaps 'after-trim-retry)))
              quits))))
-    (if (integerp fail) fail (error "FV5 interrupt failed: %S" fail))))
+    (if (integerp fail) fail (djot-fv-fail "FV5 interrupt failed: %S" fail))))
 
 (defun djot-fv--edits-check-undo-redo-narrow ()
   "Verify multi-step undo, redo, narrowing and full snapshot preservation."
@@ -658,7 +658,7 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
                                   snaps))
                      (djot-fv--edits-check-snapshots snaps 'undo)))
                  (unless (equal (buffer-string) (car (last history)))
-                   (error "FV5 undo did not return to initial document"))
+                   (djot-fv-fail "FV5 undo did not return to initial document"))
                  ;; Redo all 4 steps one by one.
                  (let ((last-command nil))
                    (dotimes (_ 4)
@@ -671,7 +671,7 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
                                   snaps))
                      (djot-fv--edits-check-snapshots snaps 'redo)))
                  (unless (equal (buffer-string) (car history))
-                   (error "FV5 redo did not return to latest document"))
+                   (djot-fv-fail "FV5 redo did not return to latest document"))
                  ;; Narrow, query, edit, undo while narrowed, then widen.
                  (let ((a 10) (b (min (point-max) 35)))
                    (save-restriction
@@ -679,24 +679,26 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
                      (let ((sub (buffer-substring-no-properties
                                  (point-min) (point-max))))
                        (unless (equal (djot-buffer-events) (djot-parse sub))
-                         (error "FV5 narrowed events mismatch"))
+                         (djot-fv-fail "FV5 narrowed events mismatch"))
                        (unless (equal (djot-events-to-html
                                        (djot-buffer-events))
                                       (djot-render-html sub))
-                         (error "FV5 narrowed html mismatch")))
+                         (djot-fv-fail "FV5 narrowed html mismatch")))
                      (goto-char (point-min))
                      (insert "NARROW ")
                      (undo-boundary)
                      (let ((sub2 (buffer-substring-no-properties
                                   (point-min) (point-max))))
                        (unless (equal (djot-buffer-events) (djot-parse sub2))
-                         (error "FV5 narrowed post-edit events mismatch")))
+                         (djot-fv-fail
+                          "FV5 narrowed post-edit events mismatch")))
                      (let ((last-command nil))
                        (undo-only 1)))))
                (djot-fv--edits-cold-check (buffer-string) (point))
                (djot-fv--edits-check-snapshots snaps 'final)
                (length snaps))))))
-    (if (integerp res) res (error "FV5 undo-redo-narrow failed: %S" res))))
+    (if (integerp res) res (djot-fv-fail
+                            "FV5 undo-redo-narrow failed: %S" res))))
 
 ;;;; ERT entry points and extended sweep
 

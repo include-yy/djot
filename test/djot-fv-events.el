@@ -22,6 +22,7 @@
 (require 'cl-lib)
 (require 'ert)
 (require 'djot)
+(require 'djot-fv)
 (require 'djot-html)
 (require 'djot-incremental)
 
@@ -325,9 +326,9 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
              (full-html (djot-render-html doc)))
         ;; Base list/pull/render equivalence.
         (unless (equal full-html (djot-events-to-html full))
-          (error "FV6 list vs render-html mismatch on %S" doc))
+          (djot-fv-fail "FV6 list vs render-html mismatch on %S" doc))
         (unless (equal full-html (djot-events-to-html (djot-parser-create doc)))
-          (error "FV6 fresh pull vs render-html mismatch on %S" doc))
+          (djot-fv-fail "FV6 fresh pull vs render-html mismatch on %S" doc))
         ;; Enumerate ALL handoff points 0..N inclusive.
         (dotimes (k (1+ n))
           (setq cuts (1+ cuts))
@@ -337,23 +338,27 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
               (push (djot-parser-next p) pulled))
             (setq pulled (nreverse pulled))
             (unless (equal pulled (take k full))
-              (error "FV6 pulled prefix mismatch at k=%d on %S" k doc))
+              (djot-fv-fail "FV6 pulled prefix mismatch at k=%d on %S" k doc))
             (let ((got (djot-events-to-html p))
                   (want (djot-fv--ev-render-tail full k)))
               (unless (equal got want)
-                (error "FV6 handoff k=%d/%d mismatch on %S\nwant: %S\ngot:  %S"
-                       k n doc want got))
+                (djot-fv-fail
+                 "FV6 handoff k=%d/%d mismatch on %S\nwant: %S\ngot:  %S"
+                 k n doc want got))
               (when (= k 0)
                 (unless (equal got full-html)
-                  (error "FV6 handoff k=0 differed from full HTML on %S" doc)))
+                  (djot-fv-fail
+                   "FV6 handoff k=0 differed from full HTML on %S" doc)))
               (when (= k n)
                 (unless (equal got "")
-                  (error "FV6 exhausted parser did not yield empty on %S" doc)))
+                  (djot-fv-fail
+                   "FV6 exhausted parser did not yield empty on %S" doc)))
               ;; Cursor must be completely exhausted after handoff.
               (when (djot-parser-next p)
-                (error "FV6 parser not exhausted after handoff k=%d" k))
+                (djot-fv-fail "FV6 parser not exhausted after handoff k=%d" k))
               (unless (equal (djot-events-to-html p) "")
-                (error "FV6 second handoff did not yield empty string")))))))
+                (djot-fv-fail
+                 "FV6 second handoff did not yield empty string")))))))
     (list doc-n cuts)))
 
 (defun djot-fv--ev-check-readonly-and-observer ()
@@ -372,14 +377,15 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
         (unless (and (equal h1 h2)
                      (string-suffix-p
                       (concat "<body>\n" h1 "</body>\n</html>\n") page))
-          (error "FV6 repeated consumption differed on %S" doc))
+          (djot-fv-fail "FV6 repeated consumption differed on %S" doc))
         (unless (equal (prin1-to-string events) snap)
-          (error "FV6 djot-events-to-html mutated event payload on %S" doc))
+          (djot-fv-fail
+           "FV6 djot-events-to-html mutated event payload on %S" doc))
         ;; Verify top-level cons spine identities were not spliced or mutated.
         (let ((p events) (c cells))
           (while c
             (unless (eq p (car c))
-              (error "FV6 event list spine mutated on %S" doc))
+              (djot-fv-fail "FV6 event list spine mutated on %S" doc))
             (setq p (cdr p) c (cdr c)))))
       ;; Observer non-interference on full pull AND mid-stream handoff.
       (let* ((obs (djot--make-observer
@@ -394,7 +400,7 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
           (push ev obs-ev))
         (setq obs-ev (nreverse obs-ev))
         (unless (equal obs-ev plain)
-          (error "FV6 observer altered emitted events on %S" doc))
+          (djot-fv-fail "FV6 observer altered emitted events on %S" doc))
         (when (> (length plain) 2)
           (let* ((k (/ (length plain) 2))
                  (p-plain (djot-parser-create doc))
@@ -404,7 +410,8 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
               (djot-parser-next p-obs))
             (unless (equal (djot-events-to-html p-obs)
                            (djot-events-to-html p-plain))
-              (error "FV6 observer altered mid-stream handoff on %S" doc))))))
+              (djot-fv-fail
+               "FV6 observer altered mid-stream handoff on %S" doc))))))
     (dotimes (i 4)
       (when (zerop (aref hits i))
         (error "FV6 observer callback %d never fired: %S" i hits)))
@@ -440,41 +447,43 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
             (let ((ev1 (djot-buffer-events))
                   (html1 (djot-events-to-html (djot-buffer-events))))
               (unless (equal html1 (djot-render-html (buffer-string)))
-                (error "FV6 buf-a html mismatch"))
+                (djot-fv-fail "FV6 buf-a html mismatch"))
               ;; Render preview buffer and verify damage is still pending!
               (let ((preview (djot-render-buffer)))
                 (unwind-protect
                     (with-current-buffer preview
                       (unless (equal (buffer-string) html1)
-                        (error "FV6 preview buffer content mismatch")))
+                        (djot-fv-fail "FV6 preview buffer content mismatch")))
                   (when (buffer-live-p preview) (kill-buffer preview))))
               (let ((dmg (djot--edit-take-damage)))
                 (unless (and (consp dmg) (< (car dmg) (cdr dmg)))
-                  (error "FV6 preview/events consumed Font Lock damage: %S"
-                         dmg)))
+                  (djot-fv-fail
+                   "FV6 preview/events consumed Font Lock damage: %S"
+                   dmg)))
               ;; Previous snapshot A0 must remain intact.
               (unless (equal (prin1-to-string snap-a0) snap-a0-str)
-                (error "FV6 buf-a edit mutated old version snapshot"))
+                (djot-fv-fail "FV6 buf-a edit mutated old version snapshot"))
               (unless (not (equal ev1 snap-a0))
-                (error "FV6 buf-a did not reflect edit"))))
+                (djot-fv-fail "FV6 buf-a did not reflect edit"))))
           ;; Buffer B and its mid-stream Pull parser must be unaffected.
           (with-current-buffer buf-b
             (unless (equal (djot-buffer-events) snap-b0)
-              (error "FV6 buf-a edit leaked into buf-b"))
+              (djot-fv-fail "FV6 buf-a edit leaked into buf-b"))
             (unless (equal (prin1-to-string snap-b0) snap-b0-str)
-              (error "FV6 buf-b snapshot mutated"))
+              (djot-fv-fail "FV6 buf-b snapshot mutated"))
             (let ((want (djot-fv--ev-render-tail snap-b0 2))
                   (got (djot-events-to-html p-b)))
               (unless (equal got want)
-                (error "FV6 buf-b pull parser corrupted: %S vs %S" got want))))
+                (djot-fv-fail
+                 "FV6 buf-b pull parser corrupted: %S vs %S" got want))))
           ;; Killing buffer B must not disturb buffer A's cache or snapshots.
           (kill-buffer buf-b)
           (setq buf-b nil)
           (with-current-buffer buf-a
             (unless (equal (djot-buffer-events) (djot-parse (buffer-string)))
-              (error "FV6 killing buf-b disturbed buf-a"))
+              (djot-fv-fail "FV6 killing buf-b disturbed buf-a"))
             (unless (equal (prin1-to-string snap-a0) snap-a0-str)
-              (error "FV6 killing buf-b mutated buf-a snapshot"))))
+              (djot-fv-fail "FV6 killing buf-b mutated buf-a snapshot"))))
       (when (and buf-a (buffer-live-p buf-a)) (kill-buffer buf-a))
       (when (and buf-b (buffer-live-p buf-b)) (kill-buffer buf-b))))
   t)
@@ -497,8 +506,9 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
                  (want (string-suffix-p "\n" joined))
                  (got (and (djot--html-ends-newline-p out flushed) t)))
             (unless (eq got want)
-              (error "FV6 ends-newline mismatch out=%S flushed=%S"
-                     out flushed))))))
+              (djot-fv-fail
+               "FV6 ends-newline mismatch out=%S flushed=%S"
+               out flushed))))))
     checked))
 
 (defun djot-fv--ev-check-titles ()

@@ -15,6 +15,13 @@
 
 (define-error 'djot-fv-failure "Djot counterexample")
 
+(defun djot-fv-fail (format-string &rest args)
+  "Report a violated property with FORMAT-STRING and ARGS.
+Keep ordinary errors distinct so FV8 can reject unexpected failures
+even when ERT or a generator re-signals them without the original stack."
+  (signal 'djot-fv-failure
+          (list :assertion (apply #'format format-string args))))
+
 (defun djot-fv-sample (seed index generator)
   "Replay GENERATOR at zero-based INDEX from SEED.
 GENERATOR takes a local function NEXT and INDEX.  Call NEXT with a

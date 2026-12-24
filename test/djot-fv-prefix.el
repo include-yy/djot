@@ -15,6 +15,7 @@
 (require 'cl-lib)
 (require 'ert)
 (require 'djot)
+(require 'djot-fv)
 
 (defconst djot-fv--prefix-frames
   '((div . 3) (div . 5) (list) (list-item . 1) (list-item . 2)
@@ -95,7 +96,8 @@
                    (list (+ beg offset) end (+ end (length eol)))
                  (list nil (1- beg) beg))))
     (unless (equal got want)
-      (error "FV1.2 frames=%S src=%S expected=%S got=%S" frames src want got))))
+      (djot-fv-fail
+       "FV1.2 frames=%S src=%S expected=%S got=%S" frames src want got))))
 
 (defun djot-fv--prefix-check (height length-limit)
   "Check stacks up to HEIGHT and prefix words up to LENGTH-LIMIT.
@@ -118,14 +120,16 @@ Return counts of stacks, fence comparisons and continuation calls."
               (prefix (djot-fv--prefix-witness frames))
               (rows lines))
          (unless (equal minimum (and widths (apply #'min widths)))
-           (error "FV1.3 frames=%S visible=%S min=%S" frames widths minimum))
+           (djot-fv-fail
+            "FV1.3 frames=%S visible=%S min=%S" frames widths minimum))
          (dolist (w '(3 4 5 6))
            (let ((expected (cl-some (lambda (n) (<= n w)) widths))
                  (index (djot--cstack-matching-div stack depth w)))
              (unless (and (eq expected (>= index 0))
                           (eq expected (and minimum (<= minimum w))))
-               (error "FV1.3 frames=%S width=%d visible=%S min=%S index=%S"
-                      frames w widths minimum index))
+               (djot-fv-fail
+                "FV1.3 frames=%S width=%d visible=%S min=%S index=%S"
+                frames w widths minimum index))
              (cl-incf fences)))
          (dolist (tail '(" 中" "\t中" " ::" " :::" " :::: " " :::::\t"
                          " ::::::" " ::: a" "  :::" " \t:::" " \t ::: \t"

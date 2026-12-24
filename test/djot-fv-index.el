@@ -145,8 +145,9 @@ Signal an error if any slot strictly below SLOT was modified."
              (cur (aref index i)))
         (unless (equal old cur)
           (when (< i slot)
-            (error "FV4 shift(%d) mutated earlier slot %d: %S -> %S"
-                   slot i old cur))
+            (djot-fv-fail
+             "FV4 shift(%d) mutated earlier slot %d: %S -> %S"
+             slot i old cur))
           (setq changed (1+ changed)))))
     changed))
 
@@ -158,41 +159,46 @@ If PATHS is non-nil, compare its values with EXP-PATHS."
   (let* ((n (length expected))
          (offsets (make-vector n 0)))
     (unless (= (length index) n)
-      (error "FV4 length mismatch: index=%d expected=%d" (length index) n))
+      (djot-fv-fail
+       "FV4 length mismatch: index=%d expected=%d" (length index) n))
     (djot--edit-expand-offsets index offsets 0 n 0)
     ;; Out-of-range by-slot query past the end must return nil.
     (when (djot--edit-locate index n t)
-      (error "FV4 locate by-slot past end returned non-nil for n=%d" n))
+      (djot-fv-fail "FV4 locate by-slot past end returned non-nil for n=%d" n))
     (when (zerop n)
       (when (or (djot--edit-locate index 0)
                 (djot--edit-locate index 1)
                 (djot--edit-containing index 1 1))
-        (error "FV4 non-nil lookup on empty index")))
+        (djot-fv-fail "FV4 non-nil lookup on empty index")))
     (dotimes (i n)
       (let* ((entry (aref index i))
              (bounds (aref expected i))
              (off (aref offsets i))
              (hit (djot--edit-locate index i t)))
         (unless (and hit (= (car hit) i) (= (cdr hit) off))
-          (error "FV4 locate by-slot %d: hit=%S expand=%d" i hit off))
+          (djot-fv-fail "FV4 locate by-slot %d: hit=%S expand=%d" i hit off))
         (unless (and (= (+ off (djot--node-beg entry)) (car bounds))
                      (= (+ off (djot--node-end entry)) (cdr bounds)))
-          (error "FV4 real bounds mismatch at %d: got=(%d . %d) want=%S"
-                 i (+ off (djot--node-beg entry))
-                 (+ off (djot--node-end entry)) bounds))
+          (djot-fv-fail
+           "FV4 real bounds mismatch at %d: got=(%d . %d) want=%S"
+           i (+ off (djot--node-beg entry))
+           (+ off (djot--node-end entry)) bounds))
         (when chunks
           (unless (= (djot--range-chunk entry) (aref chunks i))
-            (error "FV4 chunk mismatch at %d: got=%d want=%d"
-                   i (djot--range-chunk entry) (aref chunks i))))
+            (djot-fv-fail
+             "FV4 chunk mismatch at %d: got=%d want=%d"
+             i (djot--range-chunk entry) (aref chunks i))))
         (when paths
           (let ((got (gethash entry paths))
                 (want (aref exp-paths i)))
             (unless (equal got want)
-              (error "FV4 path mismatch at %d: got=%S want=%S"
-                     i got want))))))
+              (djot-fv-fail
+               "FV4 path mismatch at %d: got=%S want=%S"
+               i got want))))))
     (when paths
       (unless (= (hash-table-count paths) n)
-        (error "FV4 paths count=%d expected=%d" (hash-table-count paths) n)))
+        (djot-fv-fail
+         "FV4 paths count=%d expected=%d" (hash-table-count paths) n)))
     ;; Exhaustively probe locate-by-pos and containing around all boundaries.
     (when (> n 0)
       (let* ((first-beg (car (aref expected 0)))
@@ -214,11 +220,12 @@ If PATHS is non-nil, compare its values with EXP-PATHS."
                     (got (djot--edit-locate index k)))
                 (if (null want-slot)
                     (when got
-                      (error "FV4 locate(%d) want=nil got=%S" k got))
+                      (djot-fv-fail "FV4 locate(%d) want=nil got=%S" k got))
                   (unless (and got (= (car got) want-slot)
                                (= (cdr got) (aref offsets want-slot)))
-                    (error "FV4 locate(%d) want=(%d . %d) got=%S"
-                           k want-slot (aref offsets want-slot) got)))))))
+                    (djot-fv-fail
+                     "FV4 locate(%d) want=(%d . %d) got=%S"
+                     k want-slot (aref offsets want-slot) got)))))))
         ;; Check containing on edges, interiors, gaps, adjacent touches, oob.
         (let ((spans (list (cons (1- first-beg) (1- first-beg))
                            (cons (1- first-beg) first-beg)
@@ -245,8 +252,9 @@ If PATHS is non-nil, compare its values with EXP-PATHS."
                   (want (djot-fv--idx-linear-containing
                          expected (car sp) (cdr sp))))
               (unless (equal got want)
-                (error "FV4 containing(%d, %d) want=%S got=%S"
-                       (car sp) (cdr sp) want got)))))))))
+                (djot-fv-fail
+                 "FV4 containing(%d, %d) want=%S got=%S"
+                 (car sp) (cdr sp) want got)))))))))
 
 (defun djot-fv--idx-make-initial (n layout)
   "Build initial (RANGES BLOCKS EXPECTED CHUNKS PATHS EXP-PATHS) for N, LAYOUT."
@@ -291,8 +299,9 @@ With CHECK-WORK, bound the number of entries with changed fields."
       (when (and check-work (not (zerop delta)))
         (let ((cap (djot-fv--idx-log2-bound n)))
           (when (> mutated cap)
-            (error "FV4 shift(%d, %d) on n=%d mutated %d > %d entries"
-                   slot delta n mutated cap))))
+            (djot-fv-fail
+             "FV4 shift(%d, %d) on n=%d mutated %d > %d entries"
+             slot delta n mutated cap))))
       (cons next-exp mutated))))
 
 (defun djot-fv--idx-make-fresh-spans (beg end count)
@@ -354,7 +363,7 @@ With CHECK-WORK, bound the number of entries with changed fields."
               (setq expected (car r2)))
             (djot--edit-shift blocks slot -19)
             (unless (equal expected saved)
-              (error "FV4 cancellation failed"))
+              (djot-fv-fail "FV4 cancellation failed"))
             (djot-fv--idx-verify ranges expected chunks)
             (djot-fv--idx-verify blocks expected nil paths exp-paths)))))
     (list total-steps max-mutated)))
@@ -376,7 +385,8 @@ With CHECK-WORK, bound the number of entries with changed fields."
                  (let ((before expansions))
                    (prog1 (funcall shift index slot delta)
                      (unless (= before expansions)
-                       (error "FV4 shift(%d) expanded offsets" slot)))))))
+                       (djot-fv-fail
+                        "FV4 shift(%d) expanded offsets" slot)))))))
       (prog1 (djot-fv--idx-work-sweep)
         (unless (and (> shifts 0) (> expansions 0))
           (error "FV4 inactive probe: %d shifts, %d expansions"
@@ -394,14 +404,15 @@ With CHECK-WORK, bound the number of entries with changed fields."
           (setq expected (car res)
                 max-seen (max max-seen (cdr res)))
           (when (> (cdr res) cap)
-            (error "FV4 n=%d slot=0 mutated=%d > cap=%d" n (cdr res) cap))
+            (djot-fv-fail
+             "FV4 n=%d slot=0 mutated=%d > cap=%d" n (cdr res) cap))
           ;; Non-zero deferred shifts must remain in the tree.
           (let ((nonzero 0))
             (dotimes (i n)
               (unless (zerop (djot--node-shift (aref ranges i)))
                 (setq nonzero (1+ nonzero))))
             (when (zerop nonzero)
-              (error "FV4 shift(0) left no deferred shift in tree"))))
+              (djot-fv-fail "FV4 shift(0) left no deferred shift in tree"))))
         ;; Check every slot on n=64/128, representative slots on n=256.
         (let ((slots (if (<= n 128)
                          (number-sequence 0 (1- n))
@@ -498,12 +509,12 @@ PATHS against EXP-PATHS, and preservation of the old indexes."
            (next-paths (make-vector (+ (- n count) new-count) nil)))
       ;; Old vectors must remain completely untouched after resize.
       (unless (and (equal snap-r ranges) (equal snap-b blocks))
-        (error "FV4 djot--edit-resize mutated live old index"))
+        (djot-fv-fail "FV4 djot--edit-resize mutated live old index"))
       ;; Every entry in a resized vector must have zero pending shift.
       (dotimes (i (length next-r))
         (unless (and (zerop (djot--node-shift (aref next-r i)))
                      (zerop (djot--node-shift (aref next-b i))))
-          (error "FV4 resized entry at %d retained non-zero shift" i)))
+          (djot-fv-fail "FV4 resized entry at %d retained non-zero shift" i)))
       ;; Rebuild expected paths table and register newly inserted blocks.
       (let ((j 0))
         (dotimes (i slot)
@@ -701,7 +712,7 @@ Draw up to MAX-OPS extra operations after the first four."
                           chunks (nth 3 res)
                           exp-paths (nth 4 res)))))))))
         nil)
-    (error (cons 'index-mismatch (error-message-string err)))))
+    (djot-fv-failure (cons 'index-mismatch (cdr err)))))
 
 ;;;; ERT entry points and extended sweep
 

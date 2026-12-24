@@ -537,7 +537,7 @@ lean -DwarningAsError=true IntervalIndex.lean
 
 [IntervalIndex.lean](../test/lean/IntervalIndex.lean) 仅导入 `Std`，覆盖与隐式二分分区树
 `mid = (lo + hi) / 2` 共享状态的平移、单独调整末端、等量覆盖和重分段。
-19 项 `#print axioms` 检查均只依赖标准公理。`intervalInduction` 以区间长度递减提供共用归纳步骤。
+26 项 `#print axioms` 检查均只依赖标准公理。`intervalInduction` 以区间长度递减提供共用归纳步骤。
 
 | 定理 | 对应的 Elisp 实现 | 前提与未证明项 |
 |---|---|---|
@@ -545,7 +545,8 @@ lean -DwarningAsError=true IntervalIndex.lean
 | `shift_expand_commute`、`shifts_expand_commute` | [djot--edit-shift](../djot-incremental.el#L257) 任意有限步延迟平移后展开等于逐项绝对坐标平移 | 每次更新 `slot < n`。含相反增量抵消 `shift_cancel` 与可交换性 `shift_commute` |
 | `editShift_steps_log` | `djot--edit-shift` 访问及修改的节点数不超过 `⌊log₂ n⌋ + 1` | 度量模型树步数，不含内存分配与常数时间 |
 | `trimEnd_preserves_offsets`、`trimEnd_spec`、`trimEnd_preserves_valid` | [借入换行](../djot-incremental.el#L979)或[裁掉尾部换行](../djot-incremental.el#L1933)只增减本槽末端，展开偏移和后续区间都不变 | 多步模型要求槽有效，调整后末端不早于本段起点且不越过下一段起点。范围和块各自的增量及同步更新由 FV5 验证 |
-| `locateBySlot_spec`、`locateByPos_spec`、`editLocateSteps_log`、`expandOffsetsSteps_eq` | [djot--edit-locate](../djot-incremental.el#L235) 按槽恢复精确偏移、按位置等价于独立线性首末端 `≥ key` 查找且步数不超过 `⌊log₂ n⌋ + 1`；[展开偏移](../djot-incremental.el#L283)精确访问 `n` 个节点 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
+| `locateBySlot_spec`、`locateByPos_spec`、`editLocateSteps_log`、`expandOffsetsTraced_snd` | [djot--edit-locate](../djot-incremental.el#L235) 按槽恢复精确偏移、按位置等价于独立线性首末端 `≥ key` 查找且步数不超过 `⌊log₂ n⌋ + 1`；[展开偏移](../djot-incremental.el#L283)精确访问 `n` 个节点 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
+| `editLocateSteps_eq_depth`、`editLocateSteps_16_positions` | 两种查询的步数都等于返回槽在半开二分树中的外叶深度，未命中取槽 `n`。16 槽样例中，位置 1 走 5 步，位置 160 和槽 16 都走 4 步 | 计数等式不要求末端有序。正确定位的语义仍用上行前提。Elisp 到模型的对应由人工核对和实测支持 |
 | `containing_spec`、`containing_unique_separated` | [djot--edit-containing](../djot-incremental.el#L275) 的精确刻画：相邻共享边界优先前项，严格分离时唯一定位 | 需 `OrderedEnds` 与 `beg ≤ end` |
 | `localize_overwrite_spec` | [djot--edit-localize](../djot-incremental.el#L1778) 与 [djot--edit-overwrite](../djot-incremental.el#L1787) 的组合：先移末槽不改前缀偏移，再保留各枢轴 `shift` | `count > 0` 且 `slot + count ≤ n` |
 | `resize_spec`、`multi_step_index_spec` | [djot--edit-resize](../djot-incremental.el#L1634) 及上述四种更新的任意有限组合 | **实现边界**：`djot--edit-resize` 循环 `0 ≤ i < n`，要求 `slot < n` 且 `slot + count ≤ n`。覆盖与重分段以朴素更新后的区间合法为前提。`paths`、`chunk-delta`、共享与复制由 Elisp 核对 |
@@ -568,11 +569,11 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
   -f djot-fv-edits-check-full
 
 emacs -Q --batch -L . -L test -l ./djot.el -l ./djot-html.el \
-  -l ./djot-incremental.el -l ./test/djot-fv-events.el \
+  -l ./djot-incremental.el -l ./test/djot-fv.el -l ./test/djot-fv-events.el \
   --eval '(ert-run-tests-batch-and-exit "^djot-fv-events-")'
 
 emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
-  -l ./djot-incremental.elc -l ./test/djot-fv-events.elc \
+  -l ./djot-incremental.elc -l ./test/djot-fv.elc -l ./test/djot-fv-events.elc \
   -f djot-fv-events-check-full
 ```
 
@@ -640,16 +641,18 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 1. **已有 Lean 数学证明的上界**：失败缓存不同键数 `≤ 3N`（`AttrCache.lean` `runDynamic_size`）；
    行内游标单调查询累计扫描位置含命中 `≤ n - beg`（`Inline.lean` `run_spec`）；
    增量索引统一结果与步数递归下的延迟平移与二分定位步数 `≤ ⌊log₂ n⌋ + 1`、非空下界 `≥ 1`、
+   查找步数对任意规模精确等于 `slotDepth`（`editLocateSteps_eq_depth`）。
    `n = 16` 按槽找 0 / 15 精确 `5` / `4` 步，以及展开偏移精确访问 `hi - lo` 节点
    （`IntervalIndex.lean` `editShift_steps_log`、`editLocateTraced_fst`、`editLocateSteps_log`/`pos`/`16_0`/`16_15`、
    `expandOffsetsTraced_fst`/`snd`）。
 2. **有明确算法推导且现由 FV7 机检的操作数上界**：块属性缓存真实前缀循环步（零探针重查污染）、
    惰性建表、成功但不写回的路径峰值、非空物理前缀 `eq` 共享、阈值放宽异值覆写、`puthash` 真实写入无冗余重写、
-   线性族续行 `≤ 3L`；简单行内零次建表、直接观测压栈/弹栈/降级/重挂回及精确等式
-   `parent-reads == pops + pop-through-calls`、目标解码与反引号真实搜索距离（含真实未命中）、
+   样例中写入数 ≤ 路径入栈数 ≤ 查表数 ≤ 续行调用数，线性族续行 `≤ 3L`；简单行内零次建表、直接观测压栈/弹栈/降级/重挂回及精确等式
+   `parent-reads == pops + pop-through-calls`、目标解码次数与搜索距离、反引号搜索距离（含真实未命中）、
    自动链接停在 `>`、连续未配对定界符单次折叠、缺失 `]` 与 `}` 双否定缓存各 `≤ 2` 次全文查找、
    隐式嵌套链接单次规范化；增量索引 8 函数原始向量读写（兼容 `aref`/`elt`/`seq-elt`）、
-   字段读写、复制、高阶间接扫描、正/负/抵消/零增量与清洁前缀 `eq` 复用；
+   字段读写、复制、高阶扫描调用、正/负/抵消/零增量与清洁前缀 `eq` 复用。
+   在这三组重分段样例中，向量读取均为 `3n − 2`，拆段和合段的循环次数分别为 `n + 2` 与 `n + 1`；
    嵌套脚注 `maphash` 项访/转移/观察者回调均精确 `F - 1`、成环/重复引用不重复入队、
    独立段 Pull 批队列 `≤ 4`、HTML 真实刷新阈值、多深度嵌套图片单遍消费精确 `3d - 1` 且零额外链表遍历、
    共享事件深层 `cons` 与 `string` 身份不变；真实行内物理帧峰值（区分花括号嵌套 `D` 与连串 `1`）、
@@ -668,30 +671,32 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 
 ```sh
 emacs -Q --batch -L . -L test -l ./djot.el -l ./djot-html.el \
-  -l ./djot-incremental.el -l ./test/djot-fv-cost.el \
+  -l ./djot-incremental.el -l ./test/djot-fv.el -l ./test/djot-fv-cost.el \
   --eval '(ert-run-tests-batch-and-exit "^djot-fv-cost-")'
 
 emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
-  -l ./djot-incremental.elc -l ./test/djot-fv-cost.elc \
+  -l ./djot-incremental.elc -l ./test/djot-fv.elc -l ./test/djot-fv-cost.elc \
   -f djot-fv-cost-check-full
 ```
 
 **FV7 源码级低侵入插桩边界。** 在编译/加载期读取 [djot.el](../djot.el)、[djot-html.el](../djot-html.el)
 与 [djot-incremental.el](../djot-incremental.el) 中的核心目标函数，在独立克隆命名空间 `djot-fv-clone--*`
-内插桩计数，既避免污染正式解析器热路径，又使 FV8 分类器能把克隆体抛出的生产异常与测试断言失败清晰区分。
-通过三道护栏维持可信度：
+内插桩计数。正式代码不含探针。测试通过 `djot-fv-fail` 声明性质失败，探针失效和对照不一致保留普通错误。
 
-- **同源校验**：编译时记录三个核心模块的 SHA-256 摘要，任一模块变动后加载旧 `.elc` 立即报错。
-- **行为同步**：每次操作均与未插桩的正式已加载函数核对返回值、最终状态及必要对象身份（如清洁前缀 `eq` 复用）。
-- **探针自检**：展开期检查目标函数存在且直接站点非零，执行期同时验证非零校准与精确等式（如 `locate` 的 `vec-reads == loop-steps`）。
+- **同源校验**　编译时保存三个核心模块的 SHA-256，加载旧 `.elc` 时发现源码已变化就要求重编。
+- **行为对照**　分项核对正式函数与插桩副本的输出、表内容和状态。清洁前缀额外核对两边的对象复用，
+  合段核对 `paths` 迁移。坐标按当前槽实际边界构造，并检查覆盖和重分段后区间仍然有序。
+- **计数校准**　展开时检查目标和站点，运行时同时检查正例与上界。定位每步恰好读取一个向量槽。
+  图片探针按参数位置识别 `nthcdr`，保留 `seq-doseq` 绑定，区分剩余事件和已经收集的替代文字。
+  回调体中的 `#'(lambda …)` 和 `cond` 条件也纳入遍历。
 
-明确限制：有限语法插桩只能观察测试识别的语言形式（如 `aref`/`elt`/`seq-elt`、显式循环、常见高阶序列扫描如
-`mapc`/`mapcar`/`seq-doseq`/`cl-count-if`、`copy-sequence`、节点访问器、`maphash`、列表长度/尾部遍历等），
-**不能**宣称能自动捕获任意未知写法或外部未登记辅助函数里隐藏的全部全表扫描；此外探针仅验证了源码与严格字节码，
-原生编译直接内联调用路径尚未验证。
+这些探针只支持已建模的源码形式。高阶索引扫描按调用计数，短路函数没有实测遍历长度。
+图片额外遍历按当前 `cursor` 的对象身份及访问操作计量，可识别同一对象的别名。
+对另取的尾表、未登记辅助函数、任意宏展开和原生编译直接调用没有完整覆盖。
+确定性操作计数只约束给定输入族，探针自身的开销不用于性能计时。
 
 ### FV8 可复现变异复核与交接
 
-完整的结构化变异分类规则、按基线分开的两轮变异结果（`776cdda` 首轮 53 项与本轮修订 65 项）、
-三个 Lean 证明的最终公理审计与长期维护的验证证据清单见[变异复核与证据交接](fv-mutations.md)。
-核心模块在 FV7、FV8 两轮实施期间均保持零改动。
+[变异复核与证据交接](fv-mutations.md)列出分类规则、分轮结果、证明公理检查及复现实验。
+首轮 `776cdda` 登记 53 项，第二轮 `6b0f568` 登记 65 项，当前目录为 75 项。
+这三轮都未改动四个核心模块。

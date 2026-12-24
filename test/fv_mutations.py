@@ -3,8 +3,8 @@
 
 Applies curated, symbol-scoped mutations to isolated temporary copies of the
 checkout, verifies clean baseline health first, collects structured ERT test
-outcomes (including condition types and call-stack origin) or declaration-aware
-Lean 4 proof diagnostics, separates target reachability from analyzed
+outcomes (explicit failure conditions and diagnostic frames) or Lean 4
+proof diagnostics, separates target reachability from analyzed
 equivalence, and refuses to credit syntax/definition/runtime/harness failures
 as killed mutants.
 """
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 import hashlib
 import json
 import os
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "test/corpus"))
 import check as corpus_check  # noqa: E402
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 STATUS_KILLED = "Killed"
 STATUS_SURVIVED = "Survived"
@@ -74,7 +74,7 @@ SOURCE_HASH_DEPS = {
 }
 
 ERT_RAN_RE = re.compile(
-    r"Ran (\d+) tests, (\d+) results as expected, (\d+) unexpected"
+    r"(?:^|\n)Ran (\d+) tests, (\d+) results as expected, (\d+) unexpected"
     r"(?:, (\d+) skipped)?"
 )
 LEAN_DIAG_RE = re.compile(r"^(.+?):(\d+):(\d+):\s*(error|warning):\s*(.*)$")
@@ -91,55 +91,24 @@ LEAN_SYNTAX_RE = re.compile(
     re.I,
 )
 LEAN_TOP_DECL_RE = re.compile(
-    r"^(?:(?:private|protected|noncomputable|partial|unsafe)\s+)*"
+    r"^(?:@\[[^]\n]+\]\s*)*"
+    r"(?:(?:private|protected|noncomputable|partial|unsafe|local|scoped)\s+)*"
     r"(theorem|lemma|example|def|abbrev|structure|inductive|class|"
     r"instance|opaque|axiom|import|open|namespace|section|end|"
-    r"variable|universe|set_option|#print|#check|#eval)\b(?:\s+([A-Za-z0-9_'.]+))?"
+    r"variable|universe|set_option|#print|#check|#eval)\b(?:\s+([\w'.]+))?"
+)
+LEAN_RESOURCE_RE = re.compile(
+    r"maximum recursion depth|maximum heartbeats|deterministic timeout|"
+    r"out of memory|stack overflow|segmentation fault|panic|internal error",
+    re.I,
+)
+LEAN_PROOF_RE = re.compile(
+    r"^(?:unsolved goals|omega could not prove|tactic .+ failed|"
+    r"(?:application )?type mismatch|not a definitional equality)",
+    re.I,
 )
 
-# Backtrace frames to skip when determining whether a bare (error ...) came
-# from a test assertion helper vs production code.
-_BT_WRAPPER_FRAMES = frozenset(
-    {
-        "error",
-        "signal",
-        "apply",
-        "funcall",
-        "eval",
-        "if",
-        "when",
-        "unless",
-        "cond",
-        "pcase",
-        "progn",
-        "prog1",
-        "prog2",
-        "setq",
-        "setf",
-        "let",
-        "let*",
-        "cl-letf",
-        "cl-letf*",
-        "cl-flet",
-        "cl-labels",
-        "while",
-        "dolist",
-        "dotimes",
-        "and",
-        "or",
-        "catch",
-        "unwind-protect",
-        "save-excursion",
-        "save-restriction",
-        "with-current-buffer",
-        "with-temp-buffer",
-    }
-)
-_TEST_ORIGIN_PREFIXES = ("djot-fv-", "djot-invariants-", "djot-test-")
-_CLONE_ORIGIN_PREFIXES = ("djot-fv-clone--",)
-_ERT_TOP_FRAMES = frozenset(
-    {"handler-bind-1", "ert--run-test-internal", "ert-run-test"}
-)
+
 _HARNESS_CONDITIONS = frozenset({"no-catch", "void-function", "void-variable"})
 
 
@@ -196,6 +165,8 @@ class MutationResult:
     reach_detail: str
     detail: str
     repro: str
+    entry_count: int | None = None
+    probe_diagnostics: list[dict[str, Any]] | None = None
 
 
 MUTATIONS: tuple[Mutation, ...] = (
@@ -212,7 +183,11 @@ MUTATIONS: tuple[Mutation, ...] = (
         after="(key (and misses (progn state (cons col nil))))",
         suites=("test/djot-fv-attrs.el",),
         selector="^djot-fv-attr",
-        expected_tests=("djot-fv-attribute-cache", "djot-fv-attribute-histories"),
+        expected_tests=(
+            "djot-fv-attribute-cache",
+            "djot-fv-attribute-histories",
+            "djot-fv-attribute-reuse-guards",
+        ),
     ),
     Mutation(
         id="FV1-02",
@@ -231,6 +206,7 @@ MUTATIONS: tuple[Mutation, ...] = (
             "djot-fv-prefix-indented-closer",
             "djot-fv-attribute-cache",
             "djot-fv-attribute-reuse-guards",
+            "djot-fv-attribute-histories",
         ),
     ),
     Mutation(
@@ -252,7 +228,11 @@ MUTATIONS: tuple[Mutation, ...] = (
         ),
         suites=("test/djot-fv-attrs.el", "test/djot-fv-cost.el"),
         selector=r"^djot-fv-\(attr\|cost-attr\)",
-        expected_tests=("djot-fv-attribute-cache", "djot-fv-cost-attr-cache"),
+        expected_tests=(
+            "djot-fv-attribute-cache",
+            "djot-fv-cost-attr-cache",
+            "djot-fv-attribute-reuse-guards",
+        ),
     ),
     Mutation(
         id="FV1-04",
@@ -272,7 +252,10 @@ MUTATIONS: tuple[Mutation, ...] = (
         ),
         suites=("test/djot-fv-attrs.el",),
         selector="^djot-fv-attr",
-        expected_tests=("djot-fv-attribute-cache",),
+        expected_tests=(
+            "djot-fv-attribute-cache",
+            "djot-fv-attribute-reuse-guards",
+        ),
     ),
     Mutation(
         id="FV1-05",
@@ -312,7 +295,11 @@ MUTATIONS: tuple[Mutation, ...] = (
         after="(hit (progn key misses nil))",
         suites=("test/djot-fv-attrs.el", "test/djot-fv-cost.el"),
         selector=r"^djot-fv-\(attr\|cost-attr\)",
-        expected_tests=("djot-fv-attribute-cache", "djot-fv-cost-attr-cache"),
+        expected_tests=(
+            "djot-fv-attribute-cache",
+            "djot-fv-cost-attr-cache",
+            "djot-fv-attribute-reuse-guards",
+        ),
     ),
     # ---- FV2: Inline cursor reuse and opener stack invariants ----
     Mutation(
@@ -590,6 +577,7 @@ MUTATIONS: tuple[Mutation, ...] = (
             "djot-fv-index-shifts",
             "djot-fv-index-overwrite-and-resize",
             "djot-fv-index-seeded-histories",
+            "djot-fv-index-work-and-deferred",
         ),
     ),
     Mutation(
@@ -1330,6 +1318,7 @@ MUTATIONS: tuple[Mutation, ...] = (
             "    (while (and (> depth 0) (setq event (djot--next-html-event cursor pstate)))\n"
             "      (ignore (length cursor))"
         ),
+        reach_expr="(and (cadr args) (plist-get (car args) :src))",
         suites=("test/djot-fv-cost.el",),
         selector="^djot-fv-cost-stream-and-html$",
         expected_tests=("djot-fv-cost-stream-and-html",),
@@ -1354,10 +1343,132 @@ MUTATIONS: tuple[Mutation, ...] = (
         selector="^djot-fv-cost-index-ops$",
         expected_tests=(),
         expected_status=STATUS_EQUIVALENT,
+        # A nonempty vector always enters the first iteration.
+        reach_expr="(> (length (car args)) 0)",
         rationale=(
             "On a vector INDEX, (elt index mid) performs the same O(1) slot lookup "
             "as (aref index mid) and is counted identically by FV7.3 probes."
         ),
+    ),
+    # Independent output-preserving regressions from the second review.
+    Mutation(
+        id="FV7-15", stage="FV7", category="cost", file="djot.el",
+        symbol="djot--next-attr-line",
+        property="At most one lookup per continuation attempt",
+        summary="Repeat the cache lookup for every source character",
+        before="(and key (gethash key misses))",
+        after="""(when key
+                      (defvar djot-fv-extra-lookups 0)
+                      (dotimes (_ (length src))
+                        (when (gethash key misses) (cl-incf djot-fv-extra-lookups)))
+                      (gethash key misses))""",
+        suites=("test/djot-fv-cost.el",),
+        selector="^djot-fv-cost-attr-cache$",
+        expected_tests=("djot-fv-cost-attr-cache",),
+    ),
+    Mutation(
+        id="FV7-16", stage="FV7", category="cost", file="djot.el",
+        symbol="djot--try-block-attrs-src",
+        property="No more cache writes than recorded path keys",
+        summary="Alternate temporary and correct values, preserving final cache contents",
+        before="(puthash key context misses)",
+        after="""(if (cdr context) (puthash key context misses)
+              (dotimes (_ (length (djot--attr-src-path source)))
+                (puthash key (cons 999 nil) misses)
+                (puthash key context misses)))""",
+        suites=("test/djot-fv-cost.el",),
+        selector="^djot-fv-cost-attr-cache$",
+        expected_tests=("djot-fv-cost-attr-cache",),
+    ),
+    Mutation(
+        id="FV7-17", stage="FV7", category="cost", file="djot.el",
+        symbol="djot--pair-close-paren",
+        property="Exactly one decode per confirmed destination",
+        summary="Decode the same destination twice",
+        before="(djot--scan-destination str (+ close 2) i pairs)",
+        after="""(progn (djot--scan-destination str (+ close 2) i pairs)
+                           (djot--scan-destination str (+ close 2) i pairs))""",
+        suites=("test/djot-fv-cost.el",),
+        selector="^djot-fv-cost-inline-work$",
+        expected_tests=("djot-fv-cost-inline-work",),
+    ),
+    Mutation(
+        id="FV7-18", stage="FV7", category="cost", file="djot.el",
+        symbol="djot--scan-destination",
+        property="A search in a cond test contributes to scanned distance",
+        summary="Scan the entire suffix in a cond clause test",
+        before="(let ((i start) parts hit)",
+        after=r"""(let ((i start) parts hit)
+    (defvar djot-fv-extra-distance 0)
+    (cond ((string-search "\0" str start) nil)
+          (t (cl-incf djot-fv-extra-distance (- (length str) start))))""",
+        suites=("test/djot-fv-cost.el",),
+        selector="^djot-fv-cost-inline-work$",
+        expected_tests=("djot-fv-cost-inline-work",),
+    ),
+    *(
+        Mutation(
+            id=mid, stage="FV7", category="cost", file="djot-incremental.el",
+            symbol="djot--edit-resize",
+            property="Each resize takes one linear pass after expansion",
+            summary=f"Read all nodes for each slot during {case}",
+            before="(dotimes (i n)",
+            after=f"""(dotimes (i n)
+      (when {guard}
+        (let ((sum 0))
+          (dotimes (k n)
+            (setq sum (+ sum (djot--node-end (aref index k)))))
+          (ignore sum)))""",
+            suites=("test/djot-fv-cost.el",),
+            selector="^djot-fv-cost-index-ops$",
+            expected_tests=("djot-fv-cost-index-ops",),
+        )
+        for mid, case, guard in (
+            ("FV7-19", "a join with paths", "paths"),
+            ("FV7-20", "a clean split", "(and (not paths) (zerop cshift))"),
+        )
+    ),
+    Mutation(
+        id="FV7-21", stage="FV7", category="cost", file="djot.el",
+        symbol="djot--pass1-merge-notes",
+        property="All child table visits count, including inside function-quoted lambdas",
+        summary="Repeat read-only footnote traversals in a callback",
+        before="(dolist (table (nreverse tables))",
+        after="""(let ((visits 0))
+    (mapc #'(lambda (_x)
+              (dolist (child tables)
+                (maphash (lambda (_k _v) (cl-incf visits)) child)))
+          tables)
+    (ignore visits))
+  (dolist (table (nreverse tables))""",
+        suites=("test/djot-fv-cost.el",),
+        selector="^djot-fv-cost-stream-and-html$",
+        expected_tests=("djot-fv-cost-stream-and-html",),
+    ),
+    Mutation(
+        id="FV7-22", stage="FV7", category="cost", file="djot-html.el",
+        symbol="djot--push-image",
+        property="No repeated tail walks over remaining image events",
+        summary="Walk depth links into the remaining event list at every child",
+        before="(while (and (> depth 0) (setq event (djot--next-html-event cursor pstate)))",
+        after="""(while (and (> depth 0) (setq event (djot--next-html-event cursor pstate)))
+      (defvar djot-fv-extra-tail 0)
+      (when (nthcdr depth cursor) (cl-incf djot-fv-extra-tail depth))""",
+        suites=("test/djot-fv-cost.el",),
+        selector="^djot-fv-cost-stream-and-html$",
+        expected_tests=("djot-fv-cost-stream-and-html",),
+    ),
+    Mutation(
+        id="FV7-EQ2", stage="FV7", category="cost", file="djot-html.el",
+        symbol="djot--push-image",
+        property="Reversing collected alt pieces does not revisit the event cursor",
+        summary="Use reverse on the independent output pieces",
+        before="(nreverse pieces)", after="(reverse pieces)",
+        suites=("test/djot-fv-cost.el",),
+        selector="^djot-fv-cost-stream-and-html$",
+        expected_status=STATUS_EQUIVALENT,
+        reach_expr="(plist-get (car args) :src)",
+        rationale="Same HTML and cursor traversal. The fresh list costs extra allocation.",
     ),
     # ---- LEAN: Proof soundness mutations across all three Lean files ----
     Mutation(
@@ -1375,6 +1486,7 @@ MUTATIONS: tuple[Mutation, ...] = (
             "blocks_mono",
             "hit_iff",
             "hit_sound",
+            "example#2",
         ),
     ),
     Mutation(
@@ -1393,6 +1505,8 @@ MUTATIONS: tuple[Mutation, ...] = (
             "attrAux_blocks",
             "attrContext_limit",
             "hit_iff",
+            "example#1",
+            "example#2",
         ),
     ),
     Mutation(
@@ -1406,7 +1520,7 @@ MUTATIONS: tuple[Mutation, ...] = (
         before="  if heads f.key = some f.id then put heads f.key f.prev else heads",
         after="  put heads f.key f.prev",
         kind="lean",
-        expected_theorems=("pop_spec", "multi_step_spec", "example"),
+        expected_theorems=("pop_spec", "multi_step_spec", "example#1"),
     ),
     Mutation(
         id="LEAN-04",
@@ -1457,7 +1571,11 @@ MUTATIONS: tuple[Mutation, ...] = (
             "      (r.1, r.2 + 2)"
         ),
         kind="lean",
-        expected_theorems=("locateLoopTraced_snd_le", "editLocateSteps_log", "editLocateSteps_16_0"),
+        expected_theorems=(
+            "locateLoopTraced_snd_le", "editLocateSteps_log", "locateLoop_depth",
+            "editLocateSteps_16_0", "editLocateSteps_16_15",
+            "editLocateSteps_16_positions",
+        ),
     ),
     Mutation(
         id="LEAN-07",
@@ -1476,7 +1594,11 @@ MUTATIONS: tuple[Mutation, ...] = (
             "      (r.1, r.2 + 0)"
         ),
         kind="lean",
-        expected_theorems=("editLocateSteps_pos", "editLocateSteps_16_0"),
+        expected_theorems=(
+            "editLocateSteps_pos", "locateLoop_depth",
+            "editLocateSteps_16_0", "editLocateSteps_16_15",
+            "editLocateSteps_16_positions",
+        ),
     ),
     Mutation(
         id="LEAN-08",
@@ -1502,117 +1624,31 @@ MUTATIONS: tuple[Mutation, ...] = (
         kind="lean",
         expected_theorems=("expandOffsetsTraced_fst", "expandOffsetsTraced_snd"),
     ),
+    Mutation(
+        id="LEAN-09",
+        stage="LEAN",
+        category="lean",
+        file="test/lean/IntervalIndex.lean",
+        symbol="locateLoopTraced",
+        property="By-position lookup pays the full depth of its result slot",
+        summary="Discard a recursive step only on left turns in position mode",
+        before=(
+            "      let r := locateLoopTraced nodes key bySlot lo mid shift (some shift)\n"
+            "      (r.1, r.2 + 1)"
+        ),
+        after=(
+            "      let r := locateLoopTraced nodes key bySlot lo mid shift (some shift)\n"
+            "      (r.1, r.2 - (if bySlot then 0 else 1) + 1)"
+        ),
+        kind="lean",
+        expected_theorems=("locateLoop_depth", "editLocateSteps_16_positions"),
+    ),
 )
 
 
 # ---------------------------------------------------------------------------
 # Symbol-scoped patching and declaration parsing
 # ---------------------------------------------------------------------------
-
-
-def _find_elisp_symbol_spans(text: str, symbol: str) -> list[tuple[int, int]]:
-    """Return character spans (start, end) of top-level definitions of SYMBOL."""
-    n = len(text)
-    i = 0
-    spans: list[tuple[int, int]] = []
-    def_heads = {"defun", "defsubst", "defmacro", "cl-defun", "cl-defsubst"}
-
-    def skip_ws_and_comments(pos: int) -> int:
-        while pos < n:
-            ch = text[pos]
-            if ch in " \t\r\n\f":
-                pos += 1
-            elif ch == ";":
-                nl = text.find("\n", pos)
-                pos = n if nl < 0 else nl + 1
-            else:
-                break
-        return pos
-
-    def read_token(pos: int) -> tuple[str, int]:
-        start = pos
-        while pos < n and text[pos] not in " \t\r\n\f()[]'\";`":
-            if text[pos] == "\\" and pos + 1 < n:
-                pos += 2
-            else:
-                pos += 1
-        return text[start:pos], pos
-
-    def skip_sexp(pos: int) -> int:
-        pos = skip_ws_and_comments(pos)
-        if pos >= n:
-            return n
-        ch = text[pos]
-        if ch in "([":
-            depth = 1
-            pos += 1
-            while pos < n and depth > 0:
-                c = text[pos]
-                if c == ";":
-                    nl = text.find("\n", pos)
-                    pos = n if nl < 0 else nl + 1
-                elif c == '"':
-                    pos += 1
-                    while pos < n:
-                        if text[pos] == "\\" and pos + 1 < n:
-                            pos += 2
-                        elif text[pos] == '"':
-                            pos += 1
-                            break
-                        else:
-                            pos += 1
-                elif c == "?":
-                    pos += 1
-                    if pos < n:
-                        if text[pos] == "\\" and pos + 1 < n:
-                            pos += 2
-                        else:
-                            pos += 1
-                elif c in "([":
-                    depth += 1
-                    pos += 1
-                elif c in ")]":
-                    depth -= 1
-                    pos += 1
-                else:
-                    pos += 1
-            return pos
-        if ch == '"':
-            pos += 1
-            while pos < n:
-                if text[pos] == "\\" and pos + 1 < n:
-                    pos += 2
-                elif text[pos] == '"':
-                    return pos + 1
-                else:
-                    pos += 1
-            return n
-        if ch == "?":
-            pos += 1
-            if pos < n and text[pos] == "\\" and pos + 1 < n:
-                return pos + 2
-            return min(n, pos + 1)
-        if ch in "'`,#":
-            return skip_sexp(pos + 1)
-        _, end = read_token(pos)
-        return max(end, pos + 1)
-
-    while i < n:
-        i = skip_ws_and_comments(i)
-        if i >= n:
-            break
-        start = i
-        end = skip_sexp(i)
-        if text[start] == "(":
-            p = skip_ws_and_comments(start + 1)
-            head, p = read_token(p)
-            if head in def_heads:
-                p = skip_ws_and_comments(p)
-                name, _ = read_token(p)
-                if name == symbol:
-                    spans.append((start, end))
-        i = max(end, i + 1)
-    return spans
 
 
 @dataclass(frozen=True)
@@ -1626,62 +1662,123 @@ class LeanDecl:
     end_line: int  # 1-based inclusive
     start_char: int
     end_char: int
+    proof_pos: tuple[int, int] | None = None
+
+
+def _lean_code(text: str) -> str:
+    """Blank nested comments, preserving character offsets and string literals."""
+    code = list(text)
+    depth = i = 0
+    while i < len(text):
+        if text.startswith("/-", i):
+            depth += 1
+            code[i:i + 2] = "  "
+            i += 2
+        elif depth and text.startswith("-/", i):
+            depth -= 1
+            code[i:i + 2] = "  "
+            i += 2
+        elif depth:
+            if code[i] != "\n":
+                code[i] = " "
+            i += 1
+        elif text.startswith("--", i):
+            end = text.find("\n", i)
+            if end < 0:
+                end = len(text)
+            code[i:end] = " " * (end - i)
+            i = end
+        elif text[i] == '"':
+            lit = re.compile(r'"(?:[^"\\\n]|\\.)*"').match(text, i)
+            if not lit:
+                return ""
+            i = lit.end()
+        else:
+            i += 1
+    return "" if depth else "".join(code)
+
+
+def _lean_proof_pos(body: str, first_line: int) -> tuple[int, int] | None:
+    """Find the outer :=, excluding default arguments and let assignments."""
+    depth = lets = 0
+    for match in re.finditer(r'"(?:[^"\\]|\\.)*"|[()[\]{}]|\blet\b|:=', body):
+        tok = match.group()
+        if tok in "([{":
+            depth += 1
+        elif tok in ")]}":
+            depth -= 1
+        elif depth == 0 and tok == "let":
+            lets += 1
+        elif depth == 0 and tok == ":=":
+            if lets:
+                lets -= 1
+            else:
+                head = body[:match.end()]
+                return first_line + head.count("\n"), len(head.rsplit("\n", 1)[-1])
+    return None
 
 
 def parse_lean_declarations(text: str) -> list[LeanDecl]:
-    """Parse top-level Lean declarations and their 1-based line ranges."""
-    lines = text.splitlines(keepends=True)
-    offsets: list[int] = []
-    pos = 0
-    for ln in lines:
-        offsets.append(pos)
-        pos += len(ln)
-    offsets.append(pos)
-
-    raw_decls: list[tuple[str, str, str, int]] = []
-    block_comment_depth = 0
-    for idx, ln in enumerate(lines, start=1):
-        stripped = ln.strip()
-        if block_comment_depth > 0:
-            block_comment_depth += ln.count("/-") - ln.count("-/")
-            if block_comment_depth < 0:
-                block_comment_depth = 0
-            continue
-        if stripped.startswith("/-"):
-            block_comment_depth = ln.count("/-") - ln.count("-/")
-            if block_comment_depth < 0:
-                block_comment_depth = 0
-            continue
-        if not stripped or stripped.startswith("--"):
-            continue
-        # Only top-level unindented declarations start new spans.
-        if ln[0] in " \t":
-            continue
+    """Conservative command spans for the line-oriented FV Lean subset."""
+    code = _lean_code(text)
+    starts = []
+    example = offset = 0
+    indent = 0
+    for number, line in enumerate(code.splitlines(keepends=True), 1):
+        stripped = line.lstrip()
+        margin = len(line) - len(stripped)
         m = LEAN_TOP_DECL_RE.match(stripped)
         if m:
-            kw = m.group(1)
-            name = m.group(2) or kw
-            kind = "proof" if kw in ("theorem", "lemma", "example") else "definition"
-            raw_decls.append((kind, kw, name, idx))
+            kw, name = m.groups()
+            if kw == "example":
+                example += 1
+                name = f"example#{example}"
+            starts.append((kw, name or kw, number, offset))
+            indent = margin
+        elif stripped and (margin <= indent or stripped.startswith(("@[", "#"))):
+            # An attribute on its own line or an unsupported command must
+            # not be swallowed by the preceding declaration.
+            starts.append(("unknown", "", number, offset))
+        offset += len(line)
+    starts.append(("", "", code.count("\n") + 2, len(code)))
 
-    decls: list[LeanDecl] = []
-    total_lines = len(lines)
-    for k, (kind, kw, name, start_line) in enumerate(raw_decls):
-        end_line = (
-            raw_decls[k + 1][3] - 1 if k + 1 < len(raw_decls) else total_lines
-        )
-        decls.append(
-            LeanDecl(
-                kind=kind,
-                keyword=kw,
-                name=name,
-                start_line=start_line,
-                end_line=max(start_line, end_line),
-                start_char=offsets[start_line - 1],
-                end_char=offsets[max(start_line, end_line)],
-            )
-        )
+    decls = []
+    for (kw, name, line, start), (_, _, _, end) in zip(starts, starts[1:]):
+        body = code[start:end].rstrip()
+        proof = kw in ("theorem", "lemma", "example")
+        decls.append(LeanDecl(
+            "proof" if proof else "definition", kw, name, line,
+            line + body.count("\n"), start, start + len(body),
+            _lean_proof_pos(body, line) if proof else None,
+        ))
     return decls
+
+
+def _apply_lean_patch(
+    text: str, before: str, after: str, symbol: str
+) -> tuple[str | None, str]:
+    """Require an executable change inside one declaration, preserving neighbors."""
+    decls = parse_lean_declarations(text)
+    hits = [d for d in decls if d.name == symbol]
+    if len(hits) != 1:
+        return None, f"expected one declaration of {symbol!r}, got {len(hits)}"
+    decl = hits[0]
+    s, e = decl.start_char, decl.end_char
+    body, err = apply_unique_patch(text[s:e], before, after)
+    if body is None:
+        return None, f"{err} inside {symbol!r}"
+    patched = text[:s] + body + text[e:]
+    changed = parse_lean_declarations(patched)
+    if [(d.keyword, d.name) for d in decls] != [(d.keyword, d.name) for d in changed]:
+        return None, "Lean patch changes declaration boundaries"
+    for old, new in zip(decls, changed):
+        was = text[old.start_char:old.end_char]
+        now = patched[new.start_char:new.end_char]
+        if old != decl and was != now:
+            return None, f"Lean patch affects adjacent command {old.name!r}"
+        if old == decl and _lean_code(was).split() == _lean_code(now).split():
+            return None, "no executable Lean change"
+    return patched, ""
 
 
 def apply_unique_patch(text: str, before: str, after: str) -> tuple[str | None, str]:
@@ -1703,68 +1800,59 @@ def apply_scoped_patch(
     if before == after:
         return None, "no-op mutation (before == after)"
     if kind == "elisp":
-        spans = _find_elisp_symbol_spans(text, symbol)
-    elif kind == "lean":
-        decls = parse_lean_declarations(text)
-        spans = [
-            (d.start_char, d.end_char)
-            for d in decls
-            if d.name == symbol
-        ]
-    else:
-        return None, f"unsupported mutation kind: {kind}"
+        from fv_elisp_scope import apply_elisp_patch
 
-    if len(spans) == 0:
-        return None, f"target symbol {symbol!r} not found in file"
-    if len(spans) > 1:
-        return None, f"target symbol {symbol!r} defined {len(spans)} times"
-
-    s_start, s_end = spans[0]
-    body = text[s_start:s_end]
-    in_scope = body.count(before)
-    if in_scope == 0:
-        return None, f"target snippet not found inside symbol {symbol!r}"
-    if in_scope > 1:
-        return None, (
-            f"ambiguous target snippet inside symbol {symbol!r} ({in_scope} matches)"
-        )
-    patched_body = body.replace(before, after, 1)
-    return text[:s_start] + patched_body + text[s_end:], ""
+        return apply_elisp_patch(text, before, after, symbol)
+    if kind == "lean":
+        return _apply_lean_patch(text, before, after, symbol)
+    return None, f"unsupported mutation kind: {kind}"
 
 
-# ---------------------------------------------------------------------------
-# Strict classifiers (Elisp structured ERT + Lean declaration-aware)
-# ---------------------------------------------------------------------------
-
-
-def _is_valid_elisp_property_failure(diag: dict[str, Any]) -> tuple[bool, str, str]:
-    """Return (is_valid_property_failure, severity_bucket, reason).
-
-    severity_bucket is one of: "property", "harness", "runtime".
-    """
-    cond = diag.get("cond_sym")
-    bt: list[str] = list(diag.get("bt") or [])
-    if cond in ("ert-test-failed", "djot-fv-failure"):
-        return True, "property", f"{cond}"
-    if cond in _HARNESS_CONDITIONS:
-        return False, "harness", f"harness/probe error ({cond})"
-    if cond == "error":
-        # Inspect backtrace to separate explicit test assertion (error ...)
-        # from unexpected bare (error ...) raised inside production/system code.
-        origin = None
-        for sym in bt:
-            if sym in _BT_WRAPPER_FRAMES:
-                continue
-            origin = sym
-            break
-        if origin is None or origin in _ERT_TOP_FRAMES:
-            return True, "property", "error from ERT test body"
-        if any(origin.startswith(pfx) for pfx in _CLONE_ORIGIN_PREFIXES):
-            return False, "runtime", f"unexpected bare error from instrumented clone {origin}"
-        if any(origin.startswith(pfx) for pfx in _TEST_ORIGIN_PREFIXES):
-            return True, "property", f"error from test helper {origin}"
-        return False, "runtime", f"unexpected bare error from non-test frame {origin}"
-    return False, "runtime", f"unexpected runtime condition ({cond or 'unknown'})"
+def _validate_ert(
+    rc: int | None, out: str, err: str, records: Any,
+    baseline_names: set[str] | None = None,
+) -> str | None:
+    """Check the same batch protocol for controls, mutations and reach probes."""
+    matches = ERT_RAN_RE.findall(out + "\n" + err)
+    if len(matches) != 1:
+        return "missing or ambiguous ERT batch summary"
+    if not isinstance(records, list):
+        return "missing or malformed ERT JSON report"
+    total, expected, unexpected, skipped = (int(x or 0) for x in matches[0])
+    if not total:
+        return "ERT selector matched 0 tests"
+    if skipped or total != len(records) or expected + unexpected != total:
+        return "inconsistent ERT counts or skipped tests"
+    if rc != int(unexpected > 0):
+        return f"inconsistent ERT exit={rc}, unexpected={unexpected}"
+    names: set[str] = set()
+    failures = 0
+    for rec in records:
+        if not isinstance(rec, dict):
+            return "malformed ERT record"
+        name = rec.get("name")
+        if not isinstance(name, str) or not name.strip() or name in names:
+            return "invalid or duplicate ERT test name"
+        names.add(name)
+        if not isinstance(rec.get("bt"), list) or not all(
+            isinstance(frame, str) for frame in rec["bt"]
+        ):
+            return f"{name}: malformed ERT backtrace"
+        passed = rec.get("type") == "ert-test-passed"
+        failed = rec.get("type") == "ert-test-failed"
+        if not (passed or failed) or rec.get("expected") is not passed:
+            return f"{name}: skipped, unsupported or inconsistent ERT result"
+        for k in ("cond_sym", "cond_data"):
+            if k not in rec or (passed and rec[k] is not None):
+                return f"{name}: inconsistent {k}"
+            if failed and (not isinstance(rec[k], str) or not rec[k].strip()):
+                return f"{name}: missing {k}"
+        failures += failed
+    if failures != unexpected:
+        return "ERT failure count differs from summary"
+    if baseline_names is not None and names != baseline_names:
+        return "ERT test names differ from control"
+    return None
 
 
 def classify_elisp_structured(
@@ -1780,245 +1868,100 @@ def classify_elisp_structured(
     expected_status: str = STATUS_KILLED,
     rationale: str = "",
     reached: bool | str = "unknown",
+    baseline_names: set[str] | None = None,
 ) -> tuple[str, list[str], list[str], str]:
-    """Strictly classify an Elisp mutation using structured ERT diagnostics.
+    """Credit only explicit property conditions from the declared tests."""
+    if compile_timed_out or timed_out:
+        stage = "strict byte-compilation" if compile_timed_out else "ERT execution"
+        return STATUS_TIMEOUT, [], [], f"{stage} timed out"
+    if not compile_ok or bytecode_changed is False:
+        reason = "strict byte-compilation failed" if not compile_ok else "unchanged bytecode"
+        return STATUS_INVALID, [], [], reason
 
-    Returns (status, executed_tests, failed_tests, detail).
-    """
-    if compile_timed_out:
-        return STATUS_TIMEOUT, [], [], "strict byte-compilation timed out"
-    if timed_out:
-        return STATUS_TIMEOUT, [], [], "ERT execution timed out"
-    if not compile_ok:
-        return STATUS_INVALID, [], [], "strict byte-compilation failed"
-    if bytecode_changed is False:
-        return STATUS_INVALID, [], [], "compiled bytecode identical to baseline"
-
-    combined = f"{stdout}\n{stderr}"
-    ran_match = ERT_RAN_RE.search(combined)
-    if ert_records is None:
-        if not ran_match:
-            return (
-                STATUS_INVALID if exit_code not in (0, None) else STATUS_INFRA,
-                [],
-                [],
-                "structured ERT report and summary missing (load/syntax/harness failure)",
-            )
-        return (
-            STATUS_INFRA,
-            [],
-            [],
-            "structured ERT JSON report missing despite ERT summary",
-        )
-    if not ran_match:
-        return (
-            STATUS_INFRA,
-            [r.get("name", "") for r in ert_records if r.get("name")],
-            [],
-            "ERT batch summary line missing; cannot cross-check exit status",
-        )
-
-    total = int(ran_match.group(1))
-    expected_cnt = int(ran_match.group(2))
-    unexpected_cnt = int(ran_match.group(3))
-    skipped_cnt = int(ran_match.group(4) or 0)
-
-    executed = [str(r["name"]) for r in ert_records if r.get("name")]
-    if total == 0 or len(executed) == 0:
-        return STATUS_INFRA, executed, [], "ERT selector matched 0 tests"
-    if len(executed) != total:
-        return (
-            STATUS_INFRA,
-            executed,
-            [],
-            f"ERT report count mismatch: summary={total} records={len(executed)}",
-        )
-    if skipped_cnt > 0 or any(r.get("type") == "ert-test-skipped" for r in ert_records):
-        return (
-            STATUS_INFRA,
-            executed,
-            [],
-            f"ERT reported skipped test(s) (skipped={skipped_cnt})",
-        )
-
-    unexpected_recs = [r for r in ert_records if not r.get("expected")]
-    failed_names = [str(r["name"]) for r in unexpected_recs if r.get("name")]
-
-    if len(unexpected_recs) != unexpected_cnt:
-        return (
-            STATUS_INFRA,
-            executed,
-            failed_names,
-            f"unexpected count mismatch: summary={unexpected_cnt} records={len(unexpected_recs)}",
-        )
-    if unexpected_cnt > 0 and not failed_names:
-        return (
-            STATUS_INFRA,
-            executed,
-            [],
-            "ERT reported unexpected failures without failing test names",
-        )
-
-    # Check exit-code consistency with ERT unexpected count.
-    if unexpected_cnt == 0 and exit_code != 0:
-        return (
-            STATUS_INFRA,
-            executed,
-            failed_names,
-            f"inconsistent outcome: 0 unexpected tests but exit_code={exit_code}",
-        )
-    if unexpected_cnt > 0 and exit_code in (0, None):
-        return (
-            STATUS_INFRA,
-            executed,
-            failed_names,
-            f"inconsistent outcome: {unexpected_cnt} unexpected tests but exit_code={exit_code}",
-        )
-
-    if unexpected_cnt == 0 and expected_cnt == total and exit_code == 0:
+    problem = _validate_ert(exit_code, stdout, stderr, ert_records, baseline_names)
+    if problem:
+        return STATUS_INFRA, [], [], problem
+    assert ert_records
+    executed = [r["name"] for r in ert_records]
+    failures = [r for r in ert_records if not r["expected"]]
+    if not failures:
+        note = f"Ran {len(executed)}, all passed"
         if reached is False:
-            return (
-                STATUS_UNREACHED,
-                executed,
-                [],
-                f"Ran {total}, all passed; target path unreached (0 hits)",
-            )
+            return STATUS_UNREACHED, executed, [], note + "; target not reached"
         if expected_status == STATUS_EQUIVALENT:
-            if not rationale:
-                return (
-                    STATUS_INVALID,
-                    executed,
-                    [],
-                    "marked Equivalent without rationale",
-                )
+            if not rationale.strip():
+                return STATUS_INVALID, executed, [], "marked Equivalent without rationale"
             if reached is True:
-                return (
-                    STATUS_EQUIVALENT,
-                    executed,
-                    [],
-                    f"Ran {total}, all passed; target reached and analyzed equivalent",
-                )
-            return (
-                STATUS_SURVIVED,
-                executed,
-                [],
-                f"Ran {total}, all passed; target reachability unconfirmed for Equivalent claim",
-            )
-        reach_note = (
-            "target reached" if reached is True else "reachability unknown"
-        )
-        return (
-            STATUS_SURVIVED,
-            executed,
-            [],
-            f"Ran {total}, all passed ({reach_note})",
-        )
+                return STATUS_EQUIVALENT, executed, [], note + "; guarded path reached"
+        return STATUS_SURVIVED, executed, [], note + f"; reached={reached}"
 
-    # Analyze every unexpected failure individually so mixed failures never
-    # hide harness or unexpected runtime crashes behind a valid assertion.
-    valid_prop: list[str] = []
-    harness_errs: list[str] = []
-    runtime_errs: list[str] = []
-    for rec in unexpected_recs:
-        name = str(rec.get("name") or "<unnamed>")
-        ok_prop, bucket, reason = _is_valid_elisp_property_failure(rec)
-        if ok_prop:
-            valid_prop.append(name)
-        elif bucket == "harness":
-            harness_errs.append(f"{name}:{reason}")
-        else:
-            runtime_errs.append(f"{name}:{reason}")
-
-    if harness_errs:
-        detail = (
-            f"harness/probe failure(s): {', '.join(harness_errs)}"
-            + (f"; property failure(s): {', '.join(valid_prop)}" if valid_prop else "")
+    # A re-signal by should or djot-fv-check loses the original stack.
+    # Frame names are diagnostics only. Never infer an assertion from them.
+    failed = [r["name"] for r in failures]
+    unexpected = [
+        r for r in failures
+        if r["cond_sym"] not in ("ert-test-failed", "djot-fv-failure")
+    ]
+    if unexpected:
+        harness = any(r["cond_sym"] in _HARNESS_CONDITIONS for r in unexpected)
+        why = ", ".join(
+            f"{r['name']}:{r['cond_sym']} ({' '.join(r['bt'])})" for r in failures
         )
-        return STATUS_INFRA, executed, failed_names, detail
-
-    if runtime_errs:
-        detail = (
-            f"unexpected runtime exception(s): {', '.join(runtime_errs)}"
-            + (f"; property failure(s): {', '.join(valid_prop)}" if valid_prop else "")
-        )
-        return STATUS_INVALID, executed, failed_names, detail
-
-    if expected_tests:
-        matched = [t for t in valid_prop if t in expected_tests]
-        if not matched:
-            return (
-                STATUS_INVALID,
-                executed,
-                failed_names,
-                (
-                    f"failing test(s) {valid_prop} outside expected_tests "
-                    f"{list(expected_tests)}"
-                ),
-            )
-        return (
-            STATUS_KILLED,
-            executed,
-            failed_names,
-            f"Ran {total}, killed by expected test(s) {', '.join(matched)}",
-        )
-
-    return (
-        STATUS_KILLED,
-        executed,
-        failed_names,
-        f"Ran {total}, property failure in {', '.join(valid_prop)}",
-    )
+        return STATUS_INFRA if harness else STATUS_INVALID, executed, failed, why
+    extra = sorted(set(failed).difference(expected_tests))
+    if extra or expected_status != STATUS_KILLED:
+        return STATUS_INVALID, executed, failed, f"outside expected_tests: {extra or failed}"
+    return STATUS_KILLED, executed, failed, f"Expected property failure in {', '.join(failed)}"
 
 
 def parse_lean_diagnostics(
-    stdout: str, stderr: str, decls: list[LeanDecl]
+    stdout: str, stderr: str, decls: list[LeanDecl], *, structured: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Parse Lean compiler output into structured per-location and raw errors."""
-    combined = f"{stdout}\n{stderr}"
-    structured: list[dict[str, Any]] = []
-    raw_errors: list[str] = []
-
-    def decl_for_line(line_no: int) -> LeanDecl | None:
-        for d in decls:
-            if d.start_line <= line_no <= d.end_line:
-                return d
-        return None
-
-    lines = combined.splitlines()
-    i = 0
-    while i < len(lines):
-        ln = lines[i]
-        m = LEAN_DIAG_RE.match(ln)
-        if m:
-            path_s, line_s, col_s, sev, msg = m.groups()
-            line_no = int(line_s)
-            col_no = int(col_s)
-            extra: list[str] = []
-            j = i + 1
-            while j < len(lines) and (lines[j].startswith("  ") or lines[j] == ""):
-                if lines[j].strip():
-                    extra.append(lines[j].rstrip())
-                j += 1
-            decl = decl_for_line(line_no)
-            structured.append(
-                {
-                    "file": path_s,
-                    "line": line_no,
-                    "col": col_no,
-                    "severity": sev,
-                    "message": msg.strip(),
-                    "context": extra[:6],
-                    "decl_kind": decl.kind if decl else "unknown",
-                    "decl_keyword": decl.keyword if decl else "unknown",
-                    "decl_name": decl.name if decl else "unknown",
-                }
-            )
-            i = j
+    """Read newline-delimited Lean JSON, or legacy text for saved examples."""
+    records: list[dict[str, Any]] = []
+    raw: list[str] = []
+    for line in (stdout + "\n" + stderr).splitlines():
+        if not line.strip():
             continue
-        if "error:" in ln.lower() or LEAN_INFRA_RE.search(ln):
-            raw_errors.append(ln.strip())
-        i += 1
-    return structured, raw_errors
+        kind = ""
+        if structured or line.startswith("{"):
+            try:
+                msg = json.loads(line)
+                sev, kind, file = msg["severity"], msg["kind"], msg["fileName"]
+                ln, col = msg["pos"]["line"], msg["pos"]["column"]
+                if (sev not in ("information", "warning", "error")
+                        or not all(isinstance(x, str) and x
+                                   for x in (kind, file, msg["data"]))
+                        or type(ln) is not int or type(col) is not int
+                        or ln < 1 or col < 0):
+                    raise ValueError()
+                if sev == "information":
+                    continue
+                message, *context = msg["data"].splitlines()
+            except (ValueError, KeyError, TypeError):
+                raw.append(line[:200])
+                continue
+        else:
+            m = LEAN_DIAG_RE.fullmatch(line)
+            if not m:
+                if not records or "error:" in line or LEAN_RESOURCE_RE.search(line):
+                    raw.append(line[:200])
+                else:
+                    records[-1]["context"].append(line)
+                continue
+            file, line_no, column, sev, message = m.groups()
+            ln, col, context = int(line_no), int(column), []
+        decl = next((d for d in decls if d.start_line <= ln <= d.end_line), None)
+        records.append({
+            "file": file, "line": ln, "col": col, "kind": kind, "severity": sev,
+            "message": message, "context": context,
+            "decl_kind": decl.kind if decl else "unknown",
+            "decl_keyword": decl.keyword if decl else "unknown",
+            "decl_name": decl.name if decl else "unknown",
+            "in_proof": bool(decl and decl.proof_pos and (ln, col) >= decl.proof_pos),
+            "lint": kind.startswith("linter.") or message.startswith("This simp argument is unused"),
+        })
+    return records, raw
 
 
 def classify_lean_outcome(
@@ -2030,118 +1973,60 @@ def classify_lean_outcome(
     expected_theorems: tuple[str, ...] = (),
     expected_status: str = STATUS_KILLED,
     rationale: str = "",
+    *,
+    expected_path: Path | None = None,
 ) -> tuple[str, list[dict[str, Any]], str]:
-    """Strictly classify a Lean 4 mutation using declaration-aware diagnostics."""
+    """Credit only proof-body failures in the declared file and theorem set."""
     if timed_out:
         return STATUS_TIMEOUT, [], "Lean check timed out"
-
-    decls = parse_lean_declarations(patched_source) if patched_source else []
-    diags, raw_errors = parse_lean_diagnostics(stdout, stderr, decls)
-    err_diags = [d for d in diags if d["severity"] == "error"]
-
+    decls = parse_lean_declarations(patched_source or "")
+    diags, raw = parse_lean_diagnostics(
+        stdout, stderr, decls, structured=expected_path is not None,
+    )
+    if raw or exit_code not in (0, 1):
+        return STATUS_INFRA, diags, f"unexpected Lean output or exit {exit_code}: {raw[:1]}"
+    files = {Path(d["file"]) for d in diags}
+    if len(files) > 1 or (expected_path and files - {expected_path}):
+        return STATUS_INFRA, diags, f"Lean diagnostics outside target file: {files}"
     if exit_code == 0:
-        if err_diags or raw_errors:
-            return (
-                STATUS_INFRA,
-                diags,
-                "inconsistent Lean outcome: exit 0 with error diagnostics",
-            )
-        if expected_status == STATUS_EQUIVALENT and rationale:
-            return STATUS_EQUIVALENT, diags, "Lean accepted (analyzed equivalent)"
-        return (
-            STATUS_SURVIVED,
-            diags,
-            "Lean accepted mutated file with -DwarningAsError=true",
-        )
+        if diags:
+            return STATUS_INFRA, diags, "Lean strict check exited 0 with diagnostics"
+        # Acceptance alone supplies no independent equivalence witness.
+        return STATUS_SURVIVED, diags, "Lean accepted mutated file with -DwarningAsError=true"
 
-    # Check raw / infrastructure / file-IO / module-import errors first.
-    if raw_errors:
-        for re_line in raw_errors:
-            if LEAN_INFRA_RE.search(re_line):
-                return STATUS_INFRA, diags, f"Lean tool/IO error: {re_line}"
-    for d in err_diags:
-        if LEAN_INFRA_RE.search(d["message"]):
-            return STATUS_INFRA, diags, f"Lean import/IO error: {d['message']}"
-
-    if not err_diags and not raw_errors:
-        return (
-            STATUS_INFRA,
-            diags,
-            f"Lean exited with code {exit_code} without any error diagnostics",
-        )
-    if not err_diags and raw_errors:
-        return (
-            STATUS_INFRA,
-            diags,
-            f"Lean failed without source-located diagnostics: {raw_errors[0]}",
-        )
-
-    # Check syntax / unknown-identifier errors anywhere.
-    for d in err_diags:
-        if LEAN_SYNTAX_RE.search(d["message"]):
-            return (
-                STATUS_INVALID,
-                diags,
-                f"Lean syntax/identifier error at line {d['line']}: {d['message']}",
+    errors = [d for d in diags if d["severity"] == "error"]
+    if not errors:
+        return STATUS_INFRA, diags, "Lean failed without a located error"
+    for d in errors:
+        if (d["kind"].startswith("runtime.") or LEAN_INFRA_RE.search(d["message"])
+                or LEAN_RESOURCE_RE.search("\n".join([d["message"], *d["context"]]))):
+            return STATUS_INFRA, diags, f"Lean resource or tool error: {d['message']}"
+    for d in errors:
+        if d["decl_kind"] != "proof":
+            return STATUS_INVALID, diags, (
+                f"Lean model/definition error in {d['decl_keyword']} "
+                f"{d['decl_name']} (line {d['line']}): {d['message']}"
             )
 
-    # If patched source declarations are available, verify NO error occurred in
-    # a non-proof declaration (e.g. broken def/structure/inductive type).
-    if decls:
-        def_errs = [d for d in err_diags if d["decl_kind"] != "proof"]
-        if def_errs:
-            first = def_errs[0]
-            return (
-                STATUS_INVALID,
-                diags,
-                (
-                    f"Lean model/definition error in {first['decl_keyword']} "
-                    f"{first['decl_name']} (line {first['line']}): {first['message']}"
-                ),
-            )
-        failed_thms = list(dict.fromkeys(d["decl_name"] for d in err_diags))
-        if expected_theorems and "*" not in expected_theorems:
-            matched = [t for t in failed_thms if t in expected_theorems]
-            if not matched:
-                return (
-                    STATUS_INVALID,
-                    diags,
-                    (
-                        f"Lean proof failure in {failed_thms} outside "
-                        f"expected_theorems {list(expected_theorems)}"
-                    ),
-                )
-            return (
-                STATUS_KILLED,
-                diags,
-                f"Lean proof obligation failed in {', '.join(matched)}",
-            )
-        return (
-            STATUS_KILLED,
-            diags,
-            f"Lean proof obligation failed in {', '.join(failed_thms)}",
-        )
-
-    # Fallback when called without source declarations (unit tests without text):
-    # only accept unambiguous proof failure messages, never raw type mismatches
-    # on unknown declarations.
-    proof_msgs = (
-        "unsolved goals",
-        "omega could not prove",
-        "tactic '",
-        "not a definitional equality",
-        "failed to synthesize",
-    )
-    for d in err_diags:
-        low = d["message"].lower()
-        if any(tok in low for tok in proof_msgs):
-            return STATUS_KILLED, diags, f"line {d['line']}: {d['message']}"
-    first = err_diags[0]
-    return (
-        STATUS_INVALID,
-        diags,
-        f"unscoped Lean error (cannot confirm proof-only failure): {first['message']}",
-    )
+    # With warningAsError, Lean preserves linter.* kinds. Keep them in the
+    # report, but require an independent error in an actual proof body.
+    failures = [d for d in errors if not d["lint"]]
+    if not failures:
+        return STATUS_INVALID, diags, "Lean strict check failed only on linter warnings"
+    names = list(dict.fromkeys(d["decl_name"] for d in failures))
+    if set(names) - set(expected_theorems):
+        return STATUS_INVALID, diags, f"Lean failures outside expected_theorems: {names}"
+    for d in failures:
+        msg = d["message"]
+        # An rfl failure can report both the entire declaration and the
+        # failing term. The declaration-wide message alone proves nothing.
+        if (not d["in_proof"] and msg.lower().startswith("not a definitional equality")
+                and any(x["in_proof"] and x["decl_name"] == d["decl_name"] for x in failures)):
+            continue
+        if (not d["in_proof"] or LEAN_SYNTAX_RE.search(msg)
+                or not LEAN_PROOF_RE.match(msg)):
+            return STATUS_INVALID, diags, f"unconfirmed Lean proof failure at {d['line']}: {msg}"
+    return STATUS_KILLED, diags, f"Lean proof obligation failed in {', '.join(names)}"
 
 
 # ---------------------------------------------------------------------------
@@ -2292,22 +2177,22 @@ def _build_ert_driver_elisp(
     probe_wrap_open = ""
     probe_wrap_close = ""
     if reach_symbol:
-        cond_form = reach_expr if reach_expr else "t"
+        cond_form = reach_expr or "nil"
         probe_setup = (
-            f"(let* ((fv8-reach-count 0) "
+            f"(let* ((fv8-reach-count 0) (fv8-entry-count 0) "
             f"(fv8-reach-ok (fboundp '{reach_symbol})) "
             f"(fv8-orig (and fv8-reach-ok (symbol-function '{reach_symbol})))) "
         )
         probe_wrap_open = (
             f"(if fv8-reach-ok "
             f"(cl-letf (((symbol-function '{reach_symbol}) "
-            f"(lambda (&rest args) "
+            f"(lambda (&rest args) (setq fv8-entry-count (1+ fv8-entry-count)) "
             f"(when {cond_form} (setq fv8-reach-count (1+ fv8-reach-count))) "
             f"(apply fv8-orig args)))) "
         )
         probe_wrap_close = ") nil)"
     else:
-        probe_setup = "(let ((fv8-reach-count nil) (fv8-reach-ok nil)) "
+        probe_setup = "(let ((fv8-reach-count nil) (fv8-entry-count nil) (fv8-reach-ok nil)) "
         probe_wrap_open = ""
         probe_wrap_close = ""
 
@@ -2327,7 +2212,7 @@ def _build_ert_driver_elisp(
         "(bt (and (ert-test-failed-p res) (ert-test-failed-backtrace res))) "
         "(bt-syms (delq nil (mapcar (lambda (fr) "
         "(let ((fn (backtrace-frame-fun fr))) "
-        "(when (symbolp fn) (symbol-name fn)))) (seq-take bt 16))))) "
+        "(when (symbolp fn) (symbol-name fn)))) (seq-take bt 32))))) "
         "(push (list (cons 'name (symbol-name (ert-test-name tst))) "
         "(cons 'type (symbol-name (type-of res))) "
         "(cons 'expected (if (ert-test-result-expected-p tst res) t :json-false)) "
@@ -2338,7 +2223,7 @@ def _build_ert_driver_elisp(
         "(cons 'bt (vconcat bt-syms))) recs)))) "
         "(let ((payload (list (cons 'records (vconcat (nreverse recs))) "
         "(cons 'reach_ok (if fv8-reach-ok t :json-false)) "
-        "(cons 'reach_count fv8-reach-count))) "
+        "(cons 'entry_count fv8-entry-count) (cons 'reach_count fv8-reach-count))) "
         "(coding-system-for-write 'utf-8-unix)) "
         f"(with-temp-file \"{rep_esc}\" (insert (json-encode payload)))) "
         "(kill-emacs (if (and stats (zerop (ert-stats-completed-unexpected stats))) 0 1)))))"
@@ -2389,18 +2274,17 @@ def _run_ert_structured(
     payload: dict[str, Any] | None = None
     if report_path.is_file():
         try:
-            payload = json.loads(
-                report_path.read_text(encoding="utf-8", errors="replace")
-            )
+            payload = json.loads(report_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             payload = None
     return rc, out, err, to, oserr, payload
 
 
-def _build_repro_cmd(
-    mut_id: str, mode: str, kind: str, emacs: str | None, lean: str | None
-) -> str:
-    parts = ["python", "-B", "test/fv_mutations.py", "--id", mut_id]
+def _repro_argv(
+    mut_id: str, mode: str, kind: str, emacs: str | None, lean: str | None,
+    timeout: int, skip_baseline: bool,
+) -> list[str]:
+    parts = [sys.executable, "-B", "test/fv_mutations.py", "--id", mut_id]
     if kind == "lean":
         parts.append("--lean-only")
         if lean:
@@ -2409,7 +2293,132 @@ def _build_repro_cmd(
         parts.extend(["--mode", mode])
         if emacs:
             parts.extend(["--emacs", emacs])
-    return " ".join(shlex.quote(p) for p in parts)
+    parts.extend(["--timeout", str(timeout)])
+    if skip_baseline:
+        parts.append("--skip-baseline")
+    return parts
+
+
+def _build_repro_cmd(
+    mut_id: str, mode: str, kind: str, emacs: str | None, lean: str | None,
+    timeout: int = 60, skip_baseline: bool = False,
+) -> str:
+    return shlex.join(_repro_argv(mut_id, mode, kind, emacs, lean, timeout, skip_baseline))
+
+
+def _failure_records(records: Any) -> list[dict[str, Any]]:
+    if not isinstance(records, list):
+        return []
+    return [r for r in records if isinstance(r, dict) and r.get("expected") is not True]
+
+
+def _probe_elisp_reach(
+    row: MutationResult, m: Mutation, emacs: str, cwd: Path, timeout: int
+) -> None:
+    """Keep function calls distinct from evidence for a particular branch."""
+    rc, out, err, timed_out, failure, data = _run_ert_structured(
+        emacs, cwd, m.suites, m.selector, "el", timeout, m.symbol, m.reach_expr
+    )
+    row.stage_exit_codes["reach_probe"] = rc
+    payload = data if isinstance(data, dict) else {}
+    records = payload.get("records")
+    row.probe_diagnostics = _failure_records(records)
+    entries, hits = payload.get("entry_count"), payload.get("reach_count")
+    problem = failure or _validate_ert(rc, out, err, records, set(row.executed_tests))
+    if timed_out:
+        row.status = STATUS_TIMEOUT
+        row.reach_detail = "reachability probe timed out"
+    elif problem or rc != 0:
+        row.status = STATUS_INFRA
+        row.reach_detail = f"reachability probe failed: {problem or 'unexpected ERT failure'}"
+    elif (
+        payload.get("reach_ok") is not True or type(entries) is not int
+        or type(hits) is not int or not 0 <= hits <= entries
+        or (not m.reach_expr and hits)
+    ):
+        row.status = STATUS_INFRA
+        row.reach_detail = "missing or inconsistent probe counters"
+    else:
+        row.entry_count = entries
+        if not m.reach_expr:
+            row.reach_detail = f"{entries} source calls; no branch predicate"
+        else:
+            row.reached, row.reach_count = hits > 0, hits
+            row.reach_detail = f"{hits}/{entries} source calls matching {m.reach_expr}"
+            if not hits:
+                row.status = STATUS_UNREACHED
+            elif m.expected_status == STATUS_EQUIVALENT:
+                row.status = STATUS_EQUIVALENT
+    row.detail = row.reach_detail
+
+
+def _run_elisp_case(
+    root: Path, base: Path, emacs: str, m: Mutation, mode: str,
+    timeout: int, base_names: set[str] | None, repro: str,
+) -> MutationResult:
+    """Execute one isolated edit, preserving stage results on early exits."""
+    row = MutationResult(
+        id=m.id, stage=m.stage, category=m.category, kind=m.kind, mode=mode,
+        file=m.file, symbol=m.symbol, property=m.property, summary=m.summary,
+        status=STATUS_INVALID, expected_status=m.expected_status, rationale=m.rationale,
+        expected_tests=list(m.expected_tests), expected_theorems=[],
+        executed_tests=[], failed_tests=[], test_diagnostics=[], lean_diagnostics=[],
+        stage_exit_codes={}, exit_code=None, duration_sec=0.0, reached="unknown",
+        reach_count=None, reach_detail="unprobed", detail="", repro=repro,
+    )
+    target = root / m.file
+    if not target.is_file():
+        row.detail = f"target file missing: {m.file}"
+        return row
+    patched, problem = apply_scoped_patch(
+        target.read_text(encoding="utf-8"), m.before, m.after, m.kind, m.symbol
+    )
+    if patched is None:
+        row.detail = problem
+        return row
+    target.write_text(patched, encoding="utf-8", newline="\n")
+    if mode == "elc":
+        deps = [m.file]
+        if m.file == "djot.el":
+            deps.extend(["djot-html.el", "djot-incremental.el"])
+        deps.extend(SOURCE_HASH_DEPS.get(m.file, ()))
+        deps.extend(m.suites)
+        ok, expired, rc, log, error = _byte_compile(
+            emacs, root, list(dict.fromkeys(deps)), timeout
+        )
+        row.stage_exit_codes["byte_compile"] = row.exit_code = rc
+        if not ok:
+            if expired:
+                row.status, row.detail = STATUS_TIMEOUT, "strict byte-compilation timed out"
+            elif error:
+                row.status, row.detail = STATUS_INFRA, error
+            else:
+                row.detail = f"strict byte-compile failed: {log[:600]}"
+            return row
+        if _file_sha256(target.with_suffix(".elc")) == _file_sha256(base / (m.file + "c")):
+            row.detail = "compiled bytecode identical to baseline"
+            return row
+
+    rc, out, err, timed_out, error, data = _run_ert_structured(
+        emacs, root, m.suites, m.selector, mode, timeout
+    )
+    row.stage_exit_codes["ert"] = row.exit_code = rc
+    if error:
+        row.status, row.detail = STATUS_INFRA, error
+        return row
+    records = data.get("records") if isinstance(data, dict) else None
+    row.test_diagnostics = _failure_records(records)
+    row.status, row.executed_tests, row.failed_tests, row.detail = classify_elisp_structured(
+        rc, out, err, timed_out, True, False, True if mode == "elc" else None, records,
+        expected_tests=m.expected_tests, expected_status=m.expected_status,
+        rationale=m.rationale, baseline_names=base_names,
+    )
+    if row.status == STATUS_KILLED:
+        row.reached = True
+        row.reach_detail = "inferred from expected property failure; no direct counter"
+    elif row.status == STATUS_SURVIVED:
+        _probe_elisp_reach(row, m, emacs, root, timeout)
+    return row
 
 
 def run_elisp_mutations(
@@ -2421,332 +2430,76 @@ def run_elisp_mutations(
     skip_baseline: bool = False,
     explicit_emacs: str | None = None,
 ) -> tuple[list[MutationResult], dict[str, Any], str | None]:
-    """Run Elisp mutations in isolated temp copies with baseline verification."""
+    """Validate every selected control before starting any mutations."""
     results: list[MutationResult] = []
-    baseline_info: dict[str, Any] = {
-        "checked": not skip_baseline,
-        "status": "skipped" if skip_baseline else "pending",
-        "checks": [],
+    info: dict[str, Any] = {
+        "checked": False, "status": "skipped" if skip_baseline else "pending", "checks": []
     }
     if not mutations:
-        baseline_info["status"] = "not_needed"
-        return results, baseline_info, None
-
-    with tempfile.TemporaryDirectory(prefix="djot-fv8-base-") as base_tmp:
-        base_dir = Path(base_tmp)
-        _copy_elisp_workspace(root, base_dir)
-
-        need_elc = "elc" in modes
-        base_hashes: dict[str, str] = {}
-        if need_elc:
-            t_bc = time.monotonic()
-            compile_list = list(CORE_EL[:3]) + list(FV_TESTS_EL)
-            ok, c_to, c_rc, log, oserr = _byte_compile(
-                emacs, base_dir, compile_list, timeout
+        info["status"] = "not_needed"
+        return [], info, None
+    controls: dict[tuple[tuple[str, ...], str, str], set[str]] = {}
+    with tempfile.TemporaryDirectory(prefix="djot-fv8-base-") as tmp:
+        base = Path(tmp)
+        _copy_elisp_workspace(root, base)
+        if "elc" in modes:
+            start = time.monotonic()
+            ok, expired, rc, log, error = _byte_compile(
+                emacs, base, [*CORE_EL[:3], *FV_TESTS_EL], timeout
             )
-            baseline_info["byte_compile"] = {
-                "ok": ok,
-                "timed_out": c_to,
-                "exit_code": c_rc,
-                "duration_sec": round(time.monotonic() - t_bc, 3),
+            info["byte_compile"] = {
+                "ok": ok, "timed_out": expired, "exit_code": rc,
+                "duration_sec": round(time.monotonic() - start, 3),
             }
-            if oserr:
-                baseline_info["status"] = STATUS_INFRA
-                return [], baseline_info, f"Baseline byte-compile launch error: {oserr}"
-            if c_to:
-                baseline_info["status"] = STATUS_TIMEOUT
-                return [], baseline_info, "Baseline strict byte-compile timed out"
             if not ok:
-                baseline_info["status"] = STATUS_INFRA
-                return (
-                    [],
-                    baseline_info,
-                    f"Baseline strict byte-compile failed (rc={c_rc}): {log[:400]}",
-                )
-            for rel in CORE_EL[:3]:
-                base_hashes[rel] = _file_sha256(base_dir / (rel + "c"))
+                info["status"] = STATUS_TIMEOUT if expired else STATUS_INFRA
+                reason = "timed out" if expired else error or log[:600]
+                return [], info, f"Baseline strict byte-compilation failed: {reason}"
 
         if not skip_baseline:
-            seen_checks: set[tuple[tuple[str, ...], str, str]] = set()
             for m in mutations:
                 for mode in modes:
                     key = (m.suites, m.selector, mode)
-                    if key in seen_checks:
+                    if key in controls:
                         continue
-                    seen_checks.add(key)
-                    t_b = time.monotonic()
-                    rc, out, err, to, oserr, payload = _run_ert_structured(
-                        emacs, base_dir, m.suites, m.selector, mode, timeout
+                    start = time.monotonic()
+                    rc, out, err, expired, error, data = _run_ert_structured(
+                        emacs, base, m.suites, m.selector, mode, timeout
                     )
-                    recs = payload.get("records") if isinstance(payload, dict) else None
-                    chk = {
-                        "mode": mode,
-                        "selector": m.selector,
-                        "exit_code": rc,
-                        "timed_out": to,
-                        "tests": len(recs) if isinstance(recs, list) else 0,
-                        "duration_sec": round(time.monotonic() - t_b, 3),
+                    records = data.get("records") if isinstance(data, dict) else None
+                    problem = error or _validate_ert(rc, out, err, records)
+                    check = {
+                        "mode": mode, "selector": m.selector, "suites": m.suites,
+                        "exit_code": rc, "timed_out": expired,
+                        "duration_sec": round(time.monotonic() - start, 3),
+                        "tests": len(records) if isinstance(records, list) else 0,
+                        "failures": _failure_records(records),
                     }
-                    baseline_info["checks"].append(chk)
-                    if oserr:
-                        baseline_info["status"] = STATUS_INFRA
-                        return [], baseline_info, f"Baseline launch error: {oserr}"
-                    if to:
-                        baseline_info["status"] = STATUS_TIMEOUT
-                        return (
-                            [],
-                            baseline_info,
-                            f"Baseline timed out ({mode}, {m.selector})",
-                        )
-                    if rc != 0 or not isinstance(recs, list) or len(recs) == 0:
-                        baseline_info["status"] = STATUS_INFRA
-                        return (
-                            [],
-                            baseline_info,
-                            (
-                                f"Baseline failed ({mode}, {m.selector}): "
-                                f"rc={rc} tests={len(recs) if isinstance(recs, list) else 'missing'} "
-                                f"tail={(out + err)[-300:]}"
-                            ),
-                        )
-                    if any(
-                        not r.get("expected") or r.get("type") == "ert-test-skipped"
-                        for r in recs
-                    ):
-                        baseline_info["status"] = STATUS_INFRA
-                        return (
-                            [],
-                            baseline_info,
-                            f"Baseline had unexpected/skipped tests ({mode}, {m.selector})",
-                        )
-            baseline_info["status"] = "passed"
+                    info["checks"].append(check)
+                    if expired or problem or rc != 0:
+                        info["status"] = STATUS_TIMEOUT if expired else STATUS_INFRA
+                        why = "timed out" if expired else problem or (out + err)[-400:]
+                        return [], info, f"Baseline failed ({mode}, {m.selector}): {why}"
+                    names = {r["name"] for r in records}
+                    controls[key] = names
+                    check["executed_tests"] = sorted(names)
+            info.update(checked=True, status="passed")
 
         for m in mutations:
             for mode in modes:
-                t0 = time.monotonic()
-                repro = _build_repro_cmd(m.id, mode, m.kind, explicit_emacs, None)
-                stage_codes: dict[str, int | None] = {}
-                with tempfile.TemporaryDirectory(prefix=f"djot-fv8-{m.id}-") as mtmp:
-                    mdir = Path(mtmp)
-                    shutil.copytree(base_dir, mdir, dirs_exist_ok=True)
-                    target = mdir / m.file
-                    if not target.is_file():
-                        results.append(
-                            MutationResult(
-                                m.id, m.stage, m.category, m.kind, mode,
-                                m.file, m.symbol, m.property, m.summary,
-                                STATUS_INVALID, m.expected_status, m.rationale,
-                                list(m.expected_tests), [], [], [], [], [],
-                                stage_codes, None, round(time.monotonic() - t0, 3),
-                                "unknown", None, "target file missing",
-                                f"target file missing: {m.file}", repro,
-                            )
-                        )
-                        continue
-                    orig_text = target.read_text(encoding="utf-8")
-                    patched, err_msg = apply_scoped_patch(
-                        orig_text, m.before, m.after, m.kind, m.symbol
+                start = time.monotonic()
+                repro = _build_repro_cmd(m.id, mode, m.kind, explicit_emacs or emacs, None,
+                                         timeout, skip_baseline)
+                with tempfile.TemporaryDirectory(prefix=f"djot-fv8-{m.id}-") as td:
+                    work = Path(td)
+                    shutil.copytree(base, work, dirs_exist_ok=True)
+                    row = _run_elisp_case(
+                        work, base, emacs, m, mode, timeout,
+                        controls.get((m.suites, m.selector, mode)), repro,
                     )
-                    if patched is None:
-                        results.append(
-                            MutationResult(
-                                m.id, m.stage, m.category, m.kind, mode,
-                                m.file, m.symbol, m.property, m.summary,
-                                STATUS_INVALID, m.expected_status, m.rationale,
-                                list(m.expected_tests), [], [], [], [], [],
-                                stage_codes, None, round(time.monotonic() - t0, 3),
-                                "unknown", None, "patch did not apply",
-                                err_msg, repro,
-                            )
-                        )
-                        continue
-                    target.write_text(patched, encoding="utf-8", newline="\n")
-
-                    compile_ok = True
-                    compile_to = False
-                    bytecode_changed: bool | None = None
-                    if mode == "elc":
-                        to_compile = [m.file]
-                        if m.file == "djot.el":
-                            to_compile.extend(["djot-html.el", "djot-incremental.el"])
-                        for dep in SOURCE_HASH_DEPS.get(m.file, ()):
-                            if dep not in to_compile:
-                                to_compile.append(dep)
-                        for s in m.suites:
-                            if s not in to_compile:
-                                to_compile.append(s)
-                        compile_ok, compile_to, c_rc, clog, c_oserr = _byte_compile(
-                            emacs, mdir, to_compile, timeout
-                        )
-                        stage_codes["byte_compile"] = c_rc
-                        if c_oserr:
-                            results.append(
-                                MutationResult(
-                                    m.id, m.stage, m.category, m.kind, mode,
-                                    m.file, m.symbol, m.property, m.summary,
-                                    STATUS_INFRA, m.expected_status, m.rationale,
-                                    list(m.expected_tests), [], [], [], [], [],
-                                    stage_codes, None, round(time.monotonic() - t0, 3),
-                                    "unknown", None, "compile launch error",
-                                    c_oserr, repro,
-                                )
-                            )
-                            continue
-                        if compile_to:
-                            results.append(
-                                MutationResult(
-                                    m.id, m.stage, m.category, m.kind, mode,
-                                    m.file, m.symbol, m.property, m.summary,
-                                    STATUS_TIMEOUT, m.expected_status, m.rationale,
-                                    list(m.expected_tests), [], [], [], [], [],
-                                    stage_codes, None, round(time.monotonic() - t0, 3),
-                                    "unknown", None, "byte-compile timed out",
-                                    "strict byte-compilation timed out", repro,
-                                )
-                            )
-                            continue
-                        if not compile_ok:
-                            results.append(
-                                MutationResult(
-                                    m.id, m.stage, m.category, m.kind, mode,
-                                    m.file, m.symbol, m.property, m.summary,
-                                    STATUS_INVALID, m.expected_status, m.rationale,
-                                    list(m.expected_tests), [], [], [], [], [],
-                                    stage_codes, c_rc, round(time.monotonic() - t0, 3),
-                                    "unknown", None, "strict byte-compile failed",
-                                    f"strict byte-compile failed: {clog[:260]}", repro,
-                                )
-                            )
-                            continue
-                        new_hash = _file_sha256(mdir / (m.file + "c"))
-                        bytecode_changed = new_hash != base_hashes.get(m.file)
-                        if not bytecode_changed:
-                            results.append(
-                                MutationResult(
-                                    m.id, m.stage, m.category, m.kind, mode,
-                                    m.file, m.symbol, m.property, m.summary,
-                                    STATUS_INVALID, m.expected_status, m.rationale,
-                                    list(m.expected_tests), [], [], [], [], [],
-                                    stage_codes, c_rc, round(time.monotonic() - t0, 3),
-                                    "unknown", None, "bytecode unchanged",
-                                    "compiled bytecode identical to baseline", repro,
-                                )
-                            )
-                            continue
-
-                    rc, out, err, timed_out, oserr, payload = _run_ert_structured(
-                        emacs, mdir, m.suites, m.selector, mode, timeout
-                    )
-                    stage_codes["ert"] = rc
-                    if oserr:
-                        results.append(
-                            MutationResult(
-                                m.id, m.stage, m.category, m.kind, mode,
-                                m.file, m.symbol, m.property, m.summary,
-                                STATUS_INFRA, m.expected_status, m.rationale,
-                                list(m.expected_tests), [], [], [], [], [],
-                                stage_codes, None, round(time.monotonic() - t0, 3),
-                                "unknown", None, "ERT launch error", oserr, repro,
-                            )
-                        )
-                        continue
-
-                    recs = payload.get("records") if isinstance(payload, dict) else None
-                    # Probe runtime target reachability whenever all tests pass
-                    # or when Equivalence is claimed, using source mode so
-                    # defsubst/cl-letf interception observes the real calls.
-                    reached: bool | str = "unknown"
-                    reach_count: int | None = None
-                    reach_detail = "unprobed"
-                    all_passed = (
-                        not timed_out
-                        and rc == 0
-                        and isinstance(recs, list)
-                        and len(recs) > 0
-                        and all(r.get("expected") for r in recs)
-                    )
-                    if all_passed or m.expected_status == STATUS_EQUIVALENT:
-                        p_rc, _, _, p_to, p_oserr, p_pay = _run_ert_structured(
-                            emacs,
-                            mdir,
-                            m.suites,
-                            m.selector,
-                            "el",
-                            timeout,
-                            reach_symbol=m.symbol,
-                            reach_expr=m.reach_expr,
-                        )
-                        stage_codes["reach_probe"] = p_rc
-                        if (
-                            not p_to
-                            and not p_oserr
-                            and isinstance(p_pay, dict)
-                            and p_pay.get("reach_ok") is True
-                            and isinstance(p_pay.get("reach_count"), int)
-                        ):
-                            reach_count = p_pay["reach_count"]
-                            reached = reach_count > 0
-                            expr_note = (
-                                f" matching {m.reach_expr}" if m.reach_expr else ""
-                            )
-                            reach_detail = (
-                                f"source probe on {m.symbol}{expr_note}: "
-                                f"{reach_count} hit(s)"
-                            )
-                        else:
-                            reached = "unknown"
-                            reach_detail = (
-                                f"reachability probe inconclusive (rc={p_rc}, to={p_to})"
-                            )
-
-                    status, executed, failed, detail = classify_elisp_structured(
-                        rc,
-                        out,
-                        err,
-                        timed_out,
-                        compile_ok,
-                        compile_to,
-                        bytecode_changed,
-                        recs if isinstance(recs, list) else None,
-                        expected_tests=m.expected_tests,
-                        expected_status=m.expected_status,
-                        rationale=m.rationale,
-                        reached=reached,
-                    )
-                    if status == STATUS_KILLED and reached == "unknown":
-                        reached = True
-                        reach_detail = "confirmed via expected property failure"
-
-                    test_diags = (
-                        [
-                            {
-                                "name": r.get("name"),
-                                "type": r.get("type"),
-                                "expected": r.get("expected"),
-                                "cond_sym": r.get("cond_sym"),
-                                "cond_data": r.get("cond_data"),
-                                "bt_top": (r.get("bt") or [])[:5],
-                            }
-                            for r in recs
-                            if not r.get("expected")
-                            or r.get("type") == "ert-test-skipped"
-                        ]
-                        if isinstance(recs, list)
-                        else []
-                    )
-
-                    results.append(
-                        MutationResult(
-                            m.id, m.stage, m.category, m.kind, mode,
-                            m.file, m.symbol, m.property, m.summary,
-                            status, m.expected_status, m.rationale,
-                            list(m.expected_tests), [], executed, failed,
-                            test_diags, [], stage_codes, rc,
-                            round(time.monotonic() - t0, 3),
-                            reached, reach_count, reach_detail, detail, repro,
-                        )
-                    )
-    return results, baseline_info, None
+                row.duration_sec = round(time.monotonic() - start, 3)
+                results.append(row)
+    return results, info, None
 
 
 def run_lean_mutations(
@@ -2760,7 +2513,7 @@ def run_lean_mutations(
     """Run Lean 4 mutations in isolated temp copies with baseline check."""
     results: list[MutationResult] = []
     baseline_info: dict[str, Any] = {
-        "checked": not skip_baseline,
+        "checked": False,
         "status": "skipped" if skip_baseline else "pending",
         "files": [],
     }
@@ -2801,11 +2554,13 @@ def run_lean_mutations(
                     baseline_info,
                     f"Lean baseline failed for {rel} (rc={rc}): {(out + err)[:300]}",
                 )
-        baseline_info["status"] = "passed"
+        baseline_info.update(checked=True, status="passed")
 
     for m in mutations:
         t0 = time.monotonic()
-        repro = _build_repro_cmd(m.id, "lean", m.kind, None, explicit_lean)
+        repro = _build_repro_cmd(
+            m.id, "lean", m.kind, None, explicit_lean or lean_exe, timeout, skip_baseline
+        )
         src_path = root / m.file
         if not src_path.is_file():
             results.append(
@@ -2840,7 +2595,7 @@ def run_lean_mutations(
             tmp_file = Path(ltmp) / Path(m.file).name
             tmp_file.write_text(patched, encoding="utf-8", newline="\n")
             rc, out, err, to, oserr = _run_subprocess_safe(
-                [lean_exe, "-DwarningAsError=true", str(tmp_file)],
+                [lean_exe, "--json", "-DwarningAsError=true", str(tmp_file)],
                 Path(ltmp),
                 timeout,
             )
@@ -2853,6 +2608,7 @@ def run_lean_mutations(
                     err,
                     to,
                     patched_source=patched,
+                    expected_path=tmp_file,
                     expected_theorems=m.expected_theorems,
                     expected_status=m.expected_status,
                     rationale=m.rationale,
@@ -2861,7 +2617,7 @@ def run_lean_mutations(
             dict.fromkeys(
                 d["decl_name"]
                 for d in ldiags
-                if d.get("severity") == "error" and d.get("decl_kind") == "proof"
+                if d["severity"] == "error" and not d["lint"] and d["in_proof"]
             )
         )
         reached: bool | str = (
@@ -2947,7 +2703,7 @@ def format_summary(results: list[MutationResult], auditable: bool = True) -> str
     counts = Counter(r.status for r in results)
     lines: list[str] = []
     if not auditable:
-        lines.append("WARNING: --skip-baseline was set; run is NOT auditable.")
+        lines.append("WARNING: run is NOT auditable (skipped control or incomplete evidence).")
     lines.extend(
         [
             f"{'ID':8s} {'Stage':5s} {'Mode':4s} {'Status':12s} {'Reach':7s} {'Time':6s} Summary / Detail",
@@ -2986,9 +2742,12 @@ def _write_json_report(
 
 
 def _source_hashes(root: Path, mutations: list[Mutation]) -> dict[str, str]:
-    files = sorted({m.file for m in mutations} | set(CORE_EL))
+    files = {m.file for m in mutations}
+    files.update(("test/fv_mutations.py", "test/fv_elisp_scope.py", "test/corpus/check.py"))
+    if any(m.kind == "elisp" for m in mutations):
+        files.update(CORE_EL + FV_TESTS_EL)
     out: dict[str, str] = {}
-    for rel in files:
+    for rel in sorted(files):
         p = root / rel
         if p.is_file():
             out[rel] = _file_sha256(p)
@@ -3037,112 +2796,90 @@ def main(argv: list[str] | None = None) -> int:
         include_lean=args.include_lean,
         lean_only=args.lean_only,
     )
-    if unknown:
-        print(
-            f"{STATUS_INFRA}: unknown filter item(s): {', '.join(unknown)}",
-            file=sys.stderr,
-        )
-        return 2
-    if not selected:
-        print("No mutations matched the given filters.", file=sys.stderr)
-        return 2
-
     elisp_muts = [m for m in selected if m.kind == "elisp"]
     lean_muts = [m for m in selected if m.kind == "lean"]
     modes = ("el", "elc") if args.mode == "both" else (args.mode,)
-    auditable = not args.skip_baseline
+    results: list[MutationResult] = []
+    baseline: dict[str, Any] = {}
+    tools = {"python": platform.python_version()}
+    paths = {"python": sys.executable}
+    snapshot = _source_hashes(ROOT, selected)
+    planned = len(elisp_muts) * len(modes) + len(lean_muts)
 
-    report_meta: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "git_head": _git_head(ROOT),
-        "auditable": auditable,
-        "baseline_checked": not args.skip_baseline,
-        "timeout_sec": args.timeout,
-        "timeout_scope": "per subprocess (byte-compile, ERT, reachability probe, Lean)",
-        "selector_args": {
-            "id": args.id,
-            "stage": args.stage,
-            "category": args.category,
-            "mode": args.mode,
-            "include_lean": args.include_lean,
-            "lean_only": args.lean_only,
-        },
-        "tools": {"python": platform.python_version()},
-        "source_hashes": _source_hashes(ROOT, selected),
-        "baseline": {},
-    }
-
-    def fail_infra(msg: str, err_status: str = STATUS_INFRA) -> int:
-        print(f"{err_status}: {msg}", file=sys.stderr)
+    def finish(error: str | None = None) -> int:
+        counts = Counter(r.status for r in results)
+        if error:
+            print(f"{STATUS_INFRA}: {error}", file=sys.stderr)
+        if error or counts[STATUS_INFRA]:
+            code = 2
+        else:
+            code = int(any(s not in (STATUS_KILLED, STATUS_EQUIVALENT) for s in counts))
+        checked = bool(selected) and not args.skip_baseline and all(
+            baseline.get(m.kind, {}).get("status") == "passed" for m in selected
+        )
+        auditable = checked and code != 2 and planned == len(results)
+        if results:
+            print(format_summary(results, auditable=auditable))
         if args.json:
+            rows = []
+            for row in results:
+                cmd = _repro_argv(row.id, row.mode, row.kind, paths.get("emacs"),
+                                  paths.get("lean"), args.timeout, args.skip_baseline)
+                rows.append({**asdict(row), "repro_argv": cmd})
             payload = {
-                **report_meta,
-                "status": err_status,
-                "error": msg,
-                "total": 0,
-                "counts": {err_status: 1},
-                "results": [],
+                "schema_version": SCHEMA_VERSION, "git_head": _git_head(ROOT),
+                "auditable": auditable, "baseline_requested": not args.skip_baseline,
+                "baseline_checked": checked, "baseline": baseline,
+                "timeout_sec": args.timeout,
+                "timeout_scope": "per subprocess (byte-compile, ERT, reachability probe, Lean)",
+                "selector_args": {k: v for k, v in vars(args).items() if k != "json"},
+                "tools": tools, "tool_paths": paths, "source_hashes": snapshot,
+                "specifications": {m.id: asdict(m) for m in selected},
+                "status": STATUS_INFRA if code == 2 else ("failed" if code else "passed"),
+                "error": error, "exit_code": code, "planned": planned,
+                "total": len(results), "counts": dict(counts), "results": rows,
             }
             _write_json_report(args.json, payload)
-        return 2
+        return code
 
-    all_results: list[MutationResult] = []
+    if unknown:
+        return finish(f"unknown filter item(s): {', '.join(unknown)}")
+    if not selected:
+        return finish("No mutations matched the given filters.")
+    if args.timeout <= 0:
+        return finish("--timeout must be positive")
     if elisp_muts:
-        emacs, em_err = resolve_emacs_safe(args.emacs)
-        if em_err or not emacs:
-            return fail_infra(em_err or "Emacs executable not found")
-        report_meta["tools"]["emacs"] = _probe_tool_version(emacs) or emacs
-        res, binfo, err = run_elisp_mutations(
-            ROOT,
-            emacs,
-            elisp_muts,
-            modes,
-            args.timeout,
-            args.skip_baseline,
-            explicit_emacs=args.emacs,
+        emacs, problem = resolve_emacs_safe(args.emacs)
+        if problem or not emacs:
+            return finish(problem or "Emacs executable not found")
+        paths["emacs"] = str(Path(emacs).resolve())
+        tools["emacs"] = _probe_tool_version(paths["emacs"]) or "unknown"
+        rows, info, error = run_elisp_mutations(
+            ROOT, paths["emacs"], elisp_muts, modes, args.timeout, args.skip_baseline
         )
-        report_meta["baseline"]["elisp"] = binfo
-        if err:
-            return fail_infra(err, binfo.get("status", STATUS_INFRA))
-        all_results.extend(res)
-
+        baseline["elisp"] = info
+        results.extend(rows)
+        if error:
+            return finish(error)
     if lean_muts:
-        lean_exe = find_lean(args.lean)
-        if not lean_exe:
-            return fail_infra("Lean executable not found (pass --lean)")
-        report_meta["tools"]["lean"] = _probe_tool_version(lean_exe) or lean_exe
-        res, binfo, err = run_lean_mutations(
-            ROOT,
-            lean_exe,
-            lean_muts,
-            args.timeout,
-            args.skip_baseline,
-            explicit_lean=args.lean,
+        lean = find_lean(args.lean)
+        if not lean:
+            return finish("Lean executable not found (pass --lean)")
+        paths["lean"] = str(Path(lean).resolve())
+        tools["lean"] = _probe_tool_version(paths["lean"]) or "unknown"
+        rows, info, error = run_lean_mutations(
+            ROOT, paths["lean"], lean_muts, args.timeout, args.skip_baseline,
+            explicit_lean=paths["lean"],
         )
-        report_meta["baseline"]["lean"] = binfo
-        if err:
-            return fail_infra(err, binfo.get("status", STATUS_INFRA))
-        all_results.extend(res)
-
-    print(format_summary(all_results, auditable=auditable))
-    counts = dict(Counter(r.status for r in all_results))
-    if args.json:
-        payload = {
-            **report_meta,
-            "total": len(all_results),
-            "counts": counts,
-            "results": [asdict(r) for r in all_results],
-        }
-        _write_json_report(args.json, payload)
-
-    bad = [
-        r
-        for r in all_results
-        if r.status not in (STATUS_KILLED, STATUS_EQUIVALENT)
-    ]
-    if any(r.status == STATUS_INFRA for r in bad):
-        return 2
-    return 1 if bad else 0
+        baseline["lean"] = info
+        results.extend(rows)
+        if error:
+            return finish(error)
+    if len(results) != planned:
+        return finish("incomplete result set")
+    if snapshot != _source_hashes(ROOT, selected):
+        return finish("input files changed during the run")
+    return finish()
 
 
 if __name__ == "__main__":

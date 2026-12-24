@@ -36,9 +36,10 @@
 (defun djot-fv--text-assert-same (tag input got want)
   "Signal an error when GOT differs from WANT for TAG on INPUT."
   (unless (djot-fv--text-same-p got want)
-    (error "FV3 %s input=%S want=(%S bytes=%d mb=%S) got=(%S bytes=%d mb=%S)"
-           tag input want (string-bytes want) (multibyte-string-p want)
-           got (string-bytes got) (multibyte-string-p got))))
+    (djot-fv-fail
+     "FV3 %s input=%S want=(%S bytes=%d mb=%S) got=(%S bytes=%d mb=%S)"
+     tag input want (string-bytes want) (multibyte-string-p want)
+     got (string-bytes got) (multibyte-string-p got))))
 
 (defun djot-fv--text-words (alphabet limit visit)
   "Call VISIT on every list of up to LIMIT elements drawn from ALPHABET."
@@ -194,15 +195,17 @@ Update COUNTS vector [STRINGS INTERVALS FAST-STR SLOW-VEC WHOLE-REUSE]."
     (if single
         (progn
           (unless (and (stringp chars) (eq chars s))
-            (error "FV3 text-chars expected eq string for %S, got %S" s chars))
+            (djot-fv-fail
+             "FV3 text-chars expected eq string for %S, got %S" s chars))
           (aset counts 2 (1+ (aref counts 2))))
       (unless (and (vectorp chars) (= (length chars) n))
-        (error "FV3 text-chars expected vector len %d for %S, got %S"
-               n s chars))
+        (djot-fv-fail
+         "FV3 text-chars expected vector len %d for %S, got %S"
+         n s chars))
       (aset counts 3 (1+ (aref counts 3))))
     (dotimes (i n)
       (unless (= (aref chars i) (aref s i))
-        (error "FV3 text-chars mismatch at %d in %S" i s)))
+        (djot-fv-fail "FV3 text-chars mismatch at %d in %S" i s)))
     (dotimes (beg (1+ n))
       (dotimes (span (1+ (- n beg)))
         (let* ((end (+ beg span))
@@ -216,7 +219,8 @@ Update COUNTS vector [STRINGS INTERVALS FAST-STR SLOW-VEC WHOLE-REUSE]."
                                      (list s beg end) got1 want)
           (when (and (zerop beg) (= end n))
             (unless (eq got1 s)
-              (error "FV3 chars-slice did not reuse whole string for %S" s))
+              (djot-fv-fail
+               "FV3 chars-slice did not reuse whole string for %S" s))
             (aset counts 4 (1+ (aref counts 4)))))))))
 
 (defun djot-fv--text-check-slices (uni-limit mb-limit)
@@ -243,7 +247,8 @@ Update COUNTS vector [STRINGS INTERVALS FAST-STR SLOW-VEC WHOLE-REUSE]."
       (unless (and (not (multibyte-string-p su)) (multibyte-string-p sr)
                    (= (aref su 0) 240) (= (aref sr 0) #x3ffff0)
                    (= (string-bytes su) 1) (= (string-bytes sr) 2))
-        (error "FV3 raw8/unibyte representation collapsed: %S vs %S" su sr)))
+        (djot-fv-fail
+         "FV3 raw8/unibyte representation collapsed: %S vs %S" su sr)))
     (unless (and (> (aref counts 2) 0) (> (aref counts 3) 0)
                  (> (aref counts 4) 0))
       (error "FV3 slice paths not all exercised: %S" counts))
@@ -262,11 +267,11 @@ COUNTS is [TESTS UNCHANGED-REUSE CHANGED-RAW FOLD-CHANGED]."
       (cond
        ((and (not fold) (not (string-match-p "[\r\n]" s)))
         (unless (eq got s)
-          (error "FV3 join-lines copied unchanged raw input %S" s))
+          (djot-fv-fail "FV3 join-lines copied unchanged raw input %S" s))
         (aset counts 1 (1+ (aref counts 1))))
        ((and fold (not (string-search "\n" s)))
         (unless (eq got s)
-          (error "FV3 join-lines copied unchanged fold input %S" s))
+          (djot-fv-fail "FV3 join-lines copied unchanged fold input %S" s))
         (aset counts 1 (1+ (aref counts 1))))
        ((not fold) (aset counts 2 (1+ (aref counts 2))))
        (t (aset counts 3 (1+ (aref counts 3))))))))
@@ -358,7 +363,8 @@ COUNTS is [CALLS VEC-CALLS SHORT-SLICE LONG-SINGLE LONG-MB-FAST
     (djot-fv--text-assert-same 'ref-idemp-str s idemp-str want)
     (djot-fv--text-assert-same 'ref-idemp-vec s idemp-vec want)
     (unless (eq idemp-str got-str)
-      (error "FV3 normalize-ref reallocated already-normalized %S" got-str))
+      (djot-fv-fail
+       "FV3 normalize-ref reallocated already-normalized %S" got-str))
     ;; Test bounded slices in three wrapper contexts without altering S coding.
     (let* ((mb (multibyte-string-p s))
            (wrappers (if mb
@@ -387,7 +393,7 @@ COUNTS is [CALLS VEC-CALLS SHORT-SLICE LONG-SINGLE LONG-MB-FAST
                                      got-raw sub-want)
           (when (equal sub sub-want)
             (unless (eq got-raw sub)
-              (error "FV3 normalize-ref did not reuse raw %S" sub))
+              (djot-fv-fail "FV3 normalize-ref did not reuse raw %S" sub))
             (aset counts 6 (1+ (aref counts 6))))
           (djot-fv--text-assert-same 'ref-probe (list whole beg end)
                                      (funcall probe whole beg end)
@@ -478,21 +484,25 @@ COUNTS is [MAPS POS INT-MAPS LIN-MAPS BIN-MAPS SHARED-BOUNDS END-CHECKS]."
                    (want-e (djot-fv--text-smap-model smap pos t)))
                (aset counts 1 (+ 2 (aref counts 1)))
                (unless (= got-s want-s)
-                 (error "FV3 smap start pos=%d want=%d got=%d smap=%S"
-                        pos want-s got-s smap))
+                 (djot-fv-fail
+                  "FV3 smap start pos=%d want=%d got=%d smap=%S"
+                  pos want-s got-s smap))
                (unless (= got-e want-e)
-                 (error "FV3 smap end pos=%d want=%d got=%d smap=%S"
-                        pos want-e got-e smap))
+                 (djot-fv-fail
+                  "FV3 smap end pos=%d want=%d got=%d smap=%S"
+                  pos want-e got-e smap))
                (when (and (>= pos 0) (<= pos total))
                  (unless (<= got-e got-s)
-                   (error "FV3 smap end(%d)=%d > start(%d)=%d smap=%S"
-                          pos got-e pos got-s smap))
+                   (djot-fv-fail
+                    "FV3 smap end(%d)=%d > start(%d)=%d smap=%S"
+                    pos got-e pos got-s smap))
                  (when prev-start
                    (unless (and (<= prev-start got-s)
                                 (<= prev-end got-e)
                                 (<= prev-start got-e))
-                     (error "FV3 smap order violated at pos=%d smap=%S"
-                            pos smap)))
+                     (djot-fv-fail
+                      "FV3 smap order violated at pos=%d smap=%S"
+                      pos smap)))
                  (setq prev-start got-s prev-end got-e))))
     ;; Explicitly verify zero-gap shared boundaries pick right vs left.
     (when (vectorp smap)
@@ -510,16 +520,18 @@ COUNTS is [MAPS POS INT-MAPS LIN-MAPS BIN-MAPS SHARED-BOUNDS END-CHECKS]."
               (aset counts 5 (1+ (aref counts 5)))
               (when (< left-raw right-raw)
                 (unless (and (>= got-s right-raw) (<= got-e left-raw))
-                  (error "FV3 shared boundary pos=%d left=%d right=%d s=%d e=%d"
-                         alend left-raw right-raw got-s got-e))))))))
+                  (djot-fv-fail
+                   "FV3 shared boundary pos=%d left=%d right=%d s=%d e=%d"
+                   alend left-raw right-raw got-s got-e))))))))
     ;; Verify every mapped character matches SRC and check slice-map-end.
     (when (and text src)
       (if (integerp smap)
           (dotimes (p (length text))
             (let ((r (- (djot--slice-map-pos smap p) base)))
               (unless (= (aref src r) (aref text p))
-                (error "FV3 char mismatch pos=%d raw=%d text=%S src=%S"
-                       p r text src))))
+                (djot-fv-fail
+                 "FV3 char mismatch pos=%d raw=%d text=%S src=%S"
+                 p r text src))))
         (dotimes (i (length smap))
           (let* ((seg (aref smap i))
                  (lb (djot--sseg-lbeg seg))
@@ -529,21 +541,24 @@ COUNTS is [MAPS POS INT-MAPS LIN-MAPS BIN-MAPS SHARED-BOUNDS END-CHECKS]."
                            (re (- (djot--slice-map-pos smap (1+ p) t) base)))
                        (unless (and (= (aref src r) (aref text p))
                                     (= re (1+ r)))
-                         (error "FV3 seg char mismatch p=%d r=%d re=%d"
-                                p r re)))))))
+                         (djot-fv-fail
+                          "FV3 seg char mismatch p=%d r=%d re=%d"
+                          p r re)))))))
       (dotimes (end (1+ (length text)))
         (let ((got (djot--slice-map-end smap text end))
               (want (djot-fv--text-smap-end-model smap text end)))
           (aset counts 6 (1+ (aref counts 6)))
           (unless (equal got want)
-            (error "FV3 slice-map-end end=%d want=%S got=%S text=%S smap=%S"
-                   end want got text smap))
+            (djot-fv-fail
+             "FV3 slice-map-end end=%d want=%S got=%S text=%S smap=%S"
+             end want got text smap))
           (when got
             (let ((raw-last (- (1- got) base)))
               (unless (and (>= raw-last 0) (< raw-last (length src))
                            (not (djot--ws-char-p (aref src raw-last))))
-                (error "FV3 slice-map-end landed on blank/oob %d in %S"
-                       raw-last src)))))))))
+                (djot-fv-fail
+                 "FV3 slice-map-end landed on blank/oob %d in %S"
+                 raw-last src)))))))))
 
 (defun djot-fv--text-build-smap (specs base)
   "Build a segment vector from SPECS of (WIDTH LGAP RGAP) starting at BASE."
@@ -565,18 +580,18 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
         (missing '(7 8 9)))
     ;; Empty slice list yields nil, and slice-map-end with nil yields nil.
     (when (djot--slice-map-create nil)
-      (error "FV3 empty slices did not yield nil"))
+      (djot-fv-fail "FV3 empty slices did not yield nil"))
     (when (djot--slice-map-end nil "abc" 3)
-      (error "FV3 slice-map-end with nil map did not return nil"))
+      (djot-fv-fail "FV3 slice-map-end with nil map did not return nil"))
     (when (djot--slice-map-end 5 " \t\r\n" 4)
-      (error "FV3 slice-map-end on all-blank did not return nil"))
+      (djot-fv-fail "FV3 slice-map-end on all-blank did not return nil"))
     (when (djot--slice-map-end 5 "abc" 0)
-      (error "FV3 slice-map-end at 0 did not return nil"))
+      (djot-fv-fail "FV3 slice-map-end at 0 did not return nil"))
     ;; Non-ASCII spaces must NOT be trimmed by slice-map-end.
     (dolist (ch '("\u00a0" "\u3000" "\f" "\v"))
       (let ((txt (concat "a" ch " ")))
         (unless (= (djot--slice-map-end 10 txt (length txt)) 12)
-          (error "FV3 slice-map-end trimmed non-ASCII space %S" ch))))
+          (djot-fv-fail "FV3 slice-map-end trimmed non-ASCII space %S" ch))))
     ;; Exhaustive small segment shapes: widths 0/1/2, logical gaps 0/1,
     ;; physical gaps 0/2.  Covers zero-width segments and shared boundaries.
     (let ((shapes '((0 0 2) (0 1 2) (1 0 2) (1 1 2) (2 0 0) (2 1 3))))
@@ -657,9 +672,10 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
           (let ((plain (djot--table-row row nil nil nil 0))
                 (mapped (djot--table-row row nil nil t base)))
             (unless (and (eq (car plain) 'row) (eq (car mapped) 'row))
-              (error "FV3 expected table row for %S" row))
+              (djot-fv-fail "FV3 expected table row for %S" row))
             (unless (equal (cdr plain) (mapcar #'car (cdr mapped)))
-              (error "FV3 table text mismatch with/without maps on %S" row))
+              (djot-fv-fail
+               "FV3 table text mismatch with/without maps on %S" row))
             (dolist (cell (cdr mapped))
               (let ((txt (car cell))
                     (smap (cdr cell)))
@@ -667,9 +683,10 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
                   (setq missing (remq (length smap) missing)))
                 (if (string-empty-p txt)
                     (when smap
-                      (error "FV3 empty table cell had non-nil map %S" smap))
+                      (djot-fv-fail
+                       "FV3 empty table cell had non-nil map %S" smap))
                   (djot-fv--text-check-smap smap txt row base counts))))))))
-    (when missing (error "FV3 missing table segment counts %S" missing))
+    (when missing (djot-fv-fail "FV3 missing table segment counts %S" missing))
     (dotimes (i (length counts))
       (when (zerop (aref counts i))
         (error "FV3 smap category %d not exercised: %S" i counts)))
@@ -707,7 +724,7 @@ pipe drops only its slash, and a code span preserves its internal pipe."
          (unless (and (eq (car plain) 'row) (eq (car mapped) 'row)
                       (= (length offsets) (length (cdr plain))
                          (length (cdr mapped))))
-           (error "FV3 table split for %S: %S %S" line plain mapped))
+           (djot-fv-fail "FV3 table split for %S: %S %S" line plain mapped))
          (cl-loop for raw in offsets
                   for text in (cdr plain)
                   for (value . map) in (cdr mapped) do
@@ -715,7 +732,7 @@ pipe drops only its slash, and a code span preserves its internal pipe."
                   (unless (and (equal text value)
                                (= (length text) (length raw))
                                (eq (null map) (null raw)))
-                    (error "FV3 table cell for %S: %S %S" line raw text))
+                    (djot-fv-fail "FV3 table cell for %S: %S %S" line raw text))
                   (cl-loop for r in raw for i from 0 do
                            (cl-incf chars)
                            (unless (and (= (aref text i) (aref line r))
@@ -723,7 +740,8 @@ pipe drops only its slash, and a code span preserves its internal pipe."
                                            (+ base r))
                                         (= (djot--slice-map-pos map (1+ i) t)
                                            (+ base r 1)))
-                             (error "FV3 table offset %d in %S" r line)))))))
+                             (djot-fv-fail
+                              "FV3 table offset %d in %S" r line)))))))
     (unless (and (> rows 0) (> cells rows) (> chars 0))
       (error "FV3 incomplete table enumeration: %d/%d/%d" rows cells chars))
     (list rows cells chars)))
@@ -837,15 +855,18 @@ pipe drops only its slash, and a code span preserves its internal pipe."
                           (want-end
                            (djot-fv--text-smap-end-model smap text end)))
                      (unless (= rbeg want-beg)
-                       (error "FV3 obs rbeg mismatch %d vs %d" rbeg want-beg))
+                       (djot-fv-fail
+                        "FV3 obs rbeg mismatch %d vs %d" rbeg want-beg))
                      (unless (equal rend want-end)
-                       (error "FV3 obs rend mismatch %S vs %S" rend want-end))
+                       (djot-fv-fail
+                        "FV3 obs rend mismatch %S vs %S" rend want-end))
                      (unless (and (>= rbeg 0) (< rbeg (length doc))
                                   (= (aref doc rbeg) (aref text beg)))
-                       (error "FV3 obs start char mismatch at %d" rbeg))
+                       (djot-fv-fail "FV3 obs start char mismatch at %d" rbeg))
                      (when rend
                        (unless (and (> rend rbeg) (<= rend (length doc)))
-                         (error "FV3 obs span order %d..%d" rbeg rend))))))))
+                         (djot-fv-fail
+                          "FV3 obs span order %d..%d" rbeg rend))))))))
          (parser (djot--make-parser doc nil obs))
          events ev)
     (while (setq ev (djot-parser-next parser))
@@ -856,9 +877,9 @@ pipe drops only its slash, and a code span preserves its internal pipe."
     ;; Quoted block attribute preserves continuation indent; inline strips it.
     (unless (member '(start paragraph (("k" . "\u4e2d \u6587   \u672b")))
                     events)
-      (error "FV3 block continuation attr mismatch: %S" events))
+      (djot-fv-fail "FV3 block continuation attr mismatch: %S" events))
     (unless (member '(start span (("k" . "\u4e2d \u6587\u672b"))) events)
-      (error "FV3 inline continuation attr mismatch: %S" events))
+      (djot-fv-fail "FV3 inline continuation attr mismatch: %S" events))
     ;; Unibyte 240 and multibyte raw8 stay distinct through full parsing.
     (let* ((u-doc (concat "[" uni240 "  " uni240 "][]\n\n[" uni240 " " uni240
                           "]: /u\n"))
@@ -870,7 +891,7 @@ pipe drops only its slash, and a code span preserves its internal pipe."
                    (multibyte-string-p r-doc)
                    (member '(start link (:href "/u" :attrs nil)) u-ev)
                    (member '(start link (:href "/r" :attrs nil)) r-ev))
-        (error "FV3 unibyte/raw8 reference resolution failed")))
+        (djot-fv-fail "FV3 unibyte/raw8 reference resolution failed")))
     inlines))
 
 ;;;; ERT entry points and extended sweep

@@ -1331,15 +1331,70 @@ theorem editLocateSteps_pos (nodes : Nat → Node) (n : Nat) (key : Int)
   · rw [if_pos hle]; exact Nat.le_add_left 1 _
   · rw [if_neg hle]; exact Nat.le_add_left 1 _
 
--- Exact step witnesses covering both left-only (slot 0 -> 5 steps) and
--- right-only (slot 15 -> 4 steps) descents on any 16-slot index.
--- Any under-count (+0) or over-count (+2) on either branch refutes these.
+-- Depth of the external leaf for insertion slot s. This recurrence uses
+-- only interval geometry, independent of keys, node values or branch costs.
+def slotDepth (lo hi s : Nat) : Nat :=
+  if _ : lo < hi then
+    let m := (lo + hi) / 2
+    if s ≤ m then slotDepth lo m s + 1 else slotDepth (m + 1) hi s + 1
+  else 0
+termination_by hi - lo
+
+-- A missing candidate represents the one-past-end insertion slot n.
+private theorem locateLoop_depth (nodes : Nat → Node) (n : Nat) (key : Int)
+    (bySlot : Bool) (lo hi : Nat) (shift : Int) (selected : Option Int)
+    (hle : lo ≤ hi) (hsel : selected = none → hi = n) :
+    let r := locateLoopTraced nodes key bySlot lo hi shift selected
+    let s := (r.1.map Prod.fst).getD n
+    lo ≤ s ∧ s ≤ hi ∧ r.2 = slotDepth lo hi s := by
+  induction lo, hi using intervalInduction generalizing shift selected with
+  | step lo hi ih =>
+    by_cases hlt : lo < hi
+    · rw [locateLoopTraced.eq_def, dif_pos hlt]
+      let m := (lo + hi) / 2
+      by_cases h : key ≤ (if bySlot then (m : Int) else shift + (nodes m).stop)
+      · rw [if_pos h]
+        dsimp only
+        obtain ⟨ha, hb, hc⟩ := ih lo m (by omega) shift (some shift)
+          (by omega) (by simp)
+        exact ⟨ha, Nat.le_trans hb (by omega), by
+          rw [slotDepth, dif_pos hlt, if_pos hb, hc]⟩
+      · rw [if_neg h]
+        dsimp only
+        obtain ⟨ha, hb, hc⟩ := ih (m + 1) hi (by omega)
+          (shift + (nodes m).shift) selected (by omega) hsel
+        exact ⟨Nat.le_trans (by omega) ha, hb, by
+          rw [slotDepth, dif_pos hlt, if_neg (Nat.not_le_of_lt ha), hc]⟩
+    · rw [locateLoopTraced.eq_def, dif_neg hlt]
+      dsimp only
+      rw [slotDepth.eq_def, dif_neg hlt]
+      cases selected <;> simp at * <;> omega
+
+-- Any lookup pays exactly the depth of its returned slot (n on a miss).
+-- This also covers by-position lookup without assuming sorted ends.
+theorem editLocateSteps_eq_depth (nodes : Nat → Node) (n : Nat) (key : Int)
+    (bySlot : Bool) :
+    editLocateSteps nodes n key bySlot =
+      slotDepth 0 n (((editLocate nodes n key bySlot).map Prod.fst).getD n) := by
+  rw [← editLocateTraced_fst nodes n key bySlot]
+  exact (locateLoop_depth nodes n key bySlot 0 n 0 none (Nat.zero_le _) (by simp)).2.2
+
+-- The path to slot 0 is all left. Slot 15 visits 8, 12, 14, 15 (R,R,R,L).
 theorem editLocateSteps_16_0 (nodes : Nat → Node) :
     editLocateSteps nodes 16 0 true = 5 := by
   simp [editLocateSteps, editLocateTraced, locateLoopTraced]
 
 theorem editLocateSteps_16_15 (nodes : Nat → Node) :
     editLocateSteps nodes 16 15 true = 4 := by
+  simp [editLocateSteps, editLocateTraced, locateLoopTraced]
+
+-- Increasing endpoints 9, 19, ..., 159. Position 1 takes the leftmost
+-- path, and position 160 and slot 16 take the all-right path.
+theorem editLocateSteps_16_positions :
+    let nodes : Nat → Node := fun i => ⟨10 * (i : Int) + 1, 10 * i + 9, 0⟩
+    editLocateSteps nodes 16 1 false = 5 ∧
+    editLocateSteps nodes 16 160 false = 4 ∧
+    editLocateSteps nodes 16 16 true = 4 := by
   simp [editLocateSteps, editLocateTraced, locateLoopTraced]
 
 -- Single recursion returning both expanded offsets and exact visited-node count
@@ -1410,6 +1465,8 @@ example :
 #print axioms editLocateTraced_fst
 #print axioms editLocateSteps_log
 #print axioms editLocateSteps_pos
+#print axioms editLocateSteps_eq_depth
+#print axioms editLocateSteps_16_positions
 #print axioms editLocateSteps_16_0
 #print axioms editLocateSteps_16_15
 #print axioms expandOffsetsTraced_fst

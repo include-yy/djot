@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -193,11 +194,11 @@ class StrictClassifierTests(unittest.TestCase):
             [self._rec("t1"), self._rec("t2")],
         )
         self.assertEqual(st, fm.STATUS_INVALID)
-        # Missing JSON + missing summary -> Invalid on non-zero exit.
+        # No batch evidence: cannot distinguish a broken harness from bad Lisp.
         st, _, _, _ = fm.classify_elisp_structured(
             255, "", "End of file", False, True, False, True, None
         )
-        self.assertEqual(st, fm.STATUS_INVALID)
+        self.assertEqual(st, fm.STATUS_INFRA)
         # Summary present but JSON missing -> Infrastructure error.
         st, _, _, _ = fm.classify_elisp_structured(
             1, fail_sum, "", False, True, False, True, None
@@ -277,8 +278,6 @@ class StrictClassifierTests(unittest.TestCase):
         for cond, bt in [
             ("ert-test-failed", ["ert-fail"]),
             ("djot-fv-failure", ["signal", "djot-fv--inline-batch"]),
-            ("error", ["error", "djot-fv-cost--check-index-ops"]),
-            ("error", ["error", "handler-bind-1", "ert--run-test-internal"]),
         ]:
             st, _, failed, _ = fm.classify_elisp_structured(
                 1, fail_sum, "", False, True, False, True,
@@ -329,6 +328,70 @@ class StrictClassifierTests(unittest.TestCase):
             reached=True,
         )
         self.assertEqual(st, fm.STATUS_SURVIVED)
+
+    def test_contradictory_or_malformed_evidence_never_scores(self):
+        summary = "Ran 1 tests, 0 results as expected, 1 unexpected"
+        failure = self._rec("a", passed=False, cond="ert-test-failed")
+        for code, log, records in [
+            (2, summary, [failure]), (255, summary, [failure]),
+            (1, summary.replace("0 results", "1 results"), [failure]),
+            (1, summary, [None]), (1, summary, [{}]),
+            (1, summary, [{**failure, "type": "ert-test-passed"}]),
+            (1, summary, [{**failure, "expected": "false"}]),
+            (1, summary, [{**failure, "cond_data": None}]),
+            (1, summary + "\n" + summary, [failure]),
+            (1, "Ran 2 tests, 1 results as expected, 1 unexpected",
+             [failure, self._rec("a")]),
+        ]:
+            with self.subTest(code=code, log=log, records=records):
+                st = fm.classify_elisp_structured(
+                    code, log, "", False, True, False, True, records, ("a",)
+                )[0]
+                self.assertEqual(st, fm.STATUS_INFRA)
+        mixed = [failure, {**failure, "name": "extra"}]
+        st = fm.classify_elisp_structured(
+            1, "Ran 2 tests, 0 results as expected, 2 unexpected", "",
+            False, True, False, True, mixed, ("a",)
+        )[0]
+        self.assertEqual(st, fm.STATUS_INVALID)
+        for frames in [[], ["signal", "djot-fv-check"], ["error", "handler-bind-1"]]:
+            st = fm.classify_elisp_structured(
+                1, summary, "", False, True, False, True,
+                [self._rec("a", passed=False, cond="error", bt=frames)], ("a",)
+            )[0]
+            self.assertEqual(st, fm.STATUS_INVALID)
+
+    def test_controls_and_reachability_require_healthy_matching_batches(self):
+        m = next(m for m in fm.MUTATIONS if m.id == "FV6-EQ1")
+        summary = "Ran 1 tests, 1 results as expected, 0 unexpected"
+        ok = (0, summary, "", False, None, {"records": [self._rec("a")]})
+        hits = {"entry_count": 2, "reach_count": 1, "reach_ok": True}
+        for probe, state in [
+            ((None, "", "", True, None, None), fm.STATUS_TIMEOUT),
+            ((None, "", "", False, "launch error", None), fm.STATUS_INFRA),
+            ((0, summary, "", False, None, {**hits, "records": [None]}), fm.STATUS_INFRA),
+            ((0, summary, "", False, None, {**hits, "records": [self._rec("b")]}),
+             fm.STATUS_INFRA),
+            ((0, summary, "", False, None,
+              {**hits, "entry_count": 0, "records": [self._rec("a")]}), fm.STATUS_INFRA),
+        ]:
+            with self.subTest(probe=probe), mock.patch.object(
+                fm, "_run_ert_structured", side_effect=[ok, ok, probe]
+            ):
+                rows, info, err = fm.run_elisp_mutations(
+                    fm.ROOT, "mock", [m], ("el",), 10
+                )
+                self.assertIsNone(err)
+                self.assertEqual(rows[0].status, state)
+                self.assertIsNone(rows[0].reach_count)
+        with mock.patch.object(fm, "_run_ert_structured", return_value=(
+            0, summary, "", False, None, {"records": [None]}
+        )) as batch:
+            rows, info, err = fm.run_elisp_mutations(fm.ROOT, "mock", [m], ("el",), 10)
+            self.assertEqual(batch.call_count, 1)
+            self.assertEqual(rows, [])
+            self.assertTrue(err)
+            self.assertFalse(info["checked"])
 
     def test_lean_classifier_distinguishes_def_error_proof_fail_and_infra(self):
         # 7 -> "oops" (definition type error) vs 7 -> 8 (proof obligation failure)
@@ -417,7 +480,9 @@ class FilterAndCLITests(unittest.TestCase):
             self.assertEqual(rc, 2)
             data = json.loads(jpath.read_text(encoding="utf-8"))
             self.assertEqual(data["status"], fm.STATUS_INFRA)
-            self.assertEqual(data["counts"], {fm.STATUS_INFRA: 1})
+            self.assertEqual(data["counts"], {})
+            self.assertFalse(data["auditable"])
+            self.assertFalse(data["baseline_checked"])
 
             jpath2 = Path(td) / "missing_lean.json"
             rc2 = fm.main(
@@ -432,6 +497,18 @@ class FilterAndCLITests(unittest.TestCase):
             # Mixed valid + invalid ID via CLI returns 2.
             rc3 = fm.main(["--id", "FV4-07,NOPE-1"])
             self.assertEqual(rc3, 2)
+
+    def test_cli_replaces_stale_report_on_invalid_or_empty_selection(self):
+        with tempfile.TemporaryDirectory() as td:
+            dst = Path(td) / "report.json"
+            for args in (["--id", "FV1-01,bad"], ["--stage", "FV1", "--id", "FV2-01"]):
+                dst.write_text('{"stale":true}', encoding="utf-8")
+                self.assertEqual(fm.main([*args, "--json", str(dst)]), 2)
+                result = json.loads(dst.read_text(encoding="utf-8"))
+                self.assertEqual(result["status"], fm.STATUS_INFRA)
+                self.assertFalse(result["baseline_checked"])
+                self.assertFalse(result["auditable"])
+                self.assertEqual(result["results"], [])
 
     def test_timeout_and_baseline_block_paths(self):
         # Lean baseline timeout blocks subsequent mutations with controlled error.
@@ -546,6 +623,57 @@ class SubprocessIntegrationTests(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(res[0].status, fm.STATUS_INVALID)
         self.assertIn("outside expected_tests", res[0].detail)
+
+    def test_real_resignal_and_probe_errors_do_not_score(self):
+        by_id = {m.id: m for m in fm.MUTATIONS}
+        newline = by_id["FV6-06"]
+        prod = replace(newline, id="production-error", after=(
+            '  (when flushed (error "resource missing"))\n' + newline.before
+        ))
+        broken = replace(by_id["FV6-EQ1"], id="probe-error",
+                         reach_expr='(if (> fv8-reach-count 0) (error "probe") t)')
+        rows, _, err = fm.run_elisp_mutations(
+            fm.ROOT, self.emacs, [prod, broken], ("el", "elc"), 60
+        )
+        self.assertIsNone(err)
+        self.assertEqual([r.status for r in rows], [fm.STATUS_INVALID] * 2 +
+                         [fm.STATUS_INFRA] * 2)
+        for r in rows[2:]:
+            self.assertEqual(r.stage_exit_codes["reach_probe"], 1)
+            self.assertTrue(r.probe_diagnostics)
+            self.assertIsNone(r.reach_count)
+
+    def test_real_entry_is_not_branch_evidence(self):
+        base = next(m for m in fm.MUTATIONS if m.id == "FV6-EQ1")
+        entry = replace(base, before='(format "<h%d" lvl)',
+                        after='(concat "<h" (number-to-string lvl))', reach_expr="")
+        guarded = replace(entry, id="guard", reach_expr="(> (car args) 6)")
+        rows, _, err = fm.run_elisp_mutations(
+            fm.ROOT, self.emacs, [entry, guarded], ("el",), 60
+        )
+        self.assertIsNone(err)
+        self.assertGreater(rows[0].entry_count, 0)
+        self.assertEqual(rows[0].status, fm.STATUS_SURVIVED)
+        self.assertEqual(rows[0].reached, "unknown")
+        self.assertEqual(rows[1].status, fm.STATUS_UNREACHED)
+        self.assertEqual(rows[1].reach_count, 0)
+
+    def test_cli_retains_elisp_evidence_if_lean_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            dst = Path(td) / "report.json"
+            rc = fm.main(["--id", "FV6-EQ1,LEAN-01", "--mode", "el",
+                          "--emacs", self.emacs, "--lean", str(dst.with_suffix(".exe")),
+                          "--timeout", "55", "--skip-baseline", "--json", str(dst)])
+            result = json.loads(dst.read_text(encoding="utf-8"))
+            self.assertEqual(rc, 2)
+            self.assertFalse(result["auditable"])
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(result["counts"], {"Equivalent": 1})
+            self.assertIn("test/djot-fv-events.el", result["source_hashes"])
+            self.assertIn("test/fv_mutations.py", result["source_hashes"])
+            self.assertIn("before", result["specifications"]["FV6-EQ1"])
+            self.assertEqual(result["results"][0]["repro_argv"][-3:],
+                             ["--timeout", "55", "--skip-baseline"])
 
     def test_real_true_positive_and_reached_equivalent_via_cli(self):
         with tempfile.TemporaryDirectory() as td:

@@ -75,10 +75,11 @@ Return just the final offsets.  Prior values need not be identical."
                   (steps (nreverse trace)))
              ;; A one-line candidate at EOF has no continuation cursor.
              (if (equal tail "")
-                 (when end (error "Unclosed head at EOF: %S" head))
+                 (when end (djot-fv-fail "Unclosed head at EOF: %S" head))
                (unless (and (eq (caar steps) djot-fv--attr-boundary)
                             (eq (cadar steps) mode))
-                 (error "Wrong entry state %S for %S: %S" mode head steps))
+                 (djot-fv-fail
+                  "Wrong entry state %S for %S: %S" mode head steps))
                (cons end steps))))
          (check (tail eol nested)
            (dolist (group djot-fv--attr-heads)
@@ -91,13 +92,15 @@ Return just the final offsets.  Prior values need not be identical."
                    (dolist (head (cddr group))
                      (let ((actual (trial head tail width eol nested mode)))
                        (unless (equal reference actual)
-                         (error "History %S %S %S %S %S: %S vs %S"
-                                head tail width eol nested reference actual))))
+                         (djot-fv-fail
+                          "History %S %S %S %S %S: %S vs %S"
+                          head tail width eol nested reference actual))))
                    (when end
                      (puthash mode t successes)
                      (when (and width (not (equal previous end)))
-                       (error "Looser limit disagrees: %S %S %S %S %S"
-                              mode tail width previous end)))
+                       (djot-fv-fail
+                        "Looser limit disagrees: %S %S %S %S %S"
+                        mode tail width previous end)))
                    (when (and previous (not end)) (cl-incf cutoffs))
                    (setq previous end))))))
          (visit (tail left)

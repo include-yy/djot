@@ -14,25 +14,27 @@
 (require 'cl-lib)
 (require 'ert)
 (require 'djot)
+(require 'djot-fv)
 
 (defun djot-fv--stack-check (src heads top frames)
   "Check HEADS and TOP for SRC against the remaining alist FRAMES."
   (unless (eq top (cdar frames))
-    (error "Wrong stack top in %S at depth %d" src (length frames)))
+    (djot-fv-fail "Wrong stack top in %S at depth %d" src (length frames)))
   (cl-loop for key from 1 below djot--head-count do
            (unless (eq (aref heads key) (cdr (assq key frames)))
-             (error "Wrong head %d in %S at depth %d" key src (length frames))))
+             (djot-fv-fail
+              "Wrong head %d in %S at depth %d" key src (length frames))))
   ;; Every four-character token ends in one raw opening parenthesis.
   (unless (equal (aref heads (djot--paren-slot))
                  (cl-loop for i from (length frames) downto 1
                           collect (1- (* 4 i))))
-    (error "Wrong parentheses in %S at depth %d" src (length frames)))
+    (djot-fv-fail "Wrong parentheses in %S at depth %d" src (length frames)))
   (cl-loop for ((key . frame) . older) on frames
            unless (and (= (djot--opener-key frame) key)
                        (= (djot--opener-pos frame) (1+ (* 4 (length older))))
                        (eq (djot--opener-parent frame) (cdar older))
                        (eq (djot--opener-prev frame) (cdr (assq key older))))
-           do (error "Wrong opener %S in %S" frame src)))
+           do (djot-fv-fail "Wrong opener %S in %S" frame src)))
 
 (defun djot-fv--stack-push (src heads frames)
   "Push the last opener of SRC onto HEADS and FRAMES and return the alist."
@@ -85,7 +87,7 @@
                  (cl-every (lambda (entry)
                              (equal (gethash (car entry) pairs) (cdr entry)))
                            expected))
-      (error "Input %S expected %S, got %S" src expected pairs))))
+      (djot-fv-fail "Input %S expected %S, got %S" src expected pairs))))
 
 (defun djot-fv--bracket-counts (depth)
   "Check all continuations of [x through DEPTH tokens against a plain model.

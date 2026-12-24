@@ -39,7 +39,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [release.py](release.py)、[djot-package.el](djot-package.el) | 完整可复现 | CI 在临时目录先核对源码直载与主模式快捷键，再打包安装，检查生成的自动加载入口。单独运行 `python -B test/release.py --output scratch/release-check` 需使用新输出路径。 |
 | [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.md#验证修改)分别验证源码及字节码。 |
 | [djot-invariants.el](djot-invariants.el) | 完整可复现 | 同一套 ERT 检查 IR、事件与坐标、快慢路径、旧快照、编辑历史和深度边界。 |
-| [djot-fv.el](djot-fv.el) | 完整可复现 | FV0 的独立种子流、重放、按失败类别缩减及自测。 |
+| [djot-fv.el](djot-fv.el) | 完整可复现 | FV0 的独立种子流、重放、按失败类别缩减及自测。通过 `djot-fv-fail` 区分性质失败与运行时异常。 |
 | [djot-fv-prefix.el](djot-fv-prefix.el) | 完整可复现 | FV1 逐帧与压缩前缀对照。扩展运行 `djot-fv-prefix-check-full`。 |
 | [djot-fv-attrs.el](djot-fv-attrs.el) | 完整可复现 | FV1 续行历史穷举、启用与禁用失败缓存的差分。扩展运行 `djot-fv-attr-check-full`。 |
 | [djot-fv-stack.el](djot-fv-stack.el) | 完整可复现 | FV2 前驱恢复、方括号降级和连续定界符的独立配对表枚举。扩展运行 `djot-fv-stack-check-full`。 |
@@ -57,11 +57,13 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | 文件 | 级别 | 输入、入口及预期 |
 |---|---|---|
 | [lean/Inline.lean](lean/Inline.lean) | 完整可复现 | FV2 可选证明，覆盖游标复用、扫描位置数上界、头槽降级、退栈和重新挂回。见[证明与复现](../docs/formal-verification.md#fv2-的复现与证明边界)。 |
-| [lean/IntervalIndex.lean](lean/IntervalIndex.lean) | 完整可复现 | FV4/FV7 可选证明，覆盖隐式二分树延迟偏移展开、任意步更新等价、统一结果与步数递归（`locateLoopTraced`、`expandOffsetsTraced`、精确步数见证与对数上界）、按槽/按位置查找、单独调整末端、同数覆盖与重分段。见[证明与复现](../docs/formal-verification.md#fv4-的复现与证明边界)。 |
+| [lean/IntervalIndex.lean](lean/IntervalIndex.lean) | 完整可复现 | FV4/FV7 可选证明，覆盖隐式二分树延迟偏移展开、任意步更新等价、统一结果与步数递归（`locateLoopTraced`、`expandOffsetsTraced`、外叶深度精确等式与对数上界）、按槽/按位置查找、单独调整末端、同数覆盖与重分段。见[证明与复现](../docs/formal-verification.md#fv4-的复现与证明边界)。 |
 | [lean/AttrCache.lean](lean/AttrCache.lean)、[lean/lean-toolchain](lean/lean-toolchain) | 完整可复现 | FV1 的可选 Lean 4 证明和版本。见[模型前提与复现](../docs/formal-verification.md#lean-模型的前提与复现)。常规离线 CI 无需 Lean。 |
 | [fv_audit.py](fv_audit.py)、[fv-scan.el](fv-scan.el)、[fv-trace.el](fv-trace.el) | 完整可复现 | `python -B test/fv_audit.py --trace --history --output scratch/fv-review`。从原生 Lisp 读取器取得定义、字段和调用线索，逐项记录离线 ERT 实际命中的入口，匹配历史变异。输出目录须为新路径。见[审计报告与口径](../docs/fv-candidates.md)。 |
 | [test_fv_audit.py](test_fv_audit.py) | 完整可复现 | 随 Python 单测检查审计口径、调用图、继承字段、证据分层与缺失追踪数据。 |
 | [fv_mutations.py](fv_mutations.py)、[test_fv_mutations.py](test_fv_mutations.py) | 完整可复现 | FV8 可复现变异验证框架与 Python 单测/子进程集成测试。在隔离临时副本中对 FV1～FV7（源码/严格字节码）与 Lean 4 证明执行符号作用域限定变异，采集结构化 ERT 诊断、声明级 Lean 诊断与运行时触达，严格区分七类状态。常规 CI 无需 Lean；真实 Lean 集成可设 `DJOT_FV8_TEST_LEAN=1`。见[变异复核与证据清单](../docs/fv-mutations.md)。 |
+| [fv_elisp_scope.py](fv_elisp_scope.py)、[test_fv_elisp_scope.py](test_fv_elisp_scope.py) | 完整可复现 | FV8 目录所用的 Elisp 词法子集与作用域检查。拒绝跨定义、注释或文档字符串内的伪锚点。 |
+| [test_fv_lean.py](test_fv_lean.py) | 完整可复现 | FV8 的 Lean 声明边界和诊断分类对照，真实子进程检查由 `DJOT_FV8_TEST_LEAN=1` 启用。 |
 | [fv-examples.el](fv-examples.el) | 完整可复现 | 显式加载四个核心模块及此文件，调用 `djot-fv-examples-run`。单独校准标题树、HTML 属性与行内代码往返的前提，不计入 ERT 触达统计。 |
 | [coverage.el](coverage.el) | 完整可复现 | `emacs -Q --batch -l test/coverage.el -f djot-cov-run` 从源码插桩，要求 ERT 无意外失败。见[覆盖口径](corpus/tri_diff.md#源码覆盖率)。 |
 | [differential.cjs](differential.cjs) | 完整可复现 | 由 `djot-spec-differential` 调用 Node.js 生成 HTML 对照，输入由脚本和边界样本构造。常规 CI 排除此项。 |
