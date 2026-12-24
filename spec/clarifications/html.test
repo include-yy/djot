@@ -59,3 +59,43 @@ x{DATA-x=first Data-X=second} y{Data-x=first data-x=second}
 .
 <p><a href="u">x</a></p>
 ```
+
+```
+{.a title=x}
+[r]: /u
+
+[r][]{.b title=y}
+.
+<p><a href="/u" class="a b" title="y">r</a></p>
+```
+
+## HTML-03
+
+```
+# fn1
+
+x[^a]
+
+[^a]: n
+.
+<section id="fn1">
+<h1>fn1</h1>
+<p>x<a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a></p>
+</section>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p>n<a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
+```
+####### a
+.
+<section id="a">
+<h7>a</h7>
+</section>
+```

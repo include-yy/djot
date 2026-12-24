@@ -1270,7 +1270,7 @@ flowchart TD
 | 语法边界 | 现行实现 | 验证入口 |
 |---|---|---|
 | 列表紧/松（`tight`） | `djot--pass1-note-item-blanks` 与 `djot--pass1-try-list-sibling` 仅在项间或项内非围栏、非紧接子列表且非结束于闭合 `div` 的空行处将 `tight` 置 `nil`。 | `lists.test`、`djot-test-div-close-list-tightness-and-link-cont` |
-| 单字母罗马/字母消歧 | `djot--pass1-list-compatible-p` 在单字母罗马首项后紧接相邻字母同缩进项时原地改写 `djot--list-meta` 的 `style` 与 `start`。 | `djot-test-roman-numeral-lists` |
+| 单字母罗马/字母消歧 | `djot--pass1-list-compatible-p` 在单字母罗马首项后遇到只能作字母的单字母项时，原地改写 `djot--list-meta` 的 `style` 与 `start`。此前各项都是单字母时一直保留歧义，出现多字母标记后不再改判。 | `djot-test-roman-numeral-lists` |
 | 定义列表（`: term`） | `djot--pass1-open-blocks` 在标记同行直跟任意非属性块级标记时自动发出空 `term` 并在 `definition` 内打开该块；否则首空行前为 `term`、其后为 `definition`。 | `definition_lists.test`、`djot-test-div-close-list-tightness-and-link-cont`、`djot-test-differential-fuzz-regressions` |
 | 脚注作用域与合并 | `djot--pass1-close-frame` 与 `djot--pass1-merge-notes` 保证同作用域后写覆盖、嵌套只补缺不覆盖直接定义；脚注内 `link-def` 不写入文档 `links`。 | `djot-test-nested-footnote-order`、`djot-test-observer-consistency-edges` |
 | 顶层与嵌套标题 | `djot--resolve-pass1-headings` 与 `djot--emit-heading-ir` 仅对顶层标题开关 `section`，有显式 `id` 时属性组上移 `section`，自动 `id` 时属性留在标题；嵌套标题直接带 `id`。 | `djot-test-heading-attribute-owner` |

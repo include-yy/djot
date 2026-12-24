@@ -2337,7 +2337,9 @@ When single-letter Roman/alpha disambiguation triggers, update LIST-CF."
       (cond
        ((not (eq kind 'ordered)) t)
        ((eq (djot--lm-style lm) style)
-        (setf (djot--list-meta-disambig-char lmeta) nil)
+        ;; In `c. d. e.' only the third item rules out Roman numerals.
+        (when (> (length (djot--lm-inner lm)) 1)
+          (setf (djot--list-meta-disambig-char lmeta) nil))
         t)
        ;; Single Roman letter continuing an alphabetic list (tight or loose).
        ((and (memq style '(lower-alpha upper-alpha))
@@ -2839,7 +2841,9 @@ CTX, OBS, IN-FN and NEED-MAP carry inline parsing and observer state."
         (if (eq (car row) 'sep)
             (setq aligns (cdr row))
           (let ((head (eq (caar rows) 'sep)))
-            (when head (setq aligns (cdr (pop rows))))
+            ;; The last of several consecutive separators sets the alignment.
+            (while (eq (caar rows) 'sep)
+              (setq aligns (cdr (pop rows))))
             (setq events (djot--emit-table-row
                           (cadr row) (cddr row) head aligns ctx events
                           obs in-fn need-map))))))
@@ -3054,24 +3058,20 @@ Optional IN-FN and SMAP notify the inline observer."
                           str pos resume body close)
         (vector raw display (car group) resume)))))
 
-(defconst djot--autolink-start-table
-  (djot--make-char-table '((?a . ?z) (?A . ?Z) (?0 . ?9)) '(?. ?_ ?% ?+ ?-))
-  "Lookup char-table for characters that may begin an autolink target.")
-
 (defconst djot--autolink-re
-  (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*\\(:\\)[^ \t\r\n<>]+"
-          "\\|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]\\{2,\\}\\)>"
+  (concat "<\\([a-zA-Z][a-zA-Z0-9+.-]*\\(:\\)[^ \t\r\n\f\v<>]*"
+          "\\|[^ \t\r\n\f\v<>:@]+@[^ \t\r\n\f\v<>:@]+\\)>"
           "\\|<")
   "Match an autolink or just the opening angle bracket.
+A URI is a scheme, a colon and any text.  An email address is one `@'
+with text on both sides.  Neither contains whitespace or angle brackets.
 The fallback keeps a failed match from searching the rest of the paragraph.")
 
 (defsubst djot--match-autolink (str pos end)
   "Match an autolink at the opening angle bracket POS in STR before END.
 Group 1 holds the destination.  Group 2 marks a URI's colon so the
 caller need not index a multibyte copy to distinguish it from email."
-  (and (< (1+ pos) end)
-       (aref djot--autolink-start-table (aref str (1+ pos)))
-       (string-match djot--autolink-re str pos)
+  (and (string-match djot--autolink-re str pos)
        (match-beginning 1)
        (<= (match-end 0) end)))
 

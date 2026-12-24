@@ -61,6 +61,14 @@ p
 .
 ```
 
+```
+{.a} {.b}
+# h
+.
+<p> 
+# h</p>
+```
+
 ## ATTR-04
 
 ```
@@ -102,6 +110,36 @@ c
 _a {%:x_y:
 .
 <p>_a {%:x_y:</p>
+```
+
+```
+don't{.x}
+.
+<p>don’<span class="x">t</span></p>
+```
+
+```
+a\*b{.x}
+.
+<p>a<span class="x">*b</span></p>
+```
+
+```
+全角　空格{.x}
+.
+<p>全角　<span class="x">空格</span></p>
+```
+
+```
+_{a_}
+.
+<p>_{a_}</p>
+```
+
+```
+{a--b}
+.
+<p>{a–b}</p>
 ```
 
 ## ATTR-06
@@ -181,6 +219,28 @@ p</p>
 {k="
  "}
 .
+```
+
+```
+{%a
+b%}
+.
+<p>{%a
+b%}</p>
+```
+
+```
+{%a
+b%}c
+.
+<p>c</p>
+```
+
+```
+{k="a  b"}
+p
+.
+<p k="a  b">p</p>
 ```
 
 ## ATTR-08
@@ -264,4 +324,74 @@ p
 <p>p
 </p>
 </section>
+```
+
+```
+# Setup
+
+{#Setup}
+.
+<section id="Setup-1">
+<h1>Setup</h1>
+</section>
+```
+
+```
+- {#H}
+  b
+
+# H
+.
+<ul>
+<li>
+b
+</li>
+</ul>
+<section id="H-1">
+<h1>H</h1>
+</section>
+```
+
+```
+{ID=Foo}
+p
+
+# Foo
+.
+<p ID="Foo">p</p>
+<section id="Foo">
+<h1>Foo</h1>
+</section>
+```
+
+## ATTR-09
+
+```
+a{k="v".x}
+.
+<p>a{k=“v”.x}</p>
+```
+
+```
+a{.x%c%.y}
+.
+<p><span class="x y">a</span></p>
+```
+
+```
+a{.x%c}
+.
+<p><span class="x">a</span></p>
+```
+
+```
+a{.x.y}
+.
+<p>a{.x.y}</p>
+```
+
+```
+a{.x %c}
+.
+<p><span class="x">a</span></p>
 ```

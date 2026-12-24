@@ -56,6 +56,47 @@ k
 <p>k</p>
 ```
 
+```
+- ```
+k
+.
+<ul>
+<li>
+<pre><code></code></pre>
+</li>
+</ul>
+<p>k</p>
+```
+
+```
+> ```
+k
+.
+<blockquote>
+<pre><code></code></pre>
+</blockquote>
+<p>k</p>
+```
+
+```
+x[^n]
+
+[^n]: ```
+k
+.
+<p>x<a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a></p>
+<p>k</p>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<pre><code></code></pre>
+<p><a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```
+
 ## DEF-03
 
 ```

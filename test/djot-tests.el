@@ -6665,5 +6665,51 @@ and complete source path, allowing for the shift of the suffix."
       (should (equal (djot-events-to-html (djot-parser-create (car case)))
                      expected)))))
 
+(ert-deftest djot-test-backtick-fence-interruption ()
+  "A backtick fence ends a list item or quote paragraph."
+  (dolist (case '(("- a\n" . "<ul>\n<li>\na\n</li>\n</ul>\n")
+                  ("> a\n" . "<blockquote>\n<p>a</p>\n</blockquote>\n")))
+    (should (equal (djot-render-html (concat (car case) "```\nb\n```\n"))
+                   (concat (cdr case) "<pre><code>b\n</code></pre>\n")))))
+
+(ert-deftest djot-test-bullet-list-start-event ()
+  "Bullet lists have a nil style, whether tight or loose."
+  (should (equal (car (djot-parse "- a\n"))
+                 '(start list (:kind bullet :tight t
+                                     :style nil :start nil :attrs nil))))
+  (should (equal (car (djot-parse "- a\n\n- b\n"))
+                 '(start list (:kind bullet :tight nil
+                                     :style nil :start nil :attrs nil)))))
+
+(ert-deftest djot-test-short-raw-formats ()
+  "Raw formats can be one letter long or contain digits."
+  (should (equal (djot-parse "``` =a\nx\n```\n") '((raw-block "a" "x\n"))))
+  (should (equal (djot-parse "`x`{=h0}\n")
+                 '((start paragraph nil) (raw-inline "h0" "x")
+                   (end paragraph)))))
+
+(ert-deftest djot-test-quote-openers ()
+  "A tab permits a single quote to open, and a brace forces a double one."
+  (should (equal (djot-render-html "a\t'b'") "<p>a\t‘b’</p>\n"))
+  (should (equal (djot-render-html "{\"a\"}") "<p>“a”</p>\n")))
+
+(ert-deftest djot-test-destination-backslash-tab ()
+  "Keep a backslash before a tab unless only a line break follows."
+  (should (equal (djot-render-html "[a](b\\\ta\nc)")
+                 "<p><a href=\"b\\\tac\">a</a></p>\n")))
+
+(ert-deftest djot-test-edit-list-style-and-separators ()
+  "Edits that revise a list style or table alignment match a cold parse."
+  (dolist (case '(("c. a\nd. b\n" . "e. c\n")
+                  ("|a|\n|-|\n" . "|:-|\n|b|\n")
+                  ("<tel" . ":>\n")))
+    (with-temp-buffer
+      (insert (car case))
+      (djot-incremental-mode 1)
+      (djot-buffer-events)
+      (insert (cdr case))
+      (should (equal (djot-buffer-events)
+                     (djot-parse (concat (car case) (cdr case))))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

@@ -1,0 +1,119 @@
+# Clarifications: Reference Labels and Definitions (REF)
+
+## REF-01
+
+```
+[q][x\*y]
+
+[x*y]: /v
+.
+<p><a>q</a></p>
+```
+
+```
+[x\*y][]
+
+[x*y]: /v
+.
+<p><a href="/v">x*y</a></p>
+```
+
+```
+[a *b*][]
+
+[a b]: /u
+.
+<p><a href="/u">a <strong>b</strong></a></p>
+```
+
+```
+[a][B]
+
+[b]: /u
+.
+<p><a>a</a></p>
+```
+
+```
+[a][b  c]
+
+[b c]: /u
+.
+<p><a href="/u">a</a></p>
+```
+
+```
+[`a`][]
+
+[`a`]: /u
+.
+<p><a><code>a</code></a></p>
+```
+
+```
+[a][b
+c]
+
+[b c]: /u
+.
+<p><a href="/u">a</a></p>
+```
+
+## REF-02
+
+```
+[r]: /a
+
+[r]: /b
+
+[r][]
+.
+<p><a href="/b">r</a></p>
+```
+
+```
+{k=1}
+[r]: /a
+
+[r]: /b
+
+[r][]
+.
+<p><a href="/b">r</a></p>
+```
+
+```
+[x][r]
+
+[r]: a\*b
+.
+<p><a href="a\*b">x</a></p>
+```
+
+```
+[r]: u
+  w x
+
+[r][]
+.
+<p>w x</p>
+<p><a href="u">r</a></p>
+```
+
+```
+x[^n]
+
+[^n]: a
+
+[^n]: b
+.
+<p>x<a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</sup></a></p>
+<section role="doc-endnotes">
+<hr>
+<ol>
+<li id="fn1">
+<p>b<a href="#fnref1" role="doc-backlink">↩︎</a></p>
+</li>
+</ol>
+</section>
+```

@@ -1,0 +1,42 @@
+# Clarifications: Block Markers (BLOCK)
+
+## BLOCK-01
+
+```
+>	a
+.
+<blockquote>
+<p>a</p>
+</blockquote>
+```
+
+```
+~~~
+x
+~~~
+.
+<pre><code>x
+</code></pre>
+```
+
+```
+: # a
+.
+<dl>
+<dt></dt>
+<dd>
+<h1 id="a">a</h1>
+</dd>
+</dl>
+```
+
+```
+- [ ]	a
+.
+<ul class="task-list">
+<li>
+<input disabled="" type="checkbox"/>
+a
+</li>
+</ul>
+```
