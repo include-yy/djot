@@ -2,7 +2,7 @@
 import Std
 
 /-!
-FV2. Trigger search in djot--push-inlines and ordinary opener slots.
+FV2. Trigger search in djot--push-inlines and opener slot updates.
 A fixed predicate describes all trigger starts in the entire input.
 Queries arrive in nondecreasing order, even on return to a parent.
 We count searched character positions including hits, not regexp costs.
@@ -101,50 +101,130 @@ theorem run_spec {beg stop : Nat} {qs : Queries}
   simp only [run, search, eq, fresh, List.map_cons, true_and]
   omega
 
--- Ordinary quote and delimiter slots only. Project out parentheses
--- and brackets, whose eligibility rules differ. IDs denote frame identity.
+-- Parent links are list tails. The separate parenthesis slot is excluded.
+-- IDs model object identity, independent of the mutable run position.
+-- Only the specification sees live, a ghost flag cleared by a bare ].
 structure Frame where
   key : Nat
   id : Nat
   prev : Option Nat
+  live : Bool
 
 abbrev Heads := Nat → Option Nat
 
+def put (heads : Heads) (key : Nat) (v : Option Nat) : Heads :=
+  fun k => if k = key then v else heads k
+
 def nearest : List Frame → Heads
   | [] => fun _ => none
-  | f :: fs => fun k => if k = f.key then some f.id else nearest fs k
+  | f :: fs => fun k => if k = f.key ∧ f.live then some f.id else nearest fs k
 
+-- An ineligible frame can have a stale predecessor even while on the stack.
 def Linked : List Frame → Prop
   | [] => True
-  | f :: fs => f.prev = nearest fs f.key ∧ Linked fs
+  | f :: fs => f.id ∉ fs.map Frame.id ∧
+      (f.live → f.prev = nearest fs f.key) ∧ Linked fs
 
-theorem push_spec {fs : List Frame} (ok : Linked fs) (key id : Nat) :
-    let f : Frame := ⟨key, id, nearest fs key⟩
-    Linked (f :: fs) ∧
-    nearest (f :: fs) = fun k => if k = key then some id else nearest fs k :=
-  ⟨⟨rfl, ok⟩, rfl⟩
+theorem push_spec {fs : List Frame} (ok : Linked fs) (key id : Nat)
+    (newId : id ∉ fs.map Frame.id) :
+    let f : Frame := ⟨key, id, nearest fs key, true⟩
+    Linked (f :: fs) ∧ nearest (f :: fs) = put (nearest fs) key (some id) := by
+  exact ⟨⟨newId, fun _ => rfl, ok⟩, by funext k; simp [nearest, put]⟩
 
-def restore (heads : Heads) (f : Frame) : Heads :=
-  fun k => if k = f.key then f.prev else heads k
+private theorem fresh_ne {fs : List Frame} {id : Nat} (k : Nat)
+    (h : id ∉ fs.map Frame.id) : nearest fs k ≠ some id := by
+  induction fs with
+  | nil => simp [nearest]
+  | cons f fs ih =>
+    simp only [List.map, List.mem_cons, not_or] at h
+    simp only [nearest]
+    split
+    · exact fun e => h.1 (Option.some.inj e).symm
+    · exact ih h.2
+
+-- A bare ] changes only the bracket head, leaving even stale links intact.
+-- Any other keys and already demoted frames may intervene above f.
+theorem demote_spec (above below : List Frame) (f : Frame)
+    (ok : Linked (above ++ f :: below))
+    (head : nearest (above ++ f :: below) f.key = some f.id) :
+    let changed := above ++ {f with live := false} :: below
+    f.live ∧ Linked changed ∧
+    nearest changed = put (nearest (above ++ f :: below)) f.key f.prev := by
+  induction above with
+  | nil =>
+    obtain ⟨newId, prev, tail⟩ := ok
+    have live : f.live := by
+      simpa [nearest, fresh_ne f.key newId] using head
+    exact ⟨live, ⟨newId, by simp, tail⟩, by
+      funext k; by_cases e : k = f.key <;> simp [nearest, put, e, prev live]⟩
+  | cons g gs ih =>
+    rw [List.cons_append, Linked] at ok
+    obtain ⟨newId, prev, tail⟩ := ok
+    have diff : g.id ≠ f.id := fun e => newId (by simp [e])
+    have skip : ¬ (f.key = g.key ∧ g.live) := by
+      intro h; simp [nearest, h.1, h.2, diff] at head
+    obtain ⟨hf, valid, effect⟩ := ih tail (by simpa [nearest, skip] using head)
+    simp only [List.cons_append, Linked]
+    refine ⟨hf, ⟨by simpa using newId, ?_, valid⟩, ?_⟩
+    · intro live
+      have ne : g.key ≠ f.key := fun e => skip ⟨e.symm, live⟩
+      rw [effect, put, if_neg ne, prev live]
+    · funext k
+      by_cases e : k = f.key <;> simp [nearest, effect, put, e, skip]
+
+def guardedRestore (heads : Heads) (f : Frame) : Heads :=
+  if heads f.key = some f.id then put heads f.key f.prev else heads
 
 -- The removed prefix includes the match, as in djot--pop-through.
 theorem pop_spec (removed kept : List Frame) (ok : Linked (removed ++ kept)) :
-    removed.foldl restore (nearest (removed ++ kept)) = nearest kept ∧
+    removed.foldl guardedRestore (nearest (removed ++ kept)) = nearest kept ∧
     Linked kept := by
   induction removed with
   | nil => exact ⟨rfl, ok⟩
   | cons f fs ih =>
-    obtain ⟨prev, tail⟩ := ok
-    have one : restore (nearest (f :: (fs ++ kept))) f =
+    rw [List.cons_append, Linked] at ok
+    obtain ⟨newId, prev, tail⟩ := ok
+    have one : guardedRestore (nearest (f :: (fs ++ kept))) f =
         nearest (fs ++ kept) := by
       funext k
-      simp only [restore, nearest, prev]
-      split <;> simp_all
+      by_cases live : f.live
+      · by_cases e : k = f.key <;>
+          simp [guardedRestore, nearest, live, put, e, prev live]
+      · simp [guardedRestore, nearest, live, fresh_ne f.key newId]
     rw [List.cons_append, List.foldl_cons, one]
     exact ih tail
 
+-- Reinsert the same live frame after a partial run or provisional target.
+theorem reattach_spec (above kept : List Frame) (f : Frame)
+    (ok : Linked (above ++ f :: kept))
+    (head : nearest (above ++ f :: kept) f.key = some f.id) :
+    let heads := above.foldl guardedRestore (nearest (above ++ f :: kept))
+    put (guardedRestore heads f) f.key (some f.id) = nearest (f :: kept) ∧
+    Linked (f :: kept) := by
+  have live := (demote_spec above kept f ok head).1
+  obtain ⟨effect, valid⟩ := pop_spec above (f :: kept) ok
+  refine ⟨?_, valid⟩
+  have one : guardedRestore (nearest (f :: kept)) f = nearest kept :=
+    (pop_spec [f] kept valid).1
+  rw [effect, one]
+  funext k
+  simp [put, nearest, live]
+
+-- At the closing star in [[*x[]]*](u), the bracket at 4 still points to 1.
+-- Both are ineligible. Writing back every prev would expose 1 instead of 0.
+example :
+    let removed : List Frame := [⟨1, 4, some 1, false⟩, ⟨8, 2, none, true⟩]
+    let kept : List Frame := [⟨1, 1, some 0, false⟩, ⟨1, 0, none, true⟩]
+    let h := nearest (removed ++ kept)
+    Linked (removed ++ kept) ∧ h 1 = some 0 ∧
+    removed.foldl guardedRestore h 1 = some 0 ∧
+    removed.foldl (fun a f => put a f.key f.prev) h 1 = some 1 := by
+  simp [Linked, nearest, guardedRestore, put]
+
 #print axioms run_spec
 #print axioms push_spec
+#print axioms demote_spec
 #print axioms pop_spec
+#print axioms reattach_spec
 
 end Djot.Inline

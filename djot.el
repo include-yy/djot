@@ -3585,9 +3585,8 @@ position for provisional reference links."
 
 (defsubst djot--pop-through (heads stack match)
   "Remove MATCH and all newer openers from STACK and update HEADS.
-Frames hold [kind position previous-of-kind parent].  An optional
-fifth slot is the first position of a run or the end of a link label.
-Completed pairs have left the stack and cannot be invalidated here."
+A bare ] can demote a bracket without popping it.  Only restore
+the predecessor of a frame that is still the head of its kind."
   ;; Parentheses inside a completed span no longer balance the URL.
   (let ((parens (aref heads (djot--paren-slot))))
     (when parens
@@ -3597,7 +3596,8 @@ Completed pairs have left the stack and cannot be invalidated here."
   (let ((rest (djot--opener-parent match)))
     (while (not (eq stack rest))
       (let ((key (djot--opener-key stack)))
-        (aset heads key (djot--opener-prev stack))
+        (when (eq (aref heads key) stack)
+          (aset heads key (djot--opener-prev stack)))
         (setq stack (djot--opener-parent stack))))
     rest))
 

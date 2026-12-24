@@ -17,6 +17,21 @@
 (require 'djot-fv)
 (eval-when-compile (require 'macroexp))
 
+(eval-and-compile
+  (defun djot-fv--source-id (file)
+    "Identify the parser source next to the test directory of FILE."
+    (with-temp-buffer
+      (insert-file-contents
+       (expand-file-name "../djot.el" (file-name-directory file)))
+      (secure-hash 'sha256 (current-buffer)))))
+
+;; The expanded driver and its inlined helpers must be from this checkout.
+(let ((built (eval-when-compile
+               (when (bound-and-true-p byte-compile-current-file)
+                 (djot-fv--source-id byte-compile-current-file)))))
+  (when (and built (not (equal built (djot-fv--source-id load-file-name))))
+    (error "Parser changed.  Recompile djot.el and djot-fv-inline.el")))
+
 (defun djot-fv--trigger (s i)
   "Find the first trigger in S at or after I, or return its length.
 Check starts one at a time, independently of the dispatch regexp."
@@ -96,7 +111,13 @@ Compare ST with BEG and LEN.  Count child entries in STATS."
                  (setq last-hit (or hit full-len))
                  (unless (= last-hit (djot-fv--trigger str ,pos))
                    (throw 'djot-fv-inline (list 'trigger ,pos hit)))
-                 (when stats (cl-incf (gethash 'search stats 0)))
+                 (when stats
+                   (cl-incf (gethash 'search stats 0))
+                   (when (and hit (< hit end))
+                     (let ((c (aref str hit)))
+                       (when (and (memq c '(?! ?- ?. ?:))
+                                  (> (+ hit (if (= c ?.) 3 2)) end))
+                         (cl-incf (gethash c stats 0))))))
                  hit))
              ('(st nil)
               (push 'init sites)
@@ -173,9 +194,14 @@ Compare ST with BEG and LEN.  Count child entries in STATS."
   (let ((events nil) (terminated 'none) label-kind (smap 0) (last-hit -1))
     (djot-fv--inline-body)))
 
-(defun djot-fv--inline-output (mode str start end &optional stats)
-  "Return events and observer ranges from MODE on STR[START..END).
-Accumulate probe counts in STATS.  Normalize coordinates to the slice."
+(defconst djot-fv--definitions
+  '(("x" "/x" ("class" . "base")) ("a" "/a") ("b" "/b") ("r" "/r")
+    ("a x" "/ax") ("b a x" "/bax"))
+  "Reference keys, URLs and optional attributes for nested labels.")
+
+(defun djot-fv--inline-output (mode str start end &optional stats definitions)
+  "Run MODE on STR[START..END) with optional STATS and DEFINITIONS.
+Return events and observer ranges normalized to the slice."
   (let* ((case-fold-search nil)
          log
          (offset (lambda (p) (and p (- p start))))
@@ -187,8 +213,11 @@ Accumulate probe counts in STATS.  Normalize coordinates to the slice."
                nil
                (lambda (_ _map a b cell)
                  (push (list 'ref (- a start) (- b start) (car cell)) log))))
-         (ctx (djot--make-ctx :links (make-hash-table :test #'equal)
-                              :observer obs))
+         (links (make-hash-table :test #'equal))
+         (ctx (progn
+                (dolist (entry definitions)
+                  (puthash (car entry) (copy-tree (cdr entry)) links))
+                (djot--make-ctx :links links :observer obs)))
          (result (if (eq mode 'loaded)
                      (djot--push-inlines str ctx nil 'none start end nil 0)
                    (djot-fv--drive mode str ctx start end stats))))
@@ -218,16 +247,27 @@ Accumulate probe counts in STATS.  Normalize coordinates to the slice."
     ;; Hostile surroundings put stray openers and closers just outside.
     ;; Never split a run of backticks when extracting the outer slice.
     (let* ((prefix (if (multibyte-string-p doc) "中[$\\" "x[$\\"))
-           (str (concat prefix doc "](u)}>"))
+           ;; Complete multi-character triggers across the right edge.
+           (tail (pcase (and (> (length doc) 0) (aref doc (1- (length doc))))
+                   (?! "[") (?- "-") (?. "..") (?: "a") (_ "")))
+           (str (concat prefix doc tail "](u)}>"))
            (start (length prefix))
-           (end (+ start (length doc)))
-           (audit (djot-fv--inline-output 'audit str start end stats)))
-      (dolist (mode '(loaded eager fresh copy))
-        (let ((other (if (eq mode 'copy)
-                         (djot-fv--inline-output 'loaded doc 0 (length doc))
-                       (djot-fv--inline-output mode str start end))))
-          (unless (equal audit other)
-            (throw 'djot-fv-inline (list mode audit other)))))
+           (end (+ start (length doc))))
+      ;; Only an adjacent ][ can introduce a reference suffix.
+      (dolist (defs (if (string-search "][" doc)
+                        (list nil djot-fv--definitions)
+                      '(nil)))
+        (when (and defs stats) (cl-incf (gethash 'with-links stats 0)))
+        (let ((audit (djot-fv--inline-output 'audit str start end stats defs)))
+          (dolist (mode '(loaded eager fresh copy))
+            (let ((other
+                   (if (eq mode 'copy)
+                       (djot-fv--inline-output 'loaded doc 0 (length doc)
+                                               nil defs)
+                     (djot-fv--inline-output mode str start end nil defs))))
+              (unless (equal audit other)
+                (throw 'djot-fv-inline
+                       (list mode (and defs 'links) audit other)))))))
       (djot-fv--inline-index doc str start end))))
 
 (defvar native-comp-enable-subr-trampolines)
@@ -285,6 +325,46 @@ Accumulate probe counts in STATS.  Normalize coordinates to the slice."
       (should (= (cadr eager) 1))
       (should (equal (car lazy) (car eager))))))
 
+(ert-deftest djot-fv-inline-unmatched-run ()
+  "Skip an unmatched prefix in one call without skipping a paired tail."
+  (let ((reader (symbol-function 'djot--inline-read-delimiter)))
+    (dolist (n '(8 256))
+      (let ((run (make-string n ?*)) (calls 0))
+        (cl-letf (((symbol-function 'djot--inline-read-delimiter)
+                   (lambda (&rest args)
+                     (cl-incf calls)
+                     (apply reader args))))
+          (should (equal (car (djot-fv--inline-output 'loaded run 0 n))
+                         (list (list 'str run))))
+          (should (= calls 1))
+          (setq calls 0)
+          (let ((s (concat run "*x*")))
+            (should (equal (car (djot-fv--inline-output 'loaded s 0 (+ n 3)))
+                           `((str ,run) (start strong nil) (str "x")
+                             (end strong))))
+            (should (= calls 2))))))))
+
+(ert-deftest djot-fv-inline-resolved-labels ()
+  "Require grouped lookup of ordinary nested labels on a populated table."
+  (let ((doc "[b [a [*x*][]{.d}][]{.c}][]{.b}")
+        (resolve (symbol-function 'djot--resolve-labels))
+        groups)
+    (cl-letf (((symbol-function 'djot--resolve-labels)
+               (lambda (links spans)
+                 (push (length spans) groups)
+                 (funcall resolve links spans))))
+      (let ((result (djot-fv--inline-output 'loaded doc 0 (length doc)
+                                            nil djot-fv--definitions)))
+        (should (equal groups '(3)))
+        (should
+         (equal (car result)
+                '((start link (:href "/bax" :attrs (("class" . "b"))))
+                  (str "b ") (start link (:href "/ax" :attrs (("class" . "c"))))
+                  (str "a ")
+                  (start link (:href "/x" :attrs (("class" . "base d"))))
+                  (start strong nil) (str "x") (end strong)
+                  (end link) (end link) (end link))))))))
+
 (ert-deftest djot-fv-inline-boundaries ()
   "Separate trigger lookahead from slice-local and contextual decisions."
   (should-not (djot-fv-inline-check (unibyte-string 255 ?* 128 ?*)))
@@ -308,7 +388,8 @@ Accumulate probe counts in STATS.  Normalize coordinates to the slice."
 
 (defconst djot-fv--inline-examples
   '("{-x-}*a*" "{-x-}z*a*" "{-x-}y" "{-{+a+}-}b" "***x*#y*zz*"
-    "[a](b)" "![a][]"
+    "[a](b)" "![a][]" "[[[*x*][]][]][]" "![[[*x*][]][]][]"
+    "[b [a [*x*][]{.d}][]{.c}][]{.b}" "[[*x[]]*](u)" "*a [b]((c* d)"
     "*[a *b*](u)*" "[a[b]c](x)" "[a]b](u)" "[x_y](x_" "[*'a'*][]"
     "![\"a\" [^n]](u)" "['x' <s:a>][k]" "[a](b){_k=v}_}"
     "don't `x`{_k=v}_}" "a{.x}{#y}" "{%a\nb%}" "*{%a\nb%}*" "*'x'*"
@@ -330,7 +411,7 @@ Accumulate probe counts in STATS.  Normalize coordinates to the slice."
 
 (defun djot-fv--inline-batch (depth samples)
   "Check short words through DEPTH and SAMPLES generated inputs."
-  (let ((stats (make-hash-table)) (words 0))
+  (let ((stats (make-hash-table)) (words 0) (edges 0))
     (cl-labels ((test (doc)
                   (when-let* ((failure (djot-fv-inline-check doc stats)))
                     (signal 'djot-fv-failure
@@ -342,18 +423,25 @@ Accumulate probe counts in STATS.  Normalize coordinates to the slice."
                     (dolist (c alphabet)
                       (visit (concat doc (string c)) alphabet)))))
       (mapc #'test djot-fv--inline-examples)
+      (dolist (base '("" "*x*" "[a](u)" "{-x-}" "文"))
+        (dolist (edge '("!" "-" "." ".." ":"))
+          (cl-incf edges)
+          (test (concat base edge))))
       (dolist (alphabet '("x*_ '\"" "x[]{}*" "x`\\$[]"))
         (visit "" (string-to-list alphabet))))
     (djot-fv-check 'inline 270503 samples #'djot-fv-inline-generate
                    (lambda (doc) (djot-fv-inline-check doc stats)))
-    (let ((required '(search child pop gap bracket brace reuse-hit reuse-eof)))
+    (let ((required '(search child pop gap bracket brace reuse-hit reuse-eof
+                             with-links ?! ?- ?. ?:)))
       (dolist (key required)
         (ert-info ((format "Missing dispatch probe %S" key))
           (should (> (gethash key stats 0) 0))))
       (should (= (gethash 'child stats) (gethash 'pop stats)))
       (list :words words :examples (length djot-fv--inline-examples)
-            :samples samples
-            :counts (mapcar (lambda (k) (cons k (gethash k stats)))
+            :edges edges :samples samples
+            :counts (mapcar (lambda (k)
+                              (cons (if (integerp k) (string k) k)
+                                    (gethash k stats)))
                             required)))))
 
 (ert-deftest djot-fv-inline-dispatch ()

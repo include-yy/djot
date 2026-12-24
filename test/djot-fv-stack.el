@@ -7,7 +7,7 @@
 ;; FV2.  Exercise the real push and pop code.  An alist in opening order
 ;; (newest first) predicts each head without following predecessor links.
 ;; A bare ] can demote a bracket head independently of the parent chain.
-;; Check that case on the full index, outside the ordinary stack model.
+;; Model those transitions separately using only positions and eligibility.
 
 ;;; Code:
 
@@ -78,11 +78,71 @@
   "Restore every head and trim the raw parentheses on mixed stacks."
   (should (equal (djot-fv--stack-counts 3) '(84 228))))
 
+(defun djot-fv--stack-index (src expected)
+  "Check the complete index for SRC against the alist EXPECTED."
+  (let ((pairs (djot--inline-pairs src 0 (length src))))
+    (unless (and (= (hash-table-count pairs) (length expected))
+                 (cl-every (lambda (entry)
+                             (equal (gethash (car entry) pairs) (cdr entry)))
+                           expected))
+      (error "Input %S expected %S, got %S" src expected pairs))))
+
+(defun djot-fv--bracket-counts (depth)
+  "Check all continuations of [x through DEPTH tokens against a plain model.
+RAW tracks literal balance.  LIVE holds only eligible bracket positions.
+STARS holds individual offsets, even when the parser uses one run frame."
+  (let ((checks 0) (demotions 0) (partial 0))
+    (cl-labels
+        ((visit (src left raw live stars pairs)
+           (let ((pos (length src)))
+             ;; The initial [x is always eligible.  Attach a suffix to
+             ;; reveal whether a younger label still takes priority.
+             (djot-fv--stack-index
+              (concat src "](u)")
+              (cons (cons (car live) pos)
+                    (cons (cons (1+ pos) (cons "u" (+ pos 4))) pairs)))
+             (cl-incf checks)
+             (when (> left 0)
+               ;; The x keeps ] bare and separates adjacent runs.
+               (dolist (token '("[x" "]x" "*x" "**x"))
+                 (let ((raw raw) (live live) (stars stars) (pairs pairs))
+                   (pcase token
+                     ("[x" (push pos raw) (push pos live))
+                     ("]x"
+                      ;; An inner bare pair becomes text only when both
+                      ;; nested brackets are still eligible, in order.
+                      (when (and (cadr raw) (equal (take 2 raw) (take 2 live)))
+                        (pop live)
+                        (cl-incf demotions))
+                      (pop raw))
+                     (_
+                      (let* ((width (1- (length token)))
+                             (close (min width (length stars))))
+                        (when (> (length stars) width) (cl-incf partial))
+                        (dotimes (i close)
+                          (let ((open (pop stars)))
+                            (push (cons open (+ pos i)) pairs)
+                            ;; A crossing removes candidates permanently.
+                            (while (and live (> (car live) open)) (pop live))))
+                        (cl-loop for i from close below width
+                                 do (push (+ pos i) stars)))))
+                   (visit (concat src token) (1- left)
+                          raw live stars pairs)))))))
+      (visit "[x" depth '(0) '(0) nil nil))
+    (list checks demotions partial)))
+
+(ert-deftest djot-fv-stack-brackets ()
+  "Retain the eligible bracket through demotions and crossing pops."
+  (should (equal (djot-fv--bracket-counts 6) '(5461 347 255))))
+
 (defun djot-fv-stack-check-full ()
-  "Check all mixed opener stacks up to depth six."
-  (let ((counts (djot-fv--stack-counts 6)))
+  "Extend stack cuts through depth six and bracket tails through depth eight."
+  (let ((counts (djot-fv--stack-counts 6))
+        (brackets (djot-fv--bracket-counts 8)))
     (should (equal counts '(5460 30948)))
-    (message "FV2 (stacks cuts) = %S" counts)))
+    (should (equal brackets '(87381 4990 3763)))
+    (message "FV2 (stacks cuts) = %S, (indexes demotions partial) = %S"
+             counts brackets)))
 
 (ert-deftest djot-fv-stack-pairs ()
   "Check entire indexes after crossings, reopens and partial closes."
@@ -95,15 +155,18 @@
              ("**a* _b* c_" (0 . 7) (1 . 3))
              ;; A bare inner bracket gives way to the outer label.
              ("[a[b]c _x_](u)" (0 . 10) (7 . 9) (11 . ("u" . 14)))
+             ;; Popping an ineligible [ must not revive its predecessor.
+             ("[[*[]]*]()" (0 . 7) (2 . 6) (8 . ("" . 10)))
+             ("[[*x[]]*](u)" (0 . 8) (2 . 7) (9 . ("u" . 12)))
+             ("[a [b *x [c] d] y* e](u)" (0 . 20) (6 . 17) (21 . ("u" . 24)))
+             ("[[**x[]]*y*](u)" (0 . 11) (3 . 8) (2 . 10) (12 . ("u" . 15)))
+             ;; A pending target cannot close a marker outside the link.
+             ("*a [b]((c* d)")
+             ("*a [b]((c* d))" (3 . 5) (6 . ("(c* d)" . 14)))
              ;; Only parentheses inside the complete span disappear.
              ("[x](a*(b*c)" (0 . 2) (3 . ("a*(b*c" . 11)) (5 . 8))
              ("[x]((a*(b*c)" (6 . 9))))
-    (let* ((src (car case))
-           (pairs (djot--inline-pairs src 0 (length src))))
-      (ert-info ((format "Input %S" src))
-        (should (= (hash-table-count pairs) (length (cdr case))))
-        (dolist (expected (cdr case))
-          (should (equal (gethash (car expected) pairs) (cdr expected))))))))
+    (djot-fv--stack-index (car case) (cdr case))))
 
 (provide 'djot-fv-stack)
 ;;; djot-fv-stack.el ends here

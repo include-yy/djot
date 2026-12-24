@@ -6636,5 +6636,34 @@ and complete source path, allowing for the shift of the suffix."
       (should (equal (djot-t--slice-map-span map 1 2) '(21 . 22)))
       (should (equal (djot-t--slice-map-span map 2 5) '(22 . 25))))))
 
+(ert-deftest djot-test-bracket-demotion-across-delimiter ()
+  "Keep balanced inner brackets literal across a later delimiter pop."
+  ;; Both inner brackets lose eligibility before the star closes.
+  ;; Popping the innermost one must not restore the middle one.
+  (should (equal (djot-parse "[[*[]]*]()")
+                 '((start paragraph nil) (start link (:href "" :attrs nil))
+                   (str "[") (start strong nil) (str "[]]") (end strong)
+                   (end link) (end paragraph))))
+  (dolist (case
+           '(("[[*x[]]*](u)" . "<a href=\"u\">[<strong>x[]]</strong></a>")
+             ("[[*x[]]*]{.a}"
+              . "<span class=\"a\">[<strong>x[]]</strong></span>")
+             ("[[*x[]]*][r]\n\n[r]: /z"
+              . "<a href=\"/z\">[<strong>x[]]</strong></a>")
+             ("![[*x[]]*](u)" . "<img alt=\"[x[]]\" src=\"u\">")
+             ("[a [b *x [c] d] y* e](u)"
+              . "<a href=\"u\">a [b <strong>x [c] d] y</strong> e</a>")
+             ("[[*x[]]*](u" . "[[<strong>x[]]</strong>](u")
+             ;; A complete reference inside a target restores the
+             ;; pending bracket.  A new inline target takes priority.
+             ("[x]([[*[]]*][r])" . "<a href=\"[[*[]]*][r]\">x</a>")
+             ("[x]([[*[]]*](u))"
+              . "[x](<a href=\"u\">[<strong>[]]</strong></a>)")
+             ("[x]([*[]]*])" . "[x]([<strong>[]]</strong>])")))
+    (let ((expected (concat "<p>" (cdr case) "</p>\n")))
+      (should (equal (djot-render-html (car case)) expected))
+      (should (equal (djot-events-to-html (djot-parser-create (car case)))
+                     expected)))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
