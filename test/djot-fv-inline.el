@@ -272,6 +272,17 @@ Return events and observer ranges normalized to the slice."
 
 (defvar native-comp-enable-subr-trampolines)
 
+(defun djot-fv--inline-output-checked (mode str start end
+                                            &optional stats definitions)
+  "Call `djot-fv--inline-output' and signal `djot-fv-failure' on probe throw."
+  (let ((res (catch 'djot-fv-inline
+               (cons 'ok (djot-fv--inline-output
+                          mode str start end stats definitions)))))
+    (unless (eq (car-safe res) 'ok)
+      (signal 'djot-fv-failure
+              (list :mode mode :input str :start start :end end :failure res)))
+    (cdr res)))
+
 (defun djot-fv--inline-work (mode doc &optional end)
   "Count shortcuts and record output in MODE on DOC up to END."
   (let ((native-comp-enable-subr-trampolines nil)
@@ -295,7 +306,7 @@ Return events and observer ranges normalized to the slice."
                (lambda (&rest args)
                  (cl-incf builds)
                  (apply index args))))
-      (list (djot-fv--inline-output mode doc 0 (or end (length doc)))
+      (list (djot-fv--inline-output-checked mode doc 0 (or end (length doc)))
             builds brackets braces opens attrs))))
 
 (ert-deftest djot-fv-inline-shortcuts ()
@@ -371,7 +382,7 @@ Return events and observer ranges normalized to the slice."
   (dolist (case '(("![" . 1) ("--" . 1) (":x" . 1) ("..." . 2)))
     (let ((text (car case)) (stop (cdr case)))
       (dolist (mode '(loaded audit eager fresh))
-        (should (equal (djot-fv--inline-output mode text 0 stop)
+        (should (equal (djot-fv--inline-output-checked mode text 0 stop)
                        (list (list (list 'str (substring text 0 stop)))
                              nil))))))
   ;; A closer cannot use only part of a backtick run outside the slice.

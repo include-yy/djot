@@ -286,8 +286,10 @@ the unread tail starting from an empty output buffer."
          (concat "<p><span class=\"math inline foo\">\\(x\\)</span></p>\n"
                  "<ul class=\"task-list\" DATA-X=\"1\">\n<li>\n"
                  "<input disabled=\"\" type=\"checkbox\" checked=\"\"/>\n"
-                 "a\n</li>\n</ul>\n")))
-  "Hand-written HTML for case folding, nested alt text and note IDs.")
+                 "a\n</li>\n</ul>\n"))
+   (cons "###### H6\n"
+         "<section id=\"H6\">\n<h6>H6</h6>\n</section>\n"))
+  "Hand-written HTML for case folding, nested alt text, note IDs and H6.")
 
 (defconst djot-fv--ev-handoff-docs
   (list
@@ -602,7 +604,7 @@ immediately follows an output flush, so its pending output must be empty."
 
 (ert-deftest djot-fv-events-literal-fragments ()
   "Check shared HTML helpers against fixed outputs and every handoff."
-  (should (equal (djot-fv--ev-literal-cuts) '(4 66))))
+  (should (equal (djot-fv--ev-literal-cuts) '(5 72))))
 
 (ert-deftest djot-fv-events-page-title ()
   "Check the first unread heading, fallback and explicit titles."

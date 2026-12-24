@@ -1232,33 +1232,71 @@ theorem multi_step_index_spec {n nodes ivs} (r : IndexReachable n nodes ivs) :
         exact ih (k + 1) (by omega)
   rw [hlin_eq]
 
-/-! ### Logarithmic locate step bound and linear expand node count (FV7.6) -/
+/-! ### Unified result-and-step models for locate and expand (FV7.6) -/
 
--- Exact iteration count of locateLoop matching djot--edit-locate.
-def locateLoopSteps (nodes : Nat → Node) (key : Int) (bySlot : Bool)
-    (lo hi : Nat) (shift : Int) : Nat :=
+-- Single recursion returning both the lookup result and the exact iteration
+-- count of djot--edit-locate, mirroring shiftLoop above.
+def locateLoopTraced (nodes : Nat → Node) (key : Int) (bySlot : Bool)
+    (lo hi : Nat) (shift : Int) (selected : Option Int) :
+    Option (Nat × Int) × Nat :=
   if _ : lo < hi then
     let mid := (lo + hi) / 2
     let entry := nodes mid
     let pivot : Int := if bySlot then (mid : Int) else shift + entry.stop
     if key ≤ pivot then
-      locateLoopSteps nodes key bySlot lo mid shift + 1
+      let r := locateLoopTraced nodes key bySlot lo mid shift (some shift)
+      (r.1, r.2 + 1)
     else
-      locateLoopSteps nodes key bySlot (mid + 1) hi (shift + entry.shift) + 1
-  else 0
+      let r := locateLoopTraced nodes key bySlot (mid + 1) hi
+        (shift + entry.shift) selected
+      (r.1, r.2 + 1)
+  else
+    match selected with
+    | some s => (some (lo, s), 0)
+    | none => (none, 0)
 termination_by hi - lo
+
+def editLocateTraced (nodes : Nat → Node) (n : Nat) (key : Int)
+    (bySlot : Bool := false) : Option (Nat × Int) × Nat :=
+  locateLoopTraced nodes key bySlot 0 n 0 none
 
 def editLocateSteps (nodes : Nat → Node) (n : Nat) (key : Int)
     (bySlot : Bool := false) : Nat :=
-  locateLoopSteps nodes key bySlot 0 n 0
+  (editLocateTraced nodes n key bySlot).2
 
-theorem locateLoopSteps_le (nodes : Nat → Node) (key : Int) (bySlot : Bool)
-    (lo hi k : Nat) (shift : Int) (hbound : hi - lo < 2 ^ k) :
-    locateLoopSteps nodes key bySlot lo hi shift ≤ k := by
-  induction lo, hi using intervalInduction generalizing shift k with
+theorem locateLoopTraced_fst (nodes : Nat → Node) (key : Int) (bySlot : Bool)
+    (lo hi : Nat) (shift : Int) (selected : Option Int) :
+    (locateLoopTraced nodes key bySlot lo hi shift selected).1 =
+      locateLoop nodes key bySlot lo hi shift selected := by
+  induction lo, hi using intervalInduction generalizing shift selected with
   | step lo hi ih =>
     by_cases hlt : lo < hi
-    · rw [locateLoopSteps, dif_pos hlt]
+    · rw [locateLoopTraced.eq_def, locateLoop.eq_def, dif_pos hlt, dif_pos hlt]
+      dsimp only
+      by_cases hle : key ≤ (if bySlot then (((lo + hi) / 2 : Nat) : Int)
+          else shift + (nodes ((lo + hi) / 2)).stop)
+      · rw [if_pos hle, if_pos hle]
+        exact ih lo ((lo + hi) / 2) (by omega) shift (some shift)
+      · rw [if_neg hle, if_neg hle]
+        exact ih ((lo + hi) / 2 + 1) hi (by omega)
+          (shift + (nodes ((lo + hi) / 2)).shift) selected
+    · rw [locateLoopTraced.eq_def, locateLoop.eq_def, dif_neg hlt, dif_neg hlt]
+      cases selected <;> rfl
+
+theorem editLocateTraced_fst (nodes : Nat → Node) (n : Nat) (key : Int)
+    (bySlot : Bool := false) :
+    (editLocateTraced nodes n key bySlot).1 = editLocate nodes n key bySlot :=
+  locateLoopTraced_fst nodes key bySlot 0 n 0 none
+
+theorem locateLoopTraced_snd_le (nodes : Nat → Node) (key : Int) (bySlot : Bool)
+    (lo hi k : Nat) (shift : Int) (selected : Option Int)
+    (hbound : hi - lo < 2 ^ k) :
+    (locateLoopTraced nodes key bySlot lo hi shift selected).2 ≤ k := by
+  induction lo, hi using intervalInduction generalizing shift selected k with
+  | step lo hi ih =>
+    by_cases hlt : lo < hi
+    · rw [locateLoopTraced.eq_def, dif_pos hlt]
+      dsimp only
       cases k with
       | zero => simp at hbound; omega
       | succ k' =>
@@ -1267,38 +1305,85 @@ theorem locateLoopSteps_le (nodes : Nat → Node) (key : Int) (bySlot : Bool)
         by_cases hle : key ≤ (if bySlot then (((lo + hi) / 2 : Nat) : Int)
             else shift + (nodes ((lo + hi) / 2)).stop)
         · rw [if_pos hle]
-          have hsub := ih lo ((lo + hi) / 2) (by omega) k' shift (by omega)
+          have hsub := ih lo ((lo + hi) / 2) (by omega) k' shift (some shift) (by omega)
           omega
         · rw [if_neg hle]
           have hsub := ih ((lo + hi) / 2 + 1) hi (by omega) k'
-            (shift + (nodes ((lo + hi) / 2)).shift) (by omega)
+            (shift + (nodes ((lo + hi) / 2)).shift) selected (by omega)
           omega
-    · rw [locateLoopSteps, dif_neg hlt]; exact Nat.zero_le _
+    · rw [locateLoopTraced.eq_def, dif_neg hlt]
+      cases selected <;> exact Nat.zero_le _
 
 theorem editLocateSteps_log (nodes : Nat → Node) (n : Nat) (key : Int)
     (bySlot : Bool := false) :
     editLocateSteps nodes n key bySlot ≤ Nat.log2 n + 1 :=
-  locateLoopSteps_le nodes key bySlot 0 n (Nat.log2 n + 1) 0
+  locateLoopTraced_snd_le nodes key bySlot 0 n (Nat.log2 n + 1) 0 none
     (by simpa using lt_two_pow_log2_succ n)
 
--- Exact visited-node count of expandOffsets matching djot--edit-expand-offsets.
-def expandOffsetsSteps (lo hi : Nat) : Nat :=
+theorem editLocateSteps_pos (nodes : Nat → Node) (n : Nat) (key : Int)
+    (bySlot : Bool := false) (hn : 0 < n) :
+    1 ≤ editLocateSteps nodes n key bySlot := by
+  unfold editLocateSteps editLocateTraced
+  rw [locateLoopTraced.eq_def, dif_pos hn]
+  dsimp only
+  by_cases hle : key ≤ (if bySlot then (((0 + n) / 2 : Nat) : Int)
+      else 0 + (nodes ((0 + n) / 2)).stop)
+  · rw [if_pos hle]; exact Nat.le_add_left 1 _
+  · rw [if_neg hle]; exact Nat.le_add_left 1 _
+
+-- Exact step witnesses covering both left-only (slot 0 -> 5 steps) and
+-- right-only (slot 15 -> 4 steps) descents on any 16-slot index.
+-- Any under-count (+0) or over-count (+2) on either branch refutes these.
+theorem editLocateSteps_16_0 (nodes : Nat → Node) :
+    editLocateSteps nodes 16 0 true = 5 := by
+  simp [editLocateSteps, editLocateTraced, locateLoopTraced]
+
+theorem editLocateSteps_16_15 (nodes : Nat → Node) :
+    editLocateSteps nodes 16 15 true = 4 := by
+  simp [editLocateSteps, editLocateTraced, locateLoopTraced]
+
+-- Single recursion returning both expanded offsets and exact visited-node count
+-- matching djot--edit-expand-offsets.
+def expandOffsetsTraced (nodes : Nat → Node) (lo hi : Nat) (acc : Int)
+    (out : Nat → Int) : (Nat → Int) × Nat :=
   if _ : lo < hi then
     let mid := (lo + hi) / 2
-    1 + expandOffsetsSteps lo mid + expandOffsetsSteps (mid + 1) hi
-  else 0
+    let shift := (nodes mid).shift
+    let out1 := fun k => if k = mid then acc else out k
+    let r1 := expandOffsetsTraced nodes lo mid acc out1
+    let r2 := expandOffsetsTraced nodes (mid + 1) hi (acc + shift) r1.1
+    (r2.1, 1 + r1.2 + r2.2)
+  else (out, 0)
 termination_by hi - lo
 
-theorem expandOffsetsSteps_eq (lo hi : Nat) :
-    expandOffsetsSteps lo hi = hi - lo := by
-  induction lo, hi using intervalInduction with
+theorem expandOffsetsTraced_fst (nodes : Nat → Node) (lo hi : Nat) (acc : Int)
+    (out : Nat → Int) :
+    (expandOffsetsTraced nodes lo hi acc out).1 =
+      expandOffsets nodes lo hi acc out := by
+  induction lo, hi using intervalInduction generalizing acc out with
   | step lo hi ih =>
     by_cases hlt : lo < hi
-    · rw [expandOffsetsSteps, dif_pos hlt]
+    · rw [expandOffsetsTraced, expandOffsets, dif_pos hlt, dif_pos hlt]
       dsimp only
-      rw [ih lo ((lo + hi) / 2) (by omega), ih ((lo + hi) / 2 + 1) hi (by omega)]
+      have h1 := ih lo ((lo + hi) / 2) (by omega) acc
+        (fun k => if k = (lo + hi) / 2 then acc else out k)
+      rw [h1]
+      exact ih ((lo + hi) / 2 + 1) hi (by omega)
+        (acc + (nodes ((lo + hi) / 2)).shift) _
+    · rw [expandOffsetsTraced, expandOffsets, dif_neg hlt, dif_neg hlt]
+
+theorem expandOffsetsTraced_snd (nodes : Nat → Node) (lo hi : Nat) (acc : Int)
+    (out : Nat → Int) :
+    (expandOffsetsTraced nodes lo hi acc out).2 = hi - lo := by
+  induction lo, hi using intervalInduction generalizing acc out with
+  | step lo hi ih =>
+    by_cases hlt : lo < hi
+    · rw [expandOffsetsTraced, dif_pos hlt]
+      dsimp only
+      rw [ih lo ((lo + hi) / 2) (by omega) acc _,
+          ih ((lo + hi) / 2 + 1) hi (by omega) _ _]
       omega
-    · rw [expandOffsetsSteps, dif_neg hlt]; omega
+    · rw [expandOffsetsTraced, dif_neg hlt]; omega
 
 -- Concrete witness: starting expandOffsets on a subrange [2, 4) with zero
 -- ancestor offset loses the shift deferred at pivot 2 (from fv-candidates.md).
@@ -1322,8 +1407,13 @@ example :
 #print axioms locateBySlot_neg_witness
 #print axioms locateBySlot_spec
 #print axioms locateByPos_spec
+#print axioms editLocateTraced_fst
 #print axioms editLocateSteps_log
-#print axioms expandOffsetsSteps_eq
+#print axioms editLocateSteps_pos
+#print axioms editLocateSteps_16_0
+#print axioms editLocateSteps_16_15
+#print axioms expandOffsetsTraced_fst
+#print axioms expandOffsetsTraced_snd
 #print axioms containing_spec
 #print axioms containing_unique_separated
 #print axioms localize_overwrite_spec

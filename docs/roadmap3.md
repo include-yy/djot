@@ -149,7 +149,7 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
     裁剪后的源码探针实测长多字节直接复用 7 次、回退 32 次。8 个定向变异全部被检出。
   - [FV4](formal-verification.md#fv4-的复现与证明边界) 旧范围分块号原地污染与丢弃只读展开结果两种变异均被检出。
     900 次布局平移、57 次覆盖及重分段、1,024 条历史通过。工作量样本最多净改写 9 槽。
-    `IntervalIndex.lean` 保留原 26 条公开定理的签名，补入末端单独调整与负槽反例。
+    `IntervalIndex.lean` 保留 Carbon 原稿 `beaf678` 的 26 条公开定理签名，补入末端单独调整与负槽反例后共有 30 条公开定理、3 条私有引理。
     十处重复的归纳步骤共用一个私有引理，复核前后文件均为 1,263 行。
     Lean 4.22.0 严格检查通过，17 项公理检查仅用标准公理，4 个定向变异被检出。
   - [FV5](formal-verification.md#fv5-编辑与快照) 256 条历史逐步查询共 2,028 次文本改变、425 次文本未变、
@@ -159,24 +159,34 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 在
     1,026 事件脚注保留段内回链。4,100 事件长文实测 4 次刷新与 4 次带预算读取。
     7 个定向变异均被检出，含属性折叠、嵌套图片、标题丢失、禁用刷新和错误读取预算。
 
-- **FV7 复杂度与资源（2026-12-24，基于 `7b4a418`）**　[复现、分层审计与插桩边界](formal-verification.md#fv7-与-fv8-的复现与检查边界)。
-  新增 [djot-fv-cost.el](../test/djot-fv-cost.el)（5 项短测与扩展入口），覆盖块属性缓存计数/共享/3N/阶梯对照、
-  行内游标零重叠扫描距离/懒建表/连串折叠/否定缓存/自动链接停扫与二次对照组、
-  增量索引 8 函数源码插桩（校验 SHA-256 与实时输出等价，区分原始向量读写、字段读写、循环步与净改写槽，捕获手写只读 `O(n)` 扫描）、
-  脚注合并转移（精确 `F - 1`）/Pull 批界/HTML 真实刷新/共享复用，以及 `max-lisp-eval-depth = 400` 下的 256 层栈峰值与索引槽位 `6R/5B`。
-  [IntervalIndex.lean](../test/lean/IntervalIndex.lean) 增补 `editLocateSteps_log` 与 `expandOffsetsSteps_eq`。
-  Emacs 30.1（源码/严格字节码）与 32.0.50（源码）均通过 5 项短测与扩展检查，30.1 校准后报告三份指南分配，32.0.50 MPS 自动标为 `NA (unmeasurable)`。
-  四个核心模块零改动。
-
-- **FV8 变异复核与最终交接（2026-12-24，基于 `7b4a418`）**　[变异报告与证据矩阵](fv-mutations.md)。
-  新增可复现变异框架 [fv_mutations.py](../test/fv_mutations.py) 与 6 项 [Python 单测](../test/test_fv_mutations.py)，
-  在隔离临时副本中登记并运行 53 项跨阶段变异（47 Elisp + 6 Lean）。首轮检出 2 处真实测试盲点（`FV5-08` 标题后缀占位与 `FV6-07` 派生类大写属性合并），
-  分别于 [djot-fv-edits.el](../test/djot-fv-edits.el) 和 [djot-fv-events.el](../test/djot-fv-events.el) 补齐定向例后，
-  终轮 53 项全量（Emacs 30.1 严格 `.elc` + Lean 4.22.0）结果 52 `Killed`、1 `Equivalent`（`FV6-EQ1`）、0 `Survived`、0 `Invalid`；
-  12 项 `cost` 变异在源码 `.el` 模式下 12/12 `Killed`。三个 Lean 文件共 2,546 行、88 定理、46 项公理检查全为标准公理、零 `sorry`。
-  Emacs 30.1 本地完整离线 CI 通过（源码、严格字节码与 `coverage.el` 插桩各 529/529 ERT；函数 351/352、显式分支 1,195/1,214；
-  23 项文档/清单/变异单测与 36 项语料单测通过；2,996 条链接 0 错；14,500 份冻结语料零新增回退；248 文件纯 LF）。
-  Emacs 32.0.50 源码与严格字节码均通过 FV5～FV7 全部 18 项短测及 FV7 扩展检查。四个核心模块零改动。
+- **FV7 复杂度与资源（2026-12-24，首轮 `776cdda` 基于 `7b4a418`）**　[复现、分层审计与插桩边界](formal-verification.md#fv7-与-fv8-的复现与检查边界)。
+  首轮新增 [djot-fv-cost.el](../test/djot-fv-cost.el)（5 项短测与扩展入口），覆盖块属性缓存、行内游标与标签、
+  增量索引 8 函数源码插桩、脚注/Pull/HTML 边界与 256 层栈峰值；[IntervalIndex.lean](../test/lean/IntervalIndex.lean)
+  增补独立的 `editLocateSteps_log` 与 `expandOffsetsSteps_eq`。
+- **FV8 变异复核与交接（2026-12-24，首轮 `776cdda` 基于 `7b4a418`）**　[变异报告与证据矩阵](fv-mutations.md)。
+  首轮新增 [fv_mutations.py](../test/fv_mutations.py) 与 6 项 [Python 单测](../test/test_fv_mutations.py)，登记 53 项变异并补测
+  `FV5-08`（标题后缀占位）与 `FV6-07`（派生类大写属性合并），首轮报告 52 `Killed`、1 `Equivalent`（`FV6-EQ1`）。
+- **FV7 与 FV8 独立复核修订（2026-12-24，基于 `776cdda`）**　针对首轮独立对抗审查暴露的分类误报、探针自扰、
+  未观测内部循环及 Lean 成本递推脱节进行根因重构，四个核心模块继续保持零改动：
+  - **FV8 判定重构**：改用结构化 ERT JSON 诊断、符号作用域限定替换、声明行域级 Lean 诊断与独立源码触达探测，
+    分离“是否触达”与“是否经分析等价”，拒绝将 `file-missing`/`arith-error`/克隆体裸 `error`/`no-catch`/Lean `def` 类型错/无诊断退出算作 `Killed`，
+    统一处理工具缺失、基线失败/超时、编译超时与未知混合 ID。修复 [djot-fv-inline.el](../test/djot-fv-inline.el) `FV2-02` 的 `no-catch`，
+    在 [djot-fv-events.el](../test/djot-fv-events.el) 增加无属性 `###### H6` 正例（手写片段增至 5 篇 72 点）。
+    [test_fv_mutations.py](../test/test_fv_mutations.py) 扩至 17 项单测与真实 Emacs 子进程集成测试（设 `DJOT_FV8_TEST_LEAN=1` 时加跑真实 Lean 对照）。
+  - **FV7 真实内部工作量探针**：[djot-fv-cost.el](../test/djot-fv-cost.el) 统一为三模块 SHA-256 守卫的 `djot-fv-clone--*` 源码插桩：
+    FV7.1 直接记录真实前缀循环（`quote-shared-32` 精确 90 步、30 键共享 1 非空前缀）、真实 `puthash` 写入/同值零重写、
+    成功路径峰值 16/写回 0、阈值放宽异值覆写，并区分早拒绝（2/2 步）与完整续行阶梯（深度 8/16 为 32/64 步，6 续行为 96 步）；
+    FV7.2 直接观测压栈/弹栈/降级/重挂回及精确 `parent-reads == pops + pop-through-calls`、真实目标与反引号搜索距离（含 16 次真实未命中）与双否定缓存 `]`/`}`；
+    FV7.3 扩展至 8 槽计数（覆盖 `aref`/`elt`/`seq-elt`、字段读写、`copy-sequence`、`mapc`/`seq-doseq`/`cl-count-if` 间接扫描、正/负/抵消/零增量、
+    `n=16` 精确 `5/4` 步见证、查询边界与清洁前缀 `eq` 复用）；
+    FV7.4 分离脚注 `maphash` 项访/转移/回调（精确 `F - 1`）、多深度（4/16/48）图片单遍消费（精确 `3d - 1` 步且 0 额外链表遍历）及深层 `cons`/`string` `eq` 身份；
+    FV7.5 直接观测行内物理帧峰值（区分花括号嵌套 `D` 与连串 `1`）与固定索引槽位 `6R / 5B`（总 `7R + 6B`，注明不含可变载荷）。
+  - **Lean 成本对应补强**：[IntervalIndex.lean](../test/lean/IntervalIndex.lean) 将定位与展开的步数统一进单递归双返回模型
+    `locateLoopTraced` 与 `expandOffsetsTraced`（相对 `7b4a418` 保持 30 条原公开定理签名不变，新增 9 条公开定理，共 39 公开 + 3 私有、24 项公理检查全为标准公理、零 `sorry`），
+    证明结果投影等价、对数上界、非空下界、`n=16` 左右分支精确 `5/4` 步见证及精确 `hi - lo` 节点数。
+  - **本轮实测验收**：65 项全量变异（Emacs 30.1 `.elc` + Lean 4.22.0）结果 63 `Killed`、2 `Equivalent`（`FV6-EQ1`、`FV7-EQ1`，均实测触达）、
+    0 `Survived`、0 `Unreached`、0 `Invalid`；21 项 `cost` 类源码 `.el` 变异 20 `Killed`、1 `Equivalent`。
+    Emacs 30.1 本地完整离线 CI（源码/严格字节码/源码覆盖各 529/529 ERT；14,500 份语料零回退）及 Emacs 32.0.50 源码与严格字节码交叉检查均通过。原生编译探针仍未验证。
 
 ## 前期质量审查记录
 
