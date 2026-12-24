@@ -1,4 +1,4 @@
-;;; djot.el --- Djot pull parser and HTML5 renderer -*- lexical-binding: t; -*-
+;;; djot.el --- Pull parser for Djot -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
 
