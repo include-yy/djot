@@ -6,7 +6,8 @@ FV4. Deferred-offset interval index algebra in djot-incremental.el.
 Models djot--edit-locate, djot--edit-shift, djot--edit-containing,
 djot--edit-expand-offsets, djot--edit-localize, djot--edit-overwrite,
 and djot--edit-resize over the shared implicit binary partition tree
-mid = (lo + hi) / 2.
+mid = (lo + hi) / 2. Also covers end-only adjustments made by
+djot--edit-trim-tail and djot--edit-after-local for borrowed line feeds.
 -/
 
 namespace Djot.IntervalIndex
@@ -54,15 +55,20 @@ def realAtIn (nodes : Nat → Node) (lo hi : Nat) (acc : Int) (i : Nat) : Interv
   let off := expandOff nodes lo hi acc i
   { beg := off + (nodes i).beg, stop := off + (nodes i).stop }
 
+-- Recurse on either half of a partition, keeping the original bounds in
+-- the goal. Callers generalize only the data that changes on descent.
+private theorem intervalInduction {motive : Nat → Nat → Prop} (lo hi : Nat)
+    (step : ∀ lo hi, (∀ l h, h - l < hi - lo → motive l h) → motive lo hi) :
+    motive lo hi := by
+  apply step
+  intro l h smaller
+  exact intervalInduction l h step
+termination_by hi - lo
+
 theorem expandOff_add_acc (nodes : Nat → Node) (lo hi : Nat) (acc d : Int) (i : Nat) :
     expandOff nodes lo hi (acc + d) i = expandOff nodes lo hi acc i + d := by
-  suffices ∀ len lo hi (acc : Int), hi - lo = len →
-      expandOff nodes lo hi (acc + d) i = expandOff nodes lo hi acc i + d from
-    this (hi - lo) lo hi acc rfl
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro lo hi acc hlen
+  induction lo, hi using intervalInduction generalizing acc with
+  | step lo hi ih =>
     by_cases hlt : lo < hi
     · rw [expandOff, expandOff, dif_pos hlt, dif_pos hlt]
       by_cases hmid : i = (lo + hi) / 2
@@ -70,26 +76,20 @@ theorem expandOff_add_acc (nodes : Nat → Node) (lo hi : Nat) (acc d : Int) (i 
       · rw [if_neg hmid, if_neg hmid]
         by_cases hilt : i < (lo + hi) / 2
         · rw [if_pos hilt, if_pos hilt]
-          exact ih ((lo + hi) / 2 - lo) (by omega) lo ((lo + hi) / 2) acc rfl
+          exact ih lo ((lo + hi) / 2) (by omega) acc
         · rw [if_neg hilt, if_neg hilt]
           have hacc : acc + d + (nodes ((lo + hi) / 2)).shift =
               acc + (nodes ((lo + hi) / 2)).shift + d := by omega
           rw [hacc]
-          exact ih (hi - ((lo + hi) / 2 + 1)) (by omega)
-            ((lo + hi) / 2 + 1) hi (acc + (nodes ((lo + hi) / 2)).shift) rfl
+          exact ih ((lo + hi) / 2 + 1) hi (by omega)
+            (acc + (nodes ((lo + hi) / 2)).shift)
     · rw [expandOff, expandOff, dif_neg hlt, dif_neg hlt]
 
 theorem expandOff_shift_only (n1 n2 : Nat → Node) (lo hi : Nat) (acc : Int) (i : Nat)
     (hs : ∀ k, lo ≤ k → k < hi → (n1 k).shift = (n2 k).shift) :
     expandOff n1 lo hi acc i = expandOff n2 lo hi acc i := by
-  suffices ∀ len lo hi (acc : Int), hi - lo = len →
-      (∀ k, lo ≤ k → k < hi → (n1 k).shift = (n2 k).shift) →
-      expandOff n1 lo hi acc i = expandOff n2 lo hi acc i from
-    this (hi - lo) lo hi acc rfl hs
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro lo hi acc hlen hs
+  induction lo, hi using intervalInduction generalizing acc with
+  | step lo hi ih =>
     by_cases hlt : lo < hi
     · rw [expandOff, expandOff, dif_pos hlt, dif_pos hlt]
       by_cases hmid : i = (lo + hi) / 2
@@ -97,12 +97,12 @@ theorem expandOff_shift_only (n1 n2 : Nat → Node) (lo hi : Nat) (acc : Int) (i
       · rw [if_neg hmid, if_neg hmid]
         by_cases hilt : i < (lo + hi) / 2
         · rw [if_pos hilt, if_pos hilt]
-          exact ih ((lo + hi) / 2 - lo) (by omega) lo ((lo + hi) / 2) acc rfl
+          exact ih lo ((lo + hi) / 2) (by omega) acc
             fun k h1 h2 => hs k h1 (by omega)
         · rw [if_neg hilt, if_neg hilt]
           rw [hs ((lo + hi) / 2) (by omega) (by omega)]
-          exact ih (hi - ((lo + hi) / 2 + 1)) (by omega)
-            ((lo + hi) / 2 + 1) hi (acc + (n2 ((lo + hi) / 2)).shift) rfl
+          exact ih ((lo + hi) / 2 + 1) hi (by omega)
+            (acc + (n2 ((lo + hi) / 2)).shift)
             fun k h1 h2 => hs k (by omega) h2
     · rw [expandOff, expandOff, dif_neg hlt, dif_neg hlt]
 
@@ -114,14 +114,8 @@ theorem expandOff_congr (n1 n2 : Nat → Node) (lo hi : Nat) (acc : Int) (i : Na
 theorem expandOff_zero_shifts (nodes : Nat → Node) (lo hi : Nat) (acc : Int) (i : Nat)
     (hz : ∀ k, lo ≤ k → k < hi → (nodes k).shift = 0) :
     expandOff nodes lo hi acc i = acc := by
-  suffices ∀ len lo hi (acc : Int), hi - lo = len →
-      (∀ k, lo ≤ k → k < hi → (nodes k).shift = 0) →
-      expandOff nodes lo hi acc i = acc from
-    this (hi - lo) lo hi acc rfl hz
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro lo hi acc hlen hz
+  induction lo, hi using intervalInduction generalizing acc with
+  | step lo hi ih =>
     by_cases hlt : lo < hi
     · rw [expandOff, dif_pos hlt]
       by_cases hmid : i = (lo + hi) / 2
@@ -129,36 +123,29 @@ theorem expandOff_zero_shifts (nodes : Nat → Node) (lo hi : Nat) (acc : Int) (
       · rw [if_neg hmid]
         by_cases hilt : i < (lo + hi) / 2
         · rw [if_pos hilt]
-          exact ih ((lo + hi) / 2 - lo) (by omega) lo ((lo + hi) / 2) acc rfl
+          exact ih lo ((lo + hi) / 2) (by omega) acc
             fun k h1 h2 => hz k h1 (by omega)
         · rw [if_neg hilt]
           rw [hz ((lo + hi) / 2) (by omega) (by omega), Int.add_zero]
-          exact ih (hi - ((lo + hi) / 2 + 1)) (by omega)
-            ((lo + hi) / 2 + 1) hi acc rfl
+          exact ih ((lo + hi) / 2 + 1) hi (by omega) acc
             fun k h1 h2 => hz k (by omega) h2
     · rw [expandOff, dif_neg hlt]
 
 theorem expandOffsets_outside (nodes : Nat → Node) (lo hi : Nat) (acc : Int)
     (out : Nat → Int) (i : Nat) (hout : i < lo ∨ hi ≤ i) :
     expandOffsets nodes lo hi acc out i = out i := by
-  suffices ∀ len lo hi (acc : Int) (out : Nat → Int), hi - lo = len →
-      (i < lo ∨ hi ≤ i) → expandOffsets nodes lo hi acc out i = out i from
-    this (hi - lo) lo hi acc out rfl hout
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro lo hi acc out hlen hout
+  induction lo, hi using intervalInduction generalizing acc out with
+  | step lo hi ih =>
     by_cases hlt : lo < hi
     · rw [expandOffsets, dif_pos hlt]
-      have h2 := ih (hi - ((lo + hi) / 2 + 1)) (by omega)
-        ((lo + hi) / 2 + 1) hi (acc + (nodes ((lo + hi) / 2)).shift)
+      have h2 := ih ((lo + hi) / 2 + 1) hi (by omega)
+        (acc + (nodes ((lo + hi) / 2)).shift)
         (expandOffsets nodes lo ((lo + hi) / 2) acc
           (fun k => if k = (lo + hi) / 2 then acc else out k))
-        rfl (by omega)
-      have h1 := ih ((lo + hi) / 2 - lo) (by omega)
-        lo ((lo + hi) / 2) acc
+        (by omega)
+      have h1 := ih lo ((lo + hi) / 2) (by omega) acc
         (fun k => if k = (lo + hi) / 2 then acc else out k)
-        rfl (by omega)
+        (by omega)
       rw [h2, h1]
       have hne : i ≠ (lo + hi) / 2 := by omega
       dsimp only
@@ -168,14 +155,8 @@ theorem expandOffsets_outside (nodes : Nat → Node) (lo hi : Nat) (acc : Int)
 theorem expandOffsets_eq_expandOff (nodes : Nat → Node) (lo hi : Nat) (acc : Int)
     (out : Nat → Int) (i : Nat) (h1 : lo ≤ i) (h2 : i < hi) :
     expandOffsets nodes lo hi acc out i = expandOff nodes lo hi acc i := by
-  suffices ∀ len lo hi (acc : Int) (out : Nat → Int), hi - lo = len →
-      lo ≤ i → i < hi →
-      expandOffsets nodes lo hi acc out i = expandOff nodes lo hi acc i from
-    this (hi - lo) lo hi acc out rfl h1 h2
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro lo hi acc out hlen h1 h2
+  induction lo, hi using intervalInduction generalizing acc out with
+  | step lo hi ih =>
     have hlt : lo < hi := by omega
     rw [expandOffsets, dif_pos hlt, expandOff, dif_pos hlt]
     by_cases hmid : i = (lo + hi) / 2
@@ -187,10 +168,10 @@ theorem expandOffsets_eq_expandOff (nodes : Nat → Node) (lo hi : Nat) (acc : I
       by_cases hilt : i < (lo + hi) / 2
       · rw [if_pos hilt]
         rw [expandOffsets_outside _ _ _ _ _ _ (by omega)]
-        exact ih ((lo + hi) / 2 - lo) (by omega) lo ((lo + hi) / 2) acc _ rfl h1 hilt
+        exact ih lo ((lo + hi) / 2) (by omega) acc _ h1 hilt
       · rw [if_neg hilt]
-        exact ih (hi - ((lo + hi) / 2 + 1)) (by omega)
-          ((lo + hi) / 2 + 1) hi (acc + (nodes ((lo + hi) / 2)).shift) _ rfl
+        exact ih ((lo + hi) / 2 + 1) hi (by omega)
+          (acc + (nodes ((lo + hi) / 2)).shift) _
           (by omega) h2
 
 /-! ### Deferred shift vs eager per-entry shift -/
@@ -237,32 +218,26 @@ def editShiftSteps (nodes : Nat → Node) (n slot : Nat) (delta : Int) : Nat :=
 theorem shiftLoop_outside (nodes : Nat → Node) (slot : Nat) (delta : Int)
     (lo hi k : Nat) (hout : k < lo ∨ hi ≤ k) :
     (shiftLoop nodes slot delta lo hi).1 k = nodes k := by
-  suffices ∀ len (nodes : Nat → Node) lo hi, hi - lo = len →
-      (k < lo ∨ hi ≤ k) → (shiftLoop nodes slot delta lo hi).1 k = nodes k from
-    this (hi - lo) nodes lo hi rfl hout
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro nodes lo hi hlen hout
+  induction lo, hi using intervalInduction generalizing nodes with
+  | step lo hi ih =>
     by_cases hlt : lo < hi
     · rw [shiftLoop, dif_pos hlt]
       by_cases hmlt : (lo + hi) / 2 < slot
       · rw [if_pos hmlt]
-        exact ih (hi - ((lo + hi) / 2 + 1)) (by omega) nodes ((lo + hi) / 2 + 1) hi
-          rfl (by omega)
+        exact ih ((lo + hi) / 2 + 1) hi (by omega) nodes (by omega)
       · rw [if_neg hmlt]
         by_cases hmeq : (lo + hi) / 2 = slot
         · rw [if_pos hmeq, if_pos hmeq]
           have hne : k ≠ (lo + hi) / 2 := by omega
           simp [hne]
         · rw [if_neg hmeq, if_neg hmeq]
-          have hrec := ih ((lo + hi) / 2 - lo) (by omega)
+          have hrec := ih lo ((lo + hi) / 2) (by omega)
             (fun j => if j = (lo + hi) / 2 then
               { beg := (nodes ((lo + hi) / 2)).beg + delta,
                 stop := (nodes ((lo + hi) / 2)).stop + delta,
                 shift := (nodes ((lo + hi) / 2)).shift + delta }
               else nodes j)
-            lo ((lo + hi) / 2) rfl (by omega)
+            (by omega)
           rw [hrec]
           have hne : k ≠ (lo + hi) / 2 := by omega
           simp [hne]
@@ -273,16 +248,9 @@ theorem shiftLoop_expand_commute (nodes : Nat → Node) (slot : Nat) (delta : In
     ∀ (acc : Int) (i : Nat), lo ≤ i → i < hi →
       realAtIn (shiftLoop nodes slot delta lo hi).1 lo hi acc i =
         eagerShiftAt (realAtIn nodes lo hi acc i) slot delta i := by
-  suffices ∀ len (nodes : Nat → Node) lo hi, hi - lo = len →
-      lo ≤ slot → slot < hi →
-      ∀ (acc : Int) (i : Nat), lo ≤ i → i < hi →
-        realAtIn (shiftLoop nodes slot delta lo hi).1 lo hi acc i =
-          eagerShiftAt (realAtIn nodes lo hi acc i) slot delta i from
-    this (hi - lo) nodes lo hi rfl hs1 hs2
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro nodes lo hi hlen hs1 hs2 acc i hi1 hi2
+  induction lo, hi using intervalInduction generalizing nodes with
+  | step lo hi ih =>
+    intro acc i hi1 hi2
     have hlt : lo < hi := by omega
     by_cases hmlt : (lo + hi) / 2 < slot
     · rw [shiftLoop, dif_pos hlt, if_pos hmlt]
@@ -305,8 +273,7 @@ theorem shiftLoop_expand_commute (nodes : Nat → Node) (slot : Nat) (delta : In
           have hmo := shiftLoop_outside nodes slot delta ((lo + hi) / 2 + 1) hi
             ((lo + hi) / 2) (by omega)
           rw [hmo]
-          exact ih (hi - ((lo + hi) / 2 + 1)) (by omega) nodes
-            ((lo + hi) / 2 + 1) hi rfl (by omega) hs2
+          exact ih ((lo + hi) / 2 + 1) hi (by omega) nodes (by omega) hs2
             (acc + (nodes ((lo + hi) / 2)).shift) i (by omega) hi2
     · by_cases hmeq : (lo + hi) / 2 = slot
       · rw [shiftLoop, dif_pos hlt, if_neg hmlt]
@@ -372,8 +339,8 @@ theorem shiftLoop_expand_commute (nodes : Nat → Node) (slot : Nat) (delta : In
         · rw [if_neg him, if_neg him]
           by_cases hilt : i < (lo + hi) / 2
           · rw [if_pos hilt, if_pos hilt]
-            have hstep := ih ((lo + hi) / 2 - lo) (by omega) nodes' lo ((lo + hi) / 2)
-              rfl hs1 (by omega) acc i hi1 hilt
+            have hstep := ih lo ((lo + hi) / 2) (by omega) nodes' hs1 (by omega)
+              acc i hi1 hilt
             have hcongr_orig :
                 realAtIn nodes' lo ((lo + hi) / 2) acc i =
                 realAtIn nodes lo ((lo + hi) / 2) acc i := by
@@ -514,13 +481,8 @@ theorem shift_commute (nodes : Nat → Node) (n s1 s2 : Nat) (d1 d2 : Int)
 theorem shiftLoop_steps_le (nodes : Nat → Node) (slot : Nat) (delta : Int)
     (lo hi k : Nat) (hbound : hi - lo < 2 ^ k) :
     (shiftLoop nodes slot delta lo hi).2 ≤ k := by
-  suffices ∀ len (nodes : Nat → Node) lo hi k, hi - lo = len →
-      hi - lo < 2 ^ k → (shiftLoop nodes slot delta lo hi).2 ≤ k from
-    this (hi - lo) nodes lo hi k rfl hbound
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro nodes lo hi k hlen hbound
+  induction lo, hi using intervalInduction generalizing nodes k with
+  | step lo hi ih =>
     by_cases hlt : lo < hi
     · rw [shiftLoop, dif_pos hlt]
       cases k with
@@ -530,20 +492,19 @@ theorem shiftLoop_steps_le (nodes : Nat → Node) (slot : Nat) (delta : Int)
           rw [Nat.pow_succ]; omega
         by_cases hmlt : (lo + hi) / 2 < slot
         · rw [if_pos hmlt]
-          have hle := ih (hi - ((lo + hi) / 2 + 1)) (by omega)
-            nodes ((lo + hi) / 2 + 1) hi k' rfl (by omega)
+          have hle := ih ((lo + hi) / 2 + 1) hi (by omega) nodes k' (by omega)
           dsimp only; omega
         · rw [if_neg hmlt]
           by_cases hmeq : (lo + hi) / 2 = slot
           · rw [if_pos hmeq, if_pos hmeq]; dsimp only; omega
           · rw [if_neg hmeq, if_neg hmeq]
-            have hle := ih ((lo + hi) / 2 - lo) (by omega)
+            have hle := ih lo ((lo + hi) / 2) (by omega)
               (fun j => if j = (lo + hi) / 2 then
                 { beg := (nodes ((lo + hi) / 2)).beg + delta,
                   stop := (nodes ((lo + hi) / 2)).stop + delta,
                   shift := (nodes ((lo + hi) / 2)).shift + delta }
                 else nodes j)
-              lo ((lo + hi) / 2) k' rfl (by omega)
+              k' (by omega)
             dsimp only; omega
     · rw [shiftLoop, dif_neg hlt]; exact Nat.zero_le _
 
@@ -623,6 +584,47 @@ theorem eagerShift_preserves_valid {ivs : Nat → Interval} {n slot : Nat}
       by_cases heq : i = slot
       · rw [if_pos heq]; dsimp only; omega
       · rw [if_neg heq]; dsimp only; omega
+
+-- A local adjustment adds a signed delta to just one stored end.
+-- The caller computes separate deltas for the range and the block.
+def trimEnd (nodes : Nat → Node) (slot : Nat) (delta : Int) : Nat → Node :=
+  fun i => if i = slot then { nodes i with stop := (nodes i).stop + delta } else nodes i
+
+def eagerTrimEnd (ivs : Nat → Interval) (slot : Nat) (delta : Int) : Nat → Interval :=
+  fun i => if i = slot then { ivs i with stop := (ivs i).stop + delta } else ivs i
+
+theorem trimEnd_preserves_offsets (nodes : Nat → Node) (n slot : Nat) (delta : Int)
+    (i : Nat) :
+    expandOff (trimEnd nodes slot delta) 0 n 0 i = expandOff nodes 0 n 0 i := by
+  apply expandOff_shift_only
+  intro k _ _
+  unfold trimEnd
+  split <;> rfl
+
+theorem trimEnd_spec (nodes : Nat → Node) (n slot : Nat) (delta : Int) (i : Nat) :
+    realAt (trimEnd nodes slot delta) n i = eagerTrimEnd (realAt nodes n) slot delta i := by
+  by_cases h : i = slot <;>
+    simp [realAt, eagerTrimEnd, trimEnd_preserves_offsets, trimEnd, h, Int.add_assoc]
+
+-- Unlike editShift, this operation leaves the next interval in place.
+theorem trimEnd_preserves_valid {ivs : Nat → Interval} {n slot : Nat} {delta : Int}
+    (hv : ValidIntervals ivs n) (hbeg : (ivs slot).beg ≤ (ivs slot).stop + delta)
+    (hnext : slot + 1 < n → (ivs slot).stop + delta ≤ (ivs (slot + 1)).beg) :
+    ValidIntervals (eagerTrimEnd ivs slot delta) n := by
+  constructor
+  · intro i hi
+    by_cases h : i = slot
+    · simpa [eagerTrimEnd, h] using hbeg
+    · simpa [eagerTrimEnd, h] using hv.1 i hi
+  · intro i hi
+    have beg : (eagerTrimEnd ivs slot delta (i + 1)).beg = (ivs (i + 1)).beg := by
+      unfold eagerTrimEnd
+      split <;> rfl
+    rw [beg]
+    by_cases h : i = slot
+    · subst i
+      simpa [eagerTrimEnd] using hnext hi
+    · simpa [eagerTrimEnd, h] using hv.2 i hi
 
 -- Independent linear specification for by-position lookup.
 def linearLocateAux (ivs : Nat → Interval) (key : Int) (i n : Nat) : Option Nat :=
@@ -742,26 +744,8 @@ theorem locateLoop_spec (nodes : Nat → Node) (n : Nat) (key : Int) (bySlot : B
         slot < n ∧ off = expandOff nodes 0 n 0 slot ∧
         key ≤ pivotOf nodes n bySlot slot ∧
         ∀ j, j < slot → pivotOf nodes n bySlot j < key := by
-  suffices ∀ len lo hi (shift : Int) (selected : Option Int), hi - lo = len →
-      hi ≤ n →
-      (∀ j, lo ≤ j → j < hi →
-        expandOff nodes 0 n 0 j = expandOff nodes lo hi shift j) →
-      (∀ j, j < lo → pivotOf nodes n bySlot j < key) →
-      (match selected with
-        | none => hi = n
-        | some s => hi < n ∧ s = expandOff nodes 0 n 0 hi ∧
-                    key ≤ pivotOf nodes n bySlot hi) →
-      match locateLoop nodes key bySlot lo hi shift selected with
-      | none => ∀ j, j < n → pivotOf nodes n bySlot j < key
-      | some (slot, off) =>
-          slot < n ∧ off = expandOff nodes 0 n 0 slot ∧
-          key ≤ pivotOf nodes n bySlot slot ∧
-          ∀ j, j < slot → pivotOf nodes n bySlot j < key from
-    this (hi - lo) lo hi shift selected rfl hhi hshift hleft hsel
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro lo hi shift selected hlen hhi hshift hleft hsel
+  induction lo, hi using intervalInduction generalizing shift selected with
+  | step lo hi ih =>
     by_cases hlt : lo < hi
     · rw [locateLoop, dif_pos hlt]
       let mid := (lo + hi) / 2
@@ -775,7 +759,7 @@ theorem locateLoop_spec (nodes : Nat → Node) (n : Nat) (key : Int) (bySlot : B
       by_cases hle : key ≤ (if bySlot then (mid : Int) else shift + (nodes mid).stop)
       · rw [if_pos hle]
         rw [hpiv] at hle
-        exact ih (mid - lo) (by omega) lo mid shift (some shift) rfl (by omega)
+        exact ih lo mid (by omega) shift (some shift) (by omega)
           (fun j hj1 hj2 => by rw [hshift j hj1 (by omega)]; exact hsp.2.1 j hj1 hj2)
           hleft
           ⟨by omega, hmid_off.symm, hle⟩
@@ -785,8 +769,7 @@ theorem locateLoop_spec (nodes : Nat → Node) (n : Nat) (key : Int) (bySlot : B
           intro j hj
           have hle_m := hmono j mid (by omega) (by omega)
           omega
-        exact ih (hi - (mid + 1)) (by omega) (mid + 1) hi
-          (shift + (nodes mid).shift) selected rfl hhi
+        exact ih (mid + 1) hi (by omega) (shift + (nodes mid).shift) selected hhi
           (fun j hj1 hj2 => by rw [hshift j (by omega) hj2]; exact hsp.2.2 j hj1 hj2)
           hleft'
           hsel
@@ -834,6 +817,11 @@ theorem locateBySlot_spec (nodes : Nat → Node) (n slot : Nat) :
       · omega
     subst hreq
     rw [if_pos hr, hoff]
+
+-- A negative key is outside the slot API. It would select the leftmost slot.
+theorem locateBySlot_neg_witness (nodes : Nat → Node) :
+    editLocate nodes 4 (-1) true = some (0, 0) := by
+  simp [editLocate, locateLoop]
 
 -- By-position locate matches the independent linear scan whenever ends are ordered.
 theorem locateByPos_spec (nodes : Nat → Node) (n : Nat) (key : Int)
@@ -938,14 +926,12 @@ theorem shift_preserves_prefix_offsets (nodes : Nat → Node) (n last : Nat)
     (delta : Int) (s : Nat) (hs : s ≤ last) :
     expandOff (editShift nodes n last delta) 0 n 0 s =
       expandOff nodes 0 n 0 s := by
-  suffices ∀ len (nodes : Nat → Node) lo hi (acc : Int), hi - lo = len →
+  suffices ∀ nodes lo hi acc,
       expandOff (shiftLoop nodes last delta lo hi).1 lo hi acc s =
-        expandOff nodes lo hi acc s from
-    this n nodes 0 n 0 (by omega)
-  intro len
-  induction len using Nat.strongRecOn with
-  | ind len ih =>
-    intro nodes lo hi acc hlen
+        expandOff nodes lo hi acc s from this nodes 0 n 0
+  intro nodes lo hi acc
+  induction lo, hi using intervalInduction generalizing nodes acc with
+  | step lo hi ih =>
     by_cases hlt : lo < hi
     · rw [shiftLoop, dif_pos hlt]
       by_cases hmlt : (lo + hi) / 2 < last
@@ -961,8 +947,8 @@ theorem shift_preserves_prefix_offsets (nodes : Nat → Node) (n last : Nat)
             have hmo := shiftLoop_outside nodes last delta ((lo + hi) / 2 + 1) hi
               ((lo + hi) / 2) (by omega)
             rw [hmo]
-            exact ih (hi - ((lo + hi) / 2 + 1)) (by omega)
-              nodes ((lo + hi) / 2 + 1) hi (acc + (nodes ((lo + hi) / 2)).shift) rfl
+            exact ih ((lo + hi) / 2 + 1) hi (by omega) nodes
+              (acc + (nodes ((lo + hi) / 2)).shift)
       · rw [if_neg hmlt]
         by_cases hmeq : (lo + hi) / 2 = last
         · rw [if_pos hmeq, if_pos hmeq, expandOff, expandOff, dif_pos hlt, dif_pos hlt]
@@ -977,7 +963,7 @@ theorem shift_preserves_prefix_offsets (nodes : Nat → Node) (n last : Nat)
           have hsm : s ≠ (lo + hi) / 2 := by omega
           have hslt : s < (lo + hi) / 2 := by omega
           rw [if_neg hsm, if_neg hsm, if_pos hslt, if_pos hslt]
-          rw [ih ((lo + hi) / 2 - lo) (by omega) _ lo ((lo + hi) / 2) acc rfl]
+          rw [ih lo ((lo + hi) / 2) (by omega) _ acc]
           exact expandOff_congr _ _ lo ((lo + hi) / 2) acc s fun k _ hk2 => by
             simp [show k ≠ (lo + hi) / 2 by omega]
     · rw [shiftLoop, dif_neg hlt]
@@ -1142,7 +1128,7 @@ theorem resize_spec (nodes : Nat → Node) (n slot count newCount : Nat)
       simp only [Int.zero_add, realAt, Interval.mk.injEq]
       omega
 
-/-! ### Multi-step combined state machine across shift, overwrite and resize -/
+/-! ### Multi-step histories of shift, trim, overwrite and resize -/
 
 inductive IndexReachable : (n : Nat) → (Nat → Node) → (Nat → Interval) → Prop where
   | init (n : Nat) (ivs : Nat → Interval) (hv : ValidIntervals ivs n) :
@@ -1152,6 +1138,11 @@ inductive IndexReachable : (n : Nat) → (Nat → Node) → (Nat → Interval) �
       (slot : Nat) (delta : Int) (hslot : slot < n)
       (hlegal : (ivs slot).beg ≤ (ivs slot).stop + delta) :
       IndexReachable n (editShift nodes n slot delta) (eagerShift ivs slot delta)
+  | trim {n nodes ivs} (r : IndexReachable n nodes ivs)
+      (slot : Nat) (delta : Int) (hslot : slot < n)
+      (hbeg : (ivs slot).beg ≤ (ivs slot).stop + delta)
+      (hnext : slot + 1 < n → (ivs slot).stop + delta ≤ (ivs (slot + 1)).beg) :
+      IndexReachable n (trimEnd nodes slot delta) (eagerTrimEnd ivs slot delta)
   | overwrite {n nodes ivs} (r : IndexReachable n nodes ivs)
       (slot count : Nat) (entries : Nat → Interval) (delta : Int)
       (hc : 0 < count) (hbound : slot + count ≤ n)
@@ -1187,6 +1178,11 @@ theorem multi_step_index_spec {n nodes ivs} (r : IndexReachable n nodes ivs) :
       refine ⟨eagerShift_preserves_valid hv hlegal, fun i hi => ?_⟩
       rw [shift_expand_commute _ _ slot delta hslot i hi]
       simp only [eagerShift, hreal i hi]
+    | trim _ slot delta _ hbeg hnext ih =>
+      obtain ⟨hv, hreal⟩ := ih
+      refine ⟨trimEnd_preserves_valid hv hbeg hnext, fun i hi => ?_⟩
+      rw [trimEnd_spec]
+      simp only [eagerTrimEnd, hreal i hi]
     | overwrite _ slot count entries delta hc hbound hv' ih =>
       obtain ⟨_, hreal⟩ := ih
       refine ⟨hv', fun i hi => ?_⟩
@@ -1237,7 +1233,7 @@ theorem multi_step_index_spec {n nodes ivs} (r : IndexReachable n nodes ivs) :
   rw [hlin_eq]
 
 -- Concrete witness: starting expandOffsets on a subrange [2, 4) with zero
--- ancestor offset loses the shift deferred at pivot 1 (from fv-candidates.md).
+-- ancestor offset loses the shift deferred at pivot 2 (from fv-candidates.md).
 example :
     let init : Nat → Node := fun i =>
       { beg := 1 + 10 * (i : Int), stop := 9 + 10 * (i : Int), shift := 0 }
@@ -1252,6 +1248,10 @@ example :
 #print axioms shift_cancel
 #print axioms shift_commute
 #print axioms editShift_steps_log
+#print axioms trimEnd_preserves_offsets
+#print axioms trimEnd_spec
+#print axioms trimEnd_preserves_valid
+#print axioms locateBySlot_neg_witness
 #print axioms locateBySlot_spec
 #print axioms locateByPos_spec
 #print axioms containing_spec

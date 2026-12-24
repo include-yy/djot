@@ -1,6 +1,7 @@
 # djot.el 形式化验证计划
 
-基线为 `b2acc6e7fd42390426176f684f60a2f636165b32`，工作分支为 `codex/quality-audit-5-neon`。
+基线为 `b2acc6e7fd42390426176f684f60a2f636165b32`，FV0 至 FV2 在 `codex/quality-audit-5-neon` 完成。
+FV3 起在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续。
 [主线清单](roadmap3.md)记录进度、验收结果与下一项。本页定义验证目标和证据边界。
 [第五轮质量专项](roadmap-special-gpt-5.md)继续由父分支推进 K6 及后续编辑器工作。
 
@@ -476,7 +477,8 @@ lean -DwarningAsError=true Inline.lean
 [文本与映射测试](../test/djot-fv-text.el)以独立列表模型核对 `djot--text-chars`、`djot--chars-slice`、
 `djot--join-lines`、`djot--normalize-ref`、`djot--slice-map-create`、`djot--slice-map-pos`、
 `djot--slice-map-end` 与 `djot--table-row`（带/不带映射）。单字节输入与含原始八位字符的多字节输入分开构造，
-确保生成器不提前改写编码；向量接口按契约仅传完整 `raw` 并省略区间边界。
+两组生成器逐例断言实际字符串表示。多字节组即使只抽到 ASCII，也保留多字节标志。
+引用名向量接口按契约仅传完整 `raw` 并省略区间边界。
 
 ```sh
 emacs -Q --batch -L . -L test -l ./djot.el -l ./test/djot-fv.el \
@@ -489,22 +491,35 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./test/djot-fv.elc \
 | 检查 | 短检查 | 扩展检查 |
 |---|---:|---:|
 | 字符切片字符串数／全部合法半开区间 | 1,378 / 16,581 | 8,599 / 143,646 |
-| 行连接（原样与折叠）对照 | 1,080 | 6,264 |
-| 引用名规范化（串、向量、区间、12 字符阈值） | 4,500 | 23,710 |
-| 切片与表格转义竖线映射表／位置查找 | 329 / 5,550 | 1,625 / 27,582 |
-| 零间隙共边界左右选择核对 | 453 | 2,397 |
+| 行连接（原样与折叠）对照 | 1,086 | 6,270 |
+| 引用名规范化（串、向量、区间、12 字符阈值） | 4,550 | 23,760 |
+| 切片与表格转义竖线映射表／位置查找 | 331 / 5,594 | 1,627 / 27,626 |
+| 零间隙共边界左右选择核对 | 467 | 2,411 |
+| 表格词表枚举（行／单元格／保留字符） | 43 / 56 / 91 | 1,555 / 2,540 / 7,135 |
 | FV0 种子流（多字节与纯单字节各一组） | 128 + 128 | 4,096 + 4,096 |
 
-**边界与前提。** `djot--normalize-ref` 传字符向量时须省略 `beg`/`end` 且传入完整 `raw`；
+**边界与前提。** `djot--normalize-ref` 传字符向量时须省略 `beg`/`end` 且传入完整 `raw`。
 同时传 `raw` 与 `beg` 时须同时提供 `end`。`djot--slice-map-pos` 的有序性定律
 `end(p) ≤ start(p) ≤ end(p+1)` 要求非空段表、首段逻辑起点为 0、非负宽度、物理段有序不重叠且逻辑间隔为 0 或 1。
-FV3 未建 Lean 证明，全由 Emacs 实测和 16 项字节码定向变异核对。
+种子 301301 和 301302 分别生成多字节与单字节样本。额外的表格枚举以 `a`、`\|`、`\\`、
+内含竖线的反引号代码、空格和裸竖线为词表，长度 0～2，扩展到 0～4。按各片段的已知语义
+列出单元格保留字符的原始偏移，逐字核对映射两端。另检查实际单元格确有 7、8、9 段三类映射。
+
+**分支计数。** 在[引用名规范化](../djot.el#L234)的源码副本中，等首尾空白裁完、
+有界查找结束后再记录 `scan`，避免把裁掉的连续空格误算为回退。两轮无 `raw` 长多字节区间
+均为 7 次直接复用、32 次进入折叠循环。计数取自解释执行的探针，另核对实际加载的源码或字节码
+与独立规格、探针结果一致。表中规范化次数不重复计算探针调用。
 
 ## FV4 的复现与证明边界
 
 [区间索引测试](../test/djot-fv-index.el)以独立绝对坐标数组和线性查找维护范围索引与块索引，
-每步校验展开偏移、按槽与按位置查找、`djot--edit-containing`、分块索引、`paths` 哈希表迁移及旧向量不可变性，
-并通过前后快照统计每次 `djot--edit-shift` 实际修改的槽位数，防止输出等价但全量展开的 `O(n)` 退化。
+逐步核对展开偏移、按槽和按位置查找、区间包含、分块索引及 `paths` 迁移。
+重分段前递归复制测试索引的全部列表与向量槽。定向例保持后缀的坐标和偏移不变，只把分块号从 1 移到 2，
+要求旧范围仍指向原对象且保留分块号 1，新索引的后缀使用另一对象。
+
+快照之差只计净改写槽数。工作量测试另观察 `djot--edit-shift` 与 `djot--edit-expand-offsets` 两个入口，
+要求两者均被实际调用，并禁止单步平移期间调用展开函数。这样能发现展开后丢弃结果的额外读操作，
+无法排除绕开该入口的任意手写扫描。模型中的步数上界也不能代替实际访问计数。
 
 ```sh
 emacs -Q --batch -L . -L test -l ./djot.el -l ./djot-incremental.el \
@@ -521,22 +536,25 @@ lean -DwarningAsError=true IntervalIndex.lean
 ### Lean 定理与实现对应
 
 [IntervalIndex.lean](../test/lean/IntervalIndex.lean) 仅导入 `Std`，覆盖与隐式二分分区树
-`mid = (lo + hi) / 2` 共享状态的全部四类操作。13 项主定理的 `#print axioms` 均只依赖标准公理。
+`mid = (lo + hi) / 2` 共享状态的平移、单独调整末端、等量覆盖和重分段。
+17 项 `#print axioms` 检查均只依赖标准公理。`intervalInduction` 以区间长度递减提供共用归纳步骤。
 
 | 定理 | 对应的 Elisp 实现 | 前提与未证明项 |
 |---|---|---|
 | `expandOffsets_eq_expandOff` | [djot--edit-expand-offsets](../djot-incremental.el#L283) 递归展开等于根到槽路径累计右转偏移 | 须从整棵树 `[0, n)` 或带正确祖先偏移的真二分子区间出发（文件末尾含反例） |
-| `shift_expand_commute`、`shifts_expand_commute` | [djot--edit-shift](../djot-incremental.el#L257) 任意有限步延迟平移后展开等于逐项绝对坐标平移 | 每次更新 `slot < n`；含相反增量抵消 `shift_cancel` 与可交换性 `shift_commute` |
+| `shift_expand_commute`、`shifts_expand_commute` | [djot--edit-shift](../djot-incremental.el#L257) 任意有限步延迟平移后展开等于逐项绝对坐标平移 | 每次更新 `slot < n`。含相反增量抵消 `shift_cancel` 与可交换性 `shift_commute` |
 | `editShift_steps_log` | `djot--edit-shift` 访问及修改的节点数不超过 `⌊log₂ n⌋ + 1` | 度量模型树步数，不含内存分配与常数时间 |
-| `locateBySlot_spec`、`locateByPos_spec` | [djot--edit-locate](../djot-incremental.el#L235) 按槽恢复精确偏移，按位置等价于独立线性首末端 `≥ key` 查找 | 按槽需 `slot ≥ 0`；按位置需真实末端非降（`OrderedEnds`），合法编辑自动保持 |
+| `trimEnd_preserves_offsets`、`trimEnd_spec`、`trimEnd_preserves_valid` | [借入换行](../djot-incremental.el#L979)或[裁掉尾部换行](../djot-incremental.el#L1933)只增减本槽末端，展开偏移和后续区间都不变 | 多步模型要求槽有效，调整后末端不早于本段起点且不越过下一段起点。范围和块各自的增量及同步更新由 FV5 验证 |
+| `locateBySlot_spec`、`locateByPos_spec` | [djot--edit-locate](../djot-incremental.el#L235) 按槽恢复精确偏移，按位置等价于独立线性首末端 `≥ key` 查找 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
 | `containing_spec`、`containing_unique_separated` | [djot--edit-containing](../djot-incremental.el#L275) 的精确刻画：相邻共享边界优先前项，严格分离时唯一定位 | 需 `OrderedEnds` 与 `beg ≤ end` |
 | `localize_overwrite_spec` | [djot--edit-localize](../djot-incremental.el#L1778) 与 [djot--edit-overwrite](../djot-incremental.el#L1787) 的组合：先移末槽不改前缀偏移，再保留各枢轴 `shift` | `count > 0` 且 `slot + count ≤ n` |
-| `resize_spec`、`multi_step_index_spec` | [djot--edit-resize](../djot-incremental.el#L1634) 及跨 `shift`/`overwrite`/`resize` 任意有限历史的组合不变式 | **实现边界**：`djot--edit-resize` 循环 `0 ≤ i < n`，要求 `slot < n` 且 `slot + count ≤ n`（不接受 `slot = n` 的尾部零替换插入）；Elisp 中的 `paths` 与 `chunk-delta` 由测试核对 |
+| `resize_spec`、`multi_step_index_spec` | [djot--edit-resize](../djot-incremental.el#L1634) 及上述四种更新的任意有限组合 | **实现边界**：`djot--edit-resize` 循环 `0 ≤ i < n`，要求 `slot < n` 且 `slot + count ≤ n`。覆盖与重分段以朴素更新后的区间合法为前提。`paths`、`chunk-delta`、共享与复制由 Elisp 核对 |
 
 **发现的前提边界。** 测试曾尝试对 `djot--edit-resize` 执行 `slot = n, count = 0`（尾部插入及空表重建），
 暴露其 `(dotimes (i n) (when (= i slot) ...))` 循环仅在 `slot < n` 时插入新项。当前仓库的仅有两个调用点
 （[djot--edit-prepare-prose](../djot-incremental.el#L1843)）均满足 `count ≥ 1` 故必然 `slot < n`，
-因此不改核心代码，已在 Lean 模型与测试中显式收紧前提 `slot < n`。
+因此模型与测试限定 `slot < n`。另一个反例从四槽树的 `[2, 4)` 开始展开且祖先偏移传零，
+会漏掉根枢轴 2 上的偏移。此区间没有按根的二分规则排除枢轴。
 
 ## FV5 与 FV6 的复现与检查边界
 
@@ -558,15 +576,57 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
   -f djot-fv-events-check-full
 ```
 
-- **FV5（[djot-fv-edits.el](../test/djot-fv-edits.el)）**：对同一 `(doc . ops)` 序列分别以逐步查询、
-  批量延迟查询和交错查询执行，并与独立冷启动缓冲区核对事件、HTML、块、源码路径与标题列表；
-  保留全部历史快照的深拷贝并在每步、撤销/重做、缩窄/放宽、刷新中断和关闭增量模式后验证零原地修改；
-  在 `djot--edit-reparse`（含多脏块中途退出前核对分块与脏队列原子性）、`djot--edit-prepare-prose`
-  与 `djot--block-parse` 注入单次 `quit` 验证恢复。结构化缩减器按块删减操作、缩减初稿与载荷字符串，
-  保持合法位置、查询相对顺序与原失败类别。
-- **FV6（[djot-fv-events.el](../test/djot-fv-events.el)）**：对 16 份（扩展 18 份）覆盖紧/松列表、
-  紧列表内引用与 div、标题、表格、嵌套图片、多脚注与重复引用的文档，枚举全部 `0..N` 交接点（短测 280 点，
-  扩展 505 点），以独立尾部渲染器验证精确剩余输出与游标耗尽；验证重复消费与整页导出不改共享事件及列表骨架、
-  四类观察者回调无干扰、双缓冲与旧版本/挂起 Pull 游标隔离、预览渲染不消费 Font Lock 的重绘范围，
-  以及 `djot--html-ends-newline-p` 在 1,296 种分块组合下的拼接不变性。
-- **断点与待推进**：FV7（确定性操作计数与复杂度上界）及 FV8（全阶段跨模块变异复核与证明边界终审）待下一阶段推进。
+### FV5 编辑与快照
+
+[编辑测试](../test/djot-fv-edits.el)用种子 501501 生成操作序列。短测取 24 条，扩展取 256 条。
+同一序列按逐步、批量和交错查询三种时序执行，对齐每一步的文本。逐步查询及各时序的终点均对照
+独立冷启动的事件、HTML、标题列表，并抽查首尾、焦点及相邻位置的块和源码路径。
+另对裁尾后的空行直接查询。旧事件列表保留原对象和递归复制的列表、向量及字符串，复查内容和文本属性。
+
+**计数只看逐步查询的目标缓冲区。** 统计实际完成的[局部范围发布](../djot-incremental.el#L1962)，
+每个发布的范围按规则计一次。重读成功后若整批放弃，不计入发布。拒绝重读、首次建表、后续重建、
+文本发生变化和文本未变分别记录，不能用操作数减重建数估算局部命中。
+
+| 种子样本 | 操作尝试（不含查询） | 文本改变 | 文本未变 | 首次建表 | 后续重建 | 发布范围 |
+|---|---:|---:|---:|---:|---:|---:|
+| 短检查 | 154 | 126 | 28 | 24 | 78 | 45 |
+| 扩展检查 | 2,453 | 2,028 | 425 | 256 | 1,353 | 630 |
+
+另有十条定向历史，要求普通段落、带属性段落、定义、列表项、引用、表格、标题和代码八类规则均真正发布。
+在相互独立的缓冲区中，标题改名后分别测试新 ID 冲突、旧 ID 复用和首次新增隐式引用。
+代码块先安全编辑，再插入闭合围栏，要求拒绝局部重读并重建。
+
+撤销和重做传递上一步的命令状态，查询不打断该序列。仅在历史用尽且缓冲区没有变化时允许预期的无效操作。
+五个中断场景覆盖多脏块刷新、拆段、合段、全量解析和裁尾后重读前的 `quit`，重试后与冷启动核对。
+[提交重分段结果](../djot-incremental.el#L1847)时受 `inhibit-quit` 保护的区间没有强行注入中断。
+
+重放扩展样本 0 可用 `(djot-fv-edits-run-case (djot-fv-edits-sample 501501 0 18))`，短测将 18 换为 10。
+结构化缩减按块删除操作、缩短初稿与载荷，保持保留查询的相对顺序和失败类别。
+位置从 1 起算，重放时按当时可访问范围截断。意外异常保留类型，并附原输入、候选、种子与序号。
+
+### FV6 事件交接与渲染边界
+
+[交接测试](../test/djot-fv-events.el)对短文档逐一枚举 `0..N`，检查已消费前缀、剩余 HTML、
+游标耗尽及再次消费。常规短测 16 篇 280 个交接点，扩展 18 篇 505 个交接点。
+两轮都另加三篇带手写 HTML 的文档共 53 点，因此合计分别为 19 篇 333 点、21 篇 558 点。
+
+尾部模型独立恢复闭合栈、紧列表状态、图片嵌套和脚注编号，按子事件自行收集嵌套图片替代文字，
+不调用 `djot--html-resume` 或 `djot--push-image`。部分无状态标签、属性合并和序列化仍复用正式实现。
+用手写 HTML 单独检查 [HTML-02](../spec/clarifications.md#html-02-html-派生属性与用户属性唯一性)
+中的大小写冲突、图片文字与转义、重复脚注的 ID 归属。五种输出片段取长度 0、1、2 的列表，
+两侧各 31 种，逐一核对 961 种互异分块组合。
+
+**另测真实的分批读取与输出刷新。** 两者阈值分别为 2,048 个源字符和 1,024 次渲染循环。
+脚注文档含 1,026 个事件，第 1,024 个恰好关闭末段，回链必须插在段内。长文档把链接开头安排在
+每次刷新后，用实际读取批次与链接前待输出列表为空的次数检查两条路径。对长文档选定交接点，
+不把它们计入上方短流的全枚举总数。
+
+| 长文档 | 字符 | 事件 | 输出刷新 | 带预算读取 |
+|---|---:|---:|---:|---:|
+| 短检查 | 6,142 | 2,052 | 2 | 2 |
+| 扩展检查 | 12,272 | 4,100 | 4 | 4 |
+
+整页导出对标题样本的 18 个交接点检查正文、自动标题及转义。已读取起始事件的标题不再入选，
+还检查显式标题和默认回退。另查重复消费不改事件及列表骨架、观察者四类回调无干扰、
+双缓冲和挂起游标隔离、预览不消费 Font Lock 重绘范围。操作探针验证了源码和严格字节码，
+原生编译直接调用时的探针行为未验证。

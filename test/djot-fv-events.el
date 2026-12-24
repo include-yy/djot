@@ -6,10 +6,11 @@
 
 ;; FV6 checks for event stream consumption contracts:
 ;; - Exhaustive Pull-to-HTML mid-stream handoff at every event boundary
-;;   0..N against an independent tail renderer (covering tight/loose
+;;   0..N against an independent resume model (covering tight/loose
 ;;   lists, blockquote/div inside tight lists, headings, tables, nested
 ;;   images, multi-footnote backlinks and repeated references).
-;; - Exhaustion of the parser cursor after handoff.
+;; - Exhaustion of the cursor and automatic titles after handoff.
+;; - Real batch refills, output flushes and footnote backlink placement.
 ;; - Read-only reusability of `djot-parse' event lists and shared payloads.
 ;; - Observer non-interference on full and mid-stream Pull consumption.
 ;; - Multi-buffer / multi-version isolation and preview non-consumption of
@@ -24,10 +25,13 @@
 (require 'djot-html)
 (require 'djot-incremental)
 
-;;;; Independent tail HTML reference renderer
+;;;; Reference model for state across handoff
+
+;; Stateless tags and attribute serialization reuse production helpers.
+;; Fixed HTML examples below also check the shared code independently.
 
 (defun djot-fv--ev-escape (s)
-  "Independent HTML text escaper for S."
+  "Escape the HTML text in S one character at a time."
   (let ((out nil))
     (dotimes (i (length s))
       (let ((ch (aref s i)))
@@ -39,13 +43,59 @@
               out)))
     (apply #'concat (nreverse out))))
 
+(defun djot-fv--ev-attrs (attrs)
+  "Use the normal HTML serializer for the attribute list ATTRS."
+  (apply #'concat (nreverse (djot--push-attrs attrs nil))))
+
+(defun djot-fv--ev-alt (ev)
+  "Return literal alt text for EV, ignoring formatting and paired quotes."
+  (pcase ev
+    (`(str ,text) text)
+    (`(raw-inline ,_ ,text) text)
+    ((or '(softbreak) '(hardbreak)) "\n")
+    ((or '(left-single-quote) '(right-single-quote)) "'")
+    ((or '(left-double-quote) '(right-double-quote)) "\"")
+    ('(ellipses) "...")
+    ('(en-dash) "--")
+    ('(em-dash) "---")
+    (_ "")))
+
+(defun djot-fv--ev-image (meta children)
+  "Build the outer image from META and the flat list of CHILDREN.
+Nested descriptions contribute in order, never as separate tags."
+  (let* ((src (plist-get meta :src))
+         (defaults
+          (when (or src (equal (plist-get meta :reference) ""))
+            (cons (cons "alt" (mapconcat #'djot-fv--ev-alt children ""))
+                  (when src (list (cons "src" src))))))
+         (attrs (djot--attrs-merge defaults (plist-get meta :attrs))))
+    (concat "<img" (djot-fv--ev-attrs attrs) ">")))
+
+(defun djot-fv--ev-note (num seen attrs)
+  "Render reference NUM with ATTRS, using SEEN for earlier occurrences."
+  (let ((target (format "fnref%d" num))
+        anchor sup)
+    (dolist (attr (djot--html-attrs attrs))
+      (pcase (downcase (car attr))
+        ((or "href" "role") nil)
+        ("id"
+         (unless (member (cdr attr) (list target (format "fn%d" num)))
+           (if seen (push attr anchor) (push attr sup))))
+        (_ (push attr anchor))))
+    (format (concat "<a%s href=\"#fn%d\" role=\"doc-noteref\"%s>"
+                    "<sup%s>%d</sup></a>")
+            (if seen "" (format " id=\"%s\"" target))
+            num (djot-fv--ev-attrs (nreverse anchor))
+            (djot-fv--ev-attrs sup) num)))
+
 (defun djot-fv--ev-render-tail (events k)
-  "Independently render the remaining HTML after pulling K items of EVENTS.
+  "Model the remaining HTML after pulling K items of EVENTS.
 Recovers enclosing close-stack, tight-stack, image-depth and footnote
 numbers from the prefix EVENTS[0..K) without calling `djot--html-resume',
 skips any remaining alt-text of an already-opened image, and renders
 the unread tail starting from an empty output buffer."
-  (let* ((n (length events))
+  (let* ((events (vconcat events))
+         (n (length events))
          (tight nil)
          (closers nil)
          (images 0)
@@ -53,7 +103,7 @@ the unread tail starting from an empty output buffer."
          (i 0))
     ;; Phase 1: track state across the K events already pulled by caller.
     (while (< i k)
-      (let* ((ev (nth i events))
+      (let* ((ev (aref events i))
              (tag (car ev))
              (kind (cadr ev))
              (meta (caddr ev)))
@@ -85,7 +135,7 @@ the unread tail starting from an empty output buffer."
       (setq i (1+ i)))
     ;; Phase 2: if handoff landed inside an image, skip to its matching end.
     (while (and (< i n) (> images 0))
-      (let ((ev (nth i events)))
+      (let ((ev (aref events i)))
         (pcase ev
           (`(start image ,_) (setq images (1+ images)))
           ('(end image) (setq images (1- images)))))
@@ -99,7 +149,7 @@ the unread tail starting from an empty output buffer."
              ;; no stack state matters; stateful tags are handled below.
              (djot-events-to-html (list ev))))
         (while (< i n)
-          (let* ((ev (nth i events))
+          (let* ((ev (aref events i))
                  (tag (car ev))
                  (kind (cadr ev))
                  (meta (caddr ev)))
@@ -158,16 +208,16 @@ the unread tail starting from an empty output buffer."
                     (push num closers)
                     (emit (format "<li id=\"fn%d\">\n" num))))
                  ('image
-                  ;; Collect all nested image events up to matching (end image).
-                  (let ((depth 1) (sub (list ev)))
+                  (let ((depth 1) children)
                     (while (and (< i n) (> depth 0))
-                      (let ((cev (nth i events)))
-                        (setq i (1+ i))
-                        (push cev sub)
-                        (pcase cev
-                          (`(start image ,_) (setq depth (1+ depth)))
-                          ('(end image) (setq depth (1- depth))))))
-                    (emit (djot-events-to-html (nreverse sub)))))
+                      (let ((child (aref events i)))
+                        (cl-incf i)
+                        (pcase child
+                          (`(start image ,_) (cl-incf depth))
+                          ('(end image) (cl-decf depth))
+                          (_ (push child children)))))
+                    (unless (zerop depth) (error "Unclosed image at %d" k))
+                    (emit (djot-fv--ev-image meta (nreverse children)))))
                  (_
                   ;; Stateless opener: render via balanced pair.
                   (let* ((close-ev (list 'end kind))
@@ -208,29 +258,31 @@ the unread tail starting from an empty output buffer."
                       (seen (gethash lbl fn-nums))
                       (num (or seen (1+ (hash-table-count fn-nums)))))
                  (unless seen (puthash lbl num fn-nums))
-                 (let ((id-part (if seen "" (format " id=\"fnref%d\"" num))))
-                   ;; Only bare or simple-attr refs appear in corpus;
-                   ;; delegate attr serialization when attrs are non-nil.
-                   (if attrs
-                       ;; Force `seen' state by prepending dummy refs.
-                       (let (prefix)
-                         (dotimes (m (1- num))
-                           (push (list 'footnote-ref (format "__fv6_%d" m))
-                                 prefix))
-                         (when seen (push (list 'footnote-ref lbl) prefix))
-                         (let* ((pre (nreverse prefix))
-                                (pre-html (djot-events-to-html pre))
-                                (both (djot-events-to-html
-                                       (append pre (list ev)))))
-                           (emit (substring both (length pre-html)))))
-                     (emit (format
-                            (concat "<a%s href=\"#fn%d\""
-                                    " role=\"doc-noteref\"><sup>%d</sup></a>")
-                            id-part num num))))))
+                 (emit (djot-fv--ev-note num seen attrs))))
               (_ (emit (render-single ev)))))))
       out)))
 
-;;;; Test documents covering every stateful resume branch
+;;;; Short documents and literal HTML expectations
+
+(defconst djot-fv--ev-literals
+  (list
+   (cons (concat "x{.a CLASS=b .c} y{DATA-x=first Data-X=second} "
+                 "z{Data-x=first data-x=second} [x](u){HREF=v}")
+         (concat "<p><span class=\"a c b\">x</span> "
+                 "<span DATA-x=\"first\">y</span> "
+                 "<span data-x=\"second\">z</span> <a href=\"u\">x</a></p>\n"))
+   (cons "![a & \"x\" ![b <c>](v) `d` ...](u){.pic} after\n"
+         (concat "<p><img alt=\"a &amp; x b &lt;c&gt; d ...\" "
+                 "src=\"u\" class=\"pic\"> after</p>\n"))
+   (cons "See [^n]{#one .c} [^n]{#two}.\n\n[^n]: end.\n"
+         (concat "<p>See <a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\""
+                 " class=\"c\"><sup id=\"one\">1</sup></a> "
+                 "<a href=\"#fn1\" role=\"doc-noteref\" id=\"two\">"
+                 "<sup>1</sup></a>.</p>\n<section role=\"doc-endnotes\">\n"
+                 "<hr>\n<ol>\n<li id=\"fn1\">\n<p>end."
+                 "<a href=\"#fnref1\" role=\"doc-backlink\">"
+                 "\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
+  "Hand-written HTML for case folding, nested alt text and note IDs.")
 
 (defconst djot-fv--ev-handoff-docs
   (list
@@ -251,7 +303,7 @@ the unread tail starting from an empty output buffer."
    "Note [^x].\n\n[^x]: See [^y].\n\n[^y]:\n  - tight in note\n  - second\n"
    "- # Nested heading\n- | a | b |\n  |---|---|\n  | ![p](u) | *x* |\n"
    "`code` $`a+b` $$`c` :smile: ---\n\n``` =html\n<div>raw</div>\n```\n")
-  "Documents exercising every `djot--html-resume' and render branch.")
+  "Short documents exercising the state recovered at handoff.")
 
 ;;;; Checks
 
@@ -309,8 +361,10 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
                       (nreverse acc)))
              (h1 (djot-events-to-html events))
              (h2 (djot-events-to-html events))
-             (page (djot-export-html events)))
-        (unless (and (equal h1 h2) (stringp page))
+             (page (djot-export-html events '(:preamble nil :postamble nil))))
+        (unless (and (equal h1 h2)
+                     (string-suffix-p
+                      (concat "<body>\n" h1 "</body>\n</html>\n") page))
           (error "FV6 repeated consumption differed on %S" doc))
         (unless (equal (prin1-to-string events) snap)
           (error "FV6 djot-events-to-html mutated event payload on %S" doc))
@@ -422,29 +476,137 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
   "Exhaustively check `djot--html-ends-newline-p' across chunk splits."
   (let ((pieces '("" "a" "\n" "x\n" "\ny"))
         (checked 0))
-    (cl-labels ((lists (limit)
-                  (let ((res (list nil)))
-                    (dotimes (_ limit)
-                      (let (next)
-                        (dolist (lst res)
-                          (dolist (p pieces)
-                            (push (cons p lst) next)))
-                        (setq res (append res next))))
-                    res)))
-      (let ((all (lists 2)))
-        (dolist (out all)
-          (dolist (flushed all)
-            (setq checked (1+ checked))
-            (let* ((joined (apply #'concat
-                                  (append (reverse flushed) (reverse out))))
-                   (want (string-suffix-p "\n" joined))
-                   (got (and (djot--html-ends-newline-p out flushed) t)))
-              (unless (eq got want)
-                (error "FV6 ends-newline mismatch out=%S flushed=%S"
-                       out flushed)))))))
+    ;; Enumerate each length exactly once: 1 + 5 + 25 alternatives per side.
+    (let ((all (list nil)))
+      (dolist (a pieces)
+        (push (list a) all)
+        (dolist (b pieces)
+          (push (list a b) all)))
+      (dolist (out all)
+        (dolist (flushed all)
+          (cl-incf checked)
+          (let* ((joined (apply #'concat
+                                (append (reverse flushed) (reverse out))))
+                 (want (string-suffix-p "\n" joined))
+                 (got (and (djot--html-ends-newline-p out flushed) t)))
+            (unless (eq got want)
+              (error "FV6 ends-newline mismatch out=%S flushed=%S"
+                     out flushed))))))
     checked))
 
+(defun djot-fv--ev-check-titles ()
+  "Check every page title cut, including handoff inside each heading."
+  (let* ((doc "# First *H1* & <x>\n\n## Second H2\n\nBody.\n")
+         (events (djot-parse doc))
+         (opts '(:default-title "Fallback & Co" :preamble nil :postamble nil)))
+    ;; A title contributes exactly when its opener remains unread.
+    (should (equal (take 2 (nth 1 events)) '(start heading)))
+    (should (equal (take 2 (nth 9 events)) '(start heading)))
+    (dotimes (k (1+ (length events)))
+      (let ((parser (djot-parser-create doc))
+            (title (cond ((<= k 1) "First H1 &amp; &lt;x&gt;")
+                         ((<= k 9) "Second H2")
+                         (t "Fallback &amp; Co"))))
+        (dotimes (_ k) (djot-parser-next parser))
+        (let ((page (djot-export-html parser opts))
+              (tail (djot-fv--ev-render-tail events k)))
+          (ert-info ((format "Page after %d events" k))
+            (should (string-search (concat "<title>" title "</title>") page))
+            (should (string-suffix-p
+                     (concat "<body>\n" tail "</body>\n</html>\n") page))
+            (should-not (djot-parser-next parser))))))
+    (should (string-search "<title>Override</title>"
+                           (djot-export-html doc '(:title "Override"))))
+    (should (string-search "<title>First H1 &amp; &lt;x&gt;</title>"
+                           (djot-export-html events opts)))
+    (1+ (length events))))
+
+(defun djot-fv--ev-check-long (doc expected)
+  "Check DOC against EXPECTED HTML for fresh and partial consumption."
+  (should (equal (djot-events-to-html (djot-parse doc)) expected))
+  (should (equal (djot-render-html doc) expected))
+  ;; Hand off inside a preceding paragraph and just after its end.
+  (dolist (k '(1 3))
+    (let ((cursor (djot-parser-create (concat "lead\n\n" doc))))
+      (dotimes (_ k) (djot-parser-next cursor))
+      (should (equal (djot-events-to-html cursor)
+                     (if (= k 1) (concat "lead</p>\n" expected) expected)))
+      (should-not (djot-parser-next cursor)))))
+
+(defun djot-fv--ev-check-note-flush ()
+  "Keep the backlink in the final paragraph when its end hits the threshold."
+  (let* ((limit djot--html-flush-threshold)
+         (n (/ (- limit 12) 4))
+         (doc (concat "Ref *a* [^a].\n\n[^a]: "
+                      (mapconcat #'identity (make-list n "*x*") " ") "\n"))
+         (events (djot-parse doc))
+         (expected
+          (concat "<p>Ref <strong>a</strong> <a id=\"fnref1\" href=\"#fn1\""
+                  " role=\"doc-noteref\"><sup>1</sup></a>.</p>\n"
+                  "<section role=\"doc-endnotes\">\n<hr>\n<ol>\n"
+                  "<li id=\"fn1\">\n<p>"
+                  (mapconcat #'identity (make-list n "<strong>x</strong>") " ")
+                  "<a href=\"#fnref1\" role=\"doc-backlink\">"
+                  "\u21a9\ufe0e</a></p>\n</li>\n</ol>\n</section>\n")))
+    (should (equal (nthcdr (1- limit) events)
+                   '((end paragraph) (end footnote-item)
+                     (end footnote-section))))
+    (djot-fv--ev-check-long doc expected)
+    (length events)))
+
+(defun djot-fv--ev-check-flushes (blocks)
+  "Force BLOCKS real output flushes and count budgeted top-level batches.
+Every paragraph is longer than one input budget.  Each link opener
+immediately follows an output flush, so its pending output must be empty."
+  (let ((link (symbol-function 'djot--push-link-open))
+        (batch (symbol-function 'djot--emit-top-batch))
+        (limit djot--html-flush-threshold)
+        (budget (* 64 djot--html-batch-lines))
+        (marks 0) (batches 0) docs html)
+    (dotimes (i blocks)
+      ;; Each ellipsis is one event.  After the first flush, a link
+      ;; (three events) and a paragraph end precede the next paragraph.
+      (let ((n (- limit (if (zerop i) 1 5))))
+        (should (> (* 3 n) budget))
+        (push (concat (make-string (* 3 n) ?.) "[L](u)\n\n") docs)
+        (push (concat "<p>" (make-string n ?\u2026)
+                      "<a href=\"u\">L</a></p>\n") html)))
+    (let ((doc (apply #'concat (nreverse docs)))
+          (expected (apply #'concat (nreverse html))))
+      (cl-letf (((symbol-function 'djot--emit-top-batch)
+                 (lambda (state &optional size)
+                   (when (equal size budget) (cl-incf batches))
+                   (funcall batch state size)))
+                ((symbol-function 'djot--push-link-open)
+                 (lambda (meta out)
+                   (unless out (cl-incf marks))
+                   (funcall link meta out))))
+        (should (equal (djot-render-html doc) expected)))
+      (should (= marks blocks))
+      (should (= batches blocks))
+      (djot-fv--ev-check-long doc expected)
+      (list (length doc) (length (djot-parse doc)) marks batches))))
+
+(defun djot-fv--ev-literal-cuts ()
+  "Check hand-written fragments before enumerating their handoff points."
+  (dolist (case djot-fv--ev-literals)
+    (should (equal (djot-render-html (car case)) (cdr case))))
+  (djot-fv--ev-check-handoff (mapcar #'car djot-fv--ev-literals)))
+
 ;;;; ERT entry points and extended sweep
+
+(ert-deftest djot-fv-events-literal-fragments ()
+  "Check shared HTML helpers against fixed outputs and every handoff."
+  (should (equal (djot-fv--ev-literal-cuts) '(3 53))))
+
+(ert-deftest djot-fv-events-page-title ()
+  "Check the first unread heading, fallback and explicit titles."
+  (should (= (djot-fv--ev-check-titles) 18)))
+
+(ert-deftest djot-fv-events-flush-boundaries ()
+  "Cross real refill and flush thresholds with and without footnotes."
+  (djot-fv--ev-check-note-flush)
+  (djot-fv--ev-check-flushes 2))
 
 (ert-deftest djot-fv-events-pull-handoff ()
   "Check exact remaining HTML and cursor exhaustion at every handoff point."
@@ -462,7 +624,7 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
 
 (ert-deftest djot-fv-events-ends-newline ()
   "Check `djot--html-ends-newline-p' over all short out/flushed chunkings."
-  (should (= (djot-fv--ev-check-ends-newline) 1296)))
+  (should (= (djot-fv--ev-check-ends-newline) 961)))
 
 (defun djot-fv-events-check-full ()
   "Extend FV6 handoff verification with multi-block and multi-flush documents."
@@ -475,10 +637,16 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
          (r1 (djot-fv--ev-check-handoff
               (append djot-fv--ev-handoff-docs extra)))
          (r2 (djot-fv--ev-check-readonly-and-observer))
-         (r3 (djot-fv--ev-check-ends-newline)))
+         (r3 (djot-fv--ev-check-ends-newline))
+         (literal (djot-fv--ev-literal-cuts))
+         (titles (djot-fv--ev-check-titles))
+         (note (djot-fv--ev-check-note-flush))
+         (large (djot-fv--ev-check-flushes 4)))
     (djot-fv--ev-check-isolation-and-damage)
-    (princ (format "FV6 docs=%d handoffs=%d obs=%S nl=%d\n"
-                   (car r1) (cadr r1) r2 r3))))
+    (princ (format (concat "FV6 docs=%d handoffs=%d obs=%S nl=%d titles=%d "
+                           "note-events=%d (chars events flushes batches)=%S\n")
+                   (+ (car r1) (car literal)) (+ (cadr r1) (cadr literal))
+                   r2 r3 titles note large))))
 
 (provide 'djot-fv-events)
 ;;; djot-fv-events.el ends here

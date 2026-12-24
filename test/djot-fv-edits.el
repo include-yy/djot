@@ -53,6 +53,7 @@
 
 (defun djot-fv-edits-sample (seed index &optional max-ops)
   "Generate a structured (DOC . OPS) edit sequence from SEED and INDEX.
+Draw 3 to MAX-OPS + 2 operations (MAX-OPS defaults to 14).
 Each operation in OPS has a well-typed form:
   (insert POS TEXT)
   (delete POS LEN)
@@ -108,20 +109,26 @@ Positions are 1-based and clamped to the live buffer range on execution."
   "Clamp 1-based POS into the current accessible buffer range."
   (max (point-min) (min (point-max) pos)))
 
+(defun djot-fv--edits-freeze (value)
+  "Copy all cons cells, strings and vectors in event VALUE."
+  (cond ((consp value) (cons (djot-fv--edits-freeze (car value))
+                             (djot-fv--edits-freeze (cdr value))))
+        ((stringp value) (copy-sequence value))
+        ((vectorp value) (vconcat (mapcar #'djot-fv--edits-freeze value)))
+        (t value)))
+
 (defun djot-fv--edits-check-snapshots (snapshots tag)
-  "Verify every retained (EVENTS . PRINTED) entry in SNAPSHOTS is untouched."
-  (let ((print-level nil) (print-length nil))
-    (dolist (snap snapshots)
-      (unless (equal (prin1-to-string (car snap)) (cdr snap))
-        (throw 'fv5-fail (cons 'snapshot-mutated tag))))))
+  "Check retained SNAPSHOTS against frozen values, reporting TAG on failure."
+  (dolist (snap snapshots)
+    (unless (equal-including-properties (car snap) (cdr snap))
+      (throw 'fv5-fail (cons 'snapshot-mutated tag)))))
 
 (defun djot-fv--edits-record-snapshot (events snapshots)
-  "Return SNAPSHOTS with (EVENTS . PRINTED) prepended."
-  (let ((print-level nil) (print-length nil))
-    (cons (cons events (prin1-to-string events)) snapshots)))
+  "Add EVENTS and an independent copy to SNAPSHOTS."
+  (cons (cons events (mapcar #'djot-fv--edits-freeze events)) snapshots))
 
 (defun djot-fv--edits-cold-check (str focus)
-  "Compare current buffer queries at FOCUS against an independent cold buffer."
+  "Compare queries near FOCUS with a cold buffer containing STR."
   (let* ((ev (djot-buffer-events))
          (html (djot-events-to-html ev))
          (pmax (point-max))
@@ -189,13 +196,18 @@ Positions are 1-based and clamped to the live buffer range on execution."
        (insert text)
        (undo-boundary)
        (point)))
-    ('(undo)
-     (let ((inhibit-message t))
-       (ignore-errors (undo-only 1) (undo-boundary)))
-     (point))
-    ('(redo)
-     (let ((inhibit-message t))
-       (ignore-errors (undo-redo 1) (undo-boundary)))
+    ((or '(undo) '(redo))
+     (let ((inhibit-message t) (undo (eq (car op) 'undo))
+           (before (buffer-chars-modified-tick)))
+       (condition-case err
+           (progn (if undo (undo-only 1) (undo-redo 1)) (undo-boundary))
+         (user-error
+          ;; Only an exhausted history is a legal no-op.
+          (unless (and (= before (buffer-chars-modified-tick))
+                       (equal (cadr err)
+                              (if undo "No further undo information"
+                                "No undone changes to redo")))
+            (signal (car err) (cdr err))))))
      (point))
     (`(narrow ,a ,b ,text)
      (let* ((full (buffer-string))
@@ -293,64 +305,99 @@ Return updated SNAPSHOTS."
     (djot-fv--edits-check-snapshots snapshots kind)
     snapshots))
 
+(defun djot-fv--edits-command (op)
+  "Run OP and carry its command state into the next operation."
+  (let* ((this-command (car op))
+         (focus (djot-fv--edits-apply-op op)))
+    ;; In particular, undo-only and undo-redo set this-command themselves.
+    (setq last-command this-command)
+    focus))
+
+(defun djot-fv--edits-history (case mode stats)
+  "Replay CASE under MODE with optional STATS.
+Return the text after each editing command, including no-ops."
+  (let ((last-command nil) (pending-undo-list nil) (undo-in-region nil)
+        (focus (point-min)) history)
+    (insert (car case))
+    (setq buffer-undo-list nil)
+    (undo-boundary)
+    (djot-incremental-mode 1)
+    (let* ((ev0 (djot-fv--edits-cold-check (buffer-string) focus))
+           (snaps (djot-fv--edits-record-snapshot ev0 nil)))
+      ;; Observation points are transparent to the undo command chain.
+      (dolist (op (cdr case))
+        (if (eq (car op) 'query)
+            (when (eq mode 'interleaved)
+              (setq snaps (djot-fv--edits-run-query
+                           (nth 1 op) (nth 2 op) snaps)))
+          (setq focus (djot-fv--edits-command op))
+          (let ((text (buffer-string)))
+            (when stats
+              (let ((prev (if history (car history) (car case))))
+                (cl-incf (gethash (if (equal text prev) 'noop 'edit)
+                                  stats 0))))
+            (push text history)
+            (djot-fv--edits-check-snapshots snaps (list mode op))
+            (when (eq mode 'step)
+              (setq snaps (djot-fv--edits-record-snapshot
+                           (djot-fv--edits-cold-check text focus) snaps))
+              (djot-fv--edits-check-snapshots snaps (list 'after-step op))))))
+      (setq snaps (djot-fv--edits-record-snapshot
+                   (djot-fv--edits-cold-check (buffer-string) focus) snaps))
+      (djot-incremental-mode -1)
+      (djot-fv--edits-check-snapshots snaps (list mode 'disable))
+      (unless (equal (djot-buffer-events) (djot-parse (buffer-string)))
+        (throw 'fv5-fail (cons 'after-disable mode))))
+    (nreverse history)))
+
+(defun djot-fv--edits-step (case stats)
+  "Replay CASE stepwise, counting actual publications in STATS.
+Separate rejected reparses from successful results later discarded
+because a different dirty range forced a rebuild."
+  (let ((target (current-buffer)) (phase 'initial)
+        (rebuild (symbol-function 'djot--edit-rebuild))
+        (reparse (symbol-function 'djot--edit-reparse))
+        (publish (symbol-function 'djot--edit-publish-ranges)))
+    (cl-letf
+        (((symbol-function 'djot--edit-rebuild)
+          (lambda ()
+            (when (eq target (current-buffer))
+              (cl-incf (gethash phase stats 0))
+              (setq phase 'rebuild))
+            (funcall rebuild)))
+         ((symbol-function 'djot--edit-reparse)
+          (lambda (&rest args)
+            (let ((result (apply reparse args)))
+              (when (and (eq target (current-buffer)) (not result))
+                (let ((kind (djot--rule-kind (nth 4 args))))
+                  (cl-incf (gethash (cons 'reject kind) stats 0))))
+              result)))
+         ((symbol-function 'djot--edit-publish-ranges)
+          (lambda (&rest args)
+            (prog1 (apply publish args)
+              (when (eq target (current-buffer))
+                (dolist (replacement (nth 3 args))
+                  (let ((rule (djot--range-rule (car replacement))))
+                    (cl-incf (gethash (djot--rule-kind rule) stats 0)))))))))
+      (djot-fv--edits-history case 'step stats))))
+
 (defun djot-fv-edits-run-case (case &optional stats)
   "Run CASE = (DOC . OPS) in step, batch and interleaved modes.
 Return nil on success or (CATEGORY . DETAILS) on failure.
-When STATS vector [EDITS REBUILDS] is given, count edits and rebuilds."
+Optional STATS is an equal hash table for stepwise operations."
   (catch 'fv5-fail
-    (let ((doc (car case))
-          (ops (cdr case))
-          (orig-rebuild (symbol-function 'djot--edit-rebuild))
-          target-buf)
-      (cl-letf (((symbol-function 'djot--edit-rebuild)
-                 (lambda ()
-                   (when (and stats (eq (current-buffer) target-buf))
-                     (aset stats 1 (1+ (aref stats 1))))
-                   (funcall orig-rebuild))))
-        (dolist (mode '(step batch interleaved))
-          (with-temp-buffer
-            (setq target-buf (and (eq mode 'step) (current-buffer)))
-            (insert doc)
-            (setq buffer-undo-list nil)
-            (undo-boundary)
-            (djot-incremental-mode 1)
-            (let* ((ev0 (djot-fv--edits-cold-check (buffer-string) (point-min)))
-                   (snapshots (djot-fv--edits-record-snapshot ev0 nil))
-                   (last-focus (point-min)))
-              (dolist (op ops)
-                (if (eq (car op) 'query)
-                    (when (eq mode 'interleaved)
-                      (setq snapshots
-                            (djot-fv--edits-run-query
-                             (nth 1 op) (nth 2 op) snapshots)))
-                  (let ((focus (djot-fv--edits-apply-op op)))
-                    (when (and stats (eq mode 'step))
-                      (aset stats 0 (1+ (aref stats 0))))
-                    (setq last-focus (or focus last-focus))
-                    (djot-fv--edits-check-snapshots snapshots (list mode op))
-                    (when (eq mode 'step)
-                      (let ((ev (djot-fv--edits-cold-check
-                                 (buffer-string) last-focus)))
-                        (setq snapshots
-                              (djot-fv--edits-record-snapshot ev snapshots))
-                        (djot-fv--edits-check-snapshots
-                         snapshots (list 'after-step op)))))))
-              ;; Final full cold-start verification for all three modes.
-              (let ((final-ev (djot-fv--edits-cold-check
-                               (buffer-string) last-focus)))
-                (setq snapshots
-                      (djot-fv--edits-record-snapshot final-ev snapshots)))
-              ;; Disabling incremental mode must not mutate prior snapshots.
-              (djot-incremental-mode -1)
-              (djot-fv--edits-check-snapshots snapshots (list mode 'disable))
-              (unless (equal (djot-buffer-events) (djot-parse (buffer-string)))
-                (throw 'fv5-fail (cons 'after-disable mode)))))))
-      nil)))
+    (let ((history (with-temp-buffer
+                     (if stats (djot-fv--edits-step case stats)
+                       (djot-fv--edits-history case 'step nil)))))
+      (dolist (mode '(batch interleaved))
+        (with-temp-buffer
+          (unless (equal history (djot-fv--edits-history case mode nil))
+            (throw 'fv5-fail (list 'text-mismatch mode))))))))
 
 ;;;; Structured edit-sequence shrinker
 
 (defun djot-fv--edits-shrink-list (items reproduces)
-  "Shrink list ITEMS by dropping chunks, preserving order of kept elements."
+  "Drop chunks of ITEMS while REPRODUCES succeeds, preserving order."
   (let ((width (length items)))
     (while (> width 0)
       (let ((beg 0))
@@ -364,7 +411,7 @@ When STATS vector [EDITS REBUILDS] is given, count edits and rebuilds."
     items))
 
 (defun djot-fv--edits-shrink-op-payloads (doc ops reproduces)
-  "Shrink string payloads inside edit OPS while REPRODUCES still accepts."
+  "Shrink strings in edit OPS on DOC while REPRODUCES succeeds."
   (let ((idx 0))
     (while (< idx (length ops))
       (let ((op (nth idx ops)))
@@ -430,11 +477,17 @@ Preserves legal op structure and the relative order of retained queries."
 Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
   (dotimes (index count)
     (let* ((case (djot-fv-edits-sample seed index max-ops))
-           (report (djot-fv-edits-shrink case check)))
+           (where (list :property property :seed seed :index index))
+           (run (lambda (trial)
+                  (condition-case err
+                      (funcall check trial)
+                    (error
+                     (signal (car err)
+                             (append (cdr err) where
+                                     (list :input case :candidate trial)))))))
+           (report (djot-fv-edits-shrink case run)))
       (when report
-        (signal 'djot-fv-failure
-                (append (list :property property :seed seed :index index)
-                        report)))))
+        (signal 'djot-fv-failure (append where report)))))
   count)
 
 ;;;; Refresh interruption, undo/redo and narrowing checks
@@ -530,6 +583,29 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
                    (error "FV5 rebuild interrupt never triggered"))
                  (djot-fv--edits-check-snapshots snaps 'after-rebuild-quit)
                  (djot-fv--edits-cold-check (buffer-string) (point))))
+             ;; 4. Trim both indexes, then quit before publishing the range.
+             (with-temp-buffer
+               (insert "Alpha\n\nBeta\n")
+               (djot-incremental-mode 1)
+               (let ((snaps (djot-fv--edits-record-snapshot
+                             (djot-buffer-events) nil))
+                     (trim (symbol-function 'djot--edit-trim-tail))
+                     trimmed)
+                 (goto-char 6)
+                 (insert "\n")
+                 (cl-letf (((symbol-function 'djot--edit-trim-tail)
+                            (lambda (&rest args)
+                              (setq trimmed (apply trim args))))
+                           ((symbol-function 'djot--edit-reparse)
+                            (lambda (&rest _)
+                              (unless (eq trimmed 6)
+                                (error "Missing tail trim"))
+                              (cl-incf quits)
+                              (signal 'quit nil))))
+                   (condition-case nil (djot-buffer-events) (quit nil)))
+                 (djot-fv--edits-check-snapshots snaps 'after-trim-quit)
+                 (djot-fv--edits-cold-check (buffer-string) 7)
+                 (djot-fv--edits-check-snapshots snaps 'after-trim-retry)))
              quits))))
     (if (integerp fail) fail (error "FV5 interrupt failed: %S" fail))))
 
@@ -624,19 +700,67 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
 
 ;;;; ERT entry points and extended sweep
 
+(defun djot-fv--edits-batch (n max-ops)
+  "Check N seeded histories with MAX-OPS and return stepwise counts."
+  (let ((stats (make-hash-table :test #'equal)))
+    (djot-fv-edits-check
+     'fv5-edits 501501 n (lambda (case) (djot-fv-edits-run-case case stats))
+     max-ops)
+    (should (= (gethash 'initial stats 0) n))
+    (dolist (key '(edit noop rebuild paragraph))
+      (should (> (gethash key stats 0) 0)))
+    stats))
+
 (ert-deftest djot-fv-edits-seeded ()
   "Compare step, batch and interleaved incremental edits against cold start."
-  (let ((stats (vector 0 0)))
-    (should (= 24 (djot-fv-edits-check
-                   'fv5-edits 501501 24
-                   (lambda (case) (djot-fv-edits-run-case case stats))
-                   10)))
-    ;; Confirm local incremental paths actually fired (not all rebuilds).
-    (should (> (aref stats 0) (aref stats 1)))))
+  (djot-fv--edits-batch 24 10))
+
+(ert-deftest djot-fv-edits-local-rules ()
+  "Require each local rule to publish and unsafe edits to rebuild."
+  ;; Each edit should publish its rule, except a final fallback if listed.
+  ;; Test ID collision, old ID reuse and new references in separate caches.
+  (dolist (row
+           '((paragraph nil "Alpha\n\nBeta\n" (insert 6 "\n") (query block 7))
+             (attributed nil "{.cls}\nAlpha one.\n\nBeta\n" (insert 13 "!"))
+             (definition nil ": term\n\n  Alpha one.\n" (insert 19 "!"))
+             (item nil "- Alpha one.\n- Beta\n" (insert 11 "!"))
+             (quote nil "> Alpha one.\n> Beta\n" (insert 11 "!"))
+             (table nil "| a | b |\n|---|---|\n| 1 | 2 |\n" (insert 24 "2"))
+             (heading reject "# Head\n\n# Head2\n\nAlpha\n"
+                      (insert 3 "New ") (replace 15 5 "New Head"))
+             (heading nil "# Head\n\n# Head2\n\nAlpha\n"
+                      (insert 3 "New ") (delete 19 1))
+             (heading stale "# Head\n\n# Head2\n\nAlpha\n"
+                      (insert 3 "New ") (insert 27 " [New Head][]"))
+             (code reject "~~~\nAlpha\nBeta\n~~~\n"
+                   (insert 9 "!") (insert 12 "~~~\n"))))
+    (pcase-let ((`(,kind ,fallback . ,case) row)
+                (stats (make-hash-table :test #'equal)))
+      (ert-info ((format "Local rule %S" row))
+        (should-not (djot-fv-edits-run-case case stats))
+        (let ((edits (cl-count-if-not (lambda (op) (eq (car op) 'query))
+                                      (cdr case))))
+          (should (= (gethash 'edit stats 0) edits))
+          (should (= (gethash kind stats 0) (if fallback (1- edits) edits))))
+        (should (= (gethash 'initial stats 0) 1))
+        (should (= (gethash 'rebuild stats 0) (if fallback 1 0)))
+        (should (= (gethash (cons 'reject kind) stats 0)
+                   (if (eq fallback 'reject) 1 0)))))))
+
+(ert-deftest djot-fv-edits-commands ()
+  "Check consecutive undo and redo, exhaustion and unexpected failures."
+  (let ((case '("x" (undo) (redo) (insert 2 "a") (insert 3 "b")
+                (undo) (undo) (undo) (redo) (redo) (redo))))
+    (should (equal (with-temp-buffer
+                     (djot-fv--edits-history case 'step nil))
+                   '("x" "x" "xa" "xab" "xa" "x" "x" "xa" "xab" "xab"))))
+  (cl-letf (((symbol-function 'undo-only)
+             (lambda (_) (user-error "Unexpected undo failure"))))
+    (should-error (djot-fv--edits-command '(undo)) :type 'user-error)))
 
 (ert-deftest djot-fv-edits-interrupt-recovery ()
-  "Verify cache recovery after quit during reparse, prepare-prose and rebuild."
-  (should (= 4 (djot-fv--edits-check-interrupts))))
+  "Verify cache recovery after quit in each refresh phase."
+  (should (= 5 (djot-fv--edits-check-interrupts))))
 
 (ert-deftest djot-fv-edits-undo-redo-narrow ()
   "Verify multi-step undo/redo, narrowing and all retained snapshots."
@@ -680,19 +804,20 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
     (should (equal (car (plist-get rep :reduced-failure)) 'target-bug))
     (should (equal (car red) ""))
     (should (equal (cdr red)
-                   '((insert 5 "BAD") (query events 2) (query html 3))))))
+                   '((insert 5 "BAD") (query events 2) (query html 3))))
+    ;; Replay with the original coordinates clamped to the reduced document.
+    (should-not (djot-fv-edits-run-case red))
+    (should (equal (funcall check red) (plist-get rep :reduced-failure)))))
 
 (defun djot-fv-edits-check-full ()
-  "Run extended FV5 check across 256 seeded edit histories."
-  (let ((stats (vector 0 0))
+  "Run the FV5 sweep over 256 seeded edit histories."
+  (let ((stats (djot-fv--edits-batch 256 18))
         (quits (djot-fv--edits-check-interrupts))
         (snaps (djot-fv--edits-check-undo-redo-narrow)))
-    (djot-fv-edits-check
-     'fv5-edits-full 501501 256
-     (lambda (case) (djot-fv-edits-run-case case stats))
-     18)
-    (princ (format "FV5 histories=256 edits=%d rebuilds=%d quits=%d snaps=%d\n"
-                   (aref stats 0) (aref stats 1) quits snaps))))
+    (should (= quits 5))
+    (should (= snaps 13))
+    (princ (format "FV5 histories=256 stats=%S quits=%d snaps=%d\n"
+                   stats quits snaps))))
 
 (provide 'djot-fv-edits)
 ;;; djot-fv-edits.el ends here

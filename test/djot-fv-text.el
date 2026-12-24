@@ -50,7 +50,7 @@
     (walk nil limit)))
 
 (defun djot-fv--text-join-model (text fold)
-  "Independent list-based specification for `djot--join-lines' on TEXT."
+  "Model line joining for TEXT as lists, using FOLD for quoted values."
   (let ((mb (multibyte-string-p text))
         (chars (append text nil))
         out ws saw-nl)
@@ -280,6 +280,9 @@ COUNTS is [TESTS UNCHANGED-REUSE CHANGED-RAW FOLD-CHANGED]."
                        (list " \t\n \t" "a \t\n\tb \t\n" "a \t\r\n b"
                              "\n\r\n" "a   b" "a\t\tb"
                              (string-to-multibyte "a \t\n b")
+                             (string-to-multibyte "\n")
+                             (string-to-multibyte " \t\n \t")
+                             (string-to-multibyte " ")
                              (concat "\u4e2d \t\n  \u6587\r\n\U0001f600")
                              (concat (string #x3ffff0) " \t\n \n"
                                      (string #x3ffff0))
@@ -303,8 +306,41 @@ COUNTS is [TESTS UNCHANGED-REUSE CHANGED-RAW FOLD-CHANGED]."
 
 ;;;; Reference normalization checks
 
-(defun djot-fv--text-check-one-ref (s counts)
-  "Check `djot--normalize-ref' across string, vector and slice modes on S.
+(defconst djot-fv--text-parser
+  (expand-file-name "../djot.el"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "Parser source used for a fresh, test-only reference path probe.")
+
+(defun djot-fv--text-ref-probe (counts)
+  "Return a source probe counting bounded reference decisions in COUNTS.
+Use only on calls without RAW.  KEY is set only by the long-slice path.
+Observe SCAN after trimming and the optimized search, before the loop.
+Compare the result to the separately loaded .el or .elc implementation."
+  (with-temp-buffer
+    (insert-file-contents djot-fv--text-parser)
+    (re-search-forward "^(defun djot--normalize-ref ")
+    (beginning-of-line)
+    (pcase (read (current-buffer))
+      (`(defun djot--normalize-ref ,args ,_ (let* ,bindings . ,body))
+       (let ((site (cl-find-if (lambda (form)
+                                 (and (eq (car-safe form) 'when)
+                                      (eq (cadr form) 'scan)))
+                               body)))
+         (unless site (error "Review the FV3 reference probe"))
+         (setcar (cdr site)
+                 '(progn
+                    (cl-incf (aref fv3-paths
+                                   (cond ((not key) 2)
+                                         ((= (length key) (string-bytes key)) 3)
+                                         (scan 5)
+                                         (t 4))))
+                    scan))
+         (eval `(lambda ,args (let* ,bindings ,@body))
+               (list (cons 'fv3-paths counts)))))
+      (_ (error "Unexpected reference implementation")))))
+
+(defun djot-fv--text-check-one-ref (s counts probe)
+  "Check `djot--normalize-ref' on S, using PROBE for slice branch counts.
 COUNTS is [CALLS VEC-CALLS SHORT-SLICE LONG-SINGLE LONG-MB-FAST
            LONG-MB-FALLBACK RAW-REUSE]."
   (let* ((want (djot-fv--text-ref-model s))
@@ -353,66 +389,62 @@ COUNTS is [CALLS VEC-CALLS SHORT-SLICE LONG-SINGLE LONG-MB-FAST
             (unless (eq got-raw sub)
               (error "FV3 normalize-ref did not reuse raw %S" sub))
             (aset counts 6 (1+ (aref counts 6))))
-          ;; Track which internal slice branch was entered.
-          (let ((trimmed-len (length (replace-regexp-in-string
-                                      "\\`[ \t\r\n]+\\|[ \t\r\n]+\\'" ""
-                                      sub))))
-            (cond
-             ((< trimmed-len 12)
-              (aset counts 2 (1+ (aref counts 2))))
-             ((= (string-bytes sub) (length sub))
-              (aset counts 3 (1+ (aref counts 3))))
-             ((and (< end (length whole)) (= (aref whole end) ?\]))
-              (if (string-match-p "[]\t\n\r]\\|  " sub)
-                  (aset counts 5 (1+ (aref counts 5)))
-                (aset counts 4 (1+ (aref counts 4)))))
-             (t
-              (aset counts 5 (1+ (aref counts 5)))))))))))
+          (djot-fv--text-assert-same 'ref-probe (list whole beg end)
+                                     (funcall probe whole beg end)
+                                     got-slice))))))
 
 (defun djot-fv--text-check-refs (limit)
-  "Check `djot--normalize-ref' across short enumerations and long thresholds."
-  (let ((counts (vector 0 0 0 0 0 0 0))
-        (uni '(?a ?\s ?\t ?\n 240))
-        (mb (list "a" " " "\t" "\r" "\u4e2d" (string #x3ffff0)))
-        (long-cases
-         (list
-          ;; Length 11, 12, 13 around the fast-path cutoff, ASCII and Unicode.
-          "abcdefghijk"
-          "abcdefghijkl"
-          "abcdefghijklm"
-          "  abcdefghijkl  "
-          "abcdef  ghijkl"
-          "abcdef\tghijkl"
-          "abcdef\r\nghijkl"
-          (string-to-multibyte "abcdefghijkl")
-          (string-to-multibyte "abcdef  ghijkl")
-          (unibyte-string 240 ?a ?b ?c ?d ?e ?f ?g ?h ?i ?j ?k ?l)
-          (unibyte-string ?\s 240 ?a ?b ?c ?d ?e ?f ?\t ?g ?h ?i ?j ?k ?\r)
-          (concat "\u4e2d" "abcdefghijk")
-          (concat "\u4e2d" "abcdefghijkl")
-          (concat " " "\u4e2d" "abcdefghijkl ")
-          (concat "  " "\u4e2d" "abcdefghijkl\t ")
-          (concat "\u4e2d" "abcdef]ghijkl")
-          (concat "\u4e2d" "abcdef]  ghijkl")
-          (concat "\u4e2d" "abcdef  ghijkl")
-          (concat "\u4e2d" "abcdef\tghijkl")
-          (concat (string #x3ffff0) "abcdefghijkl")
-          (concat (string #x3ffff0) "abcdef  ghijkl")
-          (concat "\U0001f469\u200d\U0001f680" "e\u0301" "abcdefghij")
-          (concat "a\u00a0b\fb\vb\u3000c"))))
+  "Check short labels up to LIMIT and long normalization thresholds."
+  (let* ((counts (vector 0 0 0 0 0 0 0))
+         (probe (djot-fv--text-ref-probe counts))
+         (uni '(?a ?\s ?\t ?\n 240))
+         (mb (list "a" " " "\t" "\r" "\u4e2d" (string #x3ffff0)))
+         (long-cases
+          (list
+           ;; Length 11, 12, 13 around the fast-path cutoff, ASCII and Unicode.
+           "abcdefghijk"
+           "abcdefghijkl"
+           "abcdefghijklm"
+           "  abcdefghijkl  "
+           "abcdef  ghijkl"
+           "abcdef\tghijkl"
+           "abcdef\r\nghijkl"
+           (string-to-multibyte " ")
+           (string-to-multibyte "\n")
+           (string-to-multibyte " \t\n \t")
+           (string-to-multibyte "abcdefghijkl")
+           (string-to-multibyte "abcdef  ghijkl")
+           (unibyte-string 240 ?a ?b ?c ?d ?e ?f ?g ?h ?i ?j ?k ?l)
+           (unibyte-string ?\s 240 ?a ?b ?c ?d ?e ?f ?\t ?g ?h ?i ?j ?k ?\r)
+           (concat "\u4e2d" "abcdefghijk")
+           (concat "\u4e2d" "abcdefghijkl")
+           (concat " " "\u4e2d" "abcdefghijkl ")
+           (concat "  " "\u4e2d" "abcdefghijkl\t ")
+           ;; Before a closing ], a search hit at the trimmed LIMIT
+           ;; is outside the label.  An embedded ] still forces fallback.
+           "\u4e2dabcdefghijkl  "
+           "\u4e2dabcdefghijkl  ]"
+           (concat "\u4e2d" "abcdef]ghijkl")
+           (concat "\u4e2d" "abcdef]  ghijkl")
+           (concat "\u4e2d" "abcdef  ghijkl")
+           (concat "\u4e2d" "abcdef\tghijkl")
+           (concat (string #x3ffff0) "abcdefghijkl")
+           (concat (string #x3ffff0) "abcdef  ghijkl")
+           (concat "\U0001f469\u200d\U0001f680" "e\u0301" "abcdefghij")
+           (concat "a\u00a0b\fb\vb\u3000c"))))
     (dolist (s (append djot-fv--text-slice-directed long-cases))
-      (djot-fv--text-check-one-ref s counts))
+      (djot-fv--text-check-one-ref s counts probe))
     (djot-fv--text-words
      uni limit
      (lambda (bytes)
        (let ((s (apply #'unibyte-string bytes)))
          (when (multibyte-string-p s)
            (error "FV3 ref generator corrupted unibyte %S" bytes))
-         (djot-fv--text-check-one-ref s counts))))
+         (djot-fv--text-check-one-ref s counts probe))))
     (djot-fv--text-words
      mb limit
      (lambda (pieces)
-       (djot-fv--text-check-one-ref (apply #'concat pieces) counts)))
+       (djot-fv--text-check-one-ref (apply #'concat pieces) counts probe)))
     (dotimes (i (length counts))
       (when (zerop (aref counts i))
         (error "FV3 normalize-ref path %d not exercised: %S" i counts)))
@@ -529,7 +561,8 @@ COUNTS is [MAPS POS INT-MAPS LIN-MAPS BIN-MAPS SHARED-BOUNDS END-CHECKS]."
 (defun djot-fv--text-check-smaps (enum-max)
   "Check slice maps over synthetic segments, slices and escaped-pipe tables.
 ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
-  (let ((counts (vector 0 0 0 0 0 0 0)))
+  (let ((counts (vector 0 0 0 0 0 0 0))
+        (missing '(7 8 9)))
     ;; Empty slice list yields nil, and slice-map-end with nil yields nil.
     (when (djot--slice-map-create nil)
       (error "FV3 empty slices did not yield nil"))
@@ -604,7 +637,7 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
              (text (djot--slices-text src slices "\n"))
              (smap (djot--slice-map-create slices)))
         (djot-fv--text-check-smap smap text src 0 counts)))
-    ;; Escaped-pipe table rows, including 0..10 escaped pipes and edge trims.
+    ;; Escaped-pipe table rows with edge trims and 7/8/9 segment maps.
     (let ((rows
            (list "|a|b|"
                  "|  \\|  | \u4e2d\\|\u6587\\  |"
@@ -614,6 +647,7 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
                  (unibyte-string ?| ?\s 240 ?\\ ?| 240 ?\s ?|)
                  ;; 7, 8, 9 segments in one cell via escaped pipes.
                  "| a\\|b\\|c\\|d |"
+                 "| a\\|b\\|c\\|d\\| |"
                  "| a\\|b\\|c\\|d\\|e |"
                  "| a\\|b\\|c\\|d\\|e\\|f |"
                  "| \u4e2d\\|\u6587\\|e\u0301\\|\U0001f600\\|\u200d\\|x |"
@@ -629,19 +663,75 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
             (dolist (cell (cdr mapped))
               (let ((txt (car cell))
                     (smap (cdr cell)))
+                (when (vectorp smap)
+                  (setq missing (remq (length smap) missing)))
                 (if (string-empty-p txt)
                     (when smap
                       (error "FV3 empty table cell had non-nil map %S" smap))
                   (djot-fv--text-check-smap smap txt row base counts))))))))
+    (when missing (error "FV3 missing table segment counts %S" missing))
     (dotimes (i (length counts))
       (when (zerop (aref counts i))
         (error "FV3 smap category %d not exercised: %S" i counts)))
     (append counts nil)))
 
+(defun djot-fv--text-cell-offsets (tokens)
+  "Return lists of retained source offsets for cells built from TOKENS.
+Every token has a known role.  Paired backslashes are literal, a quoted
+pipe drops only its slash, and a code span preserves its internal pipe."
+  (let ((pos 1) (trailing 0) offsets cells)
+    (dolist (token (append tokens '("|")))
+      (cond
+       ((equal token "|")
+        (push (nreverse (nthcdr trailing offsets)) cells)
+        (setq offsets nil))
+       ((equal token "\\|") (push (1+ pos) offsets))
+       ((equal token " ")
+        (when offsets (push pos offsets) (cl-incf trailing)))
+       (t (dotimes (k (length token)) (push (+ pos k) offsets))))
+      (unless (equal token " ") (setq trailing 0))
+      (cl-incf pos (length token)))
+    (nreverse cells)))
+
+(defun djot-fv--text-check-pipes (limit)
+  "Check token-generated table rows up to LIMIT, including empty cells."
+  (let ((rows 0) (cells 0) (chars 0) (base 17))
+    (djot-fv--text-words
+     '("a" "\\|" "\\\\" "`|`" " " "|") limit
+     (lambda (tokens)
+       (let* ((line (concat "|" (apply #'concat tokens) "|"))
+              (offsets (djot-fv--text-cell-offsets tokens))
+              (plain (djot--table-row line))
+              (mapped (djot--table-row line nil nil t base)))
+         (cl-incf rows)
+         (unless (and (eq (car plain) 'row) (eq (car mapped) 'row)
+                      (= (length offsets) (length (cdr plain))
+                         (length (cdr mapped))))
+           (error "FV3 table split for %S: %S %S" line plain mapped))
+         (cl-loop for raw in offsets
+                  for text in (cdr plain)
+                  for (value . map) in (cdr mapped) do
+                  (cl-incf cells)
+                  (unless (and (equal text value)
+                               (= (length text) (length raw))
+                               (eq (null map) (null raw)))
+                    (error "FV3 table cell for %S: %S %S" line raw text))
+                  (cl-loop for r in raw for i from 0 do
+                           (cl-incf chars)
+                           (unless (and (= (aref text i) (aref line r))
+                                        (= (djot--slice-map-pos map i)
+                                           (+ base r))
+                                        (= (djot--slice-map-pos map (1+ i) t)
+                                           (+ base r 1)))
+                             (error "FV3 table offset %d in %S" r line)))))))
+    (unless (and (> rows 0) (> cells rows) (> chars 0))
+      (error "FV3 incomplete table enumeration: %d/%d/%d" rows cells chars))
+    (list rows cells chars)))
+
 ;;;; Seeded property checks via FV0
 
 (defun djot-fv--text-generate-mb (next _index)
-  "Generate a multibyte document with unicode, raw8, CRLF and continuations."
+  "Use NEXT to generate multibyte Unicode, raw8 and line continuations."
   (let* ((atoms (vector "a" "b" " " "\t" "\r" "\n" "\r\n" "\\\n" "\\\r\n"
                         "\\" "|" "]" "[" "\u4e2d" "\u6587" "e\u0301"
                         "\U0001f600" "\U0001f469\u200d\U0001f680"
@@ -650,75 +740,77 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
          parts)
     (dotimes (_ n)
       (push (aref atoms (funcall next (length atoms))) parts))
-    (apply #'concat (nreverse parts))))
+    ;; A draw of ASCII-only pieces would otherwise produce a unibyte string.
+    (let ((s (apply #'concat (make-string 0 0 t) (nreverse parts))))
+      (unless (multibyte-string-p s)
+        (error "FV3 expected multibyte sample %S" s))
+      s)))
 
 (defun djot-fv--text-generate-unibyte (next _index)
-  "Generate a pure unibyte string containing ASCII and high bytes."
+  "Use NEXT to generate a unibyte string with ASCII and high bytes."
   (let* ((bytes (vector ?a ?b ?\s ?\t ?\r ?\n ?\\ ?| ?\] 128 240 255))
          (n (1+ (funcall next 24)))
          out)
     (dotimes (_ n)
       (push (aref bytes (funcall next (length bytes))) out))
-    (apply #'unibyte-string (nreverse out))))
+    (let ((s (apply #'unibyte-string (nreverse out))))
+      (when (multibyte-string-p s)
+        (error "FV3 expected unibyte sample %S" s))
+      s)))
 
 (defun djot-fv-text-check-string (s)
   "FV0 property checking slice, join and ref-normalization invariants on S."
-  (condition-case err
-      (let ((chars (djot--text-chars s))
-            (n (length s)))
-        ;; Check representative subintervals (all if short, boundaries if long).
-        (if (<= n 12)
-            (dotimes (b (1+ n))
-              (dotimes (k (1+ (- n b)))
-                (let* ((e (+ b k))
-                       (want (substring s b e))
-                       (g0 (djot--chars-slice chars b e))
-                       (g1 (djot--chars-slice chars b e s)))
-                  (unless (and (djot-fv--text-same-p g0 want)
-                               (djot-fv--text-same-p g1 want))
-                    (throw 'fv3-fail (cons 'slice (list b e)))))))
-          (dolist (pair (list (cons 0 n) (cons 0 0) (cons n n)
-                              (cons 0 1) (cons (1- n) n)
-                              (cons 1 (1- n)) (cons (/ n 2) n)))
-            (let* ((b (car pair)) (e (cdr pair))
-                   (want (substring s b e))
-                   (g0 (djot--chars-slice chars b e))
-                   (g1 (djot--chars-slice chars b e s)))
-              (unless (and (djot-fv--text-same-p g0 want)
-                           (djot-fv--text-same-p g1 want))
-                (throw 'fv3-fail (cons 'slice (list b e)))))))
-        (dolist (fold '(nil t))
-          (let ((want (djot-fv--text-join-model s fold))
-                (got (djot--join-lines s fold)))
-            (unless (djot-fv--text-same-p got want)
-              (throw 'fv3-fail (cons (if fold 'join-fold 'join-raw) got)))))
-        (let* ((want (djot-fv--text-ref-model s))
-               (g-str (djot--normalize-ref s))
-               (g-vec (djot--normalize-ref chars nil nil s))
-               (wrap (concat "[" s "]"))
-               (g-sl (djot--normalize-ref wrap 1 (1+ n)))
-               (g-raw (djot--normalize-ref wrap 1 (1+ n) s)))
-          (unless (djot-fv--text-same-p g-str want)
-            (throw 'fv3-fail (cons 'ref-str g-str)))
-          (unless (djot-fv--text-same-p g-vec want)
-            (throw 'fv3-fail (cons 'ref-vec g-vec)))
-          (unless (djot-fv--text-same-p g-sl want)
-            (throw 'fv3-fail (cons 'ref-slice g-sl)))
-          (unless (djot-fv--text-same-p g-raw want)
-            (throw 'fv3-fail (cons 'ref-slice-raw g-raw)))
-          (unless (djot-fv--text-same-p (djot--normalize-ref g-str) want)
-            (throw 'fv3-fail (cons 'ref-idempotent g-str))))
-        nil)
-    (no-catch (cdr err))))
-
-(defun djot-fv--text-check-random (s)
-  "Wrapper catching `fv3-fail' for `djot-fv-check' on S."
-  (catch 'fv3-fail (djot-fv-text-check-string s)))
+  (catch 'fv3-fail
+    (let ((chars (djot--text-chars s))
+          (n (length s)))
+      ;; Check representative subintervals (all if short, boundaries if long).
+      (if (<= n 12)
+          (dotimes (b (1+ n))
+            (dotimes (k (1+ (- n b)))
+              (let* ((e (+ b k))
+                     (want (substring s b e))
+                     (g0 (djot--chars-slice chars b e))
+                     (g1 (djot--chars-slice chars b e s)))
+                (unless (and (djot-fv--text-same-p g0 want)
+                             (djot-fv--text-same-p g1 want))
+                  (throw 'fv3-fail (cons 'slice (list b e)))))))
+        (dolist (pair (list (cons 0 n) (cons 0 0) (cons n n)
+                            (cons 0 1) (cons (1- n) n)
+                            (cons 1 (1- n)) (cons (/ n 2) n)))
+          (let* ((b (car pair)) (e (cdr pair))
+                 (want (substring s b e))
+                 (g0 (djot--chars-slice chars b e))
+                 (g1 (djot--chars-slice chars b e s)))
+            (unless (and (djot-fv--text-same-p g0 want)
+                         (djot-fv--text-same-p g1 want))
+              (throw 'fv3-fail (cons 'slice (list b e)))))))
+      (dolist (fold '(nil t))
+        (let ((want (djot-fv--text-join-model s fold))
+              (got (djot--join-lines s fold)))
+          (unless (djot-fv--text-same-p got want)
+            (throw 'fv3-fail (cons (if fold 'join-fold 'join-raw) got)))))
+      (let* ((want (djot-fv--text-ref-model s))
+             (g-str (djot--normalize-ref s))
+             (g-vec (djot--normalize-ref chars nil nil s))
+             (wrap (concat "[" s "]"))
+             (g-sl (djot--normalize-ref wrap 1 (1+ n)))
+             (g-raw (djot--normalize-ref wrap 1 (1+ n) s)))
+        (unless (djot-fv--text-same-p g-str want)
+          (throw 'fv3-fail (cons 'ref-str g-str)))
+        (unless (djot-fv--text-same-p g-vec want)
+          (throw 'fv3-fail (cons 'ref-vec g-vec)))
+        (unless (djot-fv--text-same-p g-sl want)
+          (throw 'fv3-fail (cons 'ref-slice g-sl)))
+        (unless (djot-fv--text-same-p g-raw want)
+          (throw 'fv3-fail (cons 'ref-slice-raw g-raw)))
+        (unless (djot-fv--text-same-p (djot--normalize-ref g-str) want)
+          (throw 'fv3-fail (cons 'ref-idempotent g-str))))
+      nil)))
 
 ;;;; End-to-end parser checks for continuations and multibyte source maps
 
 (defun djot-fv--text-check-end-to-end ()
-  "Verify observer source maps and explicit continuations on real parses."
+  "Check source mapping and line continuation during a full parse."
   (let* ((raw8 (string #x3ffff0))
          (uni240 (unibyte-string 240))
          (doc (concat
@@ -791,26 +883,27 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
 (ert-deftest djot-fv-text-joins ()
   "Verify `djot--join-lines' raw and folded modes against independent model."
   (should (equal (djot-fv--text-check-joins 3)
-                 '(1080 504 359 217))))
+                 '(1086 506 361 219))))
 
 (ert-deftest djot-fv-text-refs ()
   "Verify `djot--normalize-ref' across string, vector, slice and long paths."
   (should (equal (djot-fv--text-check-refs 3)
-                 '(4500 192 1287 30 5 28 264))))
+                 '(4550 194 1296 30 7 32 264))))
 
 (ert-deftest djot-fv-text-smaps ()
   "Verify slice maps, zero-gap shared boundaries, binary search and tables."
+  (should (equal (djot-fv--text-check-pipes 2) '(43 56 91)))
   (should (equal (djot-fv--text-check-smaps 3)
-                 '(329 5550 9 297 23 453 333))))
+                 '(331 5594 9 299 23 467 351))))
 
 (ert-deftest djot-fv-text-random-and-e2e ()
   "Run seeded FV0 checks on multibyte/unibyte strings and end-to-end parses."
   (should (= 128 (djot-fv-check 'fv3-mb 301301 128
                                 #'djot-fv--text-generate-mb
-                                #'djot-fv--text-check-random)))
+                                #'djot-fv-text-check-string)))
   (should (= 128 (djot-fv-check 'fv3-unibyte 301302 128
                                 #'djot-fv--text-generate-unibyte
-                                #'djot-fv--text-check-random)))
+                                #'djot-fv-text-check-string)))
   (should (> (djot-fv--text-check-end-to-end) 8)))
 
 (defun djot-fv-text-check-full ()
@@ -819,13 +912,15 @@ ENUM-MAX bounds segment count for exhaustive zero-width/gap patterns."
         (joins (djot-fv--text-check-joins 4))
         (refs (djot-fv--text-check-refs 4))
         (smaps (djot-fv--text-check-smaps 4))
+        (pipes (djot-fv--text-check-pipes 4))
         (mb-n (djot-fv-check 'fv3-mb-full 301301 4096
                              #'djot-fv--text-generate-mb
-                             #'djot-fv--text-check-random))
+                             #'djot-fv-text-check-string))
         (uni-n (djot-fv-check 'fv3-unibyte-full 301302 4096
                               #'djot-fv--text-generate-unibyte
-                              #'djot-fv--text-check-random))
+                              #'djot-fv-text-check-string))
         (e2e (djot-fv--text-check-end-to-end)))
+    (princ (format "FV3 pipes=(rows cells chars) %S\n" pipes))
     (princ (format
             "FV3 slices=%S joins=%S refs=%S smaps=%S mb=%d uni=%d e2e=%d\n"
             slices joins refs smaps mb-n uni-n e2e))))

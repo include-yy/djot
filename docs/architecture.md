@@ -1014,6 +1014,8 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./test/djot-spec.el -l ./test/djot-guide.el -l ./test/djot-invariants.el \
   -l ./test/djot-fv.el -l ./test/djot-fv-prefix.el -l ./test/djot-fv-attrs.el \
   -l ./test/djot-fv-stack.el -l ./test/djot-fv-inline.el \
+  -l ./test/djot-fv-text.el -l ./test/djot-fv-index.el \
+  -l ./test/djot-fv-edits.el -l ./test/djot-fv-events.el \
   --eval "(ert-run-tests-batch-and-exit '(not (member djot-spec-differential)))"
 emacs -Q --batch -L . -L test \
   --eval '(setq byte-compile-warnings t byte-compile-error-on-warn t)' \
@@ -1021,6 +1023,8 @@ emacs -Q --batch -L . -L test \
   test/djot-tests.el test/djot-mode-tests.el test/djot-spec.el test/djot-guide.el \
   test/djot-invariants.el test/djot-fv.el test/djot-fv-prefix.el test/djot-fv-attrs.el \
   test/djot-fv-stack.el test/djot-fv-inline.el \
+  test/djot-fv-text.el test/djot-fv-index.el \
+  test/djot-fv-edits.el test/djot-fv-events.el \
   test/djot-package.el test/coverage.el \
   test/fv-scan.el test/fv-trace.el test/fv-examples.el \
   test/corpus/render.el test/corpus/compare-rev.el test/corpus/tri-render.el \
@@ -1030,6 +1034,8 @@ emacs -Q --batch -L . -l ./djot.elc -l ./djot-html.elc -l ./djot-incremental.elc
   -l ./test/djot-spec.elc -l ./test/djot-guide.elc -l ./test/djot-invariants.elc \
   -l ./test/djot-fv.elc -l ./test/djot-fv-prefix.elc -l ./test/djot-fv-attrs.elc \
   -l ./test/djot-fv-stack.elc -l ./test/djot-fv-inline.elc \
+  -l ./test/djot-fv-text.elc -l ./test/djot-fv-index.elc \
+  -l ./test/djot-fv-edits.elc -l ./test/djot-fv-events.elc \
   --eval "(ert-run-tests-batch-and-exit '(not (member djot-spec-differential)))"
 emacs -Q --batch -L . -l ./djot.elc -l ./bench/bench-scaling.elc -f djot-bench-scaling
 ```

@@ -55,7 +55,7 @@
     found))
 
 (defun djot-fv--idx-linear-containing (expected beg end)
-  "Independent spec for `djot--edit-containing' over EXPECTED."
+  "Find the expected slot covering BEG..END in the linear model EXPECTED."
   (when-let* ((slot (djot-fv--idx-linear-locate expected beg))
               (bounds (aref expected slot)))
     (and (<= (car bounds) beg) (<= end (cdr bounds)) slot)))
@@ -111,7 +111,8 @@
     out))
 
 (defun djot-fv--idx-eager-chunks (chunks slot count new-count cdelta)
-  "Return expected chunk indices after resizing SLOT..SLOT+COUNT to NEW-COUNT."
+  "Splice NEW-COUNT indices into CHUNKS at SLOT in place of COUNT entries.
+Adjust each later chunk number by CDELTA."
   (let* ((n (length chunks))
          (base (if (< slot n) (aref chunks slot) n))
          (out (make-vector (+ (- n count) new-count) nil))
@@ -131,15 +132,9 @@
 ;;;; Node snapshot and verification helpers
 
 (defun djot-fv--idx-snapshot (index)
-  "Copy raw [BEG END SHIFT] triples of every entry in INDEX."
-  (let* ((n (length index))
-         (snap (make-vector n nil)))
-    (dotimes (i n)
-      (let ((e (aref index i)))
-        (aset snap i (list (djot--node-beg e)
-                           (djot--node-end e)
-                           (djot--node-shift e)))))
-    snap))
+  "Copy every slot of INDEX, including chunk numbers and nested payloads.
+The synthetic range and block fixtures contain acyclic lists and vectors."
+  (copy-tree index t))
 
 (defun djot-fv--idx-count-mutations (before index slot)
   "Count entries whose raw fields changed from BEFORE to INDEX.
@@ -147,10 +142,7 @@ Signal an error if any slot strictly below SLOT was modified."
   (let ((n (length index)) (changed 0))
     (dotimes (i n)
       (let* ((old (aref before i))
-             (e (aref index i))
-             (cur (list (djot--node-beg e)
-                        (djot--node-end e)
-                        (djot--node-shift e))))
+             (cur (aref index i)))
         (unless (equal old cur)
           (when (< i slot)
             (error "FV4 shift(%d) mutated earlier slot %d: %S -> %S"
@@ -159,7 +151,8 @@ Signal an error if any slot strictly below SLOT was modified."
     changed))
 
 (defun djot-fv--idx-verify (index expected &optional chunks paths exp-paths)
-  "Check INDEX against EXPECTED bounds (and optional CHUNKS and PATHS)."
+  "Check INDEX against EXPECTED bounds and optional CHUNKS.
+If PATHS is non-nil, compare its values with EXP-PATHS."
   (unless (djot-fv--idx-valid-p expected)
     (error "FV4 invalid expected intervals %S" expected))
   (let* ((n (length expected))
@@ -288,7 +281,8 @@ Signal an error if any slot strictly below SLOT was modified."
     (list ranges blocks expected chunks paths exp-paths)))
 
 (defun djot-fv--idx-do-shift (index expected slot delta &optional check-work)
-  "Shift INDEX and EXPECTED at SLOT by DELTA, verifying work and invariants."
+  "Shift INDEX and EXPECTED at SLOT by DELTA.
+With CHECK-WORK, bound the number of entries with changed fields."
   (let* ((n (length index))
          (before (djot-fv--idx-snapshot index))
          (next-exp (djot-fv--idx-eager-shift expected slot delta)))
@@ -366,7 +360,30 @@ Signal an error if any slot strictly below SLOT was modified."
     (list total-steps max-mutated)))
 
 (defun djot-fv--idx-check-work ()
-  "Verify O(log n) mutation counts and retained deferred shifts."
+  "Check net mutation counts and detect unnecessary offset expansion."
+  ;; A throwaway expansion leaves no changed slots.  Probe the actual
+  ;; function in both builds and calibrate on verification after shifts.
+  (let ((expand (symbol-function 'djot--edit-expand-offsets))
+        (shift (symbol-function 'djot--edit-shift))
+        (expansions 0) (shifts 0))
+    (cl-letf (((symbol-function 'djot--edit-expand-offsets)
+               (lambda (&rest args)
+                 (cl-incf expansions)
+                 (apply expand args)))
+              ((symbol-function 'djot--edit-shift)
+               (lambda (index slot delta)
+                 (cl-incf shifts)
+                 (let ((before expansions))
+                   (prog1 (funcall shift index slot delta)
+                     (unless (= before expansions)
+                       (error "FV4 shift(%d) expanded offsets" slot)))))))
+      (prog1 (djot-fv--idx-work-sweep)
+        (unless (and (> shifts 0) (> expansions 0))
+          (error "FV4 inactive probe: %d shifts, %d expansions"
+                 shifts expansions))))))
+
+(defun djot-fv--idx-work-sweep ()
+  "Verify logarithmic mutation counts and retained deferred shifts."
   (let ((max-seen 0))
     (dolist (n '(64 128 256))
       (pcase-let* ((`(,ranges _ ,expected _ _ _)
@@ -399,7 +416,8 @@ Signal an error if any slot strictly below SLOT was modified."
 
 (defun djot-fv--idx-apply-overwrite
     (ranges blocks expected chunks paths exp-paths slot count delta)
-  "Run `djot--edit-localize' + `djot--edit-overwrite' on SLOT..SLOT+COUNT."
+  "Overwrite COUNT entries at SLOT in RANGES and BLOCKS, moving tails by DELTA.
+Check against EXPECTED coordinates, CHUNKS and PATHS updated from EXP-PATHS."
   (let* ((first-beg (car (aref expected slot)))
          (last-end (+ (cdr (aref expected (+ slot count -1))) delta))
          (fresh-spans (djot-fv--idx-make-fresh-spans first-beg last-end count))
@@ -436,7 +454,9 @@ Signal an error if any slot strictly below SLOT was modified."
 
 (defun djot-fv--idx-apply-resize
     (ranges blocks expected chunks paths exp-paths slot count new-count delta)
-  "Run `djot--edit-resize' on RANGES and BLOCKS, checking immutability & paths."
+  "Replace COUNT entries with NEW-COUNT at SLOT in RANGES and BLOCKS.
+Apply DELTA to the suffix.  Check EXPECTED coordinates, CHUNKS,
+PATHS against EXP-PATHS, and preservation of the old indexes."
   (let* ((n (length expected))
          (snap-r (djot-fv--idx-snapshot ranges))
          (snap-b (djot-fv--idx-snapshot blocks))
@@ -477,8 +497,7 @@ Signal an error if any slot strictly below SLOT was modified."
                          chunks slot count new-count cdelta))
            (next-paths (make-vector (+ (- n count) new-count) nil)))
       ;; Old vectors must remain completely untouched after resize.
-      (unless (and (equal snap-r (djot-fv--idx-snapshot ranges))
-                   (equal snap-b (djot-fv--idx-snapshot blocks)))
+      (unless (and (equal snap-r ranges) (equal snap-b blocks))
         (error "FV4 djot--edit-resize mutated live old index"))
       ;; Every entry in a resized vector must have zero pending shift.
       (dotimes (i (length next-r))
@@ -505,7 +524,7 @@ Signal an error if any slot strictly below SLOT was modified."
       (list next-r next-b next-exp next-chunks next-paths))))
 
 (defun djot-fv--idx-check-overwrite-and-resize ()
-  "Exercise splits, merges, edge inserts, deletions and same-count overwrites."
+  "Test index replacement with and without a change in size."
   (let ((ops 0))
     (dolist (layout '(sep adj mix))
       (pcase-let* ((`(,ranges ,blocks ,expected ,chunks ,paths ,exp-paths)
@@ -567,7 +586,8 @@ Signal an error if any slot strictly below SLOT was modified."
 ;;;; Seeded operation-history generator and FV0 property
 
 (defun djot-fv--idx-generate-script (next _index max-ops)
-  "Generate a line-oriented operation script for `djot-fv-check'."
+  "Generate a line-oriented script with NEXT for `djot-fv-check'.
+Draw up to MAX-OPS extra operations after the first four."
   (let* ((layouts [sep adj mix])
          (n (+ 1 (funcall next 19)))
          (layout (aref layouts (funcall next 3)))
@@ -692,20 +712,37 @@ Signal an error if any slot strictly below SLOT was modified."
     (should (<= (cadr res) 6))))
 
 (ert-deftest djot-fv-index-work-and-deferred ()
-  "Detect eager full-expansion regressions via per-shift mutation counts."
+  "Reject hidden offset expansions and eager suffix rewrites."
   (should (<= (djot-fv--idx-check-work) 9)))
+
+(ert-deftest djot-fv-index-chunk-only-resize ()
+  "Split a range without moving the suffix or changing pending offsets."
+  (let* ((rule (djot--make-rule 'paragraph 0))
+         (tail (djot--make-range 7 11 0 1 rule nil))
+         (ranges (vector (djot--make-range 1 5 0 0 rule nil) tail))
+         (before (djot-fv--idx-snapshot ranges))
+         (split (list (djot--make-range 1 3 0 0 rule nil)
+                      (djot--make-range 3 5 0 1 rule nil)))
+         (next (djot--edit-resize ranges 0 1 split 0 nil 1)))
+    (should (equal before ranges))
+    (should (eq tail (aref ranges 1)))
+    (should (= (djot--range-chunk tail) 1))
+    (should-not (eq tail (aref next 2)))
+    (djot-fv--idx-verify next [(1 . 3) (3 . 5) (7 . 11)] [0 1 2])))
 
 (ert-deftest djot-fv-index-overwrite-and-resize ()
   "Verify localize+overwrite and resize preserve bounds, chunks and paths."
   (should (= (djot-fv--idx-check-overwrite-and-resize) 57)))
 
 (ert-deftest djot-fv-index-subrange-counterexample ()
-  "Document why `djot--edit-expand-offsets' needs a valid root ancestor offset."
+  "Check a missing ancestor offset and an out-of-contract negative slot."
   (let ((index (vector (vector 1 9 0) (vector 11 19 0)
                        (vector 21 29 0) (vector 31 39 0)))
         (full (make-vector 4 0))
         (bad (make-vector 4 0)))
     (djot--edit-shift index 0 10)
+    ;; Negative slots violate the caller contract, yet select slot zero.
+    (should (equal (djot--edit-locate index -1 t) '(0 . 0)))
     (djot--edit-expand-offsets index full 0 4 0)
     (djot--edit-expand-offsets index bad 2 4 0)
     (should (equal full [0 0 0 10]))
@@ -719,7 +756,7 @@ Signal an error if any slot strictly below SLOT was modified."
                  #'djot-fv-index-check-script))))
 
 (defun djot-fv-index-check-full ()
-  "Run extended FV4 shifts, work checks and 1,024 seeded operation histories."
+  "Run the extended FV4 suite including 1,024 seeded histories."
   (let ((shifts (djot-fv--idx-check-shifts
                  '(1 2 3 4 5 7 8 9 15 16 17 31 32 33 63 64 65)))
         (work (djot-fv--idx-check-work))
