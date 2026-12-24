@@ -32,11 +32,11 @@
   - 修复标题改名释放自动编号、合段引入参考式链接以及文件末尾单独 CR 导致的增量结果偏差。
   - 本地图片预览跳过网络共享路径。`xref` 反查支持嵌套括号、跨行引用、自动邮箱链接与图片 `src` 覆盖。修复过期或跨缓冲标识符跳到同名定义的问题。修复深层标记显露时的递归溢出，保留其他包设置的不可见属性。复用代码着色缓冲时允许语言模式清除旧状态。
 - **标准补漏与质量保障**：
-  - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 51 条显式边界裁决与 223 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
+  - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 51 条显式边界裁决与 238 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
   - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。
-  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 556 项 ERT。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
+  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 557 项 ERT。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
   - 新增约 52 万份[短输入穷举](test/corpus/tri_diff.md#穷举短输入)，供三方差分和 `compare_rev.py --enum` 使用。离线 CI 加入 Emacs 31.1、`checkdoc`、80 列检查和 `--full` 扩展检查。`.gitattributes` 覆盖全部文本，Windows 检出不再转换换行。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 
@@ -52,7 +52,7 @@
 
 ### 兼容性与已知限制
 
-- 固定上游基线见 [spec/versions.json](spec/versions.json)（Djot 语法指南 `d77f8a0`、djot.js `0.3.2` / `f39060e`）。离线套件校验 311 条上游 HTML 用例、74 条严格指南例、223 条补漏规范例与 194 条边界用例；[14,500 例固定压力语料](test/corpus/README.md#持续集成)当前保持 14,021 份匹配、479 份差异（主要为残缺输入与已裁决的旧版 djot.js 差异，不代表常见文档兼容率）。
+- 固定上游基线见 [spec/versions.json](spec/versions.json)（Djot 语法指南 `d77f8a0`、djot.js `0.3.2` / `f39060e`）。离线套件校验 311 条上游 HTML 用例、74 条严格指南例、238 条补漏规范例与 194 条边界用例；[14,500 例固定压力语料](test/corpus/README.md#持续集成)当前保持 14,021 份匹配、479 份差异（主要为残缺输入与已裁决的旧版 djot.js 差异，不代表常见文档兼容率）。
 - [公开接口](README.md#公开接口)会原样透传原始 HTML；嵌入不可信内容前请自行做安全清洗。
 - 在容器内部交接 Pull 游标可能产出未配对的闭合标签或独立段落中的脚注回链。
 - Pull 游标初始化仍需扫描全文；极端深层容器与多链全命中嵌套引用仍存在[超线性边界](docs/complexity.md)。

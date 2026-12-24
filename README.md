@@ -15,7 +15,7 @@
 - **HTML5 渲染与整页导出（`djot-html.el`）**：提供纯函数片段渲染、独立 UTF-8 HTML5 页面导出及缓冲区/选区预览与文件导出命令（详见[公开接口](#公开接口)）。
 - **无标记增量缓存（`djot-incremental.el`）**：不依赖 overlay/marker，基于延迟偏移索引在局部编辑时复用未变动块事件，支持块级查询与嵌套源码路径定位。
 - **一体化编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供解析器驱动的高亮与围栏代码块语言着色、Imenu / Outline 导航、`C-c C-o` / `xref` 跳转、`djot-lint` 引用检查，以及列表、标题、注释与折行辅助。
-- **完整 Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等完整规范；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 51 条[自维护补漏规范](spec/clarifications.md)（223 个可执行示例）。
+- **完整 Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等完整规范；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 51 条[自维护补漏规范](spec/clarifications.md)（238 个可执行示例）。
 
 各入口的时间与空间复杂度见[复杂度说明](docs/complexity.md)：Pull 游标在初始化阶段会执行一次全文扫描建立块级 IR、引用定义与标题 ID；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次开销。
 
@@ -449,7 +449,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./test/djot-invariants.el -f ert-run-tests-batch-and-exit
 ```
 
-**规范快照、章节索引与离线规范套件（311 条上游 HTML 例 + 223 条补漏例 + 边界例 + 文档摘要）**：
+**规范快照、章节索引与离线规范套件（311 条上游 HTML 例 + 238 条补漏例 + 边界例 + 文档摘要）**：
 
 ```sh
 python3 -B spec/snapshot.py

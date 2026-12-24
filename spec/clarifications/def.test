@@ -97,6 +97,73 @@ k
 </section>
 ```
 
+```
+> ***
+next
+.
+<blockquote>
+<hr>
+</blockquote>
+<p>next</p>
+```
+
+```
+> | a |
+next
+.
+<blockquote>
+<table>
+<tr>
+<td>a</td>
+</tr>
+</table>
+</blockquote>
+<p>next</p>
+```
+
+```
+> # h
+next
+.
+<blockquote>
+<h1 id="h-next">h
+next</h1>
+</blockquote>
+```
+
+```
+-
+next
+.
+<ul>
+<li>
+</li>
+</ul>
+<p>next</p>
+```
+
+```
+> a
+{.x
+.
+<blockquote>
+<p>a
+{.x</p>
+</blockquote>
+```
+
+```
+- a
+{.x
+.
+<ul>
+<li>
+a
+{.x
+</li>
+</ul>
+```
+
 ## DEF-03
 
 ```
