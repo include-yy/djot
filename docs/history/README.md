@@ -95,6 +95,7 @@ Q0–Q3 的报告分别讨论[源码索引](query/query-index.md)、[节点遍�
   [J7 热点复核](quality-audit-4/hotspots.md)、[长标签修正](quality-audit-4/hotspots.md#复核后修正长标签区间)
   及 [F2 增量解析评估](quality-audit-4/rebuild.md)。参见[配对计时](quality-audit-4/hotspots.csv)、
   [标签区间对照](quality-audit-4/reference-ranges.csv)和[重建分解](quality-audit-4/rebuild.csv)。
+- **第六轮**（基于 `9c70a4a`）　[规范空白、证明与测试复核](quality-audit-6.md)。第五轮见[专项清单](../roadmap-special-gpt-5.md)。
 
 ## 早期 60 提交吞吐演化
 

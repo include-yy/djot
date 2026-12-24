@@ -9,6 +9,11 @@
 - **核心解析器与 Pull 事件流**：
   - 首遍开放容器栈扫描建立块级 IR、引用定义与文档序标题自动 ID；Pull 游标（`oclosure`）按块惰性吐出只读事件，并支持消费中途无缝交接给 `djot-events-to-html` 或 `djot-export-html`（保留待闭合标签与脚注编号上下文）。
   - 行内与块级嵌套全部改用显式栈，消除深层递归限制；修复定界符竞争、嵌套链接/图片、属性归属、同行嵌套列表基线、列表紧密度渲染栈、fenced div 跨宽闭合、表格分隔行与多行定义词条内部空白等大量边界问题。
+  - 修复四处与规范或两家参考实现不符的输出。
+    含标记的标题可以在它之前引用，如 `[a b][]` 后接 `# a *b*`（[HEADING-05](spec/clarifications.md#heading-05-标题的隐式引用不分前后)）；
+    `c. d. e.` 读成一个字母列表（[LIST-06](spec/clarifications.md#list-06-罗马数字与小写字母列表前瞻消歧)）；
+    连续的表格分隔行以最后一行为准（[TABLE-04](spec/clarifications.md#table-04-连续分隔行以最后一行为准)）；
+    自动链接接受 `<user@localhost>`、国际化邮箱和 `<tel:>`（[INLINE-01](spec/clarifications.md#inline-01-邮箱自动链接须含合法域名部分)）。
   - 修复跨层退栈时重新启用已失效方括号的问题，保留 `[[*[]]*]()` 等输入中[外层链接的完整标签](docs/formal-verification.md#为什么退栈要先检查头槽)。
   - **性能与复杂度改进**：嵌套脚注作用域改为 Pass 1 末尾按开启顺序一次性合并（消除二次转移）；非空引用表下的深层嵌套隐式引用按外层组一次性规范化（消除重复拼接）；表格行校验与拆格合并为单遍 C 级扫描（宽表提速 19%～27%，分配 +0）。
 - **HTML5 渲染与整页导出（`djot-html.el`）**：
@@ -27,11 +32,12 @@
   - 修复标题改名释放自动编号、合段引入参考式链接以及文件末尾单独 CR 导致的增量结果偏差。
   - 本地图片预览跳过网络共享路径。`xref` 反查支持嵌套括号、跨行引用、自动邮箱链接与图片 `src` 覆盖。修复过期或跨缓冲标识符跳到同名定义的问题。修复深层标记显露时的递归溢出，保留其他包设置的不可见属性。复用代码着色缓冲时允许语言模式清除旧状态。
 - **标准补漏与质量保障**：
-  - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 34 条显式边界裁决与 109 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
+  - 建立自维护[补漏规范（Djot Clarified Profile）](spec/clarifications.md)，沉淀 51 条显式边界裁决与 223 个可执行 `.test` 示例（含标题换行 `HEADING-01`、非 ASCII `#id` `ATTR-06`、块属性预留 `ATTR-08` 等）。
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[四轮独立质量审查](docs/history/README.md#四轮质量专项)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
   - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。
-  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 543 项 ERT，Python 单测默认运行 84 项，另有 2 项可选 Lean 集成测试。
+  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 556 项 ERT。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
+  - 新增约 52 万份[短输入穷举](test/corpus/tri_diff.md#穷举短输入)，供三方差分和 `compare_rev.py --enum` 使用。离线 CI 加入 Emacs 31.1、`checkdoc`、80 列检查和 `--full` 扩展检查。`.gitattributes` 覆盖全部文本，Windows 检出不再转换换行。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 
 ### 升级注意事项
@@ -46,7 +52,7 @@
 
 ### 兼容性与已知限制
 
-- 固定上游基线见 [spec/versions.json](spec/versions.json)（Djot 语法指南 `d77f8a0`、djot.js `0.3.2` / `f39060e`）。离线套件校验 311 条上游 HTML 用例、74 条严格指南例、109 条补漏规范例与 194 条边界用例；[14,500 例固定压力语料](test/corpus/README.md#持续集成)当前保持 14,021 份匹配、479 份差异（主要为残缺输入与已裁决的旧版 djot.js 差异，不代表常见文档兼容率）。
+- 固定上游基线见 [spec/versions.json](spec/versions.json)（Djot 语法指南 `d77f8a0`、djot.js `0.3.2` / `f39060e`）。离线套件校验 311 条上游 HTML 用例、74 条严格指南例、223 条补漏规范例与 194 条边界用例；[14,500 例固定压力语料](test/corpus/README.md#持续集成)当前保持 14,021 份匹配、479 份差异（主要为残缺输入与已裁决的旧版 djot.js 差异，不代表常见文档兼容率）。
 - [公开接口](README.md#公开接口)会原样透传原始 HTML；嵌入不可信内容前请自行做安全清洗。
 - 在容器内部交接 Pull 游标可能产出未配对的闭合标签或独立段落中的脚注回链。
 - Pull 游标初始化仍需扫描全文；极端深层容器与多链全命中嵌套引用仍存在[超线性边界](docs/complexity.md)。
