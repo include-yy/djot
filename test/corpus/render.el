@@ -10,8 +10,8 @@
 
 (require 'djot)
 
-(declare-function djot-render-html "djot-html" (str))
-(declare-function djot-events-to-html "djot-html" (events))
+(declare-function djot-render-html "djot-html" (str &optional options))
+(declare-function djot-events-to-html "djot-html" (events &optional options))
 
 (defun djot-corpus-render ()
   "Read input and output paths from the remaining batch arguments.

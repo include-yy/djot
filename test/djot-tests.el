@@ -2995,11 +2995,11 @@
   (dolist (entry '((djot-parser-create 1 1)
                    (djot-parser-next 1 1)
                    (djot-parse 1 1)
-                   (djot-render-html 1 1)
-                   (djot-events-to-html 1 1)
-                   (djot-render-region 2 2 t)
-                   (djot-render-buffer 0 0 t)
-                   (djot-render-file 1 2 t)
+                   (djot-render-html 1 2) (djot-export-html 1 2)
+                   (djot-events-to-html 1 2)
+                   (djot-render-region 2 3 t)
+                   (djot-render-buffer 0 1 t) (djot-export 0 2 t)
+                   (djot-render-file 1 3 t) (djot-export-file 1 3 t)
                    (djot-incremental-mode 0 1 t)
                    (djot-buffer-events 0 0)
                    (djot-block-at-point 0 0)
@@ -6664,6 +6664,386 @@ and complete source path, allowing for the shift of the suffix."
       (should (equal (djot-render-html (car case)) expected))
       (should (equal (djot-events-to-html (djot-parser-create (car case)))
                      expected)))))
+
+;;;; Event consumption and HTML extensions
+
+(ert-deftest djot-test-stream-consumer-abstraction ()
+  "Verify backend-neutral `djot--stream' consumption across lists and Pull."
+  (let* ((doc (concat "- tight\n"
+                      "- ::: box\n"
+                      "  boxed\n"
+                      "  :::\n"
+                      "- > quoted\n\n"
+                      "![a *b* ![c](u)](pic.png) ![x][missing] ![e]()\n\n"
+                      "Note[^b] and[^a] again[^b] $`x+1`.\n\n"
+                      "```elisp\n(+ 1 2)\n```\n\n"
+                      "```\n```\n\n"
+                      "[^a]: alpha\n\n[^b]: beta\n"))
+         (events (djot-parse doc))
+         (saved (copy-tree events t)))
+    (dolist (src (list doc events (djot-parser-create doc)))
+      (let ((st (djot--stream-create src))
+            para-tights alts has-alts fn-codes codes maths items ev)
+        (while (setq ev (djot--stream-next st))
+          (pcase ev
+            (`(start paragraph ,_)
+             (push (and (djot--stream-tight-p st) t) para-tights))
+            (`(start image ,meta)
+             (push (and (djot--image-has-alt-p meta) t) has-alts)
+             (push (djot--stream-image-alt st) alts))
+            (`(start code-block ,_)
+             (push (djot--stream-read-text st 'code-block) codes))
+            (`(start inline-math ,_)
+             (push (djot--stream-read-text st 'inline-math) maths))
+            (`(footnote-ref ,label . ,_)
+             (push (djot--stream-footnote-ref st label) fn-codes))
+            (`(start footnote-item ,meta)
+             (push (cons (plist-get meta :num) (plist-get meta :label))
+                   items))))
+        ;; List item para is tight; blockquote, div, body, and 2 notes are nil.
+        (should (equal (nreverse para-tights) '(t nil nil nil nil nil nil)))
+        (should (equal (nreverse alts) '("a b c" "x" "e")))
+        (should (equal (nreverse has-alts) '(t nil t)))
+        ;; First sight returns -num, repeat sight returns +num.
+        (should (equal (nreverse fn-codes) '(-1 -2 1)))
+        (should (equal (nreverse items) '((1 . "b") (2 . "a"))))
+        (should (equal (nreverse codes) '("(+ 1 2)\n" "")))
+        (should (equal (nreverse maths) '("x+1")))))
+    (should (equal events saved)))
+  ;; Multi-chunk `str' stream reading and partial Pull handoff inside image.
+  (let ((st (djot--stream-create '((start inline-math nil)
+                                   (str "a") (str "+") (str "b")
+                                   (end inline-math)))))
+    (should (equal (djot--stream-next st) '(start inline-math nil)))
+    (should (equal (djot--stream-read-text st 'inline-math) "a+b"))
+    (should-not (djot--stream-next st)))
+  (let ((p (djot-parser-create "- ![a *b*](pic.png) tail\n")))
+    ;; Pull: start list, start list-item, start paragraph, start image, str,
+    ;; start strong.  Resuming must skip the rest of the image without
+    ;; leaving `strong' dangling in `openers', while keeping tight-stack = (t).
+    (dotimes (_ 6) (djot-parser-next p))
+    (let ((st (djot--stream-create p)))
+      (should (equal (mapcar #'car (djot--stream-openers st))
+                     '(paragraph list-item list)))
+      (should (djot--stream-tight-p st))
+      (should (equal (djot--stream-next st) '(str " tail"))))))
+
+(defun djot-t--drain-stream (stream)
+  "Read all remaining events from STREAM without requesting note numbers."
+  (let (event result)
+    (while (setq event (djot--stream-next stream))
+      (push event result))
+    (should-not (djot--stream-next stream))
+    (nreverse result)))
+
+(ert-deftest djot-test-stream-handoff ()
+  "Recover nested sections, list isolation and notes at every Pull cut."
+  (let* ((doc (concat "{#a .root}\n# A\n\n## B\n\n- a[^x]\n- > b\n\n"
+                      "> # Nested\n\n# C\n\n### D\n\nz[^y] and [^x]\n\n"
+                      "[^x]: see [^y]\n\n[^y]: see [^x]"))
+         (events (djot-parse doc))
+         (tail events)
+         stack tight)
+    (dolist (src (list doc events (djot-parser-create doc)))
+      (should (equal (djot-t--drain-stream (djot--stream-create src))
+                     events)))
+    (dotimes (n (1+ (length events)))
+      (ert-info ((format "After %d events" n))
+        (let ((parser (djot-parser-create doc)))
+          (dotimes (_ n) (djot-parser-next parser))
+          (let ((st (djot--stream-create parser)))
+            (should (equal (djot--stream-openers st) stack))
+            (should (eq (djot--stream-tight-p st) (car tight)))
+            (should (equal (djot-t--drain-stream st) tail))
+            (should-not (djot-parser-next parser)))))
+      (pcase (pop tail)
+        (`(start ,kind ,meta)
+         (push (cons kind meta) stack)
+         (pcase kind
+           ('list-item (push (and (plist-get meta :tight) t) tight))
+           ((or 'blockquote 'div) (push nil tight))))
+        (`(end ,kind)
+         (pop stack)
+         (when (memq kind '(list-item blockquote div)) (pop tight)))))))
+
+(ert-deftest djot-test-stream-case-table ()
+  "Keep ASCII autolink rules when the caller uses a local case table."
+  (with-temp-buffer
+    (let ((table (copy-case-table (standard-case-table)))
+          (case-fold-search t)
+          (doc "<a\u0130:x>"))
+      (set-case-syntax-pair #x0130 ?i table)
+      (set-case-table table)
+      (should (equal (djot-t--drain-stream (djot--stream-create doc))
+                     (djot-parse doc))))))
+
+(ert-deftest djot-test-html-extension-handlers ()
+  "Customize symbol, math, code, raw, and URL HTML rendering cleanly."
+  ;; 1. `:symbol-handler' with emoji, raw HTML, empty string, and nil fallback.
+  (let* ((opts (list :symbol-handler
+                     (lambda (name)
+                       (pcase name
+                         ("smile" "😄")
+                         ("warn" "<i class=\"w\">!</i>")
+                         ("mute" "")
+                         (_ nil)))))
+         (doc (concat "# Title :smile:\n\n"
+                      ":smile: :warn: :mute: :other: ![:smile:](p)\n"))
+         (events (djot-parse doc))
+         (saved (copy-tree events t))
+         (frag (djot-render-html doc opts))
+         (page (djot-export-html doc opts)))
+    (should (equal frag (djot-events-to-html events opts)))
+    (should (equal events saved))
+    (should (string-search "<h1>Title 😄</h1>\n" frag))
+    (should (string-search "<p>😄 <i class=\"w\">!</i>  :other: " frag))
+    ;; Image alt stays plain literal text per Djot label rules.
+    (should (string-search "<img alt=\"\" src=\"p\">" frag))
+    ;; Page `<title>' stays tag-free plain text while body uses custom handler.
+    (should (string-search "<title>Title :smile:</title>\n" page))
+    (should (string-search "<h1>Title 😄</h1>\n" page)))
+  ;; 2. `:math-handler' for inline/display math, attributes, and nil fallback.
+  (let* ((opts
+          (list :math-handler
+                (lambda (tex display-p attrs)
+                  (unless (string= tex "fallback < 1")
+                    (let ((id (cdr (assoc "id" attrs))))
+                      (format "<math display=\"%s\"%s><mi>%s</mi></math>"
+                              (if display-p "block" "inline")
+                              (if id (format " id=\"%s\"" id) "")
+                              (djot--escape-html-str tex)))))))
+         (doc "In $`x & y` and $$`E=mc^2`{#eq1} plus $`fallback < 1`.\n")
+         (html (djot-render-html doc opts)))
+    (should (equal html (djot-events-to-html (djot-parse doc) opts)))
+    (should (string-search
+             "<math display=\"inline\"><mi>x &amp; y</mi></math>" html))
+    (should (string-search
+             "<math display=\"block\" id=\"eq1\"><mi>E=mc^2</mi></math>" html))
+    (should (string-search
+             "<span class=\"math inline\">\\(fallback &lt; 1\\)</span>" html)))
+  ;; 3. `:code-highlighter' full block, `(code . INNER)', tight list, fallback.
+  (let* ((opts
+          (list :code-highlighter
+                (lambda (code lang _attrs)
+                  (pcase lang
+                    ("full"
+                     ;; Intentionally omit trailing LF to check `</li>' guard.
+                     (format "<div class=\"hl\">%s</div>"
+                             (string-trim-right code)))
+                    ("inner"
+                     (cons 'code
+                           (replace-regexp-in-string
+                            "defun" "<span class=\"kw\">defun</span>"
+                            (djot--escape-html-str code) t t)))
+                    (_ nil)))))
+         (doc (concat "- ```full\n  hello\n  ```\n\n"
+                      "{#c1 .box}\n```inner\n(defun f (x) (< x 1))\n```\n\n"
+                      "```plain\na < b\n```\n\n"
+                      "```inner\n```\n"))
+         (html (djot-render-html doc opts)))
+    (should (equal html (djot-events-to-html (djot-parse doc) opts)))
+    (should (string-search "<li>\n<div class=\"hl\">hello</div>\n</li>\n" html))
+    (should (string-search
+             (concat "<pre id=\"c1\" class=\"box\">"
+                     "<code class=\"language-inner\">"
+                     "(<span class=\"kw\">defun</span> f (x) (&lt; x 1))\n"
+                     "</code></pre>\n")
+             html))
+    (should (string-search
+             "<pre><code class=\"language-plain\">a &lt; b\n</code></pre>\n"
+             html))
+    (should (string-search
+             "<pre><code class=\"language-inner\"></code></pre>\n" html)))
+  ;; 4. Accept custom raw formats or suppress raw HTML.
+  (let* ((custom-opts
+          (list :raw-handler
+                (lambda (fmt text block-p)
+                  (when (string= fmt "tex")
+                    (if block-p
+                        (format "<div class=\"tex\">%s</div>\n"
+                                (string-trim text))
+                      (format "<span class=\"tex\">%s</span>" text))))))
+         (strip-opts (list :raw-handler (lambda (_fmt _text _block-p) "")))
+         (doc (concat "Inline `\\alpha`{=tex} and `<b>ok</b>`{=html} "
+                      "and `skip`{=other}.\n\n"
+                      "``` =tex\n\\beta\n```\n\n"
+                      "``` =html\n<script>alert(1)</script>\n```\n")))
+    (let ((custom-html (djot-render-html doc custom-opts))
+          (stripped (djot-render-html doc strip-opts)))
+      (should (string-search "<span class=\"tex\">\\alpha</span>" custom-html))
+      (should (string-search "<b>ok</b>" custom-html))
+      (should-not (string-search "skip" custom-html))
+      (should (string-search "<div class=\"tex\">\\beta</div>\n" custom-html))
+      (should (string-search "<script>alert(1)</script>" custom-html))
+      ;; Stripping returns "" for all raw blocks/inlines, removing raw HTML.
+      (should-not (string-search "<b>" stripped))
+      (should-not (string-search "<script>" stripped))))
+  ;; 5. `:url-handler' link & image rewriting without mutating shared events.
+  (let* ((seen nil)
+         (opts
+          (list :url-handler
+                (lambda (url kind attrs)
+                  (push (list kind url (cdr (assoc "class" attrs))) seen)
+                  (cond
+                   ((and (eq kind 'link) (string-suffix-p ".dj" url))
+                    (concat (substring url 0 -3) ".html"))
+                   ((eq kind 'image) (concat "/static/" url))
+                   (t nil)))))
+         (doc (concat "[doc](guide.dj){.nav} [ext](https://a.org) "
+                      "[ dead ][missing] ![a ![sub](skip.png)](pic.png) "
+                      "![u][missing]\n"))
+         (events (djot-parse doc))
+         (saved (copy-tree events t))
+         (html (djot-events-to-html events opts)))
+    (should (equal events saved))
+    (should (string-search "<a href=\"guide.html\" class=\"nav\">doc</a>" html))
+    (should (string-search "<a href=\"https://a.org\">ext</a>" html))
+    (should (string-search "<a> dead </a>" html))
+    (should (string-search "<img alt=\"a sub\" src=\"/static/pic.png\">" html))
+    ;; Unresolved links/images and nested alt-only images never invoke url-fn.
+    (should (equal (nreverse seen)
+                   '((link "guide.dj" "nav")
+                     (link "https://a.org" nil)
+                     (image "pic.png" nil))))))
+
+(ert-deftest djot-test-html-extension-url-priority ()
+  "Rewrite the derived URL, then apply HTML-02 attribute precedence."
+  (let* (seen
+         (opts (list :url-handler
+                     (lambda (url _kind _attrs) (push url seen) "new&1")))
+         (doc "[x](u){href=w} ![a](v){src=z} [x](u){HREF=w} ![a](v){SRC=z}")
+         (html (djot-render-html doc opts)))
+    (should (equal (nreverse seen) '("u" "v" "u" "v")))
+    (should (equal html (concat "<p><a href=\"w\">x</a> "
+                                "<img alt=\"a\" src=\"z\"> "
+                                "<a href=\"new&amp;1\">x</a> "
+                                "<img alt=\"a\" src=\"new&amp;1\"></p>\n")))))
+
+(ert-deftest djot-test-html-extension-isolation ()
+  "Callbacks may edit their arguments without changing fallback or snapshots."
+  (with-temp-buffer
+    (insert ":ok: $`x`{#eq} `text`{=html} [d](u){.link} ![a](v){.pic}\n\n"
+            "{#code}\n```example\n<&\n```\n")
+    (djot-incremental-mode 1)
+    (let* ((events (djot-buffer-events))
+           ;; A tree copy would still share the strings under test.
+           (before (prin1-to-string events))
+           (default (djot-events-to-html events))
+           (calls 0)
+           (edit (lambda (&rest args)
+                   (cl-incf calls)
+                   (dolist (arg args)
+                     (cond ((stringp arg) (aset arg 0 ?X))
+                           ((consp arg)
+                            (aset (caar arg) 0 ?Y)
+                            (aset (cdar arg) 0 ?Z)
+                            (setcdr (car arg) "changed")
+                            (setcar arg '("extra" . "value")))))))
+           (opts (list :symbol-handler edit :url-handler edit
+                       :math-handler edit :code-highlighter edit
+                       :raw-handler edit)))
+      (should (equal (djot-events-to-html events opts) default))
+      (should (= 6 calls))
+      (should (equal before (prin1-to-string events)))
+      (should (equal before (prin1-to-string (djot-buffer-events)))))))
+
+(ert-deftest djot-test-html-extension-handoff ()
+  "Call handlers only on unread openers, even inside a literal block."
+  (let* ((doc "```ex\nx < 1\n```\n\n$`x < y` :end:")
+         (events (djot-parse doc))
+         seen
+         (opts (list :math-handler (lambda (&rest _) (push 'math seen) "M")
+                     :code-highlighter (lambda (&rest _) (push 'code seen) "C")
+                     :symbol-handler (lambda (_) (push 'symbol seen) "S"))))
+    (dotimes (n (1+ (length events)))
+      (let ((p (djot-parser-create doc))
+            (expected nil))
+        (dotimes (_ n) (djot-parser-next p))
+        (dolist (ev (nthcdr n events))
+          (pcase ev
+            (`(start code-block ,_) (push 'code expected))
+            (`(start inline-math ,_) (push 'math expected))
+            (`(symbol ,_) (push 'symbol expected))))
+        (setq seen nil)
+        (djot-events-to-html p opts)
+        (should (equal seen expected))
+        (should-not (djot-parser-next p))))))
+
+(ert-deftest djot-test-html-extension-preview ()
+  "Respect the source and roll back failed callbacks in the preview."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  (unwind-protect
+      (with-temp-buffer
+        (insert "Before :ok: after\n")
+        (djot-incremental-mode 1)
+        (let* ((src (current-buffer))
+               (mode major-mode)
+               (opts (list :symbol-handler
+                           (lambda (_)
+                             (set-buffer src)
+                             (propertize "OK" 'read-only t))))
+               (preview (djot-render-buffer opts)))
+          (should (equal (buffer-string) "Before :ok: after\n"))
+          (should (eq major-mode mode))
+          (with-current-buffer preview
+            (should (equal (buffer-string) "<p>Before OK after</p>\n"))
+            (narrow-to-region 3 9)
+            (goto-char 5))
+          (should-error
+           (djot-render-buffer
+            (list :symbol-handler (lambda (_) (set-buffer src) 42)))
+           :type 'wrong-type-argument)
+          (with-current-buffer preview
+            (should (equal (list (point-min) (point-max) (point)) '(3 9 5)))
+            (widen)
+            (should (equal (buffer-string) "<p>Before OK after</p>\n")))
+          ;; A read-only result must not prevent a later ordinary refresh.
+          (should (eq preview (djot-render-buffer)))
+          (should (eq preview (djot-render-region 8 12 opts)))
+          (should (equal (with-current-buffer preview (buffer-string))
+                         "<p>OK</p>\n"))))
+    (when-let* ((buf (get-buffer "*djot-html*"))) (kill-buffer buf))))
+
+(ert-deftest djot-test-html-extension-files-preview-and-errors ()
+  "Isolate file output from callbacks that switch buffers or signal."
+  (with-temp-buffer
+    (insert "context\n")
+    (let* ((src (current-buffer))
+           (in (make-temp-file "djot-ext-" nil ".dj" "Status: :ok:\n"))
+           (out (make-temp-file "djot-ext-" nil ".html"))
+           (opts (list :title "Custom"
+                       :symbol-handler (lambda (_) (set-buffer src) "OK"))))
+      (unwind-protect
+          (progn
+            (djot-render-file in out opts)
+            (should (equal (buffer-string) "context\n"))
+            (should-error
+             (djot-render-file
+              in out (list :symbol-handler
+                           (lambda (_) (set-buffer src) (error "Failed")))))
+            (with-temp-buffer
+              (insert-file-contents out)
+              (should (equal (buffer-string) "<p>Status: OK</p>\n")))
+            (djot-export-file in out opts)
+            (with-temp-buffer
+              (insert-file-contents out)
+              (should (string-search "<title>Custom</title>\n" (buffer-string)))
+              (should (string-search "<p>Status: OK</p>\n" (buffer-string))))
+            (insert ":ok:\n")
+            (djot-export out opts)
+            (with-temp-buffer
+              (insert-file-contents out)
+              (should (string-search "<p>context\nOK</p>" (buffer-string)))))
+        (delete-file in)
+        (delete-file out))))
+  (dolist (key '(:symbol-handler :math-handler :code-highlighter
+                 :raw-handler :url-handler))
+    (should-error (djot-render-html "hi" (list key 'not-a-fn))
+                  :type 'wrong-type-argument)
+    (should-error
+     (djot-render-html ":ok: $`x` `y`{=html} [d](u)\n\n~~~\nz\n~~~\n"
+                       (list key (lambda (&rest _) 42)))
+     :type 'wrong-type-argument)))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

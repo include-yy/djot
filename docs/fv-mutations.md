@@ -107,7 +107,7 @@ DJOT_FV8_TEST_LEAN=1 python -B -m unittest discover -s test -p "test_fv*.py" -v
 1. **`FV5-08`（首轮补测）**：关闭[后缀占位检查](../djot-incremental.el#L1566) `djot--edit-heading-suffix-used-p` 后，
    对 `# a-1\n\n# a\n\n# a\n` 将首行改为 `# b` 会保留错误 `id="a-2"`。已由[编辑定向测试](../test/djot-fv-edits.el#L737)锁定。
 2. **`FV6-07`（首轮补测）**：[HTML 属性分发](../djot-html.el#L114)丢弃生成类与大写属性合并时，
-   `` $`x`{CLASS=foo} `` 丢失 `math inline`，任务列表丢失 `task-list`。已由[手写 HTML 样例](../test/djot-fv-events.el#L286)锁定。
+   `` $`x`{CLASS=foo} `` 丢失 `math inline`，任务列表丢失 `task-list`。已由[手写 HTML 样例](../test/djot-fv-events.el#L303)锁定。
 3. **`FV2-02` `no-catch` 消除（第二轮）**：[行内边界测试](../test/djot-fv-inline.el#L385)改为经由
    `djot-fv--inline-output-checked` 捕获 `djot-fv-inline` 抛出并转为 `djot-fv-failure`，不再出现未捕获 `no-catch`。
 4. **FV7 内部工作量对照（第二轮新增 `FV7-06`～`FV7-14` 及 `LEAN-07`/`08`）**：
@@ -115,15 +115,16 @@ DJOT_FV8_TEST_LEAN=1 python -B -m unittest discover -s test -p "test_fv*.py" -v
    `mapc` / `seq-doseq` / `cl-count-if` 间接只读扫描、仅负增量线性扫描、清洁前缀多余 `copy-sequence`、
    输出和回调不变的脚注二次只读 `maphash`、图片每子事件额外遍历剩余 `cursor` 链表，以及 Lean 左支少计 `+ 0` 与漏访问右子树。
 5. **等价变异的适用范围**
-   - **`FV6-EQ1`（`Equivalent`，`reach_count > 0`）**：[djot-fv-events.el](../test/djot-fv-events.el#L291)新增无属性 `###### H6\n` 正例。
-     将[标题开头 helper](../djot-html.el#L155) `djot--push-heading-open` 的 `(<= lvl 6)` 改为 `(<= lvl 5)` 后，
+   - **`FV6-EQ1`（`Equivalent`，`reach_count > 0`）**：[djot-fv-events.el](../test/djot-fv-events.el#L308)新增无属性 `###### H6\n` 正例。
+     将[标题开头 helper](../djot-html.el#L421) `djot--push-heading-open` 的 `(<= lvl 6)` 改为 `(<= lvl 5)` 后，
      六级无属性标题落入第二层 `(<= lvl 6)` 分支，仍从预建向量 `djot--heading-open-tags` 取出 `"<h6"` 再拼 `">"`（并未调用 `format`），
      仅多分配 1 个 cons 单元而输出 HTML 严格等价。
    - **`FV7-EQ1`（非空索引入口）**：将[区间定位](../djot-incremental.el#L243)中的 `(aref index mid)`
      替换为等价的 `(elt index mid)`。FV7.3 插桩准确计入向量读取并满足精确等式 `vec-reads == loop-steps`，
      入口次数与循环体内实际读取次数分开解释。
-   - **`FV7-EQ2`** 在[生成图片替代文字](../djot-html.el#L387)时反转独立的片段列表。
-     触达条件要求有图片来源，覆盖生成 `alt` 的分支。
+   - **`FV7-EQ2`** 在[生成图片替代文字](../djot-html.el#L188)时反转独立的片段列表。
+     E1 将变异定位到 `djot--consume-image-alt`。触达条件要求保留 `alt`，且描述以文字和嵌套图片开头。
+     同样深度的未解析命名图片仅推进游标，不收集文字。
 
 ### 75 项变异分组索引
 
@@ -164,5 +165,5 @@ DJOT_FV8_TEST_LEAN=1 python -B -m unittest discover -s test -p "test_fv*.py" -v
 | 多字节编码、行连接与源码映射 | `djot--text-chars`、`djot--join-lines`、`djot--normalize-ref`、`djot--slice-map-pos`/`end`、`djot--table-row` | 无（字符编码与 Emacs 内部表示不适合纯抽象建模） | `djot-fv-text.el`（143,646 切片、23,760 引用、27,626 查找、1,555 表格行 + 8,192 种子） | `FV3-01`～`FV3-05` | 实测长多字节复用分支命中（7 次复用 / 32 次回退）、7/8/9 段二分边界 | `djot--table-row-p` 块级快检未纳入 FV3 独立枚举（由主测试与语料覆盖） |
 | 增量区间索引代数、步数与读写复制 | `djot--edit-locate`/`shift`/`containing`/`expand-offsets`/`localize`/`overwrite`/`resize`/`trim-tail` | `shift_expand_commute`、`trimEnd_spec`、`locateByPos_spec`、`resize_spec`、`multi_step_index_spec`、`editShift_steps_log`、`editLocateTraced_fst`、`editLocateSteps_log`/`pos`/`16_0`/`16_15`、`editLocateSteps_eq_depth`、`expandOffsetsTraced_fst`/`snd`（前提：`slot < n`、`slot ≥ 0`、`ValidIntervals`） | `djot-fv-index.el`（900 平移 + 1,024 历史全槽快照）、`djot-fv-cost.el`（8 函数 8 槽源码插桩，覆盖正/负/抵消/零增量、边界查询、清洁前缀 `eq` 复用与 `paths` 迁移） | `FV4-01`～`FV4-07`、`FV7-05`/`10`/`11`/`12`/`19`/`20`、`FV7-EQ1`、`LEAN-05`～`09` | 已证平移/查找 `≤ ⌊log₂ n⌋ + 1`、`n=16` 精确 `5/4` 步、展开精确 `n`；实测 `locate` `vec-reads == loop-steps`（兼容等价 `elt`）、检查字段读取、复制和高阶扫描调用、`resize` 清洁前缀 0 复制且逐槽 `eq` 复用 | `djot--edit-resize` 隐含 `slot < n`；有限语法插桩不能保证覆盖任意未知写法的全扫（如外部未登记高阶辅助函数）；索引操作数来自插桩副本 |
 | 编辑历史、快照与中断原子性 | `djot--edit-after*`、`djot--edit-refresh-ranges`、`djot--edit-publish-ranges`、`djot--edit-prepare-prose` | 无（涉及缓冲区钩子、撤销列表、缩窄与 `quit` 信号） | `djot-fv-edits.el`（256 种子历史三时序、11 条定向规则、5 处中断、缩减器） | `FV5-01`～`FV5-08` | 实测 8 类局部规则全部真实发布（630 范围）、5 处中断原子恢复、全历史旧快照零改写 | `inhibit-quit` 临界区未强行注入异步信号；借换行更新块末端仅在扩展检查触发 |
-| Pull 交接、脚注表项与 HTML 渲染 | `djot--html-resume`、`djot--render-html-string`、`djot--push-image`、`djot--pass1-merge-notes`、`djot-export-html` | 无（以短流全点枚举和长流阈值实测替代） | `djot-fv-events.el`（577 交接点含无属性 H6、18 标题点、1,026 事件脚注、4,100 事件刷新）、`djot-fv-cost.el`（脚注 `maphash` 项访、多深度图片链表遍历与深度 cons/string `eq` 身份） | `FV6-01`～`FV6-07`、`FV6-EQ1`、`FV7-03`/`04`/`13`/`14`/`21`/`22`、`FV7-EQ2` | 实测脚注 `table-visits == maphash-entries == transfers == obs == F - 1`、多深度（4/16/48）图片消费精确 `3d - 1` 且 0 额外链表遍历、独立段 Pull 队列 `≤ 4`、2/4 次真实刷新、共享事件全部 cons 与 string `eq` 不变 | `djot-fv--ev-render-tail` 对部分无状态标签属性仍复用正式序列化（由 5 篇手写 HTML 守卫）；单大 `div` 批峰值仍可达 `E`；共享长网址 HTML 输出按规范为二次 |
+| Pull 交接、脚注表项与 HTML 渲染 | `djot--html-resume`、`djot--render-html-string`、`djot--push-image`、`djot--consume-image-alt`、`djot--pass1-merge-notes`、`djot-export-html` | 无（以短流全点枚举和长流阈值实测替代） | `djot-fv-events.el`（577 交接点含无属性 H6、18 标题点、1,026 事件脚注、4,100 事件刷新）、`djot-fv-cost.el`（脚注 `maphash` 项访、多深度图片链表遍历与深度 cons/string `eq` 身份） | `FV6-01`～`FV6-07`、`FV6-EQ1`、`FV7-03`/`04`/`13`/`14`/`21`/`22`、`FV7-EQ2` | 实测脚注 `table-visits == maphash-entries == transfers == obs == F - 1`、多深度（4/16/48）图片消费精确 `3d - 1` 且 0 额外链表遍历、独立段 Pull 队列 `≤ 4`、2/4 次真实刷新、共享事件全部 cons 与 string `eq` 不变 | `djot-fv--ev-render-tail` 对部分无状态标签属性仍复用正式序列化（由 5 篇手写 HTML 守卫）；单大 `div` 批峰值仍可达 `E`；共享长网址 HTML 输出按规范为二次 |
 | 递归深度、物理帧峰值与资源基准 | Pass 1 `cstack`、Pass 2 `frames`、索引结构与 `bench/` | 无（运行时求值深度与 GC 依赖实际 Emacs 构建） | `djot-fv-cost.el`（`max-lisp-eval-depth = 400` 跑 256 层直接观测 `frames` 与 `cstack` 峰值）、`bench/bench-depth.el`、`bench/bench-scaling.el` | 结构与深度回归 | 实测花括号嵌套物理帧峰值精确等于逻辑深度 `D` 并归 0、连串 `***` 逻辑深度 16 但物理帧峰值仅 1、`cstack` 峰值精确 `D + 1` 并回落至 1、固定索引槽位 `6R / 5B`（总 `7R + 6B` 向量槽，不含可变载荷）、30.1 校准分配与 32.0.50 MPS 不可测降级 | 不存在对任意 Djot 输入的全局线性时间或内存峰值证明；[原生调用对照](formal-verification.md#原生编译下的搜索计数)仅核实指定入口；耗时与 GC 仅在同构建受控基准下可比 |

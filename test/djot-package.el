@@ -11,11 +11,11 @@
 (require 'ert)
 
 ;; Let the installed autoloads resolve these functions at run time.
-(declare-function djot-render-html "djot-html" (str))
+(declare-function djot-render-html "djot-html" (str &optional options))
 (declare-function djot-export-html "djot-html" (source &optional options))
 (declare-function djot-parser-create "djot" (str))
 (declare-function djot-parser-next "djot" (parser))
-(declare-function djot-events-to-html "djot-html" (events))
+(declare-function djot-events-to-html "djot-html" (events &optional options))
 (declare-function djot-parse "djot" (str))
 (declare-function djot-incremental-mode "djot-incremental" (&optional arg))
 (declare-function djot-block-at-point "djot-incremental" ())
@@ -120,6 +120,9 @@
       (let ((definition (symbol-function fn)))
         (should (autoloadp definition))
         (should (equal (cadr definition) (car group))))))
+  (should (equal (djot-render-html "Hi :wave:!"
+                                   (list :symbol-handler #'upcase))
+                 "<p>Hi WAVE!</p>\n"))
   (should (equal (djot-render-html "Hello *world*!")
                  "<p>Hello <strong>world</strong>!</p>\n"))
   (should (string-search "<title>Hi</title>"

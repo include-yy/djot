@@ -25,6 +25,7 @@
 ;;   boundaries, exact witnesses, and clean-prefix `eq' object reuse.
 ;; - FV7.4: Real footnote `maphash' entry visits separated from transfers and
 ;;   observer callbacks, nested image single-pass cursor traversal steps,
+;;   omitted alt text on unresolved named images,
 ;;   Pull batching, HTML flush thresholds, and deep cons/string identity
 ;;   preservation across repeated shared-event rendering.
 ;; - FV7.5: Real inline `frames' stack push/pop/peak/exhaustion separating
@@ -395,7 +396,7 @@ Pair probes also record live routine calls at 16..19.")
 (defvar djot-fv-cost--stream-ops nil
   "Active counter vector for FV7.4 footnote & image probes.
 Slots: [0:NOTE-TABLES 1:NOTE-ENTRIES 2:NOTE-TRANSFERS 3:NOTE-OBS
-        4:IMG-OUTER 5:IMG-EVENTS 6:IMG-EXTRA-STEPS].")
+        4:IMG-OUTER 5:IMG-EVENTS 6:IMG-EXTRA-STEPS 7:IMG-LABEL-READS].")
 
 (eval-and-compile
   (defconst djot-fv-cost--inl-targets
@@ -416,8 +417,9 @@ Slots: [0:NOTE-TABLES 1:NOTE-ENTRIES 2:NOTE-TRANSFERS 3:NOTE-OBS
     "Footnote merge routine cloned for FV7.4.")
 
   (defconst djot-fv-cost--img-targets
-    '((djot--push-image . djot-fv-clone--push-image))
-    "Image renderer routine cloned for FV7.4.")
+    '((djot--consume-image-alt . djot-fv-clone--consume-image-alt)
+      (djot--push-image . djot-fv-clone--push-image))
+    "Image renderer and its shared description reader cloned for FV7.4.")
 
   (defun djot-fv-cost--inl-bump (slot &optional delta)
     "Increment FV7.2/FV7.5 counter SLOT by DELTA."
@@ -552,7 +554,7 @@ Slots: [0:NOTE-TABLES 1:NOTE-ENTRIES 2:NOTE-TRANSFERS 3:NOTE-OBS
       (walk form)))
 
   (defun djot-fv-cost--walk-img (form _fn-name hits)
-    "Instrument `djot--push-image' to count events and extra list walks."
+    "Count events, label reads and extra list walks in the image path."
     (cl-labels
         ((walk (x)
            (if (not (consp x))
@@ -560,12 +562,19 @@ Slots: [0:NOTE-TABLES 1:NOTE-ENTRIES 2:NOTE-TRANSFERS 3:NOTE-OBS
              (let ((head (car x))
                    (tail (cdr x)))
                (cond
-                ((eq head 'djot--next-html-event)
+                ((eq head 'djot--consume-image-alt)
+                 (cl-incf (aref hits 0))
+                 `(djot-fv-clone--consume-image-alt ,@(mapcar #'walk tail)))
+                ((eq head 'djot--next-stream-event)
                  (cl-incf (aref hits 0))
                  (let ((evv (gensym "ev-")))
-                   `(let ((,evv (djot--next-html-event ,@(mapcar #'walk tail))))
+                   `(let ((,evv (,head ,@(mapcar #'walk tail))))
                       (when ,evv ,(djot-fv-cost--stm-bump 5))
                       ,evv)))
+                ((eq head 'djot--label-piece)
+                 (cl-incf (aref hits 0))
+                 `(progn ,(djot-fv-cost--stm-bump 7)
+                         (,head ,@(mapcar #'walk tail))))
                 ;; Charge the cursor only, not reversed alt text pieces.
                 ((memq head '(length safe-length last copy-sequence copy-alist
                                      reverse nreverse))
@@ -1611,11 +1620,11 @@ reads their keys for removal from the paths table."
 
 (defmacro djot-fv-cost--cursor-control (form)
   "Use the image walker on FORM for an independent cursor calibration."
-  (djot-fv-cost--walk-img form 'djot--push-image (vector 0)))
+  (djot-fv-cost--walk-img form 'djot--consume-image-alt (vector 0)))
 
 (defun djot-fv-cost--check-cursor-probe ()
   "Exercise active forms, cursor argument positions and unrelated lists."
-  (let* ((ops (make-vector 7 0))
+  (let* ((ops (make-vector 8 0))
          (djot-fv-cost--stream-ops ops)
          (cursor (list 1 2 3))
          (pieces (copy-sequence cursor))
@@ -1633,6 +1642,33 @@ reads their keys for removal from the paths table."
     (unless (and (= total 11) (equal pieces '(3 2 1)) (= (aref ops 6) 8))
       (error "FV7.4 invalid cursor probe calibration: %S" ops))))
 
+(defun djot-fv-cost--check-image (d omit)
+  "Count the scan of D nested images.  OMIT selects a missing outer target."
+  (let* ((doc (concat (apply #'concat (make-list d "![a "))
+                      "leaf" (apply #'concat (make-list (1- d) "](u)"))
+                      (if omit "][missing]" "](u)")))
+         (live (djot-render-html doc))
+         (ops (make-vector 8 0))
+         (djot-fv-cost--stream-ops ops)
+         probe)
+    (cl-letf (((symbol-function 'djot--push-image)
+               (lambda (&rest args)
+                 (cl-incf (aref ops 4))
+                 (apply #'djot-fv-clone--push-image args))))
+      (setq probe (djot-render-html doc)))
+    (unless (equal probe live)
+      (error "FV7.4 image probe diverged at depth=%d omit=%S" d omit))
+    ;; Both paths consume the full description once.  Only the resolved
+    ;; image needs to extract the D runs of label text.
+    (unless (and (if omit (equal probe "<p><img></p>\n")
+                   (string-search "leaf" probe))
+                 (= (aref ops 4) 1)
+                 (= (aref ops 5) (1- (* 3 d)))
+                 (= (aref ops 6) 0)
+                 (= (aref ops 7) (if omit 0 d)))
+      (djot-fv-fail "FV7.4 nested image(d=%d omit=%S) ops=%S" d omit ops))
+    (list d (aref ops 4) (aref ops 5) (aref ops 6))))
+
 (defun djot-fv-cost--check-stream (n)
   "Check FV7.4 footnote visits, Pull batching, images, flushes & reuse at N."
   (djot-fv-cost--check-cursor-probe)
@@ -1643,7 +1679,7 @@ reads their keys for removal from the paths table."
                         (mapconcat (lambda (i) (format "[^%d]: " i))
                                    (number-sequence 1 n) "")
                         "leaf"))
-           (ops (make-vector 7 0))
+           (ops (make-vector 8 0))
            (djot-fv-cost--stream-ops ops)
            (obs-moves 0)
            (obs (djot--make-observer
@@ -1727,32 +1763,15 @@ reads their keys for removal from the paths table."
            (depths (if (>= n 256) '(4 16 48) '(4 16)))
            (img-rep nil))
       (cl-letf (((symbol-function 'djot--push-link-open)
-                 (lambda (meta out)
+                 (lambda (meta out &optional url-fn)
                    (unless out (cl-incf flushes))
-                   (funcall orig-link meta out))))
+                   (funcall orig-link meta out url-fn))))
         (djot-render-html doc))
       (unless (= flushes 2)
         (djot-fv-fail "FV7.4 expected 2 HTML flushes, got %d" flushes))
       (dolist (d depths)
-        (let* ((img-doc (concat (apply #'concat (make-list d "![a "))
-                                "leaf" (apply #'concat (make-list d "](u)"))))
-               (live-html (djot-render-html img-doc))
-               (ops (make-vector 7 0))
-               (djot-fv-cost--stream-ops ops)
-               probe-html)
-          (cl-letf (((symbol-function 'djot--push-image)
-                     (lambda (&rest args)
-                       (cl-incf (aref ops 4))
-                       (apply #'djot-fv-clone--push-image args))))
-            (setq probe-html (djot-render-html img-doc)))
-          (unless (equal probe-html live-html)
-            (error "FV7.4 image probe diverged at depth=%d" d))
-          (unless (and (string-search "leaf" probe-html)
-                       (= (aref ops 4) 1)           ; single outer image call
-                       (= (aref ops 5) (1- (* 3 d))) ; exact 3d-1 child events
-                       (= (aref ops 6) 0))          ; zero extra cursor walks
-            (djot-fv-fail "FV7.4 nested image(d=%d) ops=%S" d ops))
-          (push (list d (aref ops 4) (aref ops 5) (aref ops 6)) img-rep)))
+        (push (djot-fv-cost--check-image d nil) img-rep)
+        (djot-fv-cost--check-image d t))
       (push (list 'html-flush-img flushes (nreverse img-rep)) report))
     ;; 5. Shared event reuse: zero reparses + deep cons & string `eq'.
     (let* ((doc (concat "# H\n\n"

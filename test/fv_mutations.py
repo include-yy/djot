@@ -916,9 +916,9 @@ MUTATIONS: tuple[Mutation, ...] = (
         stage="FV6",
         category="correctness",
         file="djot-html.el",
-        symbol="djot--push-image",
+        symbol="djot--consume-image-alt",
         property="Nested image alt text excludes synthetic opener text",
-        summary="Corrupt nested image alt text collection inside djot--push-image",
+        summary="Corrupt nested image alt text in the shared image reader",
         before="        ('start (when (eq (cadr event) 'image) (setq depth (1+ depth))))",
         after="        ('start (when (eq (cadr event) 'image) (setq depth (1+ depth)) (push \"X\" pieces)))",
         suites=("test/djot-fv-events.el",),
@@ -1310,15 +1310,15 @@ MUTATIONS: tuple[Mutation, ...] = (
         stage="FV7",
         category="cost",
         file="djot-html.el",
-        symbol="djot--push-image",
+        symbol="djot--consume-image-alt",
         property="Nested image alt extraction consumes cursor in one linear pass",
         summary="Call (length cursor) on every consumed image child event (O(d^2))",
-        before="    (while (and (> depth 0) (setq event (djot--next-html-event cursor pstate)))",
+        before="(setq event (djot--next-stream-event cursor pstate)))",
         after=(
-            "    (while (and (> depth 0) (setq event (djot--next-html-event cursor pstate)))\n"
+            "(setq event (djot--next-stream-event cursor pstate)))\n"
             "      (ignore (length cursor))"
         ),
-        reach_expr="(and (cadr args) (plist-get (car args) :src))",
+        reach_expr="(cdar args)",
         suites=("test/djot-fv-cost.el",),
         selector="^djot-fv-cost-stream-and-html$",
         expected_tests=("djot-fv-cost-stream-and-html",),
@@ -1447,11 +1447,11 @@ MUTATIONS: tuple[Mutation, ...] = (
     ),
     Mutation(
         id="FV7-22", stage="FV7", category="cost", file="djot-html.el",
-        symbol="djot--push-image",
+        symbol="djot--consume-image-alt",
         property="No repeated tail walks over remaining image events",
         summary="Walk depth links into the remaining event list at every child",
-        before="(while (and (> depth 0) (setq event (djot--next-html-event cursor pstate)))",
-        after="""(while (and (> depth 0) (setq event (djot--next-html-event cursor pstate)))
+        before="(setq event (djot--next-stream-event cursor pstate)))",
+        after="""(setq event (djot--next-stream-event cursor pstate)))
       (defvar djot-fv-extra-tail 0)
       (when (nthcdr depth cursor) (cl-incf djot-fv-extra-tail depth))""",
         suites=("test/djot-fv-cost.el",),
@@ -1460,14 +1460,19 @@ MUTATIONS: tuple[Mutation, ...] = (
     ),
     Mutation(
         id="FV7-EQ2", stage="FV7", category="cost", file="djot-html.el",
-        symbol="djot--push-image",
+        symbol="djot--consume-image-alt",
         property="Reversing collected alt pieces does not revisit the event cursor",
         summary="Use reverse on the independent output pieces",
         before="(nreverse pieces)", after="(reverse pieces)",
         suites=("test/djot-fv-cost.el",),
         selector="^djot-fv-cost-stream-and-html$",
         expected_status=STATUS_EQUIVALENT,
-        reach_expr="(plist-get (car args) :src)",
+        # A leading text run and a nested image exercise the multi-piece
+        # assembly path only when the client actually needs the alt text.
+        reach_expr=(
+            "(and (not (nth 2 args)) (eq (car (caar args)) 'str) "
+            "(equal (take 2 (cadar args)) '(start image)))"
+        ),
         rationale="Same HTML and cursor traversal. The fresh list costs extra allocation.",
     ),
     # ---- LEAN: Proof soundness mutations across all three Lean files ----

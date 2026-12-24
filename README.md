@@ -12,7 +12,7 @@
 ## 特性概览
 
 - **拉取式解析核心（`djot.el`）**：纯 Emacs Lisp、零外部依赖（仅用内置 `cl-lib`、`subr-x` 与 `oclosure`），支持按块按需拉取事件（`djot-parser-next`）或一次性收集只读事件列表（`djot-parse`），严格编译与 `checkdoc` 零警告。
-- **HTML5 渲染与整页导出（`djot-html.el`）**：提供纯函数片段渲染、独立 UTF-8 HTML5 页面导出及缓冲区/选区预览与文件导出命令（详见[公开接口](#公开接口)）。
+- **HTML5 渲染与整页导出（`djot-html.el`）**　支持片段渲染、缓冲区与选区预览、文件写出和独立 UTF-8 HTML5 页面导出。可[自定义符号、公式、代码块、原始内容和链接的输出](#自定义-html-输出)。
 - **无标记增量缓存（`djot-incremental.el`）**：不依赖 overlay/marker，基于延迟偏移索引在局部编辑时复用未变动块事件，支持块级查询与嵌套源码路径定位。
 - **一体化编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供解析器驱动的高亮与围栏代码块语言着色、Imenu / Outline 导航、`C-c C-o` / `xref` 跳转、`djot-lint` 引用检查，以及列表、标题、注释与折行辅助。
 - **完整 Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等完整规范；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 34 条[自维护补漏规范](spec/clarifications.md)（109 个可执行示例）。
@@ -232,10 +232,11 @@ flowchart LR
 
 直接加载源码时，解析入口由 `(require 'djot)` 提供，HTML 入口由 `(require 'djot-html)` 提供。
 默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
+片段渲染、预览、文件写出和整页导出均可在最后一个参数 `options` 中传入[渲染回调](#自定义-html-输出)。
 
 **核心解析与 HTML 片段渲染**
 
-- `(djot-render-html str)`
+- `(djot-render-html str &optional options)`
 
   返回 HTML5 片段字符串。
 
@@ -255,27 +256,27 @@ flowchart LR
 
   消费一条只读事件；到达末尾后持续返回 `nil`。
 
-- `(djot-events-to-html events)`
+- `(djot-events-to-html events &optional options)`
 
   渲染可复用的事件列表，或[从当前位置继续消费 Pull 游标](#从-pull-游标切换至-html-渲染)；`nil` 或耗尽游标返回 `""`。
 
 **预览与独立页面导出**
 
-- `(djot-render-region beg end)`
+- `(djot-render-region beg end &optional options)`
 
   将 `[beg, end)` 作为独立文档渲染并展示于 `*djot-html*`，返回预览缓冲区。
 
-- `(djot-render-buffer)`
+- `(djot-render-buffer &optional options)`
 
   渲染当前缓冲区可见区域至 `*djot-html*` 并返回该缓冲区（缩窄时不含区外定义）。
 
-- `(djot-render-file input-file &optional output-file)`
+- `(djot-render-file input-file &optional output-file options)`
 
   按 UTF-8 读取并写出 LF 换行的 UTF-8 HTML 片段，返回输出路径；默认将末尾扩展名替换为 `.html`（无扩展名则追加）。
 
 - `(djot-export-html source &optional options)`
 
-  将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。`options` plist 支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang`（转义属性），以及原样插入的 `:head`、`:preamble`、`:postamble`。
+  将 Djot 字符串、事件列表或 Pull 游标包装为独立 UTF-8 HTML5 页面。除了渲染回调，`options` plist 还支持 `:title`（自动转义）、`:default-title`（无 `:title` 且无标题时回退）、`:lang`（转义属性），以及原样插入的 `:head`、`:preamble`、`:postamble`。
 
 - `(djot-export &optional output-file options)`
 
@@ -311,6 +312,43 @@ flowchart LR
 
 主模式交互命令、键位表 `djot-mode-map`、高亮配置项与 `defface` 见[使用 `djot-mode` 编辑文档](#使用-djot-mode-编辑文档)（均归属 `djot` 定制组）。个人配置请优先使用以上公开接口；`djot--` 前缀为内部实现，随版本演进可能调整。`test/corpus/` 下的结构查询原型仅用于仓库研究，包内不提供独立查询语言或 Tree-sitter 兼容层。
 
+### 自定义 HTML 输出
+
+把所需的函数放进 `options` 属性列表（plist），只对本次调用生效。回调返回 `nil` 时，
+渲染器按默认规则输出当前元素。下面只替换 `:smile:` 和一个链接，保留其他符号。
+
+```elisp
+(require 'djot-html)
+(djot-render-html
+ ":smile: [指南](guide.dj) :other:"
+ (list :symbol-handler
+       (lambda (name) (and (equal name "smile") "😄"))
+       :url-handler
+       (lambda (url kind _attrs)
+         (and (eq kind 'link) (equal url "guide.dj") "guide.html"))))
+;; => "<p>😄 <a href=\"guide.html\">指南</a> :other:</p>\n"
+```
+
+| 选项 | 回调形参 | 传入内容和返回值 |
+|---|---|---|
+| `:symbol-handler` | `(name)` | `name` 不含两侧冒号。返回替换该符号的 HTML。 |
+| `:math-handler` | `(tex display-p attrs)` | `tex` 为未转义的公式正文，展示公式的 `display-p` 为 `t`，行内为 `nil`。返回完整 HTML 或 MathML。 |
+| `:code-highlighter` | `(code lang attrs)` | 接收代码正文和语言标签，无标签时 `lang` 为 `""`。返回整块 HTML，或返回 `(cons 'code inner-html)` 仅替换内部内容，保留 `<pre>`、`<code>` 及属性。 |
+| `:raw-handler` | `(format content block-p)` | 接收格式名、原文和块标志（块为 `t`，行内为 `nil`）。返回替换内容，返回 `""` 可省略该片段。默认仅透传 `"html"` 格式。 |
+| `:url-handler` | `(url kind attrs)` | 接收已解析的地址，`kind` 为 `link` 或 `image`。返回新的 URL 字符串，渲染器负责 HTML 属性转义。未解析的引用不调用此函数。 |
+
+`attrs` 是属性关联表（alist）。回调收到字符串和属性表的副本，应通过返回值提供输出。
+渲染器在回调结束后恢复当前缓冲区，并丢弃返回字符串的 Emacs 文本属性。
+图片的 `alt` 和自动页面标题按原事件提取纯文本，不嵌入回调生成的 HTML。
+文件入口保留了输出文件名参数，使用默认文件名时可写作 `(djot-render-file "post.dj" nil options)`。
+
+**URL 的优先级**　回调只改写由目标地址派生的值。按照 [HTML-02](spec/clarifications.md#html-02-html-派生属性与用户属性唯一性)，
+显式小写 `href` 或 `src` 仍可覆盖它。沿用上例，`[指南](guide.dj){href=other}` 的目标为 `other`，
+写作 `{HREF=other}` 时则保留 `guide.html`。
+
+**处理不可信输入**　除 URL 外，回调返回的 HTML 字符串会直接写入输出。请在拼入正文或属性前按上下文转义。
+仅去掉原始 HTML 或改写派生 URL 无法保证最终页面安全，嵌入前仍需清洗。
+
 ## 事件流与增量解析说明
 
 ### 事件流约定
@@ -342,6 +380,7 @@ flowchart LR
 
 - 渲染器不会重复已消费的事件；若在容器内部交接，会照常补发待闭合的结束标签（如 `</p>`）。
 - 图片在起始事件即输出；若在图片说明内部交接，会跳过剩余 alt 文本。
+- 代码块和公式只在读到起始事件时调用扩展。若已拉取起始事件，再交给 HTML 渲染器时，剩余正文及结束标签按默认规则输出。
 - 已拉取过的脚注引用仍决定脚注编号和文末输出集合；若某脚注的最后一段已闭合，回链会落在独立段落中。因此中途交接的输出未必是整篇 HTML 的逐字节后缀。
 - 需要完整片段时，请传入全新游标或完整事件列表（截断的事件列表尾部不含解析器上下文）。
 - 将部分消费的游标传入 `djot-export-html` 会保留相同上下文；自动页面标题仅统计尚未读取起始事件的标题，可用 `:title` 显式指定。
@@ -436,7 +475,7 @@ python3 -B test/ci.py
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它发现 86 项 Python 单元测试（`test/` 顶层 50 项、`test/corpus/` 36 项），
 默认运行 84 项，另两项按需启用[真实 Lean 对照](docs/fv-mutations.md#可复现变异工具)。CI 还会
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 543 项 ERT，含 46 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
+源码和严格编译后的字节码各运行 552 项 ERT，含 46 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
 另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
@@ -483,10 +522,10 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 ## 后续计划
 
 当前进度与下一项任务见[第三轮开发清单（Roadmap 3）](docs/roadmap3.md)。前两轮已归档于 [roadmap.md](docs/roadmap.md) 与 [roadmap2.md](docs/roadmap2.md)。
-核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。M 阶段与[第五轮质量专项](docs/roadmap-special-gpt-5.md)已完成，下一项为 E1。
+核心解析器、增量缓存、自维护补漏规范和[四轮质量专项](docs/history/README.md#四轮质量专项)均已收尾，W 阶段已完成文档与测试资产整理。M 阶段与[第五轮质量专项](docs/roadmap-special-gpt-5.md)已完成。
 
 - **M 阶段（`djot-mode` 体验补完，已完成）**　M1～M10（导航与上下文提示、CAPF 补全与代码块 `major-mode-remap` 联动、行内/块级编辑辅助与缩进、管道表格编辑、代码块专用编辑缓冲 `C-c '`、原生章节与块级折叠、可选行内标记隐藏与自动展开、Org 风格章节导航/子树/结构模板/表格方向键/脚注工作流，以及本地图片内联预览与 `C-c C-x` 视图前缀）已全部收口。
-- **E 阶段（渲染扩展与实时预览）**：下一步推进渲染器扩展接口（E1，支持 `:symbol:`、数学公式、代码高亮与 raw 回调）及实时预览体系（E2～E4，排版对照、局部增量更新与交互刷新）。
+- **E 阶段（渲染扩展与实时预览）**　E1 提供[渲染回调](#自定义-html-输出)和[共用的事件消费逻辑](docs/architecture.md#共享事件消费)。E2～E4 将比较排版方案，再评估局部更新和交互刷新。
 - **F 阶段（远期候选）**　按需求考虑纯 Elisp LaTeX → MathML Core 可选模块（`math2ml`）。两阶段增量复用经 [F2 评估](docs/history/quality-audit-4/rebuild.md)后暂缓。
 
 ## 许可

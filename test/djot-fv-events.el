@@ -10,6 +10,7 @@
 ;;   lists, blockquote/div inside tight lists, headings, tables, nested
 ;;   images, multi-footnote backlinks and repeated references).
 ;; - Exhaustion of the cursor and automatic titles after handoff.
+;; - Fragment and page equivalence when all five extensions decline.
 ;; - Real batch refills, output flushes and footnote backlink placement.
 ;; - Read-only reusability of `djot-parse' event lists and shared payloads.
 ;; - Observer non-interference on full and mid-stream Pull consumption.
@@ -89,15 +90,17 @@ Nested descriptions contribute in order, never as separate tags."
             num (djot-fv--ev-attrs (nreverse anchor))
             (djot-fv--ev-attrs sup) num)))
 
-(defun djot-fv--ev-render-tail (events k)
+(defun djot-fv--ev-render-tail (events k &optional stream)
   "Model the remaining HTML after pulling K items of EVENTS.
 Recovers enclosing close-stack, tight-stack, image-depth and footnote
 numbers from the prefix EVENTS[0..K) without calling `djot--html-resume',
 skips any remaining alt-text of an already-opened image, and renders
-the unread tail starting from an empty output buffer."
+the unread tail starting from an empty output buffer.
+When given STREAM at the same cut, also verify its snapshot and tail."
   (let* ((events (vconcat events))
          (n (length events))
          (tight nil)
+         (openers nil)
          (closers nil)
          (images 0)
          (fn-nums (make-hash-table :test #'equal))
@@ -110,6 +113,8 @@ the unread tail starting from an empty output buffer."
              (meta (caddr ev)))
         (pcase tag
           ('start
+           (when (and (zerop images) (not (eq kind 'image)))
+             (push (cons kind meta) openers))
            (pcase kind
              ('heading (push (plist-get meta :level) closers))
              ('footnote-item (push (plist-get meta :num) closers))
@@ -125,6 +130,7 @@ the unread tail starting from an empty output buffer."
              ((or 'blockquote 'div) (push nil tight))
              ('image (setq images (1+ images)))))
           ('end
+           (when (zerop images) (pop openers))
            (pcase kind
              ((or 'heading 'footnote-item 'table-cell 'list) (pop closers))
              ((or 'list-item 'blockquote 'div) (pop tight))
@@ -141,6 +147,17 @@ the unread tail starting from an empty output buffer."
           (`(start image ,_) (setq images (1+ images)))
           ('(end image) (setq images (1- images)))))
       (setq i (1+ i)))
+    (when stream
+      (unless (and (equal (djot--stream-openers stream) openers)
+                   (equal (djot--stream-tight-stack stream) tight))
+        (djot-fv-fail "FV6 stream context at k=%d on %S" k events))
+      (let ((j i))
+        (while (< j n)
+          (unless (equal (djot--stream-next stream) (aref events j))
+            (djot-fv-fail "FV6 stream k=%d event %d on %S" k j events))
+          (cl-incf j)))
+      (when (djot--stream-next stream)
+        (djot-fv-fail "FV6 stream left events at k=%d on %S" k events)))
     ;; Phase 3: render remaining events EVENTS[i..n) from fresh empty output.
     (let ((out ""))
       (cl-labels
@@ -315,6 +332,24 @@ the unread tail starting from an empty output buffer."
 
 ;;;; Checks
 
+(defun djot-fv--ev-check-fallback (doc k expected)
+  "After K events of DOC, check nil callbacks against EXPECTED and a page."
+  (let ((opts '(:symbol-handler ignore :math-handler ignore
+                :code-highlighter ignore :raw-handler ignore
+                :url-handler ignore))
+        (fragment (djot-parser-create doc))
+        (page (djot-parser-create doc))
+        (plain (djot-parser-create doc)))
+    (dolist (p (list fragment page plain))
+      (dotimes (_ k) (djot-parser-next p)))
+    (unless (equal (djot-events-to-html fragment opts) expected)
+      (djot-fv-fail "FV6 fallback fragment at k=%d on %S" k doc))
+    (unless (equal (djot-export-html page opts) (djot-export-html plain))
+      (djot-fv-fail "FV6 fallback page at k=%d on %S" k doc))
+    (when (or (djot-parser-next fragment) (djot-parser-next page)
+              (djot-parser-next plain))
+      (djot-fv-fail "FV6 fallback left events at k=%d on %S" k doc))))
+
 (defun djot-fv--ev-check-handoff (docs)
   "Check every handoff point 0..N for each document in DOCS.
 Return (DOCS-COUNT HANDOFFS-COUNT)."
@@ -333,18 +368,22 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
         (dotimes (k (1+ n))
           (setq cuts (1+ cuts))
           (let ((p (djot-parser-create doc))
+                (other (djot-parser-create doc))
                 pulled)
             (dotimes (_ k)
+              (djot-parser-next other)
               (push (djot-parser-next p) pulled))
             (setq pulled (nreverse pulled))
             (unless (equal pulled (take k full))
               (djot-fv-fail "FV6 pulled prefix mismatch at k=%d on %S" k doc))
             (let ((got (djot-events-to-html p))
-                  (want (djot-fv--ev-render-tail full k)))
+                  (want (djot-fv--ev-render-tail
+                         full k (djot--stream-create other))))
               (unless (equal got want)
                 (djot-fv-fail
                  "FV6 handoff k=%d/%d mismatch on %S\nwant: %S\ngot:  %S"
                  k n doc want got))
+              (djot-fv--ev-check-fallback doc k want)
               (when (= k 0)
                 (unless (equal got full-html)
                   (djot-fv-fail
@@ -595,9 +634,9 @@ immediately follows an output flush, so its pending output must be empty."
                    (when (equal size budget) (cl-incf batches))
                    (funcall batch state size)))
                 ((symbol-function 'djot--push-link-open)
-                 (lambda (meta out)
+                 (lambda (meta out &optional url-fn)
                    (unless out (cl-incf marks))
-                   (funcall link meta out))))
+                   (funcall link meta out url-fn))))
         (should (equal (djot-render-html doc) expected)))
       (should (= marks blocks))
       (should (= batches blocks))
