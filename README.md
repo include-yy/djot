@@ -424,7 +424,7 @@ flowchart LR
 ## 运行测试与基准
 
 在包含 `1fab2fd` 与 `86b0e07` 的完整检出中，使用 Git、Python 3.10+ 和 Emacs 30.1+ 即可离线验证。
-从仓库根目录运行与 [GitHub Actions CI](.github/workflows/ci.yml)（Emacs 30.1 / 30.2）相同的入口。
+从仓库根目录运行与 [GitHub Actions CI](.github/workflows/ci.yml)（Emacs 30.1 / 30.2 / 31.1）相同的入口。
 
 ```sh
 python3 -B test/ci.py

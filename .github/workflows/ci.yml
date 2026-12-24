@@ -16,7 +16,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        emacs_version: ['30.1', '30.2']
+        emacs_version: ['30.1', '30.2', '31.1']
+        include:
+          # One entry also runs the extended FV checks.
+          - emacs_version: '31.1'
+            options: --full
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -30,7 +34,7 @@ jobs:
           version: ${{ matrix.emacs_version }}
 
       - name: Run offline checks on source and bytecode
-        run: python3 -B test/ci.py --expect-version "${{ matrix.emacs_version }}" --output scratch/ci
+        run: python3 -B test/ci.py --expect-version "${{ matrix.emacs_version }}" --output scratch/ci ${{ matrix.options }}
 
       - name: Save log and per-case report
         if: always()

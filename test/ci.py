@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,7 +25,39 @@ SUITES = ("djot", "djot-html", "djot-incremental", "djot-mode",
           "test/djot-fv-stack", "test/djot-fv-inline",
           "test/djot-fv-text", "test/djot-fv-index",
           "test/djot-fv-edits", "test/djot-fv-events",
-          "test/djot-fv-cost")
+          "test/djot-fv-cost", "test/djot-fv-model")
+
+# Arguments are Lisp files. Widths follow Emacs, which counts CJK as two columns.
+STYLE = """(progn
+  (require 'checkdoc)
+  (let* ((coding-system-for-read 'utf-8-unix)
+         (vc-handled-backends nil)      ; Do not run Git for every file.
+         (core '("djot.el" "djot-html.el" "djot-incremental.el" "djot-mode.el"))
+         (status 0)
+         (report (lambda (text start &rest _)
+                   (message "%s:%d: %s" (buffer-name) (line-number-at-pos start)
+                            text)
+                   (setq status 1)
+                   nil))
+         (checkdoc-create-error-function report))
+    (dolist (file command-line-args-left)
+      (with-current-buffer (find-file-noselect file)
+        (while (not (eobp))
+          (end-of-line)
+          (when (> (current-column) 80)
+            (funcall report "Wider than 80 columns" (point)))
+          (forward-line))
+        (when (member file core)
+          (checkdoc-current-buffer t))))
+    (kill-emacs status)))"""
+
+
+def full_checks():
+    """Find the extended FV check that each suite defines."""
+    for name in SUITES:
+        text = (ROOT / f"{name}.el").read_text(encoding="utf-8")
+        for match in re.finditer(r"^\(defun (djot-fv-\S+-check-full) ", text, re.M):
+            yield match[1]
 
 
 def lf_files(root):
@@ -44,6 +77,8 @@ def main():
     parser.add_argument("--emacs", help="Emacs executable, as in check.py")
     parser.add_argument("--expect-version", help="require this exact Emacs version")
     parser.add_argument("--output", type=Path, help="new directory for logs and report")
+    parser.add_argument("--full", action="store_true",
+                        help="also run the extended FV checks (about a minute)")
     args = parser.parse_args()
     dest = args.output
     if dest is None:
@@ -95,6 +130,9 @@ def main():
               (error "Expected Emacs %s, found %s" expected emacs-version))))"""]):
             return 1
 
+        lisp = sorted(path.relative_to(ROOT).as_posix() for path in lf_files(ROOT)
+                      if path.suffix == ".el")
+        run("Lisp style", [*emacs, "--eval", STYLE, *lisp])
         run("snapshot", [*python, "spec/snapshot.py"])
         run("links", [*python, "spec/links.py"])
         run("Documentation tests", [*python, "-m", "unittest", "discover", "-s", "test",
@@ -125,6 +163,10 @@ def main():
                "(setq byte-compile-warnings t byte-compile-error-on-warn t)",
                "-f", "batch-byte-compile", *files]):
             ert("elc")
+            if args.full:
+                loads = [arg for name in SUITES for arg in ("-l", f"./{name}.elc")]
+                for check_full in full_checks():
+                    run(check_full, [*emacs, *loads, "-f", check_full])
             sources = dest / "sources.json"
             sources.write_bytes(check.corpus_bytes())
             run("source paths", [*emacs, "-l", "./djot.elc", "-l", "./djot-html.elc",

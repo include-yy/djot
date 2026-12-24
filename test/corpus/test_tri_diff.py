@@ -2,10 +2,13 @@
 """Check inputs, voting and reductions without external renderers."""
 
 from argparse import Namespace
+from collections import Counter
 import unittest
 
 import check
+import compare_rev
 import tri_diff as tri
+import tri_enum
 
 
 def render(docs):
@@ -37,10 +40,52 @@ class ThreeWay(unittest.TestCase):
              "cae3dcb8ee86c876114316088969e7bc72b41ea2620b74e338dc83677132683f"),
         ]:
             args = Namespace(with_spec=spec, legacy_filters=legacy,
-                             s1_fuzz=fuzz, with_fuzz=None)
+                             s1_fuzz=fuzz, with_fuzz=None, enum=False)
             rows = tri.cases(args)
             self.assertEqual(len(rows), count)
             check.verify(check.compact(rows), digest, "ordered inputs")
+
+    def test_enumeration(self):
+        rows = list(tri_enum.generate())
+        self.assertEqual(Counter(family for family, _ in rows), {
+            "emph": 55986, "link": 55986, "dest": 37448, "attr": 111110,
+            "misc": 111110, "quote": 37448, "raw": 37448, "block": 72240,
+        })
+        check.verify(check.compact(rows),
+                     "e3e27017160e360b950f3a11f6888df5f1695032675cf5836224300c5ecd5077",
+                     "enumerated inputs")
+        docs = {doc for _, doc in rows}
+        # Each input once separated a mutant that the fixed tests missed.
+        for doc in ("- a\n```\n", "> a\n```\n", "``` =a\n", "`a`{=h0}",
+                    "a\t'a'", 'a{"a"}', "[a](\\\ta\n)",
+                    # Inputs fixed together with their rules.
+                    "c. a\nd. a\ne. a\n", "|a|\n|-|\n|:-|\n", "<a:>",
+                    "[a][]\n# *a*\n"):
+            self.assertIn(doc, docs)
+
+    def test_differences_from_js(self):
+        def row(doc, el, js, jd):
+            results = [("OK", html) for html in (el, js, jd)]
+            return dict(input=doc, bucket=tri.classify(*results), el=el, js=js, jd=jd)
+        rows = [row("long", '<ol start="0">\nb', "<ol>\nb", "<ol>\nb"),
+                row("ol", '<ol start="7">\nc', "<ol>\nc", "\n<ol>\nc"),
+                row("jd", "a", "a", "b"),
+                row("u", '<a href="1">', '<a href="2">', '<a href="1">'),
+                row("t", "a\n", "b\n", "a\n")]
+        self.assertEqual(
+            [(g["example"], g["change"], g["counts"]) for g in tri.by_change(rows)],
+            [("ol", """'<ol start="">' -> '<ol>'""",
+              {"B1_EL_ONLY": 1, "B2C_ALL_DIFFER": 1}),
+             ("t", "words only", {"B2B_EL_EQ_JD": 1}),
+             ("u", "values of href", {"B2B_EL_EQ_JD": 1})])
+
+    def test_revision_changes(self):
+        same, old = ("(a)", "1"), ("(b)", "2")
+        rows = compare_rev.changes(["ccc", "x", "bb"], [same, same, old],
+                                   [("(z)", "1"), same, ("(b)", "3")])
+        self.assertEqual([(r["input"], r["old_events"], r["new_events"],
+                           r["old_html"], r["new_html"]) for r in rows],
+                         [("bb", "(b)", "(b)", "2", "3"), ("ccc", "(a)", "(z)", "1", "1")])
 
     def test_buckets(self):
         a, b, c = (("OK", s) for s in ["a", "a\r", "a\n"])

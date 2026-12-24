@@ -35,7 +35,7 @@
 
 ## 按改动选择验证
 
-- **完整验收**　在含完整 Git 历史的检出中运行 `python -B test/ci.py`（涵盖快照、链接、资产清单、打包安装、Python 单测、冻结语料、双轨 ERT、编辑回放与 LF 检查）。注意 `ci.py` **不执行**核心模块 `checkdoc` 和 80 列检查，须另行核对。
+- **完整验收**　在含完整 Git 历史的检出中运行 `python -B test/ci.py`（涵盖快照、链接、资产清单、打包安装、Python 单测、冻结语料、双轨 ERT、编辑回放、核心模块 `checkdoc`、80 列与 LF 检查）。加 `--full` 另跑形式化验证的扩展检查，约一分钟。各项检查何时需要，见[何时跑什么](test/README.md#何时跑什么)。
 - **Lisp 代码**　按[验证命令](docs/architecture.md#验证修改)分别显式加载 `.el` 和 `.elc` 跑相关 ERT，并开启 `byte-compile-warnings t` 与 `byte-compile-error-on-warn t` 严格编译；避免读到旧字节码。测试环境优先在子进程内隔离，避免污染调用者的全局配置、环境变量与 GC 策略。
 - **语法、渲染与重构**　跑相关回归后，用 `python -B test/corpus/check.py` 检查工作区（`--baseline` 测历史版本 `1fab2fd`，不能验证当前改动）；纯重构另用 `python -B test/corpus/compare_rev.py HEAD` 核对输出等价（提交前用 `HEAD`，提交后改指重构前版本）。参考[测试总览](test/README.md)与[语料复现指南](test/corpus/README.md)。
 - **性能与复杂度**　增长斜率用 [bench-scaling.el](bench/bench-scaling.el)，长标签、宽表定位与分阶段重建用 [bench-research.el](bench/bench-research.el)（见[基准索引](bench/README.md#第四轮代表性负载)）。受控计时在同构建、同输入下多轮交替对照，局部设 64 MiB GC 阈值且核对计时窗口 0 GC，同时核对目标负载与普通文档；报告分配前先用已知分配校验 `memory-use-counts`，失效时标为不可测。
