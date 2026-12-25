@@ -1380,8 +1380,8 @@ reads their keys for removal from the paths table."
                                       (apply #'concat (make-list n "*}y"))))
                         (cons 'label-autolinks
                               (concat "[" (apply #'concat
-                                                 (make-list n "<s:a>"))
-                                      "](u)"))))
+                                                 (make-list n "<s "))
+                                      "<s:a>](u)"))))
       (let* ((name (car spec))
              (text (cdr spec))
              (len (length text))

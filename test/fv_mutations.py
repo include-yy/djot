@@ -1075,22 +1075,16 @@ MUTATIONS: tuple[Mutation, ...] = (
         stage="FV7",
         category="cost",
         file="djot.el",
-        symbol="djot--pair-autolink",
-        property="Autolink label-closer check stops at closing > instead of scanning to end",
-        summary="Search to end of string for ] instead of stopping at autolink >",
+        symbol="djot--match-autolink",
+        property="Failed autolink `<' stops locally instead of scanning ahead to later autolinks",
+        summary="Drop local `<' fallback from autolink match so failed `<' scans to next autolink",
         before=(
-            "               (pos (string-match-p \"[]>]\" str (1+ i))))\n"
-            "          (while (and (< pos limit) (not bare-close)\n"
-            "                      (not (djot--label-suffix-p str pos end)))\n"
-            "            (setq pos (string-match-p \"[]>]\" str (1+ pos))))\n"
-            "          (and (= pos limit) tail))))))"
+            "  (and (string-match djot--autolink-re str pos)\n"
+            "       (match-beginning 1)"
         ),
         after=(
-            "               (pos (or (string-match-p \"[]]\" str (1+ i)) limit)))\n"
-            "          (while (and (< pos limit) (not bare-close)\n"
-            "                      (not (djot--label-suffix-p str pos end)))\n"
-            "            (setq pos (or (string-match-p \"[]]\" str (1+ pos)) limit)))\n"
-            "          (and (>= pos limit) tail))))))"
+            "  (and (string-match (substring djot--autolink-re 0 -3) str pos)\n"
+            "       (= (match-beginning 0) pos)"
         ),
         suites=("test/djot-fv-cost.el",),
         selector="^djot-fv-cost-inline-work$",

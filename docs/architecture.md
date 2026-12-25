@@ -314,9 +314,8 @@ Pass 1 关闭容器时回写开头 IR 的 `end` 与 `end-idx`。列表紧密度�
   见[双重降级反例](formal-verification.md#为什么退栈要先检查头槽)。
   `[a]b](x)` 则允许后面的 `]` 接上后缀。`[x_y](x_` 虽然没有完整目标，`](` 仍会截断标签内部的配对。
   `][` 会暂存标签末尾，引用名中若有定界符先闭合到外层，暂存的标签也会失效。
-- `djot--pair-autolink` 只在当前 `>` 之前检查能关闭外层标签的 `]`。普通标签还需后缀，
-  脚注和引用键遇到裸 `]` 就能闭合。若找到这样的 `]`，配对从 `<` 后继续，保留中间的标记。
-  例如 `[<s:*a*]x](u)>` 的第二个 `]` 关闭标签，`*a*` 仍表示粗体。
+- 自动链接 `<...>` 与反引号代码、符号一样在配对扫描阶段整体跳过，其内部的 `]`、`)`
+  与定界符不参与外层标签、链接目标或强调配对；未构成自动链接的 `<` 由局部回退立即放行。
 - `[a *word*][]` 必须拿到子事件才能确定引用名 `a word`。`djot--finish-reference`
   将结果写回预留节点。`deferred` 的结构是 `(CELL . ATTRS)`，`CELL` 指向逆序事件链表中
   为开头预留的那个节点。补写时只替换这个节点的 `car`，不改变其他事件。
@@ -746,7 +745,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 表前存在属性行时，局部更新范围不含属性，仍要从块首重新读取路径。仅预览、先消费重绘区间、
 查询其他块或在 EOF 查询时不提前构造表格路径。
-参见[中断与重试回归](../test/djot-tests.el#L6414)、[表格编辑测量](history/editing/table-edit.md)
+参见[中断与重试回归](../test/djot-tests.el#L6419)、[表格编辑测量](history/editing/table-edit.md)
 和[重复展开复核](history/quality-audit-4/hotspots.md)。
 
 ### 全局引用依赖
@@ -1153,7 +1152,7 @@ emacs -Q --batch -L . -l ./djot.elc -l ./bench/bench-scaling.elc -f djot-bench-s
 出现 GC 就中止该次测试。分配量和函数调用次数在计时之外采集。先看输入字节数、
 倍增比和分配量，再判断是哪条路径重复扫描。`mixed-spans` 检查交替标记，
 `delayed-label` 检查连续右方括号，`quoted-pairs` 和 `crossing-pairs` 检查作用域交叉。
-`label-autolinks` 把多个 `<s:a>` 放在同一标签内，检查是否反复搜索到段尾的 `]`。
+`label-autolinks` 把多个 `<` 或 `<s:a>` 放在同一标签内，检查失败候选是否在当前 `<` 停止而不向后重扫。
 `nested-deletes` 与 `nested-links` 检查退栈时的普通文本扫描，`nested-urls` 检查嵌套链接中的复杂目标解码。
 `nested-simple` 检查分散开头，`unclosed-code` 检查多层未完成图片与反引号交叉。
 [配对索引测量](history/parser/inline-pairs.md)同时列出 cons、向量槽位和字符串字符分配量。
@@ -1365,7 +1364,7 @@ flowchart TD
   以指定终点的右方括号为界。提前遇到转义括号或没有确定的闭括号时，回到有界循环检查。
   无需折叠时复用候选键，确需折叠时可能多分配一份临时切片。
   见[长标签复核](history/quality-audit-4/hotspots.md#复核后修正长标签区间)
-  和[混排回归](../test/djot-tests.el#L6454)。
+  和[混排回归](../test/djot-tests.el#L6459)。
 - 对普通字符串形式的完整标签，先用未指定起点的 `string-search` 搜索 ASCII 空白。
   搜索未命中时无需换算字符下标，普通单空格也无需逐字重写。
 - URL 的冒号由 `djot--autolink-re` 的第二个捕获组标记。显式引用键与纯文字隐式标签

@@ -3779,27 +3779,6 @@ Return the updated scan position AFTER."
         (aset heads key frame))))
     after))
 
-(defun djot--pair-autolink (st str i end)
-  "Return the position past an autolink at I in STR before END, or nil.
-If a bracket in the target can close an outer label in ST, resume
-pairing just after the opening angle bracket."
-  (when (djot--match-autolink str i end)
-    (let ((tail (match-end 0))
-          (open (and (djot--pidx-brackets st)
-                     (aref (djot--pidx-heads st) (djot--bracket-slot)))))
-      (if (not open)
-          tail
-        ;; Only notes and reference keys can close without a suffix.
-        ;; The matched > stops each search within this autolink.
-        (let* ((bare-close (or (djot--opener-extra open)
-                               (eq (aref str (1+ (djot--opener-pos open))) ?^)))
-               (limit (1- tail))
-               (pos (string-match-p "[]>]" str (1+ i))))
-          (while (and (< pos limit) (not bare-close)
-                      (not (djot--label-suffix-p str pos end)))
-            (setq pos (string-match-p "[]>]" str (1+ pos))))
-          (and (= pos limit) tail))))))
-
 (defun djot--inline-pairs (str start end)
   "Index competing openers in STR from START to END.
 All child slices share one table keyed by character position.
@@ -3833,7 +3812,9 @@ AFTER is the first position past the destination or attribute groups."
         (pcase c
           (?\\ (setq after (+ i 2)))
           (?` (setq after (djot--pair-code-end str i end start)))
-          (?< (setq after (or (djot--pair-autolink st str i end) after)))
+          (?<
+           (when (djot--match-autolink str i end)
+             (setq after (match-end 0))))
           (?:
            (when-let* ((close (djot--symbol-close str i end)))
              (setq after (1+ close))))

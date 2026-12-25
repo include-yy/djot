@@ -1164,9 +1164,12 @@
                   "<p><strong>see &lt;em&gt;i&lt;n&lt;/em&gt; "
                   "<a href=\"https://example.net/a*b\">"
                   "https://example.net/a*b</a> end</strong></p>\n")))
-  ;; A closing angle bracket outside the link label cannot complete an autolink.
+  ;; An autolink is an atomic literal token; inner brackets do not close `[`.
   (should (equal (djot-render-html "[<https://example.net](u)>")
-                 "<p><a href=\"u\">&lt;https://example.net</a>&gt;</p>\n")))
+                 (concat "<p>[<a href=\"https://example.net](u)\">"
+                         "https://example.net](u)</a></p>\n")))
+  (should (equal (djot-render-html "[<https://example.net](u)")
+                 "<p><a href=\"u\">&lt;https://example.net</a></p>\n")))
 
 (ert-deftest djot-test-plain-paragraph-prefix ()
   "Keep line boundaries and whitespace when reusing plain paragraph lines."
@@ -5660,14 +5663,16 @@ and complete source path, allowing for the shift of the suffix."
                  "<p><em class=\"a\">foo</em>{_x=y}</p>\n"))
   (let ((html (djot-render-html "[^a]{.x}{ _k=v}\n\n[^a]: note\n")))
     (should (string-search "class=\"x\" _k=\"v\"" html)))
-  ;; Autolink lookahead checks later `]' and footnote/ref-key brackets.
+  ;; Complete autolinks take precedence over outer unclosed brackets.
   (should (equal (djot-render-html "[<https://a.com/x]y](u)>\n")
-                 "<p><a href=\"u\">&lt;https://a.com/x]y</a>&gt;</p>\n"))
-  (let ((html (djot-render-html "[^a<https://b.com/]x>\n")))
-    (should (string-search "role=\"doc-noteref\"" html))
-    (should (string-search "</a>x&gt;</p>" html)))
+                 (concat "<p>[<a href=\"https://a.com/x]y](u)\">"
+                         "https://a.com/x]y](u)</a></p>\n")))
+  (should (equal (djot-render-html "[^a<https://b.com/]x>\n")
+                 (concat "<p>[^a<a href=\"https://b.com/]x\">"
+                         "https://b.com/]x</a></p>\n")))
   (should (equal (djot-render-html "[a][<https://b.com/]x>\n")
-                 "<p><a>a</a>x&gt;</p>\n"))
+                 (concat "<p>[a][<a href=\"https://b.com/]x\">"
+                         "https://b.com/]x</a></p>\n")))
   ;; `djot--events-plain-text' preserves paired quotes and symbols.
   (should (string-search "<title>\u201cHello\u201d</title>"
                          (djot-export-html (djot-parse "# [\"Hello\"][]\n"))))
@@ -6493,13 +6498,17 @@ and complete source path, allowing for the shift of the suffix."
           (should (equal (djot--normalize-ref src 2 limit) key)))))))
 
 (ert-deftest djot-test-autolink-label-boundaries ()
-  "Keep markup visible only when a bracket can close the outer label."
-  ;; The second ] closes the label.  Pair the strong markers before it.
+  "Treat complete autolinks as atomic tokens inside or after open brackets."
   (should (equal (djot-render-html "[<s:*a*]x](u)>")
-                 "<p><a href=\"u\">&lt;s:<strong>a</strong>]x</a>&gt;</p>\n"))
-  ;; A bare ] cannot close this label.  The autolink hides the inner *.
+                 "<p>[<a href=\"s:*a*]x](u)\">s:*a*]x](u)</a></p>\n"))
   (should (equal (djot-render-html "*[<s:a*]x>")
-                 "<p>*[<a href=\"s:a*]x\">s:a*]x</a></p>\n")))
+                 "<p>*[<a href=\"s:a*]x\">s:a*]x</a></p>\n"))
+  (should (equal (djot-render-html "*[<s:a*]{!}>")
+                 "<p>*[<a href=\"s:a*]{!}\">s:a*]{!}</a></p>\n"))
+  (should (equal (djot-render-html "*[^<s:[a*]b>")
+                 "<p>*[^<a href=\"s:[a*]b\">s:[a*]b</a></p>\n"))
+  (should (equal (djot-render-html "[x](<s:a)b>")
+                 "<p>[x](<a href=\"s:a)b\">s:a)b</a></p>\n")))
 
 (ert-deftest djot-test-inline-resume-after-closers ()
   "Resume at the next trigger even across nested slices and a prefix."

@@ -56,6 +56,24 @@
 <p>&lt;10:30&gt;</p>
 ```
 
+```
+[<https://example.net](u)>
+.
+<p>[<a href="https://example.net](u)">https://example.net](u)</a></p>
+```
+
+```
+*[<s:a*]{!}>
+.
+<p>*[<a href="s:a*]{!}">s:a*]{!}</a></p>
+```
+
+```
+*[^<s:[a*]b>
+.
+<p>*[^<a href="s:[a*]b">s:[a*]b</a></p>
+```
+
 ## INLINE-02
 
 ```
