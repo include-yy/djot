@@ -5292,4 +5292,132 @@
         (should-not djot--pending-footnote-defs)
         (should (string-search "[^2]" (buffer-string)))))))
 
+(ert-deftest djot-mode-test-autolink-clone-and-command-edges ()
+  "Verify autolink overrides, cloned indirect cleanup, and command guards."
+  ;; 1. Autolink `{href=...}' overrides and unresolved ref `{href/src=...}'.
+  (with-temp-buffer
+    (insert "<https://a.test>{href=\"#Sec\"}\n"
+            "<a@b.test>{%c%}{href=\"https://b.test\"}\n"
+            "<https://c.test>{HREF=\"#Sec\"}\n"
+            "<https://d.test>{href=\"\"}\n"
+            "[u][missing]{href=\"b.dj\"}\n"
+            "![i][missing]{src=\"b.png\"}\n\n"
+            "# Sec\n")
+    (djot-mode)
+    (let ((sec-pos (save-excursion
+                     (goto-char 1) (search-forward "# Sec")
+                     (match-beginning 0))))
+      (goto-char 3)
+      (should (equal (djot--link-at-point) sec-pos))
+      (should (equal (djot--eldoc-function) "#Sec -> # Sec"))
+      (should (equal (substring-no-properties
+                      (xref-backend-identifier-at-point 'djot))
+                     "#Sec"))
+      (should (equal (djot--xref-references "#Sec") '(1)))
+      (should-not (djot--xref-references "https://a.test"))
+      (goto-char 1) (search-forward "a@b.test")
+      (should (equal (djot--link-at-point) "https://b.test"))
+      (should (equal (djot--eldoc-function) "Link: https://b.test"))
+      (should (equal (djot--xref-references "https://b.test") '(31)))
+      (goto-char 1) (search-forward "c.test")
+      (should (equal (djot--link-at-point) "https://c.test"))
+      (goto-char 1) (search-forward "d.test")
+      (should-not (djot--link-at-point))
+      (should-not (djot--eldoc-function))
+      (should-not (xref-backend-identifier-at-point 'djot))
+      (goto-char 1) (search-forward "[u]") (backward-char 1)
+      (should (equal (djot--link-at-point) "b.dj"))
+      (goto-char 1) (search-forward "![i]") (backward-char 1)
+      (should (equal (djot--link-at-point) "b.png"))))
+  (with-temp-buffer
+    (insert "<https://a.test>{href=\"#missing\"}\n")
+    (djot-mode)
+    (should (equal (djot--lint-collect)
+                   '((1 34 "Unknown document anchor #missing")))))
+  ;; 2. `fill-paragraph' inside inline markup of a top-level attributed block.
+  (with-temp-buffer
+    (insert "{.note}\n"
+            "This is a *very long attributed paragraph* that exceeds column.\n")
+    (djot-mode)
+    (setq fill-column 40)
+    (goto-char 22)
+    (fill-paragraph)
+    (should (string-prefix-p "{.note}\nThis is a *very long" (buffer-string))))
+  ;; 3. Killing a cloned indirect buffer keeps base sessions, markup & timers.
+  (let ((base (generate-new-buffer " *djot-clone-base*"))
+        ind edit-buf)
+    (unwind-protect
+        (progn
+          (with-current-buffer base
+            (insert "# H\n\n*bold*\n\n```elisp\n(+ 1 2)\n```\n")
+            (djot-mode)
+            (djot-toggle-markup-hiding 1)
+            (font-lock-ensure)
+            (goto-char (1+ (string-search "(+ 1 2)" (buffer-string))))
+            (djot-edit-code-block))
+          (with-current-buffer base
+            (setq edit-buf
+                  (djot--src-session-edit-buf (car djot--src-edit-sessions))
+                  djot--inline-images-active t
+                  djot--image-refresh-timer
+                  (run-with-idle-timer 30 nil #'ignore)))
+          (setq ind (make-indirect-buffer base " *djot-clone-ind*" t))
+          (kill-buffer ind)
+          (with-current-buffer base
+            (should (= (length djot--src-edit-sessions) 1))
+            (should (eq (get-text-property 6 'invisible) 'djot-markup))
+            (should (memq djot--image-refresh-timer timer-idle-list)))
+          (with-current-buffer edit-buf
+            (goto-char (point-max))
+            (insert "3\n")
+            (djot-src-edit-save))
+          (with-current-buffer base
+            (should (string-search "(+ 1 2)\n3\n" (buffer-string)))))
+      (when (buffer-live-p edit-buf) (kill-buffer edit-buf))
+      (when (buffer-live-p ind) (kill-buffer ind))
+      (when (buffer-live-p base)
+        (with-current-buffer base
+          (when (timerp djot--image-refresh-timer)
+            (cancel-timer djot--image-refresh-timer)))
+        (kill-buffer base))))
+  ;; 4. Narrowed `djot-meta-return', read-only fold safety, nested list M-RET.
+  (with-temp-buffer
+    (insert "{.cls}\n# Heading\n\nBody\n")
+    (djot-mode)
+    (narrow-to-region 1 6)
+    (goto-char 2)
+    (should-error (djot-meta-return) :type 'user-error)
+    (widen)
+    (should (equal (buffer-string) "{.cls}\n# Heading\n\nBody\n"))
+    (goto-char 9)
+    (djot-cycle)
+    (should (djot--fold-overlays-in (point-min) (point-max)))
+    (let ((buffer-read-only t))
+      (should-error (djot-meta-return) :type 'buffer-read-only)
+      (should-error (djot-insert-heading-respect-content)
+                    :type 'buffer-read-only))
+    (should (djot--fold-overlays-in (point-min) (point-max))))
+  (with-temp-buffer
+    (insert "1. - a\n")
+    (djot-mode)
+    (goto-char 6)
+    (djot-meta-return)
+    (should (equal (buffer-string) "1. - a\n   - \n")))
+  ;; 5. Footnote whitespace normalization, bracket validation & list renumber.
+  (with-temp-buffer
+    (insert "Body.\n\n[^a b]: original\n")
+    (djot-mode)
+    (goto-char 5)
+    (djot-insert-footnote "a  b")
+    (should (equal (buffer-string) "Body[^a  b].\n\n[^a b]: original\n"))
+    (dolist (bad '("a[b" "a]b" "a\\" "   "))
+      (should-error (djot-insert-footnote bad) :type 'user-error)))
+  (with-temp-buffer
+    (insert "3. a\n4. b\n")
+    (djot-mode)
+    (goto-char 1)
+    (should-error (djot-renumber-list -1) :type 'user-error)
+    (djot-renumber-list 0)
+    (should (equal (buffer-string) "0. a\n1. b\n"))))
+
 ;;; djot-mode-tests.el ends here

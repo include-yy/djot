@@ -2219,25 +2219,26 @@ Narrowed text is an independent document."
   "Call FN with `(BASE DATA)' for source blocks overlapping BEG..END.
 When WIDEN is non-nil, query the widened buffer; otherwise respect the
 current narrowing and refresh the incremental cache when active."
-  (save-match-data
-    (let ((case-fold-search nil))
-      (if (and djot-incremental-mode (or widen (not (buffer-narrowed-p))))
-          (save-restriction
-            (when widen (widen))
-            (djot--edit-refresh)
-            (djot--map-source-blocks beg end fn))
-        (let ((source (current-buffer))
-              (offset (if widen 0 (1- (point-min)))))
-          (save-restriction
-            (when widen (widen))
-            (with-temp-buffer
-              (insert-buffer-substring-no-properties source)
-              (djot--edit-rebuild)
-              (djot--map-source-blocks
-               (- beg offset) (- end offset)
-               (lambda (base data)
-                 (with-current-buffer source
-                   (funcall fn (+ base offset) data)))))))))))
+  (save-excursion
+    (save-match-data
+      (let ((case-fold-search nil))
+        (if (and djot-incremental-mode (or widen (not (buffer-narrowed-p))))
+            (save-restriction
+              (when widen (widen))
+              (djot--edit-refresh)
+              (djot--map-source-blocks beg end fn))
+          (let ((source (current-buffer))
+                (offset (if widen 0 (1- (point-min)))))
+            (save-restriction
+              (when widen (widen))
+              (with-temp-buffer
+                (insert-buffer-substring-no-properties source)
+                (djot--edit-rebuild)
+                (djot--map-source-blocks
+                 (- beg offset) (- end offset)
+                 (lambda (base data)
+                   (with-current-buffer source
+                     (funcall fn (+ base offset) data))))))))))))
 
 ;;;; Document headings
 
