@@ -457,7 +457,7 @@ HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条�
   [两个自动加载声明](../djot-mode.el#L6236-L6237)让 `C-c C-v` 和 `C-c C-e` 首次调用时再加载渲染器。
 - **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1340-L1351)与[缓冲区导出](../djot-html.el#L1510-L1513)
   仅在[启用缓存且未缩窄](../djot-html.el#L1254-L1256)时读取
-  [`djot-buffer-events`](../djot-incremental.el#L2148) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
+  [`djot-buffer-events`](../djot-incremental.el#L2162) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
   选区独立解析，字符串与文件入口无需编辑模块。渲染器不读取增量索引，也不消费 Font Lock 重绘范围。
 
 安装包由 `package.el` 根据各模块的 `;;;###autoload` 生成入口与文件关联。
@@ -487,7 +487,7 @@ HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条�
 撤回实验时直接使用主模式的匹配函数。个人配置里的私有调用失效时，单点操作可退回公开路径，
 章节跳转可交给 Imenu。公开路径不提供全文枚举或跨编辑跟踪。
 
-[章节读取](../djot-incremental.el#L2271)由 `djot--headings` 返回按源码顺序排列的
+[章节读取](../djot-incremental.el#L2285)由 `djot--headings` 返回按源码顺序排列的
 `(级别 绝对位置 标题源码)`（传 `t` 时附排他块末位置）。这与 `djot--emit-heading-ir` 只为顶层标题开启章节的规则一致。
 引用、列表、div、脚注内部的标题可以通过源码路径访问，不参与文档章节分组。
 启用增量缓存且未缩窄时，首次刷新后由 `djot--edit-headings` 扫描顶层块、只对标题还原延迟偏移并缓存于
@@ -514,7 +514,7 @@ HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条�
 链接的结尾含目标和附属属性。顶层块的完整范围由原有索引提供，保留附属属性行和末尾换行，
 其标记边界单独保存。返回时才加上当前块起点，并为调用者新建列表和标记区间。
 
-1. 一般路径由 `djot--source-index` 调用 [djot--source-collect](../djot-incremental.el#L1238)。
+1. 一般路径由 `djot--source-index` 调用 [djot--source-collect](../djot-incremental.el#L1218)。
    它用 `djot--make-observer` 创建观察者（`on-block` 与 `on-inline`），再由
    `djot--source-emit` 对当前块切片调用 `djot--make-parser` 与 `djot--emit-ir-range`。
    块级范围直接来自 Pass 1 块 IR 的原生字符偏移；行内逻辑偏移通过 `djot--slice-map-create`、
@@ -648,7 +648,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 对后接空行或文件尾的单行顶层标题，`djot--edit-range` 可以登记 `heading` 可编辑范围，
 从标题行首开始，不含前置属性。
-[djot--edit-heading-match-line](../djot-incremental.el#L1138) 检查缩进、级数与单行边界。
+[djot--edit-heading-match-line](../djot-incremental.el#L1118) 检查缩进、级数与单行边界。
 只有紧邻 LF 的 CR 属于行尾，文件末尾单独的 CR 留在标题文本中。
 `djot--edit-reparse-heading` 保留原有 `(end section)` 前缀，仍需核对脚注首次引用顺序。
 `djot--edit-provisional-damage`
@@ -656,9 +656,9 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 - **自动 ID**　显式 ID 无需随标题改名。自动 ID 必须来自未加后缀的非空词干，改名时还要确认
   新 ID 可用，旧 ID 没有重名依赖。`a-1` 自身计数为 1 时，生成第二个 `a` 仍可能跳过它。
-  [检查词干计数](../djot-incremental.el#L1531)时，若旧 ID 形如 `a-N` 且 `a` 的计数已推进，
+  [检查词干计数](../djot-incremental.el#L1463)时，若旧 ID 形如 `a-N` 且 `a` 的计数已推进，
   就回退重建。`s-N` 还要看空词干计数。只在整批验证成功后替换 `used-ids` 和事件。
-- **隐式别名**　单段和跨段变更都先由 [djot--edit-track-refs](../djot-incremental.el#L1032)
+- **隐式别名**　单段和跨段变更都先由 [djot--edit-track-refs](../djot-incremental.el#L1012)
   搜索改动文本及左右各一个字符。删去两段间的空行也能拼出 `][`。
   `refs` 从 `nil` 变为 `t` 后，改标题会触发重建。若标题先局部更新，发布时将 `nil` 标为
   `stale-links`，表示旧别名表暂不影响现有事件。此时出现 `][`，单段重读和跨段重分都不能
@@ -745,9 +745,9 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 脚注首次引用顺序须与原事件组一致。
 
 当编辑后的第一次查询直接索取这张表的源码路径，且更新范围从块首开始时，
-[djot--edit-refresh-ranges](../djot-incremental.el#L1970) 把路径请求传给局部读表函数，
+[djot--edit-refresh-ranges](../djot-incremental.el#L1932) 把路径请求传给局部读表函数，
 在私有解析上下文挂载源码观察者。一次展开同时得到事件和源码行，题注排序、坐标转换与
-父序号仍由 `djot--source-collect` 统一处理。重读期间只修改私有的 `(block . data)`，
+父序号仍由 `djot--source-collect` 统一处理。重读期间直接返回 `(events . data)` 而不修改缓存，
 整批通过后才把结果存入 `paths`。中断或任何范围失败都不会发布这份路径。
 
 表前存在属性行时，局部更新范围不含属性，仍要从块首重新读取路径。仅预览、先消费重绘区间、

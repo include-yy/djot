@@ -376,7 +376,7 @@ because a different dirty range forced a rebuild."
           (lambda (&rest args)
             (prog1 (apply publish args)
               (when (eq target (current-buffer))
-                (dolist (replacement (nth 3 args))
+                (dolist (replacement (nth 1 args))
                   (let ((rule (djot--range-rule (car replacement))))
                     (cl-incf (gethash (djot--rule-kind rule) stats 0)))))))))
       (djot-fv--edits-history case 'step stats))))

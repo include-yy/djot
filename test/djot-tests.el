@@ -3489,7 +3489,7 @@
                (size (- (aref key 1) (aref key 0))))
           (goto-char (aref key 0))
           (djot-source-path-at-point)
-          (let ((data (if (djot--block-has-items-p key)
+          (let ((data (if (djot--block-items key)
                           (djot-test--check-item-paths (djot-block-at-point))
                         (gethash key (djot-t--paths)))))
             (unless (car data) (error "No source root for %S" key))

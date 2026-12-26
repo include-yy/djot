@@ -247,7 +247,7 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 由
   30.1 和 32.0.50 分别核对源码与字节码下的独立加载、阅读示例、三档切片基准及 38 项定向 ERT。
 
 - [x] **标题匹配与游标上下文（2026-12-23，`codex/quality-audit-5-neon`）**
-  [`djot--heading-match`](../djot-incremental.el#L1130) 移入增量模块，主模式升降级只查询
+  [`djot--heading-match`](../djot-incremental.el#L1110) 移入增量模块，主模式升降级只查询
   [标题边界](../djot.el#L657)。游标调用方直接用 `djot-parser--ctx`，移除 `djot--parser-ctx`。
   核心保留观察者构造和切片末端映射。相对 `8d35d71`，`djot.el` 从 4,662 行减至 4,648 行。
   Emacs 30.1 本地离线 CI 通过，源码和字节码各 454 项 ERT，14,500 份语料零新增回退。

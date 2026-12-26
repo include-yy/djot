@@ -133,10 +133,6 @@ current snapshot, cleared alongside RESULT on edits."
   owner tick context blocks index chunks tail result paths
   dirty pending span damage refs headings)
 
-(defsubst djot--block-has-items-p (block)
-  "Return non-nil when top-level BLOCK carries a per-item index."
-  (djot--block-items block))
-
 (defvar-local djot--edit-cache nil
   "Active `djot--cache' for this buffer, or nil until first build.")
 
@@ -144,10 +140,6 @@ current snapshot, cleared alongside RESULT on edits."
   "Return the buffer's cache when owned by the current buffer."
   (let ((c djot--edit-cache))
     (and c (eq (djot--cache-owner c) (current-buffer)) c)))
-
-(defun djot--edit-clear ()
-  "Release the current buffer's ranges and cached events."
-  (setq djot--edit-cache nil))
 
 ;;;; Line boundaries and deferred-offset interval index
 ;; Note: `djot--buf-*' helpers move point; callers save excursion.
@@ -179,12 +171,6 @@ current snapshot, cleared alongside RESULT on edits."
   "Return END plus 1 if an LF immediately follows END, else END."
   (if (eq (char-after end) ?\n) (1+ end) end))
 
-(defsubst djot--edit-clean-ctx-p (pctx)
-  "Return non-nil if local parse context PCTX has no global entries."
-  (and (zerop (hash-table-count (djot--ctx-links pctx)))
-       (zerop (hash-table-count (djot--ctx-footnotes pctx)))
-       (zerop (hash-table-count (djot--ctx-used-ids pctx)))))
-
 (defsubst djot--buf-line-beg (pos)
   "Return the line-start buffer position containing POS."
   (goto-char pos)
@@ -199,35 +185,6 @@ current snapshot, cleared alongside RESULT on edits."
 (defsubst djot--buf-ir-line-after (beg end)
   "Return buffer position after the line ending 0-based range [BEG, END)."
   (djot--buf-line-after (1+ (max beg (1- end)))))
-
-(defsubst djot--buf-blank-at-p (pos)
-  "Return non-nil if the line starting at POS in the current buffer is blank."
-  (goto-char pos)
-  (skip-chars-forward " \t")
-  (or (eolp)
-      (and (eq (char-after) ?\r) (= (1+ (point)) (line-end-position)))))
-
-(defun djot--buf-all-indented-p (beg end)
-  "Return non-nil if all lines in BEG..END begin with horizontal space."
-  (goto-char beg)
-  (let ((ok t))
-    (while (and ok (< (point) end))
-      (if (djot--hspace-p (char-after))
-          (forward-line 1)
-        (setq ok nil)))
-    ok))
-
-(defun djot--buf-quote-lines-p (beg end)
-  "Return non-nil if all lines in BEG..END start with `> ' or equal `>'."
-  (goto-char beg)
-  (let ((ok t))
-    (while (and ok (< (point) end))
-      (let ((eol (djot--buf-trim-cr (point) (line-end-position))))
-        (if (and (eq (char-after) ?>)
-                 (or (= (1+ (point)) eol) (eq (char-after (1+ (point))) ?\s)))
-            (forward-line 1)
-          (setq ok nil))))
-    ok))
 
 (defun djot--edit-locate (index key &optional by-slot)
   "Return (SLOT . SHIFT) for KEY in INDEX, or nil if past the last entry.
@@ -347,12 +304,11 @@ A discarded attribute can reserve a heading ID without emitting a block."
          (explicit-id (djot--heading-meta-explicit-id hm))
          (sec-id (or explicit-id (djot--heading-meta-id hm)))
          (unique (or explicit-id
-                     (and ctx
-                          (let ((base (djot--slug-base
-                                       (djot--heading-plain-text
-                                        (djot--heading-meta-text hm) ctx))))
-                            (and (not (string-empty-p base))
-                                 (equal sec-id base)))))))
+                     (let ((base (djot--slug-base
+                                  (djot--heading-plain-text
+                                   (djot--heading-meta-text hm) ctx))))
+                       (and (not (string-empty-p base))
+                            (equal sec-id base))))))
     (when unique
       (goto-char body-beg)
       (skip-chars-forward " \t" blk-end)
@@ -373,12 +329,17 @@ A discarded attribute can reserve a heading ID without emitting a block."
             (djot--make-rule
              'code nil (djot--code-fence-match fence-line))))))
 
-(defun djot--edit-range (ir blk-beg blk-end chunk opener previous
-                            &optional ctx)
+(defsubst djot--buf-blank-at-p (pos)
+  "Return non-nil if the line starting at POS in the current buffer is blank."
+  (goto-char pos)
+  (skip-chars-forward " \t")
+  (or (eolp)
+      (and (eq (char-after) ?\r) (= (1+ (point)) (line-end-position)))))
+
+(defun djot--edit-range (ir blk-beg blk-end chunk opener previous ctx)
   "Index top-level IR at BLK-BEG..BLK-END in buffer with event CHUNK.
 OPENER is the first event in CHUNK.  PREVIOUS is the previous editable
-range, if any.
-CTX provides heading plain-text resolution for unique auto-IDs."
+range, if any.  CTX resolves heading plain text for unique auto-IDs."
   (let* ((kind (djot--ir-kind ir))
          (body-beg (djot--buf-line-beg (1+ (djot--ir-beg ir))))
          (finish blk-end)
@@ -502,6 +463,16 @@ to CHUNKS-REV from CHUNK-COUNT and accumulate ranges into RANGES."
   (djot--make-char-table nil '(?\{ ?\[ ?- ?* ?# ?` ?~ ?: ?> ?| ?^))
   "Leading characters that rule out local edits to a container paragraph.")
 
+(defun djot--buf-all-indented-p (beg end)
+  "Return non-nil if all lines in BEG..END begin with horizontal space."
+  (goto-char beg)
+  (let ((ok t))
+    (while (and ok (< (point) end))
+      (if (djot--hspace-p (char-after))
+          (forward-line 1)
+        (setq ok nil)))
+    ok))
+
 (defun djot--edit-def-item-ranges (ir-blocks start limit slot anchor)
   "Collect editable paragraph ranges for definition IR-BLOCKS[START..LIMIT).
 Records item SLOT while advancing event ANCHOR.  Return nil if the item
@@ -573,7 +544,8 @@ relative to the public outer BLOCK, or nil when unsupported."
         (when parts (cons parts items))))))
 
 (defun djot--edit-quote-parts (ir-blocks idx limit anchor)
-  "Collect `(ANCHOR PARTS ITEMS)' for a blockquote in IR-BLOCKS[IDX..LIMIT)."
+  "Collect `(PARTS . nil)' for a blockquote in IR-BLOCKS[IDX..LIMIT).
+ANCHOR starts at the blockquote opener event cell."
   (let (parts)
     (while (< idx limit)
       (let ((pir (aref ir-blocks idx)))
@@ -593,14 +565,16 @@ relative to the public outer BLOCK, or nil when unsupported."
                  (djot--make-rule 'quote) nil)
                 parts)
           (setq anchor last idx (1+ idx)))))
-    (list anchor parts nil)))
+    (when (and parts (null (cddr anchor))
+               (equal (cadr anchor) '(end blockquote)))
+      (cons parts nil))))
 
-(defun djot--edit-list-item-parts (ir-blocks idx eidx anchor slot marker
-                                             parts)
-  "Append paragraph ranges for list item IR-BLOCKS[IDX..EIDX) onto PARTS.
-Use ANCHOR, SLOT and MARKER; return `(ANCHOR . PARTS)' or throw."
+(defun djot--edit-list-item-parts (ir-blocks idx eidx anchor slot marker)
+  "Collect paragraph ranges for list item IR-BLOCKS[IDX..EIDX).
+Use ANCHOR, SLOT and MARKER; return `(ANCHOR . ITEM-PARTS)' or throw."
   (let ((first-para t)
-        (j idx))
+        (j idx)
+        parts)
     (while (< j eidx)
       (let ((pir (aref ir-blocks j)))
         (unless (and (eq (djot--ir-kind pir) 'paragraph)
@@ -633,8 +607,8 @@ Use ANCHOR, SLOT and MARKER; return `(ANCHOR . PARTS)' or throw."
     (cons anchor parts)))
 
 (defun djot--edit-list-parts (ir-blocks idx limit anchor base)
-  "Collect `(ANCHOR PARTS ITEMS)' for a list in IR-BLOCKS[IDX..LIMIT).
-Item offsets are relative to BASE."
+  "Collect `(PARTS . ITEMS)' for a list in IR-BLOCKS[IDX..LIMIT).
+ANCHOR starts at the list opener event cell; item offsets use BASE."
   (let ((slot 0) items parts)
     (while (< idx limit)
       (let ((iir (aref ir-blocks idx)))
@@ -657,15 +631,28 @@ Item offsets are relative to BASE."
                        (eq (cadr (cadr anchor)) 'list-item))
             (throw 'unsupported nil))
           (let ((res (djot--edit-list-item-parts
-                      ir-blocks (1+ idx) eidx (cdr anchor)
-                      slot marker parts)))
+                      ir-blocks (1+ idx) eidx (cdr anchor) slot marker)))
             (setq anchor (car res)
-                  parts (cdr res)))
+                  parts (nconc (cdr res) parts)))
           (unless (equal (cadr anchor) '(end list-item))
             (throw 'unsupported nil))
           (push (djot--make-block (- ibeg base) (- iend base) 0 'list) items)
           (setq anchor (cdr anchor) idx (1+ eidx) slot (1+ slot)))))
-    (list anchor parts items)))
+    (when (and parts (null (cddr anchor))
+               (equal (cadr anchor) '(end list)))
+      (cons parts items))))
+
+(defun djot--buf-quote-lines-p (beg end)
+  "Return non-nil if all lines in BEG..END start with `> ' or equal `>'."
+  (goto-char beg)
+  (let ((ok t))
+    (while (and ok (< (point) end))
+      (let ((eol (djot--buf-trim-cr (point) (line-end-position))))
+        (if (and (eq (char-after) ?>)
+                 (or (= (1+ (point)) eol) (eq (char-after (1+ (point))) ?\s)))
+            (forward-line 1)
+          (setq ok nil))))
+    ok))
 
 (defun djot--edit-container (ir-blocks cursor next ev block)
   "Analyze top-level quote or list IR-BLOCKS[CURSOR..NEXT) with EV.
@@ -679,16 +666,9 @@ nil on lazy continuations or `]:' definitions."
                (not (progn (goto-char base) (search-forward "]:" blk-end t)))
                (or (not quote-p) (djot--buf-quote-lines-p base blk-end)))
       (catch 'unsupported
-        (pcase-let ((`(,anchor ,parts ,items)
-                     (if quote-p
-                         (djot--edit-quote-parts
-                          ir-blocks (1+ cursor) (1- next) ev)
-                       (djot--edit-list-parts
-                        ir-blocks (1+ cursor) (1- next) ev base))))
-          (when (and parts (null (cddr anchor))
-                     (equal (cadr anchor)
-                            (if quote-p '(end blockquote) '(end list))))
-            (cons parts items)))))))
+        (if quote-p
+            (djot--edit-quote-parts ir-blocks (1+ cursor) (1- next) ev)
+          (djot--edit-list-parts ir-blocks (1+ cursor) (1- next) ev base))))))
 
 (defun djot--edit-rebuild-container (ir-blocks cursor next ev blk)
   "Analyze top-level list or quote IR-BLOCKS[CURSOR..NEXT) if partitionable.
@@ -731,7 +711,7 @@ When HAS-NOTES is non-nil, record newly referenced footnotes."
   "Exclude intact blocks outside the edits when replacing CACHE blocks by NEW.
 A changed fence can absorb following blocks or expose their former text.
 Check both ends against the old index before discarding it."
-  (when-let* (((and cache))
+  (when-let* ((_ cache)
               (state (djot--cache-damage cache))
               (beg (djot--damage-beg state))
               (end (djot--damage-end state)))
@@ -1198,7 +1178,7 @@ consume damage here.  The next fontification checks the final extent."
             ('paragraph (djot--edit-paragraph-safe-p beg end)))
       (cons start (djot--damage-end state)))))
 
-;;;; Native-offset source paths within one top-level block
+;;;; Source-row collection for block path indexes
 
 (defun djot--source-trim-end (src beg end)
   "Trim trailing ASCII whitespace in SRC[BEG..END) and return exclusive end."
@@ -1270,49 +1250,6 @@ consume damage here.  The next fontification checks the final extent."
     (let ((rest (delq root rows)))
       (cons root (djot--source-fill (make-vector (length rest) nil) 0 rest)))))
 
-(defun djot--source-emit (src obs)
-  "Emit blocks of SRC to the source observer OBS."
-  (let* ((parser (djot--make-parser src nil obs))
-         (ctx (djot-parser--ctx parser))
-         (blocks (djot-parser--blocks parser)))
-    (djot--emit-ir-range blocks 0 (length blocks) ctx nil
-                         (djot-parser--state parser))
-    ;; Include unreferenced notes independently of rendered note order.
-    (maphash (lambda (_ body)
-               (when (> (length body) 0)
-                 (djot--emit-ir-range body 0 (length body) ctx nil nil)))
-             (djot--ctx-footnotes ctx))))
-
-(defun djot--source-index (beg end type)
-  "Build (ROOT . DESCENDANTS) source tree for BEG..END of TYPE."
-  (djot--source-collect (buffer-substring-no-properties beg end)
-                        type #'djot--source-emit))
-
-(defun djot--source-describe (row base &optional block)
-  "Return a fresh description of ROW relative to BASE, or extend BLOCK."
-  (let ((result (or block (list :type (djot--srow-type row)
-                                :beg (+ base (djot--srow-beg row))
-                                :end (+ base (djot--srow-end row))))))
-    (when (and row (djot--srow-open-end row))
-      (setq result (plist-put result :open
-                              (cons (+ base (djot--srow-beg row))
-                                    (+ base (djot--srow-open-end row))))))
-    (when (and row (djot--srow-close-beg row))
-      (setq result (plist-put result :close
-                              (cons (+ base (djot--srow-close-beg row))
-                                    (+ base (djot--srow-end row))))))
-    result))
-
-(defun djot--source-next (index pos)
-  "Return the first slot in INDEX starting after POS, or its length."
-  (let ((lo 0) (hi (length index)))
-    (while (< lo hi)
-      (let ((mid (/ (+ lo hi) 2)))
-        (if (<= (djot--srow-beg (aref index mid)) pos)
-            (setq lo (1+ mid))
-          (setq hi mid))))
-    lo))
-
 (defun djot--source-store (cache key data)
   "Store source DATA under block KEY in CACHE."
   (let ((paths (djot--cache-paths cache)))
@@ -1323,32 +1260,21 @@ consume damage here.  The next fontification checks the final extent."
 
 ;;;; Local reparsing of dirty ranges
 
+(defsubst djot--edit-push-notes (events labels)
+  "Push `footnote-ref' names from EVENTS onto LABELS in reverse order."
+  (dolist (event events labels)
+    (when (eq (car event) 'footnote-ref)
+      (push (cadr event) labels))))
+
+(defsubst djot--edit-unique-notes (labels)
+  "Finalize reversed footnote LABELS in order of first reference."
+  (if (cdr labels) (delete-dups (nreverse labels)) labels))
+
 (defun djot--edit-note-order (events)
   "Return footnote labels in order of first reference in EVENTS.
 The parser queues each label only once.  Repeating a reference cannot
 change the queue, even if an earlier group has already used the label."
-  (let (labels)
-    (dolist (event events)
-      (when (eq (car event) 'footnote-ref) (push (cadr event) labels)))
-    (if (cdr labels) (delete-dups (nreverse labels)) labels)))
-
-(defun djot--edit-chunks-notes (chunks c0 c1)
-  "Collect first footnote references in CHUNKS[C0..C1] in document order."
-  (let (labels)
-    (let ((i c0))
-      (while (<= i c1)
-        (dolist (event (aref chunks i))
-          (when (eq (car event) 'footnote-ref) (push (cadr event) labels)))
-        (setq i (1+ i))))
-    (if (cdr labels) (delete-dups (nreverse labels)) labels)))
-
-(defun djot--edit-list-notes (batches)
-  "Collect first footnote references in forward event list BATCHES."
-  (let (labels)
-    (dolist (events batches)
-      (dolist (event events)
-        (when (eq (car event) 'footnote-ref) (push (cadr event) labels))))
-    (if (cdr labels) (delete-dups (nreverse labels)) labels)))
+  (djot--edit-unique-notes (djot--edit-push-notes events nil)))
 
 (defun djot--edit-strip-container (raw kind)
   "Strip container continuation prefixes from RAW for KIND (`quote' or indent).
@@ -1378,6 +1304,12 @@ Return nil if any continuation line lacks its required prefix."
               (push (substring raw pos stop) parts)
               (setq pos stop))))
         (when ok (apply #'concat (nreverse parts)))))))
+
+(defsubst djot--edit-clean-ctx-p (pctx)
+  "Return non-nil if local parse context PCTX has no global entries."
+  (and (zerop (hash-table-count (djot--ctx-links pctx)))
+       (zerop (hash-table-count (djot--ctx-footnotes pctx)))
+       (zerop (hash-table-count (djot--ctx-used-ids pctx)))))
 
 (defun djot--edit-single-list-paragraph (ctx text)
   "Reparse single-line list item TEXT reusing CTX, or return nil."
@@ -1442,43 +1374,43 @@ for list/definition paragraphs, or `single' for a single-line list item."
           (djot--edit-single-list-paragraph ctx text)
         (djot--edit-plain-paragraph ctx text attrs)))))
 
-(defun djot--edit-table (ctx beg end attrs rule path)
-  "Read BEG..END as a table with CTX, unchanged ATTRS and RULE.
-If PATH is supplied, save source rows in its cdr during emission."
+(defun djot--edit-table (ctx beg end attrs rule &optional with-path)
+  "Reparse BEG..END as a table with CTX, unchanged ATTRS and RULE.
+Return `(EVENTS . SOURCE-DATA)' on success; collect SOURCE-DATA only
+when WITH-PATH is non-nil."
   (let* ((sig (djot--rule-extra rule))
          (stop (djot--buf-include-lf end))
-         (text (buffer-substring-no-properties beg stop)))
-    (let* ((parsed (djot--block-parse text))
-           (blocks (car parsed))
-           (tctx (cdr parsed)))
-      (when (and (= (length blocks) 1)
-                 (let ((ir (aref blocks 0)))
-                   (and (eq (djot--ir-kind ir) 'table)
-                        (null (djot--ir-attrs ir))
-                        (null (djot--ir-attr-spans ir))
-                        (zerop (djot--str-line-beg text (djot--ir-beg ir)))
-                        (= (djot--str-ir-line-after
-                            text 0 (djot--ir-end ir) (length text))
-                           (length text))))
-                 (djot--edit-clean-ctx-p tctx)
-                 (equal sig (djot--edit-table-sig (aref blocks 0) text)))
-        (let ((ir (aref blocks 0)))
-          ;; Share `used-ids' too because table captions can query IDs.
-          (setf (djot--ir-attrs ir) attrs
-                (djot--ctx-links tctx) (djot--ctx-links ctx)
-                (djot--ctx-footnotes tctx) (djot--ctx-footnotes ctx)
-                (djot--ctx-used-ids tctx) (djot--ctx-used-ids ctx))
-          (if (not path)
-              (nreverse (djot--emit-table-ir text ir tctx nil))
-            (let (events)
-              (setcdr path
-                      (djot--source-collect
-                       text 'table
-                       (lambda (src obs)
-                         (setf (djot--ctx-observer tctx) obs)
-                         (setq events
-                               (djot--emit-table-ir src ir tctx nil)))))
-              (nreverse events))))))))
+         (text (buffer-substring-no-properties beg stop))
+         (parsed (djot--block-parse text))
+         (blocks (car parsed))
+         (tctx (cdr parsed)))
+    (when (and (= (length blocks) 1)
+               (let ((ir (aref blocks 0)))
+                 (and (eq (djot--ir-kind ir) 'table)
+                      (null (djot--ir-attrs ir))
+                      (null (djot--ir-attr-spans ir))
+                      (zerop (djot--str-line-beg text (djot--ir-beg ir)))
+                      (= (djot--str-ir-line-after
+                          text 0 (djot--ir-end ir) (length text))
+                         (length text))))
+               (djot--edit-clean-ctx-p tctx)
+               (equal sig (djot--edit-table-sig (aref blocks 0) text)))
+      (let ((ir (aref blocks 0)))
+        ;; Share `used-ids' too because table captions can query IDs.
+        (setf (djot--ir-attrs ir) attrs
+              (djot--ctx-links tctx) (djot--ctx-links ctx)
+              (djot--ctx-footnotes tctx) (djot--ctx-footnotes ctx)
+              (djot--ctx-used-ids tctx) (djot--ctx-used-ids ctx))
+        (if (not with-path)
+            (cons (nreverse (djot--emit-table-ir text ir tctx nil)) nil)
+          (let (events)
+            (let ((data (djot--source-collect
+                         text 'table
+                         (lambda (src obs)
+                           (setf (djot--ctx-observer tctx) obs)
+                           (setq events
+                                 (djot--emit-table-ir src ir tctx nil))))))
+              (cons (nreverse events) data))))))))
 
 (defun djot--edit-code-slices (text pos len ch cnt)
   "Collect body line slices of TEXT[POS..LEN) unless closed by CH/CNT.
@@ -1537,8 +1469,9 @@ slugs use the same suffixes as s, advancing the empty key in USED-IDS."
     (or (> (gethash stem used-ids 1) 1)
         (and (equal stem "s") (> (gethash "" used-ids 1) 1)))))
 
-(defun djot--edit-heading-id-change (ctx text state id-slot)
-  "Check auto-ID update for heading TEXT with CTX, STATE and ID-SLOT.
+(defun djot--edit-heading-id-change (ctx text state allow-swap)
+  "Check auto-ID update for heading TEXT with CTX and STATE.
+ALLOW-SWAP permits at most one auto-ID rename per refresh batch.
 Return `unchanged', a `(STATE OLD-ID NEW-ID)' swap list, or nil on conflict."
   (if (djot--heading-state-explicit-p state)
       'unchanged
@@ -1547,7 +1480,7 @@ Return `unchanged', a `(STATE OLD-ID NEW-ID)' swap list, or nil on conflict."
            (base (djot--slug-base (djot--heading-plain-text text ctx))))
       (cond
        ((equal base cur-id) 'unchanged)
-       ((and (null (car id-slot))
+       ((and allow-swap
              (not (string-empty-p base))
              (eq (gethash cur-id used-ids) 1)
              (not (djot--edit-heading-suffix-used-p cur-id used-ids))
@@ -1555,14 +1488,15 @@ Return `unchanged', a `(STATE OLD-ID NEW-ID)' swap list, or nil on conflict."
         (list state cur-id base))
        (t nil)))))
 
-(defun djot--edit-reparse-heading (ctx beg end old rule cache id-slot)
-  "Reparse single-line heading BEG..END with CTX, OLD, RULE and CACHE.
-Store any deferred `(STATE OLD-ID NEW-ID)' auto-ID swap in ID-SLOT."
+(defun djot--edit-reparse-heading (cache beg end old rule allow-swap)
+  "Reparse single-line heading BEG..END with CACHE, OLD and RULE.
+ALLOW-SWAP permits one auto-ID rename; return `(EVENTS . ID-CHANGE)'."
   (when (not (eq (djot--cache-refs cache) t))
-    (let ((state (djot--rule-extra rule)))
+    (let ((ctx (djot--cache-context cache))
+          (state (djot--rule-extra rule)))
       (when-let* ((text (djot--edit-heading-match-line beg end state))
                   (id-res (djot--edit-heading-id-change
-                           ctx text state id-slot)))
+                           ctx text state allow-swap)))
         (let ((tail old)
               (id-change (and (consp id-res) id-res))
               rev)
@@ -1581,39 +1515,51 @@ Store any deferred `(STATE OLD-ID NEW-ID)' auto-ID swap in ID-SLOT."
               (push (cadr tail) rev)
               (setq rev (djot--push-inlines
                          text ctx rev (not (= end (point-max)))))
-              (when id-change (setcar id-slot id-change))
-              (nreverse (cons '(end heading) rev)))))))))
+              (cons (nreverse (cons '(end heading) rev)) id-change))))))))
 
-(defun djot--edit-reparse (ctx beg end old rule
-                               &optional path cache id-slot)
-  "Read BEG..END under CTX and RULE if note order matches OLD.
-Pass PATH to the table reader for a pending source query.  CACHE and
-ID-SLOT support safe local single-line heading reparsing."
-  (let ((events
-         (pcase (djot--rule-kind rule)
-           ('paragraph (djot--edit-paragraph ctx beg end))
-           ('attributed
-            (djot--edit-paragraph ctx beg end (nth 2 (car old))))
-           ('definition
-            (djot--edit-paragraph ctx beg end nil 'indent))
-           ('item
-            (djot--edit-paragraph ctx beg end nil
-                                  (if (djot--rule-single rule)
-                                      'single 'indent)))
-           ('quote
-            (djot--edit-paragraph ctx beg end nil 'quote))
-           ('table (djot--edit-table ctx beg end (nth 2 (car old)) rule path))
-           ('heading
-            (and cache
-                 (djot--edit-reparse-heading
-                  ctx beg end old rule cache id-slot)))
-           ('code (djot--edit-code
-                   beg end (djot--rule-extra rule)
-                   (and (eq (caar old) 'start)
-                        (plist-get (nth 2 (car old)) :attrs)))))))
-    (when (and events (equal (djot--edit-note-order old)
-                             (djot--edit-note-order events)))
-      events)))
+(defun djot--edit-reparse (cache beg end old rule
+                                 &optional with-path allow-swap)
+  "Reparse BEG..END in CACHE under RULE if note order matches OLD.
+Return `(EVENTS . EXTRA)' on success, or nil on failure.  EXTRA carries
+source-row data when WITH-PATH is non-nil on a table, or a deferred
+auto-ID swap when ALLOW-SWAP permits a heading rename."
+  (let* ((ctx (djot--cache-context cache))
+         (kind (djot--rule-kind rule))
+         (pair (pcase kind
+                 ('table
+                  (djot--edit-table
+                   ctx beg end (nth 2 (car old)) rule with-path))
+                 ('heading
+                  (djot--edit-reparse-heading
+                   cache beg end old rule allow-swap))
+                 (_
+                  (when-let* ((ev (pcase kind
+                                    ('paragraph
+                                     (djot--edit-paragraph ctx beg end))
+                                    ('attributed
+                                     (djot--edit-paragraph
+                                      ctx beg end (nth 2 (car old))))
+                                    ('definition
+                                     (djot--edit-paragraph
+                                      ctx beg end nil 'indent))
+                                    ('item
+                                     (djot--edit-paragraph
+                                      ctx beg end nil
+                                      (if (djot--rule-single rule)
+                                          'single 'indent)))
+                                    ('quote
+                                     (djot--edit-paragraph
+                                      ctx beg end nil 'quote))
+                                    ('code
+                                     (djot--edit-code
+                                      beg end (djot--rule-extra rule)
+                                      (and (eq (caar old) 'start)
+                                           (plist-get (nth 2 (car old))
+                                                      :attrs)))))))
+                    (cons ev nil))))))
+    (when (and pair (equal (djot--edit-note-order old)
+                           (djot--edit-note-order (car pair))))
+      pair)))
 
 ;;;; Splitting, joining and refreshing dirty ranges
 
@@ -1741,24 +1687,40 @@ Return a `djot--prose-parts' struct, or nil if any block is not plain prose."
       (djot--make-prose-parts
        (nreverse evs) (nreverse ranges) (nreverse blocks)))))
 
-(defun djot--edit-read-prose (ctx beg limit rule chunks c0 c1)
-  "Reparse ordinary paragraphs in BEG..LIMIT using CTX and RULE.
-Compare footnote order against CHUNKS[C0..C1].  Assign fresh chunk
+(defun djot--edit-chunks-notes (chunks c0 c1)
+  "Collect first footnote references in CHUNKS[C0..C1] in document order."
+  (let (labels (i c0))
+    (while (<= i c1)
+      (setq labels (djot--edit-push-notes (aref chunks i) labels)
+            i (1+ i)))
+    (djot--edit-unique-notes labels)))
+
+(defun djot--edit-list-notes (batches)
+  "Collect first footnote references in forward event list BATCHES."
+  (let (labels)
+    (dolist (events batches (djot--edit-unique-notes labels))
+      (setq labels (djot--edit-push-notes events labels)))))
+
+(defun djot--edit-read-prose (cache beg limit rule c0 c1)
+  "Reparse ordinary paragraphs in BEG..LIMIT for CACHE using RULE.
+Compare footnote order against chunks C0..C1.  Assign fresh chunk
 indices starting at C0.  Reject the entire span on any non-paragraph."
-  (let ((text (buffer-substring-no-properties beg limit)))
-    (let* ((parsed (djot--block-parse text))
-           (ir-blocks (car parsed))
-           (pctx (cdr parsed)))
-      (when (and (> (length ir-blocks) 0)
-                 (djot--edit-clean-ctx-p pctx))
-        (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
-              (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
-        (when-let* ((parts (djot--edit-collect-prose
-                            text ir-blocks beg pctx rule c0))
-                    ((equal (djot--edit-chunks-notes chunks c0 c1)
-                            (djot--edit-list-notes
-                             (djot--prose-parts-events parts)))))
-          parts)))))
+  (let* ((ctx (djot--cache-context cache))
+         (chunks (djot--cache-chunks cache))
+         (text (buffer-substring-no-properties beg limit))
+         (parsed (djot--block-parse text))
+         (ir-blocks (car parsed))
+         (pctx (cdr parsed)))
+    (when (and (> (length ir-blocks) 0)
+               (djot--edit-clean-ctx-p pctx))
+      (setf (djot--ctx-links pctx) (djot--ctx-links ctx)
+            (djot--ctx-footnotes pctx) (djot--ctx-footnotes ctx))
+      (when-let* ((parts (djot--edit-collect-prose
+                          text ir-blocks beg pctx rule c0))
+                  ((equal (djot--edit-chunks-notes chunks c0 c1)
+                          (djot--edit-list-notes
+                           (djot--prose-parts-events parts)))))
+        parts))))
 
 (defun djot--edit-localize (index slot entries)
   "Convert fresh ENTRIES to the existing offsets of INDEX from SLOT.
@@ -1806,9 +1768,7 @@ Only `djot--edit-commit-prose' may install the returned `djot--prose-change'."
                 ((djot--edit-prose-compatible-p cache slot last block-slot))
                 (c0 (djot--range-chunk left))
                 (c1 (djot--range-chunk right))
-                (parts (djot--edit-read-prose
-                        (djot--cache-context cache)
-                        beg limit rule cchunks c0 c1)))
+                (parts (djot--edit-read-prose cache beg limit rule c0 c1)))
       (let ((new-evs (djot--prose-parts-events parts))
             (new-ranges (djot--prose-parts-ranges parts))
             (new-blocks (djot--prose-parts-blocks parts))
@@ -1936,25 +1896,27 @@ total edit length, so their deferred suffix shifts stay unchanged."
               (+ (djot--block-end block) (- (1+ cut) limit)))
         cut))))
 
-(defun djot--edit-table-path (cache beg)
-  "Return a private (BLOCK . nil) for a table starting at BEG in CACHE.
+(defun djot--edit-table-block (cache beg)
+  "Return the top-level table block starting at BEG in CACHE, or nil.
 A table with preceding attribute lines needs the wider source slice."
   (let* ((blocks (djot--cache-blocks cache))
          (hit (djot--edit-locate blocks (1+ beg)))
          (block (aref blocks (car hit))))
-    (when (= beg (+ (cdr hit) (djot--block-beg block)))
-      (list block))))
+    (and (= beg (+ (cdr hit) (djot--block-beg block)))
+         block)))
 
 (defun djot--edit-publish-ranges
-    (cache chunks ctx replacements id-slot heading-hit prepared)
-  "Atomically install validated REPLACEMENTS into CACHE CHUNKS and CTX.
-Apply any deferred auto-ID swap in ID-SLOT, HEADING-HIT and PREPARED path."
-  (let ((inhibit-quit t))
+    (cache replacements change heading-hit prepared)
+  "Atomically install validated REPLACEMENTS into CACHE.
+Apply any deferred auto-ID CHANGE, HEADING-HIT and PREPARED path."
+  (let ((chunks (djot--cache-chunks cache))
+        (ctx (djot--cache-context cache))
+        (inhibit-quit t))
     (dolist (replacement replacements)
       (let ((range (car replacement)))
         (aset chunks (djot--range-chunk range) (cdr replacement))
         (setf (djot--range-dirty range) nil)))
-    (when-let* ((change (car id-slot)))
+    (when change
       (pcase-let ((`(,state ,old-id ,new-id) change)
                   (used-ids (djot--ctx-used-ids ctx)))
         (remhash old-id used-ids)
@@ -1974,37 +1936,41 @@ Return nil on failure, leaving event chunks and dirty queue intact."
   (let ((dirty (djot--cache-dirty cache))
         (index (djot--cache-index cache))
         (chunks (djot--cache-chunks cache))
-        (ctx (djot--cache-context cache))
-        (id-slot (list nil))
-        replacements prepared heading-hit failed)
+        replacements id-change prepared heading-hit failed)
     (while (and dirty (not failed))
       (let* ((slot (pop dirty))
              (range (aref index slot))
              (shift (djot--edit-slot-offset index slot))
              (cid (djot--range-chunk range))
              (rule (djot--range-rule range))
+             (kind (djot--rule-kind rule))
              (beg (+ (djot--range-beg range) shift))
              (raw-end (+ (djot--range-end range) shift))
              ;; Trimming borrowed trailing LFs preserves index invariants
              ;; even if reparsing fails and falls back to try-repartition.
-             (end (if (and (eq (djot--rule-kind rule) 'paragraph)
+             (end (if (and (eq kind 'paragraph)
                            (< beg raw-end)
                            (eq (char-before raw-end) ?\n))
                       (djot--edit-trim-tail cache range beg raw-end)
                     raw-end))
-             (path (and path-pos (eq (djot--rule-kind rule) 'table)
-                        (<= beg path-pos end)
-                        (djot--edit-table-path cache beg)))
-             (events (djot--edit-reparse
-                      ctx beg end (aref chunks cid) rule
-                      path cache id-slot)))
-        (when path (setq prepared path))
-        (when (eq (djot--rule-kind rule) 'heading)
-          (setq heading-hit t))
-        (if events (push (cons range events) replacements) (setq failed t))))
+             (tblock (and path-pos (eq kind 'table)
+                          (<= beg path-pos end)
+                          (djot--edit-table-block cache beg)))
+             (pair (djot--edit-reparse
+                    cache beg end (aref chunks cid) rule
+                    (not (null tblock)) (null id-change))))
+        (if (not pair)
+            (setq failed t)
+          (push (cons range (car pair)) replacements)
+          (when tblock
+            (setq prepared (cons tblock (cdr pair))))
+          (when (eq kind 'heading)
+            (setq heading-hit t)
+            (when (cdr pair)
+              (setq id-change (cdr pair)))))))
     (unless failed
       (djot--edit-publish-ranges
-       cache chunks ctx replacements id-slot heading-hit prepared)
+       cache replacements id-change heading-hit prepared)
       t)))
 
 (defun djot--edit-refresh (&optional path-pos)
@@ -2023,6 +1989,50 @@ Rebuild when a dependency or boundary changed."
         (djot--edit-commit-prose cache (djot--edit-try-repartition cache)))))))
 
 ;;;; Point queries and range traversal
+
+(defun djot--source-emit (src obs)
+  "Emit blocks of SRC to the source observer OBS."
+  (let* ((parser (djot--make-parser src nil obs))
+         (ctx (djot-parser--ctx parser))
+         (blocks (djot-parser--blocks parser)))
+    (djot--emit-ir-range blocks 0 (length blocks) ctx nil
+                         (djot-parser--state parser))
+    ;; Include unreferenced notes independently of rendered note order.
+    (maphash (lambda (_ body)
+               (when (> (length body) 0)
+                 (djot--emit-ir-range body 0 (length body) ctx nil nil)))
+             (djot--ctx-footnotes ctx))))
+
+(defun djot--source-index (beg end type)
+  "Build (ROOT . DESCENDANTS) source tree for BEG..END of TYPE."
+  (djot--source-collect (buffer-substring-no-properties beg end)
+                        type #'djot--source-emit))
+
+(defun djot--source-describe (row base &optional block)
+  "Return a fresh description of ROW relative to BASE, or extend BLOCK."
+  (let ((result (or block (list :type (djot--srow-type row)
+                                :beg (+ base (djot--srow-beg row))
+                                :end (+ base (djot--srow-end row))))))
+    (when row
+      (when-let* ((open-end (djot--srow-open-end row)))
+        (setq result (plist-put result :open
+                                (cons (+ base (djot--srow-beg row))
+                                      (+ base open-end)))))
+      (when-let* ((close-beg (djot--srow-close-beg row)))
+        (setq result (plist-put result :close
+                                (cons (+ base close-beg)
+                                      (+ base (djot--srow-end row)))))))
+    result))
+
+(defun djot--source-next (index pos)
+  "Return the first slot in INDEX starting after POS, or its length."
+  (let ((lo 0) (hi (length index)))
+    (while (< lo hi)
+      (let ((mid (/ (+ lo hi) 2)))
+        (if (<= (djot--srow-beg (aref index mid)) pos)
+            (setq lo (1+ mid))
+          (setq hi mid))))
+    lo))
 
 (defun djot--source-path (block data &optional item-base)
   "Find the path in BLOCK using DATA, relative to ITEM-BASE if given."
@@ -2050,9 +2060,8 @@ Rebuild when a dependency or boundary changed."
 (defun djot--source-query (block &optional key)
   "Read the path at point using the source index for BLOCK and KEY."
   (let ((base (plist-get block :beg)))
-    (if (and key (djot--block-has-items-p key))
-        (let* ((items (djot--block-items key))
-               (hit (djot--edit-locate items (1+ (- (point) base))))
+    (if-let* ((items (and key (djot--block-items key))))
+        (let* ((hit (djot--edit-locate items (1+ (- (point) base))))
                (item (and hit (aref items (car hit))))
                (beg (and item (+ base (cdr hit) (djot--block-beg item)))))
           ;; Separators between items still belong to the outer list.
@@ -2080,9 +2089,8 @@ private rows for this call only.  They can be reused on the next edit."
              (base (+ offset (cdr hit) (djot--block-beg key))))
         (setq pos (+ (cdr hit) (djot--block-end key)))
         (when (< base end)
-          (if (djot--block-has-items-p key)
-              (djot--map-source-blocks beg end function
-                                       (djot--block-items key) base)
+          (if-let* ((sub (djot--block-items key)))
+              (djot--map-source-blocks beg end function sub base)
             (funcall function base
                      (djot--source-data base (+ pos offset)
                                         (djot--block-type key) key))))))))
@@ -2107,6 +2115,10 @@ WITH-PATH requests a cached source path in the current full buffer."
   (djot--block-lookup (point) 0 with-path))
 
 ;;;; Minor mode and public snapshot API
+
+(defun djot--edit-clear ()
+  "Release the current buffer's ranges and cached events."
+  (setq djot--edit-cache nil))
 
 ;;;###autoload
 (define-minor-mode djot-incremental-mode
@@ -2135,14 +2147,16 @@ accessible buffer.  A narrowed read never consumes whole-buffer changes."
         (djot--edit-refresh))
       (let* ((cache djot--edit-cache)
              (state (djot--cache-damage cache)))
-        (unless state
-          (setf (djot--cache-damage cache)
-                (djot--make-damage (buffer-chars-modified-tick) nil nil 0)))
-        (cond ((not state) (cons (point-min) (point-max)))
-              ((djot--damage-beg state)
-               (prog1 (cons (djot--damage-beg state) (djot--damage-end state))
-                 (setf (djot--damage-beg state) nil
-                       (djot--damage-end state) nil))))))))
+        (if (not state)
+            (progn
+              (setf (djot--cache-damage cache)
+                    (djot--make-damage
+                     (buffer-chars-modified-tick) nil nil 0))
+              (cons (point-min) (point-max)))
+          (when (djot--damage-beg state)
+            (prog1 (cons (djot--damage-beg state) (djot--damage-end state))
+              (setf (djot--damage-beg state) nil
+                    (djot--damage-end state) nil))))))))
 
 ;;;###autoload
 (defun djot-buffer-events ()
