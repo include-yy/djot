@@ -4,7 +4,7 @@
 
 ;; Author: include-yy <yy@egh0bww1.com>
 ;; Maintainer: include-yy <yy@egh0bww1.com>
-;; Version: 0.1.0
+;; Version: 0.2.0
 ;; Package-Requires: ((emacs "30.1"))
 ;; Keywords: hypermedia, markup, text, tools
 ;; URL: https://github.com/include-yy/djot
