@@ -24,7 +24,7 @@
   - 预览命令失败或中断时恢复旧预览内容、光标与缩窄状态；文件写出拒绝覆盖输入文件，采用目录内暂存后原子替换。
 - **增量解析与源码索引（`djot-incremental.el`）**：
   - 提供基于延迟整型偏移的无 marker 区间索引与不可变分片事件快照；段落（含多段替换与孤立属性防护）、结构稳定表格、无 ID/引用冲突的单行顶层标题、闭合围栏代码块（含安全语言标签编辑与局部 JIT 重绘）及简单列表/引用内单行编辑可局部重解析并复用未变块事件。
-  - 提供 `djot-block-at-point` 与惰性按块计算的 `djot-source-path-at-point`（含 `:open` / `:close` 标记边界）。
+  - 提供 `djot-block-at-point`、按快照周期复用的顶层章节标题缓存与惰性按块计算的 `djot-source-path-at-point`（含 `:open` / `:close` 标记边界）。
 - **编辑主模式（[`djot-mode.el`](README.md#使用-djot-mode-编辑文档)）**：
   - 打开 `.dj` / `.djot` 文件自动激活，共享增量缓存，提供块/子树选中（`C-c C-SPC` / `C-c @`）、缩窄（`C-x n b` / `C-x n s`）、HTML 片段预览（`C-c C-v`）与整页导出（`C-c C-e`）。
   - [语法高亮与代码块着色](README.md#语法高亮与代码块着色)：解析器驱动的 Font Lock，支持围栏代码块按语言标签委派原生 major mode 着色（跨修改计数按内容复用相对高亮区间，可配置 `djot-fontify-code-blocks`、`djot-fontify-code-block-max-size` 与 `djot-code-block-mode-alist`，并遵循 `major-mode-remap` 自动支持 `*-ts-mode` 与缺失 grammar 回退），可选的行内标记隐藏与光标自动展开（`djot-hide-markup`、`djot-hide-markup-auto-reveal`、`C-c C-x C-m`），以及本地图片原地内联预览（`djot-toggle-inline-images` / `C-c C-x C-v`、`djot-inline-image-max-width`、`djot-startup-with-inline-images`，解析器驱动、延迟局部刷新、无图形优雅降级与完整生命周期清理）。
@@ -38,7 +38,7 @@
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[五轮独立质量审查](docs/history/README.md#五轮质量专项)、[第六轮规范与证明复核](docs/history/quality-audit-6.md)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
   - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。
-  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 572 项 ERT，Python 单测默认运行 88 项，另有 3 项可选 Lean 集成测试。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
+  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 573 项 ERT，Python 单测默认运行 88 项，另有 3 项可选 Lean 集成测试。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
   - 新增约 52 万份[短输入穷举](test/corpus/tri_diff.md#穷举短输入)，供三方差分和 `compare_rev.py --enum` 使用。离线 CI 加入 Emacs 31.1、`checkdoc`、80 列检查和 `--full` 扩展检查。`.gitattributes` 覆盖全部文本，Windows 检出不再转换换行。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 

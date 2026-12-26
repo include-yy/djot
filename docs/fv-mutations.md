@@ -125,7 +125,7 @@ DJOT_FV8_TEST_LEAN=1 python -B -m unittest discover -s test -p "test_fv*.py" -v
      将[标题开头 helper](../djot-html.el#L528) `djot--push-heading-open` 的 `(<= lvl 6)` 改为 `(<= lvl 5)` 后，
      六级无属性标题落入第二层 `(<= lvl 6)` 分支，仍从预建向量 `djot--heading-open-tags` 取出 `"<h6"` 再拼 `">"`（并未调用 `format`），
      仅多分配 1 个 cons 单元而输出 HTML 严格等价。
-   - **`FV7-EQ1`（非空索引入口）**：将[区间定位](../djot-incremental.el#L242)中的 `(aref index mid)`
+   - **`FV7-EQ1`（非空索引入口）**：将[区间定位](../djot-incremental.el#L240)中的 `(aref index mid)`
      替换为等价的 `(elt index mid)`。FV7.3 插桩准确计入向量读取并满足精确等式 `vec-reads == loop-steps`，
      入口次数与循环体内实际读取次数分开解释。
    - **`FV7-EQ2`** 在[生成图片替代文字](../djot-html.el#L212)时反转独立的片段列表。

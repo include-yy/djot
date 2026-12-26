@@ -5166,4 +5166,130 @@
               (should (string-search "Orphan caption" (buffer-string))))
           (when (buffer-live-p report) (kill-buffer report)))))))
 
+(ert-deftest djot-mode-test-navigation-overrides-and-readonly-prompts ()
+  "Verify migrated link lookups, href/src overrides, and read-only prompts."
+  ;; 1. Migrated link-at-point edge cases (image note, autolinks, CRLF, breaks).
+  (with-temp-buffer
+    (insert "![[^n]](img.png)\n\n[^n]: note\n")
+    (djot-mode)
+    (goto-char 4)
+    (should (equal (djot--link-at-point) "img.png")))
+  (dolist (inc '(nil t))
+    (with-temp-buffer
+      (insert "> See <https://example.com> and <user@example.com> and "
+              "[site](https://a.test) and [^n].\n>\n> [^n]: note\n")
+      (djot-mode)
+      (unless inc (djot-incremental-mode -1))
+      (goto-char (+ 2 (string-search "https://example.com" (buffer-string))))
+      (should (equal (djot--link-at-point) "https://example.com"))
+      (goto-char (+ 2 (string-search "user@example.com" (buffer-string))))
+      (should (equal (djot--link-at-point) "mailto:user@example.com"))
+      (goto-char (+ 2 (string-search "site" (buffer-string))))
+      (should (equal (djot--link-at-point) "https://a.test"))
+      (goto-char (+ 2 (string-search "[^n]" (buffer-string))))
+      (should (integerp (djot--link-at-point)))))
+  (with-temp-buffer
+    (insert "[a](u)[b](v)!")
+    (djot-mode)
+    (goto-char 1)
+    (should (equal (djot--link-at-point) "u"))
+    (goto-char 7)
+    (should (equal (djot--link-at-point) "v"))
+    (goto-char 13)
+    (should-not (djot--link-at-point)))
+  (with-temp-buffer
+    (insert "> [a *中*\r\n> ![\"b\"](p) `c`{%x%}][]\r\n\r\n[a 中 b c]: /t")
+    (djot-mode)
+    (goto-char 16)
+    (should (equal (djot--link-at-point) "p"))
+    (goto-char 24)
+    (should (equal (djot--link-at-point) 38)))
+  (with-temp-buffer
+    (insert "[a b][]\n\n# a\nb\n\n[a b][]")
+    (djot-mode)
+    (dolist (op '(initial hard soft))
+      (goto-char (point-min))
+      (search-forward "# a")
+      (let ((heading (line-beginning-position)))
+        (pcase op
+          ('hard (insert "\\"))
+          ('soft (delete-char 1)))
+        (goto-char (point-min))
+        (should (equal (djot--link-at-point) heading))
+        (goto-char (point-max))
+        (should (equal (djot--link-at-point) heading)))))
+  ;; 2. Explicit lowercase `href' / `src' overrides across navigation, Eldoc,
+  ;;    and inline image target extraction.
+  (with-temp-buffer
+    (insert "# Target\n\n# Other\n\n"
+            "[go](wrong.dj){href=\"right.dj\"}\n"
+            "[anc](#missing){href=\"#Target\"}\n"
+            "[Target][]{href=\"#Other\"}\n"
+            "[r1][ref]{href=\"over.dj\"}\n"
+            "![i1](wrong.png){src=\"right.png\"}\n"
+            "![i2][imgref]{src=\"over.png\"}\n"
+            "![i3\ncont](wrong.png){src=\"multi.png\"}\n\n"
+            "{href=\"def.dj\"}\n[ref]: raw.dj\n\n"
+            "{src=\"def.png\"}\n[imgref]: raw.png\n")
+    (djot-mode)
+    (let ((target-pos (save-excursion
+                        (goto-char 1) (search-forward "# Target")
+                        (match-beginning 0)))
+          (other-pos (save-excursion
+                       (goto-char 1) (search-forward "# Other")
+                       (match-beginning 0))))
+      (goto-char 1) (search-forward "go")
+      (should (equal (djot--link-at-point) "right.dj"))
+      (should (equal (djot--eldoc-function) "Link: right.dj"))
+      (goto-char 1) (search-forward "anc")
+      (should (equal (djot--link-at-point) target-pos))
+      (should (equal (djot--eldoc-function) "#Target -> # Target"))
+      (goto-char 1) (search-forward "[Target][]") (backward-char 4)
+      (should (equal (djot--link-at-point) other-pos))
+      (should (equal (djot--eldoc-function)
+                     "[Target] -> #Other (# Other)"))
+      (goto-char 1) (search-forward "r1")
+      (should (equal (djot--eldoc-function) "[ref] -> over.dj"))
+      (let ((links-cell (cons nil nil))
+            (doc-cell (cons nil nil))
+            (rows (djot--image-collect-rows (point-min) (point-max))))
+        (should (equal (mapcar (lambda (r)
+                                 (djot--image-extract-target
+                                  (nth 0 r) (nth 1 r) (nth 2 r)
+                                  links-cell doc-cell))
+                               rows)
+                       '("right.png" "over.png" "multi.png"))))))
+  ;; 3. Read-only rejection precedes prompts; interactive footnote scans once.
+  (with-temp-buffer
+    (insert "Body.\n\n[^1]: first\n")
+    (djot-mode)
+    (setq buffer-read-only t)
+    (let ((prompts 0))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _) (setq prompts (1+ prompts)) ""))
+                ((symbol-function 'read-string)
+                 (lambda (&rest _) (setq prompts (1+ prompts)) ""))
+                ((symbol-function 'read-char-choice)
+                 (lambda (&rest _) (setq prompts (1+ prompts)) ?s)))
+        (dolist (cmd '(djot-insert-link
+                       djot-insert-footnote
+                       djot-insert-code-block
+                       djot-insert-structure-template))
+          (should-error (call-interactively cmd) :type 'buffer-read-only))
+        (should (= prompts 0))))
+    (setq buffer-read-only nil)
+    (goto-char 5)
+    (let ((scans 0)
+          (orig (symbol-function 'djot--edit-parser)))
+      (cl-letf (((symbol-function 'djot--edit-parser)
+                 (lambda (&rest args)
+                   (setq scans (1+ scans))
+                   (apply orig args)))
+                ((symbol-function 'read-string)
+                 (lambda (_prompt &optional _init _hist default) default)))
+        (call-interactively #'djot-insert-footnote)
+        (should (= scans 1))
+        (should-not djot--pending-footnote-defs)
+        (should (string-search "[^2]" (buffer-string)))))))
+
 ;;; djot-mode-tests.el ends here

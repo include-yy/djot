@@ -602,13 +602,13 @@ lean -DwarningAsError=true IntervalIndex.lean
 
 | 定理 | 对应的 Elisp 实现 | 前提与未证明项 |
 |---|---|---|
-| `expandOffsets_eq_expandOff` | [djot--edit-expand-offsets](../djot-incremental.el#L282) 递归展开等于根到槽路径累计右转偏移 | 须从整棵树 `[0, n)` 或带正确祖先偏移的真二分子区间出发（文件末尾含反例） |
-| `shift_expand_commute`、`shifts_expand_commute` | [djot--edit-shift](../djot-incremental.el#L256) 任意有限步延迟平移后展开等于逐项绝对坐标平移 | 每次更新 `slot < n`。含相反增量抵消 `shift_cancel` 与可交换性 `shift_commute` |
+| `expandOffsets_eq_expandOff` | [djot--edit-expand-offsets](../djot-incremental.el#L280) 递归展开等于根到槽路径累计右转偏移 | 须从整棵树 `[0, n)` 或带正确祖先偏移的真二分子区间出发（文件末尾含反例） |
+| `shift_expand_commute`、`shifts_expand_commute` | [djot--edit-shift](../djot-incremental.el#L254) 任意有限步延迟平移后展开等于逐项绝对坐标平移 | 每次更新 `slot < n`。含相反增量抵消 `shift_cancel` 与可交换性 `shift_commute` |
 | `editShift_steps_log` | `djot--edit-shift` 访问及修改的节点数不超过 `⌊log₂ n⌋ + 1` | 度量模型树步数，不含内存分配与常数时间 |
-| `trimEnd_preserves_offsets`、`trimEnd_spec`、`trimEnd_preserves_valid` | [借入换行](../djot-incremental.el#L975)或[裁掉尾部换行](../djot-incremental.el#L1918)只增减本槽末端，展开偏移和后续区间都不变 | 多步模型要求槽有效，调整后末端不早于本段起点且不越过下一段起点。范围和块各自的增量及同步更新由 FV5 验证 |
-| `locateBySlot_spec`、`locateByPos_spec`、`editLocateSteps_log`、`expandOffsetsTraced_snd` | [djot--edit-locate](../djot-incremental.el#L234) 按槽恢复精确偏移、按位置等价于独立线性首末端 `≥ key` 查找且步数不超过 `⌊log₂ n⌋ + 1`；[展开偏移](../djot-incremental.el#L282)精确访问 `n` 个节点 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
+| `trimEnd_preserves_offsets`、`trimEnd_spec`、`trimEnd_preserves_valid` | [借入换行](../djot-incremental.el#L974)或[裁掉尾部换行](../djot-incremental.el#L1919)只增减本槽末端，展开偏移和后续区间都不变 | 多步模型要求槽有效，调整后末端不早于本段起点且不越过下一段起点。范围和块各自的增量及同步更新由 FV5 验证 |
+| `locateBySlot_spec`、`locateByPos_spec`、`editLocateSteps_log`、`expandOffsetsTraced_snd` | [djot--edit-locate](../djot-incremental.el#L232) 按槽恢复精确偏移、按位置等价于独立线性首末端 `≥ key` 查找且步数不超过 `⌊log₂ n⌋ + 1`；[展开偏移](../djot-incremental.el#L280)精确访问 `n` 个节点 | 按槽需 `slot ≥ 0`。`locateBySlot_neg_witness` 说明四槽索引传 -1 会选中槽 0。按位置需真实末端非降（`OrderedEnds`） |
 | `editLocateSteps_eq_depth`、`editLocateSteps_16_positions` | 两种查询的步数都等于返回槽在半开二分树中的外叶深度，未命中取槽 `n`。16 槽样例中，位置 1 走 5 步，位置 160 和槽 16 都走 4 步 | 计数等式不要求末端有序。正确定位的语义仍用上行前提。Elisp 到模型的对应由人工核对和实测支持 |
-| `containing_spec`、`containing_unique_separated` | [djot--edit-containing](../djot-incremental.el#L274) 的精确刻画：相邻共享边界优先前项，严格分离时唯一定位 | 需 `OrderedEnds` 与 `beg ≤ end` |
+| `containing_spec`、`containing_unique_separated` | [djot--edit-containing](../djot-incremental.el#L272) 的精确刻画：相邻共享边界优先前项，严格分离时唯一定位 | 需 `OrderedEnds` 与 `beg ≤ end` |
 | `localize_overwrite_spec` | [djot--edit-localize](../djot-incremental.el#L1763) 与 [djot--edit-overwrite](../djot-incremental.el#L1772) 的组合：先移末槽不改前缀偏移，再保留各枢轴 `shift` | `count > 0` 且 `slot + count ≤ n` |
 | `resize_spec`、`multi_step_index_spec` | [djot--edit-resize](../djot-incremental.el#L1620) 及上述四种更新的任意有限组合 | **实现边界**：模型把新项的 `shift` 写为 0，代码原样存入，因此要求调用方传入的新项 `shift` 为 0，由 `djot-fv-index-fresh-entries` 在真实编辑中核对。`djot--edit-resize` 循环 `0 ≤ i < n`，要求 `slot < n` 且 `slot + count ≤ n`。覆盖与重分段以朴素更新后的区间合法为前提。`paths`、`chunk-delta`、共享与复制由 Elisp 核对 |
 
@@ -645,7 +645,7 @@ emacs -Q --batch -L . -L test -l ./djot.elc -l ./djot-html.elc \
 独立冷启动的事件、HTML、标题列表，并抽查首尾、焦点及相邻位置的块和源码路径。
 另对裁尾后的空行直接查询。旧事件列表保留原对象和递归复制的列表、向量及字符串，复查内容和文本属性。
 
-**计数只看逐步查询的目标缓冲区。** 统计实际完成的[局部范围发布](../djot-incremental.el#L1947)，
+**计数只看逐步查询的目标缓冲区。** 统计实际完成的[局部范围发布](../djot-incremental.el#L1948)，
 每个发布的范围按规则计一次。重读成功后若整批放弃，不计入发布。拒绝重读、首次建表、后续重建、
 文本发生变化和文本未变分别记录，不能用操作数减重建数估算局部命中。
 

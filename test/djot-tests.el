@@ -3982,27 +3982,53 @@ and complete source path, allowing for the shift of the suffix."
         (djot-test--source-edit (lambda () (insert "x")))
         (should-not (eq ctx (djot-t--ctx)))))))
 
-(ert-deftest djot-test-edit-line-slices ()
-  "Compare all buffer slices with splitting an independent string."
+(ert-deftest djot-test-headings-cache-and-map-refresh ()
+  "Reuse cached headings across unedited reads and self-refresh block maps."
   (with-temp-buffer
-    (insert "a\r\n\n中\t文🙂\n   x\\|y\r\r\nz\r")
-    (put-text-property 1 (point-max) 'face 'bold)
-    (let ((original (point)) (buffer-read-only t))
-      (dotimes (i (buffer-size))
-        (let ((beg (1+ i)))
-          (dotimes (n (1+ (- (point-max) beg)))
-            (let* ((end (+ beg n))
-                   (s (buffer-substring-no-properties beg end))
-                   (lines (djot-t--split-lines s)))
-              (should (equal-including-properties
-                       (djot--edit-read-lines beg end) lines))
-              (dotimes (j (1- (length lines)))
-                (aset lines (1+ j)
-                      (string-trim-left (aref lines (1+ j)) "[ \t]+")))
-              (should (equal-including-properties
-                       (djot--edit-read-lines beg end 'paragraph) lines))))))
-      (should (= original (point)))
-      (should-not (text-property-not-all 1 (point-max) 'djot--origin nil)))))
+    (insert "# Intro\n\nBody.\n\n## Sub\n\nTail.\n")
+    (djot-incremental-mode 1)
+    ;; `djot--map-buffer-source-blocks' builds and refreshes cache on demand.
+    (let (types)
+      (djot--map-buffer-source-blocks
+       (point-min) (point-max)
+       (lambda (_base data)
+         (when (car data) (push (djot--srow-type (car data)) types))))
+      (should (equal (nreverse types) '(heading paragraph heading paragraph))))
+    (let ((parses 0)
+          (orig (symbol-function 'djot--edit-heading)))
+      (cl-letf (((symbol-function 'djot--edit-heading)
+                 (lambda (&rest args)
+                   (setq parses (1+ parses))
+                   (apply orig args))))
+        (let ((h0 (djot--headings))
+              (h1 (djot--headings t)))
+          (should (= parses 2))
+          (should (equal h0 '((1 1 "Intro") (2 17 "Sub"))))
+          (should (equal h1 '((1 1 "Intro" 9) (2 17 "Sub" 24))))
+          ;; Caller list mutation must not corrupt cached heading vector.
+          (setcar (car h0) 99)
+          (should (equal (djot--headings) '((1 1 "Intro") (2 17 "Sub"))))
+          (should (equal (djot--headings t)
+                         '((1 1 "Intro" 9) (2 17 "Sub" 24))))
+          (should (= parses 2)))
+        ;; Local edit before second heading invalidates and shifts positions.
+        (goto-char 10)
+        (insert "More ")
+        (let (bases)
+          (djot--map-buffer-source-blocks
+           20 (point-max)
+           (lambda (base _data) (push base bases)))
+          (should (equal (nreverse bases) '(10 22 30))))
+        (should (equal (djot--headings t)
+                       '((1 1 "Intro" 9) (2 22 "Sub" 29))))
+        (should (= parses 4))
+        (should (equal (djot--headings) '((1 1 "Intro") (2 22 "Sub"))))
+        (should (= parses 4))
+        ;; Local heading edit invalidates cached heading titles.
+        (goto-char 28)
+        (insert "topic")
+        (should (equal (djot--headings) '((1 1 "Intro") (2 22 "Subtopic"))))
+        (should (= parses 6))))))
 
 (ert-deftest djot-test-definition-prefix-slices ()
   "Preserve body offsets and relative indentation in later nested blocks."
@@ -5009,8 +5035,8 @@ and complete source path, allowing for the shift of the suffix."
         (should-not (djot--edit-body-safe-p (point-min) (point-max) qrule))
         (should-not (djot--edit-body-safe-p (point-max) (point-max) qrule))
         (should-not (djot--edit-body-safe-p (point-min) (point-max) irule))
-        (should (vectorp (djot--edit-read-lines
-                          (point-min) (point-max) 'quote)))))))
+        (should (or (null (djot--edit-strip-container sample 'quote))
+                    (stringp (djot--edit-strip-container sample 'quote))))))))
 
 (ert-deftest djot-test-incremental-local-path-sentinels ()
   "Ensure supported local edits stay on the incremental path (no rebuild)."
@@ -5448,12 +5474,7 @@ and complete source path, allowing for the shift of the suffix."
     (djot--emit-ir-range (car parsed) 0 (length (car parsed))
                          (cdr parsed) nil (djot--make-pstate :ctx (cdr parsed)))
     (should (equal (nreverse inlines) '(image)))
-    (should (= (length refs) 1)))
-  (with-temp-buffer
-    (insert "![[^n]](img.png)\n\n[^n]: note\n")
-    (djot-incremental-mode 1)
-    (goto-char 4)
-    (should (equal (djot--link-at-point) "img.png"))))
+    (should (= (length refs) 1))))
 
 (defun djot-t--parse-inlines (str ctx start end)
   "Return inline events for STR[START..END) in document order using CTX."
@@ -5920,20 +5941,6 @@ and complete source path, allowing for the shift of the suffix."
       (let* ((head-html (djot-events-to-html (nreverse prefix)))
              (tail-html (djot-events-to-html p)))
         (should (equal (concat head-html tail-html) full)))))
-  ;; 9. Navigation: autolinks, mailto, and footnote-containing block fallback.
-  (dolist (inc '(nil t))
-    (with-temp-buffer
-      (insert "> See <https://example.com> and <user@example.com> and "
-              "[site](https://a.test) and [^n].\n>\n> [^n]: note\n")
-      (when inc (djot-incremental-mode 1))
-      (goto-char (+ 2 (string-search "https://example.com" (buffer-string))))
-      (should (equal (djot--link-at-point) "https://example.com"))
-      (goto-char (+ 2 (string-search "user@example.com" (buffer-string))))
-      (should (equal (djot--link-at-point) "mailto:user@example.com"))
-      (goto-char (+ 2 (string-search "site" (buffer-string))))
-      (should (equal (djot--link-at-point) "https://a.test"))
-      (goto-char (+ 2 (string-search "[^n]" (buffer-string))))
-      (should (integerp (djot--link-at-point)))))
   ;; 10. Incremental empty code block edit, CRLF list, and quote fallback.
   (with-temp-buffer
     (insert "```\nabc\n```\n")
@@ -6258,11 +6265,15 @@ and complete source path, allowing for the shift of the suffix."
     (let ((rows (cdr (djot--source-index 1 (point-max) 'paragraph))))
       (should-not (djot--srow-parent (aref rows 1))))
     (goto-char 1)
-    (should (equal (djot--link-at-point) "u"))
+    (should (equal (car (last (djot-source-path-at-point)))
+                   '(:type link :beg 1 :end 7 :open (1 . 2) :close (3 . 7))))
     (goto-char 7)
-    (should (equal (djot--link-at-point) "v"))
+    (should (equal (car (last (djot-source-path-at-point)))
+                   '(:type link :beg 7 :end 13 :open (7 . 8) :close (9 . 13))))
     (goto-char 13)
-    (should-not (djot--link-at-point))))
+    (should (equal (mapcar (lambda (x) (plist-get x :type))
+                           (djot-source-path-at-point))
+                   '(paragraph)))))
 
 (ert-deftest djot-test-nested-label-offsets ()
   "Restore the outer target after a nested image across CRLF and prefixes."
@@ -6279,9 +6290,7 @@ and complete source path, allowing for the shift of the suffix."
       (should (equal (car (last path))
                      '(:type image :beg 13 :end 22
                        :open (13 . 15) :close (18 . 22)))))
-    (should (equal (djot--link-at-point) "p"))
     (goto-char 24)
-    (should (equal (djot--link-at-point) 38))
     (should (equal (car (last (djot-source-path-at-point)))
                    '(:type code :beg 23 :end 31
                      :open (23 . 24) :close (25 . 31)))))
@@ -6386,11 +6395,8 @@ and complete source path, allowing for the shift of the suffix."
         (pcase op
           ('hard (insert "\\"))
           ('soft (delete-char 1)))
-        (djot-test--check-buffer-events)
-        (goto-char (point-min))
-        (should (equal (djot--link-at-point) heading))
-        (goto-char (point-max))
-        (should (equal (djot--link-at-point) heading))))))
+        (ignore heading)
+        (djot-test--check-buffer-events)))))
 
 (ert-deftest djot-test-handoff-independent-cursors ()
   "Interleave a deep heading and attributed math before rendering both."
@@ -7629,8 +7635,9 @@ and complete source path, allowing for the shift of the suffix."
             (should-not quit-state)
             (cl-letf (((symbol-function 'write-region)
                        (lambda (&rest _) (signal 'quit nil))))
-              (should-error (djot-render-file src-file out-frag)
-                            :type 'quit))
+              (should (condition-case nil
+                          (progn (djot-render-file src-file out-frag) nil)
+                        (quit t))))
             (should-not (directory-files sub nil "\\`\\.djot-"))))
       (when-let* ((p (get-buffer "*djot-html*"))) (kill-buffer p))
       (delete-directory dir t))))
