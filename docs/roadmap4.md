@@ -54,7 +54,7 @@
 
 - 新增全局定制项 `djot-html-options`（默认 `nil`，不标为安全局部变量）与内联快路径解析 `djot--resolve-html-options` / `djot--merge-html-options` / `djot--resolve-export-options`，按 `显式 options → 全局 djot-html-options → 现有默认 / 五项 djot-export-*` 逐键覆盖，不原地修改任一 plist，并在接管 Pull 游标、建立预览或读写文件前完成 plist、回调与整页字符串选项校验。
 - 补齐 3 项 ERT（`djot-test-html-options-merge-and-defaults`、`djot-test-html-options-interactive-and-files`、`djot-test-html-options-isolation-and-errors`）以及 [djot-package.el](../test/djot-package.el) 的首次按需加载前预置 `djot-html-options` 检查。
-- **离线验证全通过**：`python -B test/ci.py`（含核心 `checkdoc` 零警告、全仓 80 列、规范快照与索引、52 + 39 项 Python 单测、源码与打包安装验证、源码/严格字节码各 571/571 项 ERT、14,500 例冻结语料、源码路径/Font Lock/深度/编辑压测及 261 文件 LF 检查）；`python -B test/corpus/compare_rev.py e8e8663` 确认 11,573 份输入事件流与 HTML 片段与 `e8e8663` 逐字节一致。
+- **离线验证全通过**：`python -B test/ci.py`（含核心 `checkdoc` 零警告、全仓 80 列、规范快照与索引、52 + 39 项 Python 单测、源码与打包安装验证、源码/严格字节码各 572/572 项 ERT、14,500 例冻结语料、源码路径/Font Lock/深度/编辑压测及 261 文件 LF 检查）；`python -B test/corpus/compare_rev.py e8e8663` 确认 11,573 份输入事件流与 HTML 片段与 `e8e8663` 逐字节一致。
 - **默认路径性能对照（工作区 vs `e8e8663`，7 轮交替中位数，64 MiB GC 阈值，全窗口 0 GC）**：短文档 2000 次 `render`/`events`/`export` 为 `1.045x` / `1.050x` / `1.006x`，`syntax.md` 20 次 `render`/`events`/`export` 为 `0.907x` / `0.975x` / `1.001x`，均在噪声带内。当前 `feature/igc3` MPS 构建下 `memory-use-counts` 校验失效（返回 0），分配数标为不可测。
 - **未验证范围**：尚未运行远程 GitHub Actions CI（Emacs 30.1 / 30.2 / 31.1）以及 Classic GC 下的 `memory-use-counts` 分配实测。
 

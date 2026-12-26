@@ -290,7 +290,7 @@ flowchart LR
 
 **预览与写文件安全保证**：
 - 预览命令支持只读源缓冲区与缩窄；复用 `*djot-html*` 但拒绝覆盖只读、关联文件、间接或与源缓冲区共享文本的目标；渲染中断或报错时自动恢复原有预览内容、光标与缩窄状态。
-- `djot-render-file` 与 `djot-export-file` 拒绝输出路径与输入文件相同（如输入 `page.html` 时需另指定输出名），会在目标目录暂存完整文件后原子重命名替换（遵循目标符号链接）。在 Windows 上会临时移开旧文件，安装失败时尝试还原，若还原亦失败则在错误中给出保留原文件的路径。
+- `djot-render-file`、`djot-export` 与 `djot-export-file` 拒绝输出路径与输入文件相同（如输入 `page.html` 时需另指定输出名），会在目标目录暂存完整文件后原子重命名替换（遵循目标符号链接）。在 Windows 上会临时移开旧文件，安装失败时尝试还原，若还原亦失败则在错误中给出保留原文件的路径。
 
 **缓冲区增量缓存**（通过 `(require 'djot-incremental)` 加载）
 
@@ -485,7 +485,7 @@ python3 -B test/ci.py
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它发现 91 项 Python 单元测试（`test/` 顶层 52 项、`test/corpus/` 39 项），
 默认运行 88 项，另三项按需启用[真实 Lean 对照](docs/fv-mutations.md#可复现变异工具)。CI 还会
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 571 项 ERT，含 51 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
+源码和严格编译后的字节码各运行 572 项 ERT，含 51 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
 另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令

@@ -7503,5 +7503,123 @@ and complete source path, allowing for the shift of the suffix."
       (when-let* ((p (get-buffer "*djot-html*"))) (kill-buffer p))
       (delete-directory dir t))))
 
+(ert-deftest djot-test-html-preview-and-file-boundaries ()
+  "Verify callback context, orphan cleanup, overwrite guards, and lone CR."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  ;; Always validate `:default-title' even when `:title' is supplied.
+  (should-error (djot-export-html "hi" '(:title "T" :default-title 42))
+                :type 'wrong-type-argument)
+  (should-error (djot-export-html "hi" '(:title nil :default-title 42))
+                :type 'wrong-type-argument)
+  (let* ((dir (file-truename (make-temp-file "djot-audit-" t)))
+         (sub (file-name-as-directory (expand-file-name "sub" dir)))
+         (src-file (expand-file-name "post.dj" sub))
+         (out-preview-exp (expand-file-name "post.html" sub))
+         (out-frag (expand-file-name "frag.html" sub))
+         (self-html (expand-file-name "self.html" dir))
+         (unsaved-html (expand-file-name "unsaved.html" dir))
+         (cr-file (expand-file-name "cr.dj" dir))
+         (cr-frag (expand-file-name "cr-frag.html" dir))
+         (cr-page (expand-file-name "cr-page.html" dir)))
+    (unwind-protect
+        (progn
+          (make-directory sub)
+          (with-temp-file src-file (insert "Hi :ok: [g](a.dj)\n"))
+          (with-temp-file self-html (insert ":ok:\n"))
+          ;; 1. First-time preview failure leaves no orphan `*djot-html*'.
+          (with-temp-buffer
+            (insert "Hi :ok:\n")
+            (should-error
+             (djot-render-buffer
+              (list :symbol-handler (lambda (_) (error "Boom")))))
+            (should-not (get-buffer "*djot-html*"))
+            (dlet ((html-mode-hook (list (lambda () (error "Hook boom")))))
+              (when (fboundp 'html-mode)
+                (should-error (djot-render-buffer))
+                (should-not (get-buffer "*djot-html*")))))
+          ;; 2. Preview, export and render-file evaluate callbacks in caller.
+          (let ((buf (find-file-noselect src-file)))
+            (unwind-protect
+                (with-current-buffer buf
+                  (setq buffer-read-only t)
+                  (let* (seen
+                         (opts
+                          (list :symbol-handler
+                                (lambda (_)
+                                  (push (list (current-buffer)
+                                              buffer-file-name
+                                              default-directory
+                                              coding-system-for-write)
+                                        seen)
+                                  (ignore-errors (insert "LEAK"))
+                                  "OK"))))
+                    (let ((p (djot-render-buffer opts)))
+                      (should (equal (with-current-buffer p (buffer-string))
+                                     "<p>Hi OK <a href=\"a.dj\">g</a></p>\n")))
+                    (let ((p (djot-render-region 1 9 opts)))
+                      (should (equal (with-current-buffer p (buffer-string))
+                                     "<p>Hi OK</p>\n")))
+                    (djot-export out-preview-exp opts)
+                    (djot-render-file src-file out-frag opts)
+                    (with-temp-buffer
+                      (insert-file-contents out-frag)
+                      (should (equal (buffer-string)
+                                     "<p>Hi OK <a href=\"a.dj\">g</a></p>\n")))
+                    (dolist (ctx seen)
+                      (should (eq (nth 0 ctx) buf))
+                      (should (equal (file-truename (nth 1 ctx))
+                                     (file-truename src-file)))
+                      (should (equal (file-truename (nth 2 ctx))
+                                     (file-truename sub)))
+                      (should-not (eq (nth 3 ctx) 'utf-8-unix))))
+                  ;; Visited buffer: non-string vs empty `output-file'.
+                  (should-error (djot-export 123) :type 'wrong-type-argument)
+                  (should-error (djot-export "") :type 'file-error)
+                  ;; Indirect buffer cannot overwrite base buffer's source.
+                  (let ((ib (make-indirect-buffer buf "djot-audit-ind")))
+                    (unwind-protect
+                        (with-current-buffer ib
+                          (should-error (djot-export src-file)
+                                        :type 'user-error))
+                      (kill-buffer ib))))
+              (kill-buffer buf)))
+          ;; 3. Unsaved `.html' buffer and pre-render overwrite protection.
+          (let* ((calls 0)
+                 (opts (list :symbol-handler
+                             (lambda (_) (setq calls (1+ calls)) "OK")))
+                 (ub (find-file-noselect unsaved-html)))
+            (unwind-protect
+                (with-current-buffer ub
+                  (insert ":ok:\n")
+                  (should-error (djot-export nil opts) :type 'user-error)
+                  (should-not (file-exists-p unsaved-html))
+                  (set-buffer-modified-p nil))
+              (kill-buffer ub))
+            (should-error (djot-render-file self-html nil opts)
+                          :type 'user-error)
+            (should-error (djot-export-file self-html nil opts)
+                          :type 'user-error)
+            (should (= calls 0)))
+          ;; 4. Pure lone CR and mixed CRLF/CR preserve INLINE-04 on disk.
+          (dolist (raw '("a\rb" "a\r\nb\rc\n"))
+            (let ((coding-system-for-write 'no-conversion))
+              (with-temp-file cr-file
+                (set-buffer-multibyte nil)
+                (insert raw)))
+            (djot-render-file cr-file cr-frag)
+            (djot-export-file cr-file cr-page)
+            (with-temp-buffer
+              (let ((coding-system-for-read 'utf-8-unix))
+                (insert-file-contents cr-frag))
+              (should (equal (buffer-string) (djot-render-html raw))))
+            (with-temp-buffer
+              (let ((coding-system-for-read 'utf-8-unix))
+                (insert-file-contents cr-page))
+              (should (equal (buffer-string)
+                             (djot-export-html
+                              raw '(:default-title "cr")))))))
+      (when-let* ((p (get-buffer "*djot-html*"))) (kill-buffer p))
+      (delete-directory dir t))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

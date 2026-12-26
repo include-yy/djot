@@ -38,7 +38,7 @@
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[五轮独立质量审查](docs/history/README.md#五轮质量专项)、[第六轮规范与证明复核](docs/history/quality-audit-6.md)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
   - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。
-  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 571 项 ERT，Python 单测默认运行 88 项，另有 3 项可选 Lean 集成测试。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
+  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 572 项 ERT，Python 单测默认运行 88 项，另有 3 项可选 Lean 集成测试。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
   - 新增约 52 万份[短输入穷举](test/corpus/tri_diff.md#穷举短输入)，供三方差分和 `compare_rev.py --enum` 使用。离线 CI 加入 Emacs 31.1、`checkdoc`、80 列检查和 `--full` 扩展检查。`.gitattributes` 覆盖全部文本，Windows 检出不再转换换行。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 

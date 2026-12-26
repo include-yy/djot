@@ -223,6 +223,25 @@
                     (kill-buffer report)))))
             (set-buffer-modified-p nil))
         (kill-buffer buffer))))
+  ;; Cold-start `C-c C-e' triggers `djot-html' autoload and global options.
+  (should-not (featurep 'djot-html))
+  (let ((dir (make-temp-file "djot-pkg-exp-" t)))
+    (unwind-protect
+        (with-temp-buffer
+          (djot-mode)
+          (insert "Hi :ok:")
+          (setq djot-html-options
+                (list :symbol-handler (lambda (s) (and (equal s "ok") "OK"))
+                      :lang "en"))
+          (let ((out (expand-file-name "cold.html" dir)))
+            (funcall (key-binding (kbd "C-c C-e")) out)
+            (with-temp-buffer
+              (insert-file-contents out)
+              (should (string-search "<html lang=\"en\">\n" (buffer-string)))
+              (should (string-search "<p>Hi OK</p>\n" (buffer-string))))))
+      (setq djot-html-options nil)
+      (delete-directory dir t)))
+  (should (featurep 'djot-html))
   (message "Emacs %s verified %s" emacs-version (getenv "DJOT_PACKAGE")))
 
 ;;; djot-package.el ends here

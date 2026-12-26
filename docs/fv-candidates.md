@@ -77,12 +77,12 @@
 | 代码着色区间投影 | [paint-code-runs](https://github.com/include-yy/djot/blob/ebfc3fca26076f97faad993d635b452d7293b572/djot-mode.el#L918)（6），[行映射回归](https://github.com/include-yy/djot/blob/ebfc3fca26076f97faad993d635b452d7293b572/test/djot-mode-tests.el#L2316)。输入跨度有序，行映射不交叠 | 中／低／中／高 | 对照逐字符投影与窗口裁剪。单独测试第三方语言模式，避免把其行为当成纯函数 |
 | 表格物理管道与逻辑单元格 | [表格编辑](https://github.com/include-yy/djot/blob/ebfc3fca26076f97faad993d635b452d7293b572/djot-mode.el#L4560)（7）与[拆格](../djot.el#L1002)（64）。转义竖线、反引号和末端可见性关联两份代码 | 中／中／中／中 | 对两边都接受的数据行比较有效边界及源码映射，另测分隔行、题注和未闭合代码跨度 |
 | 标记区间插入 | [markup-insert-span](https://github.com/include-yy/djot/blob/ebfc3fca26076f97faad993d635b452d7293b572/djot-mode.el#L1075)（1），相同区间去重分支未触达 | 低／低／低／中 | 证明按起点再按终点排序、去重和集合保持。深层输入另查 Lisp 调用栈与复制量，跟父分支 K8 协调 |
-| 换行尾部判定 | [html-ends-newline-p](../djot-html.el#L596)（62），[分块边界测试](../test/djot-tests.el#L6152) | 低／低／低／低 | 反向输出与已刷出片段拼接后，末字符是否 LF 应与分块方式无关。有限穷举足够，低于交接状态优先级 |
+| 换行尾部判定 | [html-ends-newline-p](../djot-html.el#L594)（62），[分块边界测试](../test/djot-tests.el#L6152) | 低／低／低／低 | 反向输出与已刷出片段拼接后，末字符是否 LF 应与分块方式无关。有限穷举足够，低于交接状态优先级 |
 | 标题 ID 与引用依赖 | [slugify](../djot.el#L319)（139）和[引用追踪](../djot-incremental.el#L1032)（147）。[跨段引用](../test/djot-invariants.el#L1156)是关键边界 | 中／高／高／高 | 先验证预留 ID、空词干和重名后缀的分配。跨编辑失效用冷启动差分，不能只证明分配器 |
 
 ### 应先加强测试的行为
 
-- [HTML 中途接管](../djot-html.el#L790)有 14 项 ERT 触达，测得的 14 个显式分支全部命中，
+- [HTML 中途接管](../djot-html.el#L788)有 14 项 ERT 触达，测得的 14 个显式分支全部命中，
   仍需专门检查**剩余输出是否完整**。[部分交接测试](../test/djot-tests.el#L2970)只要求后缀关系，
   单凭该断言空串也能通过。已有精确输出例要保留。先独立推导紧列表、图片吞吐、表格、脚注回链的剩余状态，
   再做 FV6 的短流枚举。规格／建模／证明／对应为高／中／高／高。
