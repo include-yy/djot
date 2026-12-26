@@ -17,8 +17,8 @@
   - 修复跨层退栈时重新启用已失效方括号的问题，保留 `[[*[]]*]()` 等输入中[外层链接的完整标签](docs/formal-verification.md#为什么退栈要先检查头槽)。
   - **性能与复杂度改进**：嵌套脚注作用域改为 Pass 1 末尾按开启顺序一次性合并（消除二次转移）；非空引用表下的深层嵌套隐式引用按外层组一次性规范化（消除重复拼接）；表格行校验与拆格合并为单遍 C 级扫描（宽表提速 19%～27%，分配 +0）。
 - **HTML5 渲染与整页导出（`djot-html.el`）**：
-  - 新增独立 HTML5 页面导出接口与命令：`djot-export-html`、`djot-export`、`djot-export-file` 及定制项 `djot-export-language`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。
-  - 片段渲染、预览、文件写出与整页导出均支持按次传入[渲染回调](README.md#自定义-html-输出)。可定制符号、公式、代码高亮和原始内容，或改写派生的链接和图片地址。回调返回 `nil` 时沿用该元素的默认输出。
+  - 新增独立 HTML5 页面导出接口与命令：`djot-export-html`、`djot-export`、`djot-export-file` 及定制项 `djot-export-language`、`djot-export-viewport`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。
+  - 片段渲染、预览、文件写出与整页导出支持通过全局 `djot-html-options` 共享默认选项并由按次传入的 `options` 逐键覆盖（显式 `nil` 可关闭继承项），可定制[符号、公式、代码高亮、原始内容与链接输出](README.md#自定义-html-输出)。回调返回 `nil` 时沿用该元素的默认输出。
   - 在渲染端提取[共享事件消费逻辑](docs/architecture.md#共享事件消费)，供不同输出方式复用图片描述、脚注编号、紧列表状态与 Pull 中途交接规则。
   - 同一 HTML 标签内的属性名按 ASCII 大小写无关去重（`class` 按序拼接，其余键优先精确小写），不改动公开事件列表与 Djot 显式 ID 语义。
   - 预览命令失败或中断时恢复旧预览内容、光标与缩窄状态；文件写出拒绝覆盖输入文件，采用目录内暂存后原子替换。
@@ -38,7 +38,7 @@
   - 新增[不变量测试](test/djot-invariants.el)与[固定版本三方差分](test/corpus/tri_diff.md)。完成[五轮独立质量审查](docs/history/README.md#五轮质量专项)、[第六轮规范与证明复核](docs/history/quality-audit-6.md)和[七组字节码与原生编译对照](docs/history/quality-audit-3/profiling.md)。
   - [第四轮](docs/history/quality-audit-4/hotspots.md)减少多字节引用名的重复定位，修正长英文标签的扫描退化。编辑宽表后立即查询当前表格路径时，符合条件的局部更新可共用一次事件展开。[F2 重建评估](docs/history/quality-audit-4/rebuild.md)后暂缓跨编辑复用行内事件。
   - W 阶段整理了文档索引和[测试资产](test/README.md)。离线 CI 新增[全仓 Markdown 链接与锚点检查](test/check_docs.py)、[资产清单检查](test/test_inventory.py)和自维护 Markdown 的 LF 检查。
-  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 568 项 ERT，Python 单测默认运行 88 项，另有 3 项可选 Lean 集成测试。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
+  - 新增[形式化验证](docs/formal-verification.md)与[变异复核](docs/fv-mutations.md)。源码和字节码各运行 571 项 ERT，Python 单测默认运行 88 项，另有 3 项可选 Lean 集成测试。闭合围栏的选择有了完整证明，[模型向量](docs/formal-verification.md#模型向量与代码漂移)在不装 Lean 时也能发现证明与代码脱节。
   - 新增约 52 万份[短输入穷举](test/corpus/tri_diff.md#穷举短输入)，供三方差分和 `compare_rev.py --enum` 使用。离线 CI 加入 Emacs 31.1、`checkdoc`、80 列检查和 `--full` 扩展检查。`.gitattributes` 覆盖全部文本，Windows 检出不再转换换行。
   - 新增 [bench-research.el](bench/bench-research.el) 复测长标签、表格定位和分阶段重建。修复 [matklad.py](test/corpus/matklad.py) 隔离编译漏带 HTML 模块的问题，并用内置样文验证。
 

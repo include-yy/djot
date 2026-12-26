@@ -62,8 +62,9 @@ Pass 1 结束后引用表不再变化，Pass 2 只按消费方式展开正文。
 - `djot-parser-next`（或直接 `(funcall parser)`）每次返回一个事件或 EOF 的 `nil`。
   空队列由 `djot--parser-refill` 补充。正文阶段跳过不发事件的定义与孤立题注，
   读到首个产生事件的顶层块为止。脚注阶段按项补充。
-- `djot-render-html` 把新解析器交给 [djot-events-to-html](../djot-html.el#L1002)，后者也接受事件列表。
-  两个入口都可传入[渲染回调](../README.md#自定义-html-输出)。
+- `djot-render-html` 为输入创建新解析器，与接受事件列表或游标的
+  [djot-events-to-html](../djot-html.el#L1046) 共用 `djot--render-html-string`。
+  各 HTML 入口均可复用 `djot-html-options` 或传入单次[渲染回调](../README.md#自定义-html-输出)。
   直接消费解析器时，`djot--html-batch-lines` 默认 32，按每行 64 字符估算为 2,048 字符，
   批次在完整顶层块边界结束。紧列表 `<p>` 抑制由布尔栈
   `tight-stack` 跟踪（进入 `blockquote`/`div` 时压入 `nil` 隔离，并在 `djot--html-resume` 中同步恢复）。
@@ -139,7 +140,11 @@ Pull 和渲染器共用。已交付的段落结尾无法回写，若此时遇到
 
 ### 渲染回调的边界
 
-[五个可选回调](../README.md#自定义-html-输出)只在本次渲染期间生效。片段和整页共用
+[五个可选回调](../README.md#自定义-html-输出)由各公开入口通过 `djot--resolve-html-options`
+（整页导出另经 `djot--resolve-export-options` 校验标题与页面字符串选项）
+将单次 `options` 逐键合并到全局 `djot-html-options` 之上（不原地修改任一 plist，显式 `nil`
+可关闭继承项，独立页面键依次回退到五个 `djot-export-*` 定制项），在进入 `*djot-html*`、
+临时写盘缓冲区、读写磁盘或接管外部 Pull 游标之前完成校验与解析。片段和整页共用
 `djot--render-html-string`，自动标题和图片描述直接从原始事件提取。
 代码块和数学公式在读到开始事件时才收集正文并调用相应函数。若交接前已读过开始事件，
 后续正文与结束标签按默认规则输出。回调返回 `nil` 时用原始内容执行默认转义和包装。
@@ -449,8 +454,8 @@ HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条�
 
 - **编辑命令调用 HTML**　进入主模式时[启用增量缓存](../djot-mode.el#L6007)。
   [两个自动加载声明](../djot-mode.el#L6013-L6014)让 `C-c C-v` 和 `C-c C-e` 首次调用时再加载渲染器。
-- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1101-L1110)与[缓冲区导出](../djot-html.el#L1324-L1327)
-  仅在[启用缓存且未缩窄](../djot-html.el#L1039-L1041)时读取
+- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1152-L1163)与[缓冲区导出](../djot-html.el#L1416-L1418)
+  仅在[启用缓存且未缩窄](../djot-html.el#L1089-L1091)时读取
   [`djot-buffer-events`](../djot-incremental.el#L2161) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
   选区独立解析，字符串与文件入口无需编辑模块。渲染器不读取增量索引，也不消费 Font Lock 重绘范围。
 

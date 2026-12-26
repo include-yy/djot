@@ -286,7 +286,7 @@ flowchart LR
 
   读取 UTF-8 `input-file` 并写出独立 UTF-8 HTML5 页面，沿用 `djot-render-file` 的默认命名与防覆盖规则。
 
-导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-export-language`、`djot-export-viewport`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。在 `options` plist 中显式传入键会覆盖对应定制项（传入 `nil` 可单次清空默认值）。
+渲染与导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-html-options`（所有 HTML 片段、预览与导出入口共享的默认 `options` plist，默认 `nil`）以及整页专用的 `djot-export-language`、`djot-export-viewport`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。逐键优先级为：`显式 options > djot-html-options > 现有默认 / djot-export-*`（显式传入 `nil` 可单次关闭继承的回调或清空默认值）。
 
 **预览与写文件安全保证**：
 - 预览命令支持只读源缓冲区与缩窄；复用 `*djot-html*` 但拒绝覆盖只读、关联文件、间接或与源缓冲区共享文本的目标；渲染中断或报错时自动恢复原有预览内容、光标与缩窄状态。
@@ -314,19 +314,26 @@ flowchart LR
 
 ### 自定义 HTML 输出
 
-把所需的函数放进 `options` 属性列表（plist），只对本次调用生效。回调返回 `nil` 时，
-渲染器按默认规则输出当前元素。下面只替换 `:smile:` 和一个链接，保留其他符号。
+可以把常用回调与选项放进全局 `djot-html-options` plist，让 `C-c C-v`、`C-c C-e` 及各程序入口共享；
+单次调用传入的 `options` 会按需逐键覆盖（传 `nil` 可关闭本次继承的回调），不修改原 plist。
+如需按项目或命令切换配置，可用 `let` 临时重绑 `djot-html-options` 或自定义包装命令传入 `options`。
+回调返回 `nil` 时，渲染器按默认规则输出当前元素。下面只替换 `:smile:` 和一个链接，保留其他符号。
 
 ```elisp
 (require 'djot-html)
-(djot-render-html
- ":smile: [指南](guide.dj) :other:"
- (list :symbol-handler
-       (lambda (name) (and (equal name "smile") "😄"))
-       :url-handler
-       (lambda (url kind _attrs)
-         (and (eq kind 'link) (equal url "guide.dj") "guide.html"))))
+(setq djot-html-options
+      (list :symbol-handler
+            (lambda (name) (and (equal name "smile") "😄"))
+            :url-handler
+            (lambda (url kind _attrs)
+              (and (eq kind 'link) (equal url "guide.dj") "guide.html"))))
+
+(djot-render-html ":smile: [指南](guide.dj) :other:")
 ;; => "<p>😄 <a href=\"guide.html\">指南</a> :other:</p>\n"
+
+;; 单次关闭符号回调，继续沿用全局链接回调
+(djot-render-html ":smile: [指南](guide.dj)" '(:symbol-handler nil))
+;; => "<p>:smile: <a href=\"guide.html\">指南</a></p>\n"
 ```
 
 | 选项 | 回调形参 | 传入内容和返回值 |
@@ -478,7 +485,7 @@ python3 -B test/ci.py
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它发现 91 项 Python 单元测试（`test/` 顶层 52 项、`test/corpus/` 39 项），
 默认运行 88 项，另三项按需启用[真实 Lean 对照](docs/fv-mutations.md#可复现变异工具)。CI 还会
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 568 项 ERT，含 51 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
+源码和严格编译后的字节码各运行 571 项 ERT，含 51 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
 另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令
@@ -524,8 +531,9 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 
 ## 后续计划
 
-当前进度见[第四轮开发清单](docs/roadmap4.md)。下一项是 **E1.5 复用 HTML 渲染配置**，
-计划让交互命令和程序调用共享默认配置。现在可以用 `options` [为单次调用配置五种回调](#自定义-html-输出)。
+当前进度与候选方向见[第四轮开发清单](docs/roadmap4.md)。已完成 **E1.5 复用 HTML 渲染配置**，
+交互命令与程序入口现可通过全局 `djot-html-options` 共享[五种渲染回调](#自定义-html-输出)及页面选项，
+并由单次 `options` 逐键覆盖。后续候选方向将按实际文档与站点需要再行选定。
 
 [实时排版预览](docs/roadmap-pesudo.md)已暂缓。现有的 `C-c C-v` 查看 HTML 源码、
 `C-c C-e` 导出独立页面和 `C-c C-x C-v` 本地图片内联预览均可继续使用。

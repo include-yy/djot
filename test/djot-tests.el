@@ -7199,5 +7199,309 @@ and complete source path, allowing for the shift of the suffix."
     (should (equal (djot-events-to-html (djot-parse doc)) want))
     (should (equal (djot-events-to-html (djot-parser-create doc)) want))))
 
+;;;; E1.5 Reusable Global HTML Options
+
+(ert-deftest djot-test-html-options-merge-and-defaults ()
+  "Merge per-call options over `djot-html-options' and `djot-export-*'."
+  (let* ((sym-fn (lambda (name) (and (string= name "ok") "OK")))
+         (url-fn (lambda (url kind _attrs)
+                   (and (eq kind 'link) (string-suffix-p ".dj" url)
+                        (concat (substring url 0 -3) ".html"))))
+         (alt-url (lambda (url _kind _attrs) (concat "/alt/" url)))
+         (global (list :symbol-handler sym-fn
+                       :url-handler url-fn
+                       :lang "fr"
+                       :viewport "width=device-width"
+                       :head "<link rel=\"stylesheet\" href=\"g.css\">"
+                       :preamble "<header>G</header>"
+                       :postamble "<footer>G</footer>"
+                       :default-title "Global Default"))
+         (global-snap (prin1-to-string global))
+         (override (list :symbol-handler nil :url-handler alt-url))
+         (override-snap (prin1-to-string override))
+         (doc ":ok: [guide](a.dj)\n"))
+    ;; Global options apply to fragments while page keys stay export-only.
+    (let ((djot-html-options global)
+          (djot-export-language "zh-CN")
+          (djot-export-viewport "initial-scale=2")
+          (djot-export-head "<meta name=\"author\" content=\"x\">")
+          (djot-export-preamble "<nav>C</nav>")
+          (djot-export-postamble "<p>End</p>"))
+      (should (equal (djot-render-html doc)
+                     "<p>OK <a href=\"a.html\">guide</a></p>\n"))
+      (should (equal (djot-events-to-html (djot-parse doc))
+                     "<p>OK <a href=\"a.html\">guide</a></p>\n"))
+      ;; Explicit nil disables an inherited callback while keeping others.
+      (should (equal (djot-render-html doc '(:symbol-handler nil))
+                     "<p>:ok: <a href=\"a.html\">guide</a></p>\n"))
+      (should (equal (djot-render-html doc override)
+                     "<p>:ok: <a href=\"/alt/a.dj\">guide</a></p>\n"))
+      ;; Repeated calls still inherit unchanged global callbacks.
+      (should (equal (djot-render-html doc)
+                     "<p>OK <a href=\"a.html\">guide</a></p>\n"))
+      ;; Page options precedence: per-call > djot-html-options > djot-export-*.
+      (let ((page (djot-export-html doc)))
+        (should (string-search "<html lang=\"fr\">\n" page))
+        (should (string-search
+                 "<meta name=\"viewport\" content=\"width=device-width\">\n"
+                 page))
+        (should (string-search "<title>Global Default</title>\n" page))
+        (should (string-search
+                 "<link rel=\"stylesheet\" href=\"g.css\">\n</head>\n" page))
+        (should (string-search "<body>\n<header>G</header>\n<p>OK " page))
+        (should (string-search "<footer>G</footer>\n</body>\n</html>\n" page)))
+      ;; Explicit nil per-call clears both global and `djot-export-*' values.
+      (let ((page (djot-export-html
+                   "" '(:lang nil :viewport nil :head nil
+                              :preamble nil :postamble nil
+                              :default-title nil))))
+        (should (equal page
+                       (concat "<!DOCTYPE html>\n<html>\n<head>\n"
+                               "<meta charset=\"utf-8\">\n"
+                               "<title></title>\n</head>\n"
+                               "<body>\n</body>\n</html>\n"))))
+      ;; Heading still beats global `:default-title'; explicit `:title' wins.
+      (should (string-search "<title>Heading</title>\n"
+                             (djot-export-html "# Heading\n\nBody.\n")))
+      (should (string-search "<title>Per Call</title>\n"
+                             (djot-export-html "# Heading\n"
+                                               '(:title "Per Call")))))
+    ;; Explicit nil in `djot-html-options' suppresses `djot-export-*'.
+    (let ((djot-html-options '(:lang nil :viewport nil :head nil
+                                     :preamble nil :postamble nil))
+          (djot-export-language "zh-CN")
+          (djot-export-viewport "width=device-width, initial-scale=1")
+          (djot-export-head "<style></style>")
+          (djot-export-preamble "<header></header>")
+          (djot-export-postamble "<footer></footer>"))
+      (should (equal (djot-export-html "")
+                     (concat "<!DOCTYPE html>\n<html>\n<head>\n"
+                             "<meta charset=\"utf-8\">\n"
+                             "<title></title>\n</head>\n"
+                             "<body>\n</body>\n</html>\n"))))
+    ;; Global `:title' wins over headings; per-call `(:title nil)' yields "".
+    (let ((djot-html-options '(:title "Forced")))
+      (should (string-search "<title>Forced</title>\n"
+                             (djot-export-html "# Heading\n")))
+      (should (string-search "<title></title>\n"
+                             (djot-export-html "# Heading\n" '(:title nil)))))
+    ;; Explicit nil or string overrides an invalid inherited option cleanly.
+    (let ((djot-html-options '(:symbol-handler not-a-fn :lang 42)))
+      (should (equal (djot-render-html ":ok:" '(:symbol-handler nil))
+                     "<p>:ok:</p>\n"))
+      (should (string-search
+               "<html>\n"
+               (djot-export-html ":ok:" '(:symbol-handler nil :lang nil)))))
+    ;; Neither global nor per-call plists were mutated.
+    (should (equal (prin1-to-string global) global-snap))
+    (should (equal (prin1-to-string override) override-snap))))
+
+(ert-deftest djot-test-html-options-interactive-and-files ()
+  "Reuse `djot-html-options' across preview, export, narrowing and files."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  (let* ((dir (make-temp-file "djot-e15-" t))
+         (src (expand-file-name "post.dj" dir))
+         (out-buf (expand-file-name "from-buf.html" dir))
+         (out-narrow (expand-file-name "narrow.html" dir))
+         (out-frag (expand-file-name "frag.html" dir))
+         (out-file (expand-file-name "from-file.html" dir))
+         (sym-a (lambda (s) (and (string= s "ok") "A")))
+         (sym-b (lambda (s) (and (string= s "ok") "B")))
+         (url-fn (lambda (u _k _a) (concat "https://ex/" u))))
+    (unwind-protect
+        (progn
+          (with-temp-file src
+            (insert "Saved :ok: [p](x.dj)\n"))
+          (let ((buf (find-file-noselect src)))
+            (unwind-protect
+                (with-current-buffer buf
+                  (djot-incremental-mode 1)
+                  ;; Unsaved edit plus retained incremental snapshot.
+                  (goto-char (point-max))
+                  (insert "\nDraft :ok:\n")
+                  (let* ((snap (djot-buffer-events))
+                         (snap-str (prin1-to-string snap))
+                         (djot-html-options (list :symbol-handler sym-a
+                                                  :url-handler url-fn
+                                                  :lang "zh-CN")))
+                    ;; Preview full buffer, region and dynamic `let' wrapper.
+                    (let ((preview (djot-render-buffer)))
+                      (should (equal (with-current-buffer preview
+                                       (buffer-string))
+                                     (concat "<p>Saved A "
+                                             "<a href=\"https://ex/x.dj\">"
+                                             "p</a></p>\n<p>Draft A</p>\n"))))
+                    (let ((djot-html-options (list :symbol-handler sym-b)))
+                      (let ((preview (djot-render-buffer)))
+                        (should (equal (with-current-buffer preview
+                                         (buffer-string))
+                                       (concat "<p>Saved B "
+                                               "<a href=\"x.dj\">p</a></p>\n"
+                                               "<p>Draft B</p>\n")))))
+                    (let ((preview (djot-render-region
+                                    (save-excursion
+                                      (goto-char (point-max))
+                                      (forward-line -1)
+                                      (point))
+                                    (point-max))))
+                      (should (equal (with-current-buffer preview
+                                       (buffer-string))
+                                     "<p>Draft A</p>\n")))
+                    ;; Export full unsaved buffer; fallback title uses filename.
+                    (djot-export out-buf)
+                    (with-temp-buffer
+                      (insert-file-contents out-buf)
+                      (should (string-search "<html lang=\"zh-CN\">\n"
+                                             (buffer-string)))
+                      (should (string-search "<title>post</title>\n"
+                                             (buffer-string)))
+                      (should (string-search "<p>Draft A</p>\n"
+                                             (buffer-string))))
+                    ;; Read-only + narrowed source buffer.
+                    (setq buffer-read-only t)
+                    (save-restriction
+                      (goto-char (point-min))
+                      (narrow-to-region (point-min) (line-end-position))
+                      (let ((preview (djot-render-buffer)))
+                        (should (equal (with-current-buffer preview
+                                         (buffer-string))
+                                       (concat "<p>Saved A "
+                                               "<a href=\"https://ex/x.dj\">"
+                                               "p</a></p>\n"))))
+                      (let ((djot-html-options
+                             (list :symbol-handler sym-b
+                                   :default-title "Narrow Title")))
+                        (djot-export out-narrow))
+                      (with-temp-buffer
+                        (insert-file-contents out-narrow)
+                        (should (string-search "<title>Narrow Title</title>\n"
+                                               (buffer-string)))
+                        (should (string-search "<p>Saved B " (buffer-string)))
+                        (should-not (string-search "Draft" (buffer-string)))))
+                    ;; File entry points reuse global options and allow nil.
+                    (djot-render-file src out-frag)
+                    (with-temp-buffer
+                      (insert-file-contents out-frag)
+                      (should (equal (buffer-string)
+                                     (concat "<p>Saved A "
+                                             "<a href=\"https://ex/x.dj\">"
+                                             "p</a></p>\n"))))
+                    (djot-render-file src out-frag '(:symbol-handler nil))
+                    (with-temp-buffer
+                      (insert-file-contents out-frag)
+                      (should (equal (buffer-string)
+                                     (concat "<p>Saved :ok: "
+                                             "<a href=\"https://ex/x.dj\">"
+                                             "p</a></p>\n"))))
+                    (let ((djot-html-options
+                           (list :symbol-handler sym-b
+                                 :default-title "Global File Title")))
+                      (djot-export-file src out-file))
+                    (with-temp-buffer
+                      (insert-file-contents out-file)
+                      (should (string-search
+                               "<title>Global File Title</title>\n"
+                               (buffer-string)))
+                      (should (string-search "<p>Saved B " (buffer-string))))
+                    ;; Snapshot remained untouched throughout.
+                    (should (equal (prin1-to-string snap) snap-str))
+                    (should (equal (prin1-to-string (djot-buffer-events))
+                                   snap-str)))
+                  (set-buffer-modified-p nil))
+              (kill-buffer buf))))
+      (when-let* ((p (get-buffer "*djot-html*"))) (kill-buffer p))
+      (delete-directory dir t))))
+
+(ert-deftest djot-test-html-options-isolation-and-errors ()
+  "Reject invalid options without advancing Pull or clobbering outputs."
+  (skip-unless (not (get-buffer "*djot-html*")))
+  ;; Never mark executable callbacks as safe local variables.
+  (should-not (get 'djot-html-options 'safe-local-variable))
+  ;; Invalid options never advance an external Pull parser.
+  (let* ((doc "One :ok:\n\nTwo :ok:\n")
+         (parser (djot-parser-create doc))
+         (cycle (list :symbol-handler nil)))
+    (setcdr (cdr cycle) cycle)
+    (should (equal (djot-parser-next parser) '(start paragraph nil)))
+    (dolist (bad (list 42 '(:symbol-handler) '(:symbol-handler . foo)
+                       '(:symbol-handler not-a-fn) cycle))
+      (let ((djot-html-options bad))
+        (should-error (djot-events-to-html parser) :type 'wrong-type-argument)
+        (should-error (djot-export-html parser) :type 'wrong-type-argument))
+      (should-error (djot-events-to-html parser bad)
+                    :type 'wrong-type-argument)
+      (should-error (djot-export-html parser bad)
+                    :type 'wrong-type-argument))
+    (dolist (key '(:title :default-title :lang :viewport
+                   :head :preamble :postamble))
+      (let ((djot-html-options (list key 42)))
+        (should-error (djot-export-html parser) :type 'wrong-type-argument))
+      (should-error (djot-export-html parser (list key 42))
+                    :type 'wrong-type-argument))
+    (let ((djot-export-viewport t))
+      (should-error (djot-export-html parser) :type 'wrong-type-argument))
+    ;; The next unread event is still the first text leaf.
+    (should (equal (djot-parser-next parser) '(str "One ")))
+    (let ((djot-html-options
+           (list :symbol-handler (lambda (s) (and (string= s "ok") "YES")))))
+      (should (equal (djot-events-to-html parser) "YES</p>\n<p>Two YES</p>\n"))
+      (should-not (djot-parser-next parser))))
+  ;; Invalid options fail before creating a fresh `*djot-html*' buffer.
+  (with-temp-buffer
+    (insert "Hi :ok:\n")
+    (dolist (bad '(42 (:symbol-handler not-a-fn)))
+      (let ((djot-html-options bad))
+        (should-error (djot-render-buffer) :type 'wrong-type-argument))
+      (should-not (get-buffer "*djot-html*"))))
+  ;; All five callbacks returning nil match default output and keep snapshots.
+  (let* ((doc ":ok: $`x` `y`{=html} [d](u) ![a](v)\n\n```el\n(+ 1 2)\n```\n")
+         (events (djot-parse doc))
+         (saved (prin1-to-string events))
+         (noop (lambda (&rest _) nil))
+         (djot-html-options (list :symbol-handler noop
+                                  :math-handler noop
+                                  :code-highlighter noop
+                                  :raw-handler noop
+                                  :url-handler noop)))
+    (should (equal (djot-render-html doc)
+                   (let ((djot-html-options nil)) (djot-render-html doc))))
+    (should (equal (djot-events-to-html events)
+                   (let ((djot-html-options nil))
+                     (djot-events-to-html events))))
+    (should (equal (prin1-to-string events) saved)))
+  ;; Failing global options preserve the previous preview and output files.
+  (let* ((dir (make-temp-file "djot-e15-err-" t))
+         (in (expand-file-name "in.dj" dir))
+         (out (expand-file-name "out.html" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file in (insert "Hi :ok:\n"))
+          (with-temp-file out (insert "KEEP\n"))
+          (with-temp-buffer
+            (insert "Hi :ok:\n")
+            (let ((preview (djot-render-buffer)))
+              (with-current-buffer preview
+                (narrow-to-region 4 10)
+                (goto-char 6))
+              (dolist (bad (list 42 '(:symbol-handler not-a-fn)
+                                 (list :symbol-handler
+                                       (lambda (_) (error "Boom")))))
+                (let ((djot-html-options bad))
+                  (should-error (djot-render-buffer))
+                  (should-error (djot-render-file in out))
+                  (should-error (djot-export-file in out))
+                  (should-error (djot-export out)))
+                (with-current-buffer preview
+                  (should (equal (list (point-min) (point-max) (point))
+                                 '(4 10 6)))
+                  (save-restriction
+                    (widen)
+                    (should (equal (buffer-string) "<p>Hi :ok:</p>\n"))))
+                (with-temp-buffer
+                  (insert-file-contents out)
+                  (should (equal (buffer-string) "KEEP\n")))))))
+      (when-let* ((p (get-buffer "*djot-html*"))) (kill-buffer p))
+      (delete-directory dir t))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

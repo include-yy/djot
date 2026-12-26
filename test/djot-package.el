@@ -22,6 +22,7 @@
 (declare-function djot-source-path-at-point "djot-incremental" ())
 (declare-function djot-buffer-events "djot-incremental" ())
 (defvar imenu-create-index-function)
+(defvar djot-html-options)
 (declare-function outline-hide-subtree "outline" (&optional event))
 (declare-function outline-show-subtree "outline" (&optional event))
 (declare-function djot-mode "djot-mode" ())
@@ -94,18 +95,34 @@
   (dolist (fn djot-package--html-entries)
     (should-not (fboundp fn)))
   (require 'djot-mode)
-  (with-temp-buffer
-    (djot-mode)
-    (insert "Hi")
-    (djot-package--check-html-keys)
-    (dolist (fn djot-package--html-entries)
-      (unless (memq fn '(djot-render-buffer djot-export))
-        (should-not (fboundp fn))))
-    (let ((preview (call-interactively (key-binding (kbd "C-c C-v")))))
-      (unwind-protect
-          (with-current-buffer preview
-            (should (equal (buffer-string) "<p>Hi</p>\n")))
-        (kill-buffer preview))))
+  (let ((dir (make-temp-file "djot-pkg-src-" t)))
+    (unwind-protect
+        (with-temp-buffer
+          (djot-mode)
+          (insert "Hi :ok:")
+          (djot-package--check-html-keys)
+          (dolist (fn djot-package--html-entries)
+            (unless (memq fn '(djot-render-buffer djot-export))
+              (should-not (fboundp fn))))
+          ;; Pre-load global options apply on the first lazy command call.
+          (setq djot-html-options
+                (list :symbol-handler (lambda (s) (and (equal s "ok") "OK"))
+                      :lang "zh-CN"))
+          (let ((preview (call-interactively (key-binding (kbd "C-c C-v"))))
+                (out (expand-file-name "out.html" dir)))
+            (unwind-protect
+                (progn
+                  (with-current-buffer preview
+                    (should (equal (buffer-string) "<p>Hi OK</p>\n")))
+                  (funcall (key-binding (kbd "C-c C-e")) out)
+                  (with-temp-buffer
+                    (insert-file-contents out)
+                    (should (string-search "<html lang=\"zh-CN\">\n"
+                                           (buffer-string)))
+                    (should (string-search "<p>Hi OK</p>\n" (buffer-string)))))
+              (kill-buffer preview))))
+      (setq djot-html-options nil)
+      (delete-directory dir t)))
   (should (featurep 'djot-html)))
 
 (defun djot-package-check ()
@@ -120,6 +137,15 @@
       (let ((definition (symbol-function fn)))
         (should (autoloadp definition))
         (should (equal (cadr definition) (car group))))))
+  ;; Global options configured before autoload apply on first HTML call.
+  (unwind-protect
+      (progn
+        (setq djot-html-options (list :symbol-handler #'upcase))
+        (should (equal (djot-render-html "Hi :wave:!")
+                       "<p>Hi WAVE!</p>\n"))
+        (should (equal (djot-render-html "Hi :wave:!" '(:symbol-handler nil))
+                       "<p>Hi :wave:!</p>\n")))
+    (setq djot-html-options nil))
   (should (equal (djot-render-html "Hi :wave:!"
                                    (list :symbol-handler #'upcase))
                  "<p>Hi WAVE!</p>\n"))

@@ -19,6 +19,17 @@
 
 ;;;; Customization
 
+(defcustom djot-html-options nil
+  "Default rendering options plist shared by Djot HTML entry points.
+Per-call OPTIONS arguments override individual keys (including explicit
+nil to disable an inherited callback or export option).  Page-specific
+keys (`:title', `:default-title', `:lang', `:viewport', `:head',
+`:preamble', `:postamble') affect standalone exports only and take
+precedence over the `djot-export-*' custom variables.  Bind with `let'
+or pass explicit OPTIONS to vary settings per command or project."
+  :type 'plist
+  :group 'djot)
+
 (defcustom djot-export-language nil
   "Default language tag for the `<html lang=\"...\">' attribute in exports.
 Plain text; escaped as an HTML attribute when non-nil and non-empty."
@@ -371,12 +382,40 @@ Return -NUM immediately after its first reference and +NUM thereafter."
 
 ;;;; Rendering Extensions
 
+(defsubst djot--check-options-plist (options)
+  "Validate that OPTIONS is a proper even-length plist and return it."
+  (unless (plistp options)
+    (signal 'wrong-type-argument (list 'plistp options)))
+  options)
+
 (defsubst djot--html-handler (options key)
   "Return the optional function for KEY in rendering OPTIONS."
   (let ((fn (and options (plist-get options key))))
     (when (and fn (not (functionp fn)))
       (signal 'wrong-type-argument (list 'functionp fn)))
     fn))
+
+(defun djot--merge-html-options (options)
+  "Validate and merge per-call OPTIONS over `djot-html-options'."
+  (djot--check-options-plist options)
+  (let* ((defaults (djot--check-options-plist djot-html-options))
+         (merged (cond
+                  ((null defaults) options)
+                  ((null options) defaults)
+                  (t (append options defaults)))))
+    (when merged
+      (djot--html-handler merged :symbol-handler)
+      (djot--html-handler merged :math-handler)
+      (djot--html-handler merged :code-highlighter)
+      (djot--html-handler merged :raw-handler)
+      (djot--html-handler merged :url-handler))
+    merged))
+
+(defsubst djot--resolve-html-options (options)
+  "Return effective rendering options for OPTIONS and `djot-html-options'."
+  (if (and (null options) (null djot-html-options))
+      nil
+    (djot--merge-html-options options)))
 
 (defun djot--html-copy-argument (arg)
   "Copy a string or attribute alist ARG before calling an extension."
@@ -1011,8 +1050,10 @@ from `djot-parser-create' is consumed from its current position to EOF.
 Starting inside a block can produce unmatched closing tags.  An empty
 list or exhausted parser yields the empty string.
 
-Optional plist OPTIONS supports custom rendering callbacks (returning nil
-from any callback falls back to default HTML rendering):
+Optional plist OPTIONS merges over `djot-html-options' key by key
+\(explicit nil disables an inherited callback) and supports custom
+rendering callbacks (returning nil from any callback falls back to
+default HTML rendering):
   :symbol-handler   `(lambda (name) ...)' returning raw HTML for `:name:'.
   :math-handler     `(lambda (tex display-p attrs) ...)' returning raw HTML
                     for inline (`DISPLAY-P' nil) or display (`DISPLAY-P' t)
@@ -1030,14 +1071,18 @@ returned strings are discarded.  Escape custom HTML as appropriate.
 Rewritten URLs are attribute-escaped; explicit lowercase href or src
 attributes take precedence.  During Pull handoff, only unread opening
 events can trigger a code, math or URL callback."
-  (djot--plain-string (djot--render-html-string events nil options)))
+  (let ((opts (djot--resolve-html-options options)))
+    (djot--plain-string (djot--render-html-string events nil opts))))
 
 ;;;###autoload
 (defun djot-render-html (str &optional options)
   "Return the HTML5 fragment for Djot string STR with optional OPTIONS.
+OPTIONS merges over `djot-html-options' (see `djot-events-to-html').
 Raw HTML in the input passes through without sanitization unless
-overridden via `:raw-handler' in OPTIONS (see `djot-events-to-html')."
-  (djot-events-to-html (djot-parser-create str) options))
+overridden via `:raw-handler'."
+  (let ((opts (djot--resolve-html-options options)))
+    (djot--plain-string
+     (djot--render-html-string (djot-parser-create str) nil opts))))
 
 ;;;; Interactive Preview
 
@@ -1091,27 +1136,30 @@ The caller owns the change group."
 ;;;###autoload
 (defun djot-render-region (beg end &optional options)
   "Display the Djot region from BEG to END and return buffer `*djot-html*'.
-Parse the region as a separate document and render with optional OPTIONS
-\(see `djot-events-to-html').  BEG is inclusive and END exclusive.  The
-preview contains an HTML fragment.  The source can be read-only.  Refuse
-to replace a read-only or file-visiting preview, an indirect buffer, or
-the source itself."
+Parse the region as a separate document and render with OPTIONS merged
+over `djot-html-options' (see `djot-events-to-html').  BEG is inclusive
+and END exclusive.  The preview contains an HTML fragment.  The source
+can be read-only.  Refuse to replace a read-only or file-visiting
+preview, an indirect buffer, or the source itself."
   (interactive "r")
-  (djot--display-preview
-   (djot-parser-create
-    (buffer-substring-no-properties beg end))
-   options))
+  (let ((opts (djot--resolve-html-options options)))
+    (djot--display-preview
+     (djot-parser-create
+      (buffer-substring-no-properties beg end))
+     opts)))
 
 ;;;###autoload
 (defun djot-render-buffer (&optional options)
   "Display the accessible Djot text and return preview buffer `*djot-html*'.
-Render an HTML fragment with optional OPTIONS (`djot-events-to-html'),
-treating narrowed text as a separate document.  Use cached events when
-`djot-incremental-mode' is active in a full buffer.  The same preview
-restrictions apply as for `djot-render-region'."
+Render an HTML fragment with OPTIONS merged over `djot-html-options'
+\(see `djot-events-to-html'), treating narrowed text as a separate
+document.  Use cached events when `djot-incremental-mode' is active in a
+full buffer.  The same preview restrictions apply as for
+`djot-render-region'."
   (interactive)
   (if (djot--buffer-incremental-p)
-      (djot--display-preview (djot-buffer-events) options)
+      (let ((opts (djot--resolve-html-options options)))
+        (djot--display-preview (djot-buffer-events) opts))
     (djot-render-region (point-min) (point-max) options)))
 
 ;;;; Atomic File Output
@@ -1199,15 +1247,16 @@ When INPUT is non-nil, refuse to overwrite INPUT (including hard links)."
 (defun djot-render-file (input-file &optional output-file options)
   "Render Djot INPUT-FILE to OUTPUT-FILE and return the output file name.
 Read UTF-8 and write an HTML fragment as UTF-8 with LF line endings,
-applying optional rendering OPTIONS (`djot-events-to-html').
+applying OPTIONS merged over `djot-html-options' (`djot-events-to-html').
 When OUTPUT-FILE is nil, replace the last extension of INPUT-FILE
 with `.html', or append it if there is no extension.
 Signal a `user-error' if the output would overwrite the input.
 Write a temporary file beside the destination before replacing it."
   (interactive "fDjot file: ")
-  (let* ((out (or output-file (djot--default-html-file input-file)))
+  (let* ((opts (djot--resolve-html-options options))
+         (out (or output-file (djot--default-html-file input-file)))
          (parser (djot-parser-create (djot--read-utf8-file input-file))))
-    (djot--write-output parser input-file out options)
+    (djot--write-output parser input-file out opts)
     (when (called-interactively-p 'interactive)
       (message "Wrote %s" out))
     out))
@@ -1219,12 +1268,33 @@ Write a temporary file beside the destination before replacing it."
   (let ((cell (plist-member plist prop)))
     (if cell (cadr cell) default)))
 
-(defun djot--export-with-default-title (options default-title)
-  "Return OPTIONS with `:default-title' set to DEFAULT-TITLE if unset."
-  (if (or (plist-member options :title)
-          (plist-member options :default-title))
-      options
-    (cons :default-title (cons default-title options))))
+(defsubst djot--check-optional-string (value)
+  "Validate that VALUE is nil or a string and return it."
+  (when (and value (not (stringp value)))
+    (signal 'wrong-type-argument (list 'stringp value)))
+  value)
+
+(defsubst djot--export-option-string (options prop default)
+  "Resolve page option PROP from OPTIONS or DEFAULT and check its type."
+  (djot--check-optional-string (djot--plist-default options prop default)))
+
+(defun djot--resolve-export-options (options &optional fallback-title)
+  "Resolve and validate export OPTIONS with optional FALLBACK-TITLE."
+  (let ((opts (djot--resolve-html-options options)))
+    (when (and fallback-title
+               (not (or (plist-member opts :title)
+                        (plist-member opts :default-title))))
+      (setq opts (cons :default-title (cons fallback-title opts))))
+    (let ((title-cell (plist-member opts :title)))
+      (if title-cell
+          (djot--check-optional-string (cadr title-cell))
+        (djot--check-optional-string (plist-get opts :default-title))))
+    (djot--export-option-string opts :lang djot-export-language)
+    (djot--export-option-string opts :viewport djot-export-viewport)
+    (djot--export-option-string opts :head djot-export-head)
+    (djot--export-option-string opts :preamble djot-export-preamble)
+    (djot--export-option-string opts :postamble djot-export-postamble)
+    opts))
 
 (defun djot--export-append-raw (out raw)
   "Push RAW HTML onto reversed list OUT, adding a trailing newline if needed."
@@ -1240,13 +1310,15 @@ Write a temporary file beside the destination before replacing it."
 OPTIONS is an optional plist supporting `:lang', `:viewport', `:head',
 `:preamble' and `:postamble', falling back to `djot-export-*' custom
 variables."
-  (let* ((lang (djot--plist-default options :lang djot-export-language))
-         (viewport (djot--plist-default options :viewport
-                                        djot-export-viewport))
-         (head (djot--plist-default options :head djot-export-head))
-         (preamble (djot--plist-default options :preamble djot-export-preamble))
-         (postamble (djot--plist-default options :postamble
-                                         djot-export-postamble))
+  (let* ((lang (djot--export-option-string
+                options :lang djot-export-language))
+         (viewport (djot--export-option-string
+                    options :viewport djot-export-viewport))
+         (head (djot--export-option-string options :head djot-export-head))
+         (preamble (djot--export-option-string
+                    options :preamble djot-export-preamble))
+         (postamble (djot--export-option-string
+                     options :postamble djot-export-postamble))
          (out (list "<!DOCTYPE html>\n")))
     (push (if (and (stringp lang) (not (string-empty-p lang)))
               (concat "<html lang=\"" (djot--escape-attr-str lang) "\">\n")
@@ -1268,30 +1340,8 @@ variables."
     (push "</body>\n</html>\n" out)
     (djot--plain-string (apply #'concat (nreverse out)))))
 
-;;;###autoload
-(defun djot-export-html (source &optional options)
-  "Render Djot SOURCE into a standalone UTF-8 HTML5 document string.
-SOURCE may be a Djot string, a reusable event list from `djot-parse',
-or a Pull parser from `djot-parser-create'.  The body inside `<body>'
-matches `djot-render-html' / `djot-events-to-html' with OPTIONS.
-
-OPTIONS is an optional plist supporting all fragment rendering callbacks
-from `djot-events-to-html' (`:symbol-handler', `:math-handler',
-`:code-highlighter', `:raw-handler', `:url-handler') in addition to:
-  :title     Plain-text document title (HTML-escaped).  When omitted,
-             uses the first level-1 heading (or first heading), else
-             `:default-title' or the empty string.
-  :lang      Plain-text `<html lang=\"...\">' attribute (defaults to
-             `djot-export-language').
-  :viewport  Plain-text `<meta name=\"viewport\" content=\"...\">'
-             value (defaults to `djot-export-viewport'; nil or \"\"
-             omits the tag).
-  :head      Raw HTML inserted verbatim inside `<head>' after `<title>'
-             (defaults to `djot-export-head').
-  :preamble  Raw HTML inserted verbatim before the body HTML (defaults
-             to `djot-export-preamble').
-  :postamble Raw HTML inserted verbatim after the body HTML (defaults
-             to `djot-export-postamble')."
+(defun djot--export-html-resolved (source options)
+  "Render Djot SOURCE to a standalone HTML5 page using validated OPTIONS."
   ;; Detaching the remaining events would discard a partially consumed
   ;; parser's open containers, image context and footnote numbering.
   (let* ((events (if (stringp source) (djot-parser-create source) source))
@@ -1304,6 +1354,39 @@ from `djot-events-to-html' (`:symbol-handler', `:math-handler',
     (djot--wrap-html-page body title options)))
 
 ;;;###autoload
+(defun djot-export-html (source &optional options)
+  "Render Djot SOURCE into a standalone UTF-8 HTML5 document string.
+SOURCE may be a Djot string, a reusable event list from `djot-parse',
+or a Pull parser from `djot-parser-create'.  The body inside `<body>'
+matches `djot-render-html' / `djot-events-to-html' with OPTIONS.
+
+OPTIONS merges over `djot-html-options' key by key (explicit nil
+overrides inherited values) and supports all fragment rendering
+callbacks from `djot-events-to-html' (`:symbol-handler',
+`:math-handler', `:code-highlighter', `:raw-handler', `:url-handler') in
+addition to:
+  :title         Plain-text document title (HTML-escaped; explicit nil
+                 yields an empty `<title>').  When omitted, uses the
+                 first non-empty level-1 heading (or first non-empty
+                 heading), else `:default-title' or the empty string.
+  :default-title Fallback plain-text title used when `:title' is omitted
+                 and SOURCE has no non-empty heading (`djot-export' and
+                 `djot-export-file' default this to the file or buffer
+                 base name).
+  :lang          Plain-text `<html lang=\"...\">' attribute (defaults to
+                 `djot-export-language'; nil or \"\" omits `lang').
+  :viewport      Plain-text `<meta name=\"viewport\" content=\"...\">'
+                 value (defaults to `djot-export-viewport'; nil or \"\"
+                 omits the tag).
+  :head          Raw HTML inserted verbatim inside `<head>' after
+                 `<title>' (defaults to `djot-export-head').
+  :preamble      Raw HTML inserted verbatim before the body HTML
+                 (defaults to `djot-export-preamble').
+  :postamble     Raw HTML inserted verbatim after the body HTML
+                 (defaults to `djot-export-postamble')."
+  (djot--export-html-resolved source (djot--resolve-export-options options)))
+
+;;;###autoload
 (defun djot-export (&optional output-file options)
   "Export the current buffer's accessible Djot text as a standalone HTML5 file.
 Includes unsaved edits and works on read-only buffers.  Narrowed text is
@@ -1314,7 +1397,8 @@ When OUTPUT-FILE is nil, default to the visited file's name with its
 last extension replaced by `.html' (or appended if absent), signaling a
 `user-error' for unvisited buffers.  Refuse to overwrite the visited
 input file and write atomically via a temporary file beside OUTPUT-FILE.
-OPTIONS is passed to `djot-export-html'.  Return the output file name."
+OPTIONS merges over `djot-html-options' as in `djot-export-html'.
+Return the output file name."
   (interactive
    (let* ((default (and buffer-file-name
                         (djot--default-html-file buffer-file-name)))
@@ -1327,12 +1411,12 @@ OPTIONS is passed to `djot-export-html'.  Return the output file name."
     (unless (and (stringp out) (not (string-empty-p out)))
       (user-error "Specify an output file for an unvisited buffer"))
     (let* ((input buffer-file-name)
+           (opts (djot--resolve-export-options
+                  options (if input (file-name-base input) (buffer-name))))
            (source (if (djot--buffer-incremental-p)
                        (djot-buffer-events)
                      (buffer-substring-no-properties (point-min) (point-max))))
-           (opts (djot--export-with-default-title
-                  options (if input (file-name-base input) (buffer-name))))
-           (page (djot-export-html source opts)))
+           (page (djot--export-html-resolved source opts)))
       (djot--write-file-atomically
        (lambda () (insert page)) input out)
       (when (called-interactively-p 'interactive)
@@ -1345,14 +1429,14 @@ OPTIONS is passed to `djot-export-html'.  Return the output file name."
 Read UTF-8 and write UTF-8 with LF line endings using the same atomic
 replacement and input-overwrite protection as `djot-render-file'.
 When OUTPUT-FILE is nil, replace the last extension of INPUT-FILE with
-`.html', or append it if there is no extension.  OPTIONS is passed to
-`djot-export-html'."
+`.html', or append it if there is no extension.  OPTIONS merges over
+`djot-html-options' as in `djot-export-html'."
   (interactive "fDjot file: ")
-  (let* ((out (or output-file (djot--default-html-file input-file)))
-         (text (djot--read-utf8-file input-file))
-         (opts (djot--export-with-default-title
+  (let* ((opts (djot--resolve-export-options
                 options (file-name-base input-file)))
-         (page (djot-export-html text opts)))
+         (out (or output-file (djot--default-html-file input-file)))
+         (text (djot--read-utf8-file input-file))
+         (page (djot--export-html-resolved text opts)))
     (djot--write-file-atomically
      (lambda () (insert page)) input-file out)
     (when (called-interactively-p 'interactive)
