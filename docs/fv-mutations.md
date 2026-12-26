@@ -112,7 +112,7 @@ DJOT_FV8_TEST_LEAN=1 python -B -m unittest discover -s test -p "test_fv*.py" -v
 
 1. **`FV5-08`（首轮补测）**：关闭[后缀占位检查](../djot-incremental.el#L1553) `djot--edit-heading-suffix-used-p` 后，
    对 `# a-1\n\n# a\n\n# a\n` 将首行改为 `# b` 会保留错误 `id="a-2"`。已由[编辑定向测试](../test/djot-fv-edits.el#L737)锁定。
-2. **`FV6-07`（首轮补测）**：[HTML 属性分发](../djot-html.el#L124)丢弃生成类与大写属性合并时，
+2. **`FV6-07`（首轮补测）**：[HTML 属性分发](../djot-html.el#L139)丢弃生成类与大写属性合并时，
    `` $`x`{CLASS=foo} `` 丢失 `math inline`，任务列表丢失 `task-list`。已由[手写 HTML 样例](../test/djot-fv-events.el#L303)锁定。
 3. **`FV2-02` `no-catch` 消除（第二轮）**：[行内边界测试](../test/djot-fv-inline.el#L385)改为经由
    `djot-fv--inline-output-checked` 捕获 `djot-fv-inline` 抛出并转为 `djot-fv-failure`，不再出现未捕获 `no-catch`。
@@ -122,13 +122,13 @@ DJOT_FV8_TEST_LEAN=1 python -B -m unittest discover -s test -p "test_fv*.py" -v
    输出和回调不变的脚注二次只读 `maphash`、图片每子事件额外遍历剩余 `cursor` 链表，以及 Lean 左支少计 `+ 0` 与漏访问右子树。
 5. **等价变异的适用范围**
    - **`FV6-EQ1`（`Equivalent`，`reach_count > 0`）**：[djot-fv-events.el](../test/djot-fv-events.el#L308)新增无属性 `###### H6\n` 正例。
-     将[标题开头 helper](../djot-html.el#L471) `djot--push-heading-open` 的 `(<= lvl 6)` 改为 `(<= lvl 5)` 后，
+     将[标题开头 helper](../djot-html.el#L530) `djot--push-heading-open` 的 `(<= lvl 6)` 改为 `(<= lvl 5)` 后，
      六级无属性标题落入第二层 `(<= lvl 6)` 分支，仍从预建向量 `djot--heading-open-tags` 取出 `"<h6"` 再拼 `">"`（并未调用 `format`），
      仅多分配 1 个 cons 单元而输出 HTML 严格等价。
    - **`FV7-EQ1`（非空索引入口）**：将[区间定位](../djot-incremental.el#L242)中的 `(aref index mid)`
      替换为等价的 `(elt index mid)`。FV7.3 插桩准确计入向量读取并满足精确等式 `vec-reads == loop-steps`，
      入口次数与循环体内实际读取次数分开解释。
-   - **`FV7-EQ2`** 在[生成图片替代文字](../djot-html.el#L193)时反转独立的片段列表。
+   - **`FV7-EQ2`** 在[生成图片替代文字](../djot-html.el#L212)时反转独立的片段列表。
      E1 将变异定位到 `djot--consume-image-alt`。触达条件要求保留 `alt`，且描述以文字和嵌套图片开头。
      同样深度的未解析命名图片仅推进游标，不收集文字。
 

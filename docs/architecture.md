@@ -63,7 +63,7 @@ Pass 1 结束后引用表不再变化，Pass 2 只按消费方式展开正文。
   空队列由 `djot--parser-refill` 补充。正文阶段跳过不发事件的定义与孤立题注，
   读到首个产生事件的顶层块为止。脚注阶段按项补充。
 - `djot-render-html` 为输入创建新解析器，与接受事件列表或游标的
-  [djot-events-to-html](../djot-html.el#L1046) 共用 `djot--render-html-string`。
+  [djot-events-to-html](../djot-html.el#L1115) 共用 `djot--render-html-string`。
   各 HTML 入口均可复用 `djot-html-options` 或传入单次[渲染回调](../README.md#自定义-html-输出)。
   直接消费解析器时，`djot--html-batch-lines` 默认 32，按每行 64 字符估算为 2,048 字符，
   批次在完整顶层块边界结束。紧列表 `<p>` 抑制由布尔栈
@@ -448,14 +448,14 @@ flowchart LR
 ```
 
 直接从源码加载时，`(require 'djot)` 只加载解析器。[增量缓存](../djot-incremental.el#L19)
-和 [HTML 渲染器](../djot-html.el#L16)各自加载解析器。[主模式](../djot-mode.el#L13)加载增量缓存，
+和 [HTML 渲染器](../djot-html.el#L23)各自加载解析器。[主模式](../djot-mode.el#L13)加载增量缓存，
 也直接使用核心的[标题识别](../djot-mode.el#L1918)与[引用名规范化](../djot-mode.el#L2522)。
 HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条线都要留意这些结构的变更。
 
 - **编辑命令调用 HTML**　进入主模式时[启用增量缓存](../djot-mode.el#L6007)。
   [两个自动加载声明](../djot-mode.el#L6013-L6014)让 `C-c C-v` 和 `C-c C-e` 首次调用时再加载渲染器。
-- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1152-L1163)与[缓冲区导出](../djot-html.el#L1416-L1418)
-  仅在[启用缓存且未缩窄](../djot-html.el#L1089-L1091)时读取
+- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1315-L1326)与[缓冲区导出](../djot-html.el#L1459-L1461)
+  仅在[启用缓存且未缩窄](../djot-html.el#L1252-L1254)时读取
   [`djot-buffer-events`](../djot-incremental.el#L2161) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
   选区独立解析，字符串与文件入口无需编辑模块。渲染器不读取增量索引，也不消费 Font Lock 重绘范围。
 
