@@ -3678,31 +3678,35 @@ point if present, or insert OPEN and CLOSE with point between them."
                (node (djot--inline-node-at beg kind))
                (nopen (and node (plist-get node :open)))
                (nclose (and node (plist-get node :close))))
-          (deactivate-mark)
           (if (and nopen nclose
                    (or (and (= (car nopen) beg) (= (cdr nclose) end))
                        (and (= (cdr nopen) beg) (= (car nclose) end))))
-              (djot--unwrap-inline-node node)
+              (progn
+                (deactivate-mark)
+                (djot--unwrap-inline-node node))
             (let ((wbeg beg)
                   (wend end))
               (unless (eq kind 'code)
                 (save-excursion
                   (goto-char beg)
-                  (skip-chars-forward " \t" end)
+                  (skip-chars-forward " \t\r\n" end)
                   (let ((tb (point)))
                     (goto-char end)
-                    (skip-chars-backward " \t" tb)
+                    (skip-chars-backward " \t\r\n" tb)
                     (when (< tb (point))
                       (setq wbeg tb wend (point))))))
-              (let* ((text (buffer-substring-no-properties wbeg wend))
-                     (wrapped (if (eq kind 'code)
-                                  (djot--wrap-code-string text)
-                                (concat open text close))))
-                (atomic-change-group
-                  (delete-region wbeg wend)
-                  (goto-char wbeg)
-                  (insert wrapped))
-                (goto-char (+ wbeg (length wrapped)))))))
+              (let ((text (buffer-substring-no-properties wbeg wend)))
+                (when (string-match-p "\n[ \t]*\r?\n" text)
+                  (user-error "Inline markup cannot span blank lines"))
+                (deactivate-mark)
+                (let ((wrapped (if (eq kind 'code)
+                                   (djot--wrap-code-string text)
+                                 (concat open text close))))
+                  (atomic-change-group
+                    (delete-region wbeg wend)
+                    (goto-char wbeg)
+                    (insert wrapped))
+                  (goto-char (+ wbeg (length wrapped))))))))
       (let* ((pos (point))
              (node (djot--inline-node-at pos kind))
              (nopen (and node (plist-get node :open)))
@@ -4706,24 +4710,54 @@ blank line so Djot parses the indented item as a nested sublist."
               (let* ((a-text (buffer-substring-no-properties a-beg a-end))
                      (sep (buffer-substring-no-properties a-end b-beg))
                      (b-text (buffer-substring-no-properties b-beg b-end))
+                     (first-open (plist-get (aref siblings 0) :open))
+                     (ord-spec
+                      (and first-open
+                           (<= (point-min) (car first-open)
+                               (cdr first-open) (point-max))
+                           (djot--ordered-marker-spec
+                            (buffer-substring-no-properties
+                             (car first-open) (cdr first-open)))))
+                     (renumber-base
+                      (when (and ord-spec
+                                 (or (eq (car ord-spec) 'num)
+                                     (<= (+ (cadr ord-spec) (1- n))
+                                         (if (<= (cadr ord-spec) ?Z) ?Z ?z)))
+                                 (cl-every
+                                  (lambda (sib)
+                                    (when-let* ((op (plist-get sib :open)))
+                                      (<= (point-min) (car op)
+                                          (cdr op) (point-max))))
+                                  siblings))
+                        (cadr ord-spec)))
                      (rel (- (point) (if (< direction 0) b-beg a-beg)))
                      (new-pos (+ (if (< direction 0)
                                      a-beg
                                    (+ a-beg (length b-text) (length sep)))
-                                 rel)))
-                (atomic-change-group
-                  (goto-char a-beg)
-                  (delete-region a-beg b-end)
-                  (insert b-text sep a-text))
-                (goto-char new-pos)))))))))
+                                 rel))
+                     (pt-mark (make-marker)))
+                (unwind-protect
+                    (progn
+                      (atomic-change-group
+                        (goto-char a-beg)
+                        (delete-region a-beg b-end)
+                        (insert b-text sep a-text)
+                        (set-marker pt-mark new-pos)
+                        (when renumber-base
+                          (goto-char pt-mark)
+                          (djot--renumber-list-from renumber-base t)))
+                      (goto-char pt-mark))
+                  (set-marker pt-mark nil))))))))))
 
 (defun djot-move-item-up ()
-  "Move the current Djot list item above its previous sibling."
+  "Move the current Djot list item above its previous sibling.
+When moving inside a visible ordered list, preserve sequential numbering."
   (interactive "*")
   (djot--move-item -1))
 
 (defun djot-move-item-down ()
-  "Move the current Djot list item below its next sibling."
+  "Move the current Djot list item below its next sibling.
+When moving inside a visible ordered list, preserve sequential numbering."
   (interactive "*")
   (djot--move-item 1))
 
@@ -4922,20 +4956,44 @@ fences, verbatim spans and non-task list items."
 
 (defun djot--insert-list-item-line (next-fn)
   "Insert a new list item line after current line using NEXT-FN.
-NEXT-FN receives `(MARKER LM)' and returns the new marker with trailing space."
+NEXT-FN receives `(MARKER LM)' and returns the new marker with trailing space.
+For a multi-line definition item, insert after the item's full body so
+its definition paragraphs remain attached to the current term."
   (barf-if-buffer-read-only)
   (save-match-data
-    (let ((info (djot--list-item-marker-info t)))
-      (unless info
+    (let* ((item (djot--innermost-list-item t))
+           (open (and item (plist-get item :open)))
+           (obeg (car open))
+           (oend (cdr open)))
+      (unless (and obeg oend (<= (point-min) obeg oend (point-max)))
         (user-error "No Djot list item at point"))
-      (pcase-let* ((`(,obeg ,_oend ,marker ,lm) info)
-                   (lead (djot--block-cont-prefix
-                          (save-excursion
-                            (goto-char obeg)
-                            (buffer-substring-no-properties
-                             (line-beginning-position) obeg)))))
-        (end-of-line)
-        (insert "\n" lead (funcall next-fn marker lm))))))
+      (let* ((marker (buffer-substring-no-properties obeg oend))
+             (lm (djot--list-marker-match (concat marker " ")))
+             (obol (save-excursion
+                     (goto-char obeg)
+                     (line-beginning-position)))
+             (oeol (save-excursion
+                     (goto-char obeg)
+                     (line-end-position)))
+             (lead (djot--block-cont-prefix
+                    (buffer-substring-no-properties obol obeg)))
+             (next (funcall next-fn marker lm)))
+        (if (and lm (eq (djot--lm-kind lm) 'definition))
+            (let ((end-eol (cdr (djot--list-item-line-bounds item))))
+              (unless (<= (point-min) end-eol (point-max))
+                (user-error "List item extends outside the restriction"))
+              (djot--fold-reveal-point end-eol)
+              (let ((sep (if (> end-eol oeol)
+                             (concat "\n"
+                                     (djot--quote-prefix-string
+                                      obol (djot--quote-depth-before obeg) t)
+                                     "\n")
+                           "\n")))
+                (atomic-change-group
+                  (goto-char end-eol)
+                  (insert sep lead next))))
+          (end-of-line)
+          (insert "\n" lead next))))))
 
 (defun djot-insert-item ()
   "Insert a new Djot list item after the current line matching the item here.
@@ -4964,22 +5022,23 @@ single-letter ordered markers increment automatically."
                      (buffer-substring-no-properties (car open) (cdr open)))))
     (cons siblings spec)))
 
-(defun djot-renumber-list (&optional start)
+(defun djot--renumber-list-from (&optional start allow-alpha)
   "Renumber the current ordered Djot list sequentially.
-With numeric prefix START, begin numbering at START; otherwise preserve
-the starting value of the first item."
-  (interactive "*P")
+When START is non-nil, start numbering at START for numeric lists (and
+for alphabetical lists when ALLOW-ALPHA is non-nil)."
   (barf-if-buffer-read-only)
   (save-match-data
     (let ((info (djot--ordered-list-info)))
       (unless info
         (user-error "No Djot ordered list at point"))
       (pcase-let* ((`(,siblings ,kind ,base ,delim) info)
-                   (val (if (and start (eq kind 'num))
-                            (prefix-numeric-value start)
-                          base))
+                   (val (cond
+                         ((and start (eq kind 'num))
+                          (prefix-numeric-value start))
+                         ((and start allow-alpha (eq kind 'alpha)) start)
+                         (t base)))
                    (max-alpha (and (eq kind 'alpha)
-                                   (if (<= base ?Z) ?Z ?z)))
+                                   (if (<= val ?Z) ?Z ?z)))
                    (edits nil))
         (when (and (eq kind 'num) (< val 0))
           (user-error "Ordered list start number must be non-negative"))
@@ -5003,6 +5062,13 @@ the starting value of the first item."
                 (goto-char (car ed))
                 (delete-region (car ed) (cadr ed))
                 (insert (nth 2 ed))))))))))
+
+(defun djot-renumber-list (&optional start)
+  "Renumber the current ordered Djot list sequentially.
+With numeric prefix START, begin numbering at START; otherwise preserve
+the starting value of the first item."
+  (interactive "*P")
+  (djot--renumber-list-from start))
 
 ;;;; Pipe table editing
 
@@ -5360,32 +5426,51 @@ Align the table first when writable and skip separator rows."
 
 (defun djot-table-insert-row (&optional above)
   "Insert an empty row below the current Djot pipe table row.
-With prefix argument ABOVE, insert the new row above the current row."
+With prefix argument ABOVE, insert the new row above the current row.
+Inserting below a header row skips its separator row; inserting above
+a separator row signals a `user-error'."
   (interactive "*P")
   (barf-if-buffer-read-only)
   (let* ((ctx (djot--table-require-context t))
          (rows (djot--tctx-rows ctx))
+         (nrows (length rows))
          (ncols (djot--tctx-ncols ctx))
-         (idx (if above (djot--tctx-cur-row ctx) (1+ (djot--tctx-cur-row ctx))))
-         (blank (djot--make-trow
-                 :kind 'row
-                 :cells (make-list ncols "")))
-         (new-rows (vconcat (cl-subseq rows 0 idx)
-                            (vector blank)
-                            (cl-subseq rows idx))))
-    (djot--table-commit ctx new-rows ncols idx 0)))
+         (cur (djot--tctx-cur-row ctx))
+         (idx (if above cur (1+ cur))))
+    (when (and above (eq (djot--trow-kind (aref rows cur)) 'sep))
+      (user-error "Cannot insert a row above a table separator"))
+    (unless above
+      (while (and (< idx nrows)
+                  (eq (djot--trow-kind (aref rows idx)) 'sep))
+        (setq idx (1+ idx))))
+    (let* ((blank (djot--make-trow
+                   :kind 'row
+                   :cells (make-list ncols "")))
+           (new-rows (vconcat (cl-subseq rows 0 idx)
+                              (vector blank)
+                              (cl-subseq rows idx))))
+      (djot--table-commit ctx new-rows ncols idx 0))))
 
 (defun djot-table-delete-row ()
-  "Delete the current row of the Djot pipe table at point."
+  "Delete the current data row of the Djot pipe table at point.
+Refuse to delete separator rows, the sole header row above a separator,
+or the only remaining data row."
   (interactive "*")
   (barf-if-buffer-read-only)
   (let* ((ctx (djot--table-require-context t))
          (rows (djot--tctx-rows ctx))
          (cur-row (djot--tctx-cur-row ctx))
-         (nrows (length rows)))
+         (nrows (length rows))
+         (kind (djot--trow-kind (aref rows cur-row))))
+    (when (eq kind 'sep)
+      (user-error "Cannot delete a table separator row"))
+    (when (and (< (1+ cur-row) nrows)
+               (eq (djot--trow-kind (aref rows (1+ cur-row))) 'sep)
+               (or (= cur-row 0)
+                   (eq (djot--trow-kind (aref rows (1- cur-row))) 'sep)))
+      (user-error "Cannot delete the table header row"))
     (when (or (= nrows 1)
-              (and (eq (djot--trow-kind (aref rows cur-row)) 'row)
-                   (= 1 (cl-count 'row rows :key #'djot--trow-kind))))
+              (= 1 (cl-count 'row rows :key #'djot--trow-kind)))
       (user-error "Cannot delete the only data row of a table"))
     (let ((new-rows (vconcat (cl-subseq rows 0 cur-row)
                              (cl-subseq rows (1+ cur-row)))))
@@ -6325,7 +6410,9 @@ Pass prefix ARG to `djot-demote-heading' on a heading."
    #'djot-indent-item))
 
 (defun djot-meta-return ()
-  "Insert a new Djot list item or sibling heading at point."
+  "Insert a new Djot list item or sibling heading at point.
+On a folded section heading, insert after the full subtree like
+`djot-insert-heading-respect-content'."
   (interactive "*")
   (barf-if-buffer-read-only)
   (cond
@@ -6361,9 +6448,11 @@ Pass prefix ARG to `djot-demote-heading' on a heading."
              (eol (cdr info)))
         (unless (<= lower hbeg eol upper)
           (user-error "Heading extends outside the restriction"))
-        (djot--fold-reveal-point eol)
-        (goto-char eol)
-        (insert "\n\n" indent (make-string level ?#) " "))))
+        (if (djot--fold-at-eol eol 'heading)
+            (djot-insert-heading-respect-content)
+          (djot--fold-reveal-point eol)
+          (goto-char eol)
+          (insert "\n\n" indent (make-string level ?#) " ")))))
    (t (user-error "Point is not on a Djot heading or list item"))))
 
 (defun djot--tab-key-filter (_cmd)
@@ -6390,17 +6479,18 @@ Pass prefix ARG to `djot-demote-heading' on a heading."
   (save-match-data
     (not (null (djot--ordered-list-info)))))
 
-(defun djot-ctrl-c-ctrl-c ()
+(defun djot-ctrl-c-ctrl-c (&optional arg)
   "Run context-sensitive action at point in `djot-mode'.
 Align pipe tables, jump between footnote references and definitions,
-toggle task checkboxes, or renumber ordered lists."
-  (interactive)
+toggle task checkboxes, or renumber ordered lists (forwarding prefix
+ARG as the starting number)."
+  (interactive "P")
   (let ((fn-ctx (djot--footnote-context-at-point)))
     (cond
      ((djot--table-row-at-point-p) (djot-table-align))
      ((eq (car fn-ctx) 'ref) (djot-follow-link))
      ((djot--task-item-at-point-p) (djot-toggle-checkbox))
-     ((djot--ordered-list-at-point-p) (djot-renumber-list))
+     ((djot--ordered-list-at-point-p) (djot-renumber-list arg))
      ((eq (car fn-ctx) 'def) (djot--footnote-jump-to-ref (cdr fn-ctx)))
      (t (user-error "Nothing to act on at point")))))
 

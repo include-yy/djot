@@ -5578,4 +5578,124 @@
     (djot-mode)
     (should-not (djot--lint-collect))))
 
+(ert-deftest djot-mode-test-interactive-usability-guards ()
+  "Verify definition/folded M-RET, table guards, ordered move and inline span."
+  ;; 1. Multi-line definition item M-RET keeps its body attached to the term.
+  (with-temp-buffer
+    (insert ": Term 1\n\n  Body 1.\n\n: Term 2\n\n  Body 2.\n")
+    (djot-mode)
+    (buffer-enable-undo)
+    (undo-boundary)
+    (goto-char 1)
+    (search-forward "Term 1")
+    (djot-meta-return)
+    (insert "Term new")
+    (undo-boundary)
+    (should (equal (buffer-string)
+                   (concat ": Term 1\n\n  Body 1.\n\n: Term new\n\n"
+                           ": Term 2\n\n  Body 2.\n")))
+    (undo 1)
+    (should (equal (buffer-string)
+                   ": Term 1\n\n  Body 1.\n\n: Term 2\n\n  Body 2.\n"))
+    (goto-char 1)
+    (search-forward "Body 1")
+    (djot-meta-return)
+    (insert "After body")
+    (should (equal (buffer-string)
+                   (concat ": Term 1\n\n  Body 1.\n\n: After body\n\n"
+                           ": Term 2\n\n  Body 2.\n"))))
+  (with-temp-buffer
+    (insert "> : Quoted\n>\n>   Def body.\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "Quoted")
+    (djot-meta-return)
+    (insert "Next")
+    (should (equal (buffer-string)
+                   "> : Quoted\n>\n>   Def body.\n>\n> : Next\n")))
+  (with-temp-buffer
+    (insert ": Term 1\n\n  Body 1.\n")
+    (djot-mode)
+    (narrow-to-region 1 10)
+    (goto-char 5)
+    ;; Body is outside narrowing, so only ": Term 1\n" is visible here.
+    (djot-meta-return)
+    (should (equal (buffer-string) ": Term 1\n: \n")))
+  ;; 2. M-RET on a folded section heading inserts after the full subtree.
+  (with-temp-buffer
+    (insert "## One\n\nBody one.\n\n### Child\n\nChild body.\n\n## Two\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-cycle)
+    (end-of-line)
+    (djot-meta-return)
+    (insert "Inserted")
+    (should (equal (buffer-string)
+                   (concat "## One\n\nBody one.\n\n### Child\n\n"
+                           "Child body.\n\n## Inserted\n\n## Two\n"))))
+  ;; 3. Table delete/insert row guards protect separator and header rows.
+  (with-temp-buffer
+    (insert "| H1 | H2 |\n|---|:---:|\n| a | b |\n| c | d |\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "H1")
+    (should-error (djot-table-delete-row) :type 'user-error)
+    (djot-table-insert-row)
+    (should (equal (buffer-string)
+                   (concat "| H1 | H2 |\n"
+                           "|----|:--:|\n"
+                           "|    |    |\n"
+                           "| a  | b  |\n"
+                           "| c  | d  |\n")))
+    (goto-char 1)
+    (search-forward ":--:")
+    (should-error (djot-table-delete-row) :type 'user-error)
+    (should-error (djot-table-insert-row t) :type 'user-error))
+  ;; 4. Ordered list moves renumber sequentially and C-c C-c forwards prefix.
+  (with-temp-buffer
+    (insert "9. nine\n10. ten\n11. eleven\n")
+    (djot-mode)
+    (buffer-enable-undo)
+    (undo-boundary)
+    (goto-char 1)
+    (search-forward "10. ")
+    (djot-move-up)
+    (undo-boundary)
+    (should (equal (buffer-string) "9. ten\n10. nine\n11. eleven\n"))
+    (should (looking-at-p "ten"))
+    (undo 1)
+    (should (equal (buffer-string) "9. nine\n10. ten\n11. eleven\n"))
+    (goto-char 1)
+    (let ((current-prefix-arg 1))
+      (call-interactively #'djot-ctrl-c-ctrl-c))
+    (should (equal (buffer-string) "1. nine\n2. ten\n3. eleven\n"))
+    (let ((current-prefix-arg -1))
+      (should-error (call-interactively #'djot-ctrl-c-ctrl-c)
+                    :type 'user-error)))
+  (with-temp-buffer
+    (insert "a) alpha\nb) beta\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "beta")
+    (djot-move-up)
+    (should (equal (buffer-string) "a) beta\nb) alpha\n")))
+  ;; 5. Inline markup toggle rejects regions spanning blank lines.
+  (with-temp-buffer
+    (insert "Para one\n\nPara two\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark 1 t t)
+      (goto-char (point-max))
+      (should-error (djot-toggle-strong) :type 'user-error)
+      (should-error (djot-toggle-code) :type 'user-error)
+      (should (use-region-p))
+      (should (equal (buffer-string) "Para one\n\nPara two\n"))
+      ;; Trailing newline without interior blank line stays outside non-code.
+      (erase-buffer)
+      (insert "hello\n")
+      (push-mark 1 t t)
+      (goto-char (point-max))
+      (djot-toggle-strong)
+      (should (equal (buffer-string) "*hello*\n")))))
+
 ;;; djot-mode-tests.el ends here
