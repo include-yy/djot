@@ -5529,4 +5529,53 @@
     (fundamental-mode)
     (should-not djot--defs-cache)))
 
+(ert-deftest djot-mode-test-lint-tight-list-paragraph-attrs ()
+  "Report omitted tight-list paragraph attributes and exclude dead anchors."
+  ;; 1. Omitted tight-list paragraph attrs + dead `#H' anchor + Lint jump.
+  (with-temp-buffer
+    (insert "- {#H .note}\n  b\n- c\n\nSee [jump](#H).\n")
+    (djot-mode)
+    (should (equal (djot--lint-collect)
+                   '((3 13 "Paragraph attributes omitted in tight list")
+                     (27 37 "Unknown document anchor #H"))))
+    (let ((src (current-buffer))
+          report)
+      (unwind-protect
+          (progn
+            (setq report (djot-lint))
+            (push-button)
+            (should (eq (current-buffer) src))
+            (should (= (point) 3)))
+        (when (buffer-live-p report) (kill-buffer report)))))
+  ;; 2. Stacked multi-line attrs, referenced footnote, and nested tight `<dd>'.
+  (with-temp-buffer
+    (insert "- {.a}\n  {#b}\n  body\n- next\n")
+    (djot-mode)
+    (should (equal (djot--lint-collect)
+                   '((3 14 "Paragraph attributes omitted in tight list")))))
+  (with-temp-buffer
+    (insert "Ref [^1] and [fn](#FN).\n\n"
+            "[^1]:\n  - {#FN}\n    note\n  - two\n")
+    (djot-mode)
+    (should (equal (mapcar #'caddr (djot--lint-collect))
+                   '("Unknown document anchor #FN"
+                     "Paragraph attributes omitted in tight list"))))
+  (with-temp-buffer
+    (insert "- : term\n\n    {#DL}\n    def\n- next\n\n[dl](#DL)\n")
+    (djot-mode)
+    (should (equal (mapcar #'caddr (djot--lint-collect))
+                   '("Paragraph attributes omitted in tight list"
+                     "Unknown document anchor #DL"))))
+  ;; 3. Comment/empty braces, inline span, loose list, and LIST-05 quote/div.
+  (with-temp-buffer
+    (insert "- {% only comment %}\n  a\n"
+            "- {}\n  b\n"
+            "- [c]{#S .note}\n"
+            "- > {#Q .note}\n  > quoted\n"
+            "- ::: box\n  {#D .note}\n  boxed\n  :::\n\n"
+            "- {#L .note}\n  loose\n\n- two\n\n"
+            "Jump [s](#S), [q](#Q), [d](#D), [l](#L).\n")
+    (djot-mode)
+    (should-not (djot--lint-collect))))
+
 ;;; djot-mode-tests.el ends here

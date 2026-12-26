@@ -3406,56 +3406,100 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
         (format "Unknown document anchor %s"
                 (string-truncate-left (substring-no-properties url) 60)))))))
 
+(defsubst djot--lint-tight-update (event tight-stack)
+  "Update TIGHT-STACK for container EVENT matching HTML `<p>' suppression."
+  (pcase (car event)
+    ('start
+     (pcase (cadr event)
+       ('list-item (cons (and (plist-get (caddr event) :tight) t)
+                         tight-stack))
+       ((or 'blockquote 'div) (cons nil tight-stack))
+       (_ tight-stack)))
+    ('end
+     (if (memq (cadr event) '(list-item blockquote div))
+         (cdr tight-stack)
+       tight-stack))
+    (_ tight-stack)))
+
+(defun djot--lint-autolink-ref (type text smap beg end)
+  "Return reference record for autolink TYPE in TEXT[BEG..END) via SMAP."
+  (when (and (eq type 'link) (< beg end) (eq (aref text beg) ?<))
+    (when-let* ((group (djot--parse-consecutive-attrs
+                        text end (length text)))
+                (url (cdr (assoc "href" (car group))))
+                (a (djot--slice-map-pos smap beg))
+                (b (djot--slice-map-end smap text (cdr group))))
+      (list (1+ a) (1+ b)
+            (list (list 'start 'link
+                        (list :href url :attrs (car group))))))))
+
 (defun djot--lint-collect ()
   "Read the widened buffer once and return (BEG END MESSAGE) in source order."
-  (let* ((refs nil)
-         (problems nil)
-         (table-beg nil)
-         (table-end nil)
-         (ids (make-hash-table :test #'equal))
+  (let* ((publishing t)
          (images 0)
+         (ids (make-hash-table :test #'equal))
+         refs problems table-beg table-end attr-beg attr-end
+         para-head para-tail tight-stack
          (ctx (djot--scan-document
                :on-block
                (lambda (type beg end _body _close)
-                 (cond
-                  ((eq type 'table)
-                   (setq table-beg beg
-                         table-end end))
-                  ((and (eq type 'caption)
-                        (not (and table-end
-                                  (>= beg table-beg)
-                                  (<= end table-end))))
-                   (push (list (1+ beg) (1+ end)
-                               "Orphan caption (ignored without a table)")
-                         problems))))
+                 (if (eq type 'attributes)
+                     (when publishing
+                       (unless attr-beg (setq attr-beg beg))
+                       (setq attr-end end))
+                   (when (and publishing (eq type 'paragraph))
+                     (let ((cell (list (and attr-beg
+                                            (cons (1+ attr-beg)
+                                                  (1+ attr-end))))))
+                       (if para-tail
+                           (setcdr para-tail cell)
+                         (setq para-head cell))
+                       (setq para-tail cell)))
+                   (setq attr-beg nil attr-end nil)
+                   (cond
+                    ((eq type 'table)
+                     (setq table-beg beg table-end end))
+                    ((and (eq type 'caption)
+                          (not (and table-end
+                                    (>= beg table-beg)
+                                    (<= end table-end))))
+                     (push (list (1+ beg) (1+ end)
+                                 "Orphan caption (ignored without a table)")
+                           problems)))))
                :on-inline
                (lambda (type text smap beg end _from _to)
-                 (when (and (eq type 'link) (< beg end)
-                            (eq (aref text beg) ?<))
-                   (when-let* ((group (djot--parse-consecutive-attrs
-                                       text end (length text)))
-                               (url (cdr (assoc "href" (car group))))
-                               (a (djot--slice-map-pos smap beg))
-                               (b (djot--slice-map-end smap text (cdr group))))
-                     (push (list (1+ a) (1+ b)
-                                 (list (list 'start 'link
-                                             (list :href url
-                                                   :attrs (car group)))))
-                           refs))))
+                 (when-let* ((ref (djot--lint-autolink-ref
+                                   type text smap beg end)))
+                   (push ref refs)))
                :on-ref (lambda (text smap beg end cell)
                          (when-let* ((a (and (< beg end)
                                              (djot--slice-map-pos smap beg)))
                                      (b (djot--slice-map-end smap text end)))
                            (push (list (1+ a) (1+ b) cell) refs)))
-               :on-event (lambda (event _ctx)
-                           ;; Image description markup yields alt text only.
-                           (when (zerop images)
-                             (djot--lint-add-ids event ids))
-                           (when (eq (cadr event) 'image)
-                             (setq images (+ images
-                                             (if (eq (car event) 'start)
-                                                 1 -1)))))
-               :unused-notes t))
+               :on-event
+               (lambda (event _ctx)
+                 (let* ((tight (car tight-stack))
+                        (para-p (and (eq (car event) 'start)
+                                     (eq (cadr event) 'paragraph)))
+                        (span (when para-p
+                                (prog1 (car para-head)
+                                  (unless (setq para-head (cdr para-head))
+                                    (setq para-tail nil))))))
+                   (cond
+                    ((and para-p tight)
+                     (when (and span (nth 2 event))
+                       (push (list (car span) (cdr span)
+                                   "Paragraph attributes omitted in tight list")
+                             problems)))
+                    ;; Image description markup yields alt text only.
+                    ((zerop images)
+                     (djot--lint-add-ids event ids)))
+                   (setq tight-stack
+                         (djot--lint-tight-update event tight-stack))
+                   (when (eq (cadr event) 'image)
+                     (setq images
+                           (+ images (if (eq (car event) 'start) 1 -1))))))
+               :unused-notes (lambda () (setq publishing nil) t)))
          (notes (djot--ctx-footnotes ctx)))
     (dolist (ref refs)
       (pcase-let ((`(,beg ,end ,cell) ref))
@@ -3526,9 +3570,10 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
 
 (defun djot-lint ()
   "Check the entire current Djot buffer for lint issues.
-Check links, images, footnotes, local anchors and orphan captions
-without accessing external resources.  In the report, press RET to visit
-a finding, \\[xref-go-back] to return, g to refresh and q to quit."
+Check links, images, footnotes, local anchors, orphan captions and
+tight-list omitted paragraph attributes without accessing external
+resources.  In the report, press RET to visit a finding, \\[xref-go-back]
+to return, g to refresh and q to quit."
   (interactive)
   (let ((source (or djot--lint-source (current-buffer))))
     (unless (buffer-live-p source)
