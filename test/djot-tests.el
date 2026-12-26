@@ -7617,7 +7617,21 @@ and complete source path, allowing for the shift of the suffix."
                 (insert-file-contents cr-page))
               (should (equal (buffer-string)
                              (djot-export-html
-                              raw '(:default-title "cr")))))))
+                              raw '(:default-title "cr"))))))
+          ;; 5. Keep `write-region' interruptible and clean up `.djot-*'.
+          (let (quit-state
+                (orig (symbol-function 'write-region)))
+            (cl-letf (((symbol-function 'write-region)
+                       (lambda (&rest args)
+                         (setq quit-state inhibit-quit)
+                         (apply orig args))))
+              (djot-render-file src-file out-frag))
+            (should-not quit-state)
+            (cl-letf (((symbol-function 'write-region)
+                       (lambda (&rest _) (signal 'quit nil))))
+              (should-error (djot-render-file src-file out-frag)
+                            :type 'quit))
+            (should-not (directory-files sub nil "\\`\\.djot-"))))
       (when-let* ((p (get-buffer "*djot-html*"))) (kill-buffer p))
       (delete-directory dir t))))
 

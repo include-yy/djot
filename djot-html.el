@@ -1431,12 +1431,12 @@ When INPUT is non-nil, refuse to overwrite INPUT (including hard links)."
           (funcall write-fn)
           ;; A private directory keeps even a failed first write
           ;; recoverable.  Keep the basename for file name handlers.
-          (let ((coding-system-for-write 'utf-8-unix)
-                (inhibit-quit t))
+          (let ((inhibit-quit t))
             (setq dir (make-temp-file
                        (expand-file-name ".djot-" (file-name-directory target))
                        t)
-                  temp (expand-file-name (file-name-nondirectory target) dir))
+                  temp (expand-file-name (file-name-nondirectory target) dir)))
+          (let ((coding-system-for-write 'utf-8-unix))
             (write-region nil nil temp nil 'silent))
           (when-let* ((_ exists)
                       (modes (file-modes target)))
