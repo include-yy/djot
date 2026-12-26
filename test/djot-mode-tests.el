@@ -5289,7 +5289,7 @@
                  (lambda (_prompt &optional _init _hist default) default)))
         (call-interactively #'djot-insert-footnote)
         (should (= scans 1))
-        (should-not djot--pending-footnote-defs)
+        (should (vectorp djot--defs-cache))
         (should (string-search "[^2]" (buffer-string)))))))
 
 (ert-deftest djot-mode-test-autolink-clone-and-command-edges ()
@@ -5419,5 +5419,114 @@
     (should-error (djot-renumber-list -1) :type 'user-error)
     (djot-renumber-list 0)
     (should (equal (buffer-string) "0. a\n1. b\n"))))
+
+(ert-deftest djot-mode-test-defs-cache-and-local-resolution ()
+  "Verify per-tick definitions snapshot reuse, invalidation and note parity."
+  ;; 1. One full scan serves repeated defs, Eldoc, link, fragment & CAPF calls.
+  (with-temp-buffer
+    (insert "# Sec\n\n"
+            "See [ext](https://ext.test), [ref][r1], [Sec][], "
+            "[anc](#Sec), and [^fn1].\n\n"
+            "[r1]: https://one.test\n\n"
+            "[^fn1]: Note with [ back ][r1].\n\n"
+            "Tail [lbl][r")
+    (djot-mode)
+    (djot-buffer-events)
+    (let ((full-scans 0)
+          (orig (symbol-function 'djot--scan-document)))
+      (cl-letf (((symbol-function 'djot--scan-document)
+                 (lambda (&rest args)
+                   (setq full-scans (1+ full-scans))
+                   (apply orig args))))
+        ;; Plain external inline link needs zero full-document scans.
+        (goto-char 1) (search-forward "ext")
+        (should (equal (djot--link-at-point) "https://ext.test"))
+        (should (equal (djot--eldoc-function) "Link: https://ext.test"))
+        (should (= full-scans 0))
+        ;; First document-wide lookup populates `djot--defs-cache'; all
+        ;; subsequent queries at the same tick reuse it with 0 extra scans.
+        (goto-char 1) (search-forward "[ref]")
+        (let ((r1-pos (save-excursion
+                        (goto-char 1) (search-forward "[r1]:")
+                        (match-beginning 0)))
+              (fn-pos (save-excursion
+                        (goto-char 1) (search-forward "[^fn1]:")
+                        (match-beginning 0))))
+          (should (equal (djot--eldoc-function) "[r1] -> https://one.test"))
+          (should (= full-scans 1))
+          (should (equal (djot--link-at-point) r1-pos))
+          (goto-char 1) (search-forward "[Sec][]") (backward-char 3)
+          (should (equal (djot--eldoc-function) "[Sec] -> #Sec (# Sec)"))
+          (should (equal (djot--link-at-point) 1))
+          (goto-char 1) (search-forward "#Sec")
+          (should (equal (djot--eldoc-function) "#Sec -> # Sec"))
+          (should (equal (djot--link-at-point) 1))
+          (should (equal (djot--link-at-point "Sec") 1))
+          (goto-char 1) (search-forward "[^fn1].") (backward-char 3)
+          (should (equal (djot--eldoc-function)
+                         "[^fn1]: Note with [ back ][r1]."))
+          (should (equal (djot--link-at-point) fn-pos))
+          (goto-char 1) (search-forward "back")
+          (should (equal (djot--eldoc-function) "[r1] -> https://one.test"))
+          (should (equal (djot--link-at-point) r1-pos))
+          (should (hash-table-p (djot--xref-definitions-table)))
+          (should (hash-table-p (djot--xref-definitions-table t)))
+          (goto-char (point-max))
+          (should (djot--completion-at-point))
+          ;; Narrowed queries at the same tick also hit the cached snapshot.
+          (save-restriction
+            (goto-char 1) (search-forward "See ")
+            (narrow-to-region (line-beginning-position) (line-end-position))
+            (search-forward "[ref]")
+            (should (equal (djot--eldoc-function) "[r1] -> https://one.test"))
+            (should (equal (djot--link-at-point) r1-pos)))
+          (should (= full-scans 1)))
+        ;; Editing invalidates the snapshot cleanly on the next lookup.
+        (goto-char 1) (search-forward "https://one.test")
+        (replace-match "https://two.test" t t)
+        (goto-char 1) (search-forward "[ref]")
+        (should (equal (djot--eldoc-function) "[r1] -> https://two.test"))
+        (should (= full-scans 2)))))
+  ;; 2. Incremental vs non-incremental parity on shadowed & nested footnotes,
+  ;; mid-escape narrowing, cloned indirect buffers, and mode cleanup.
+  (with-temp-buffer
+    (insert "[^dup]:\n  Shadowed [s][r1]\n  [^inner]: [in][r1]\n\n"
+            "::: box\nSee [^dup].\n\n[^dup]:\n  Boxed [b][r1]\n:::\n\n"
+            "[^dup]:\n  Winning [w][r1]\n\n"
+            "\\[esc](https://esc.test)\n\n"
+            "[r1]: https://ok.test\n")
+    (djot-mode)
+    (let ((probes nil))
+      (dolist (needle '("[s]" "[in]" "[b]" "[w]"))
+        (goto-char 1) (search-forward needle) (backward-char 1)
+        (push (point) probes))
+      (dolist (p (nreverse probes))
+        (goto-char p)
+        (let ((inc-link (djot--link-at-point))
+              (inc-eldoc (djot--eldoc-function)))
+          (djot-incremental-mode -1)
+          (should (equal (djot--link-at-point) inc-link))
+          (should (equal (djot--eldoc-function) inc-eldoc))
+          (djot-incremental-mode 1))))
+    ;; Narrowing right after `\' must not turn `\[esc](...)' into a live link.
+    (goto-char 1) (search-forward "\\[esc]")
+    (save-restriction
+      (narrow-to-region (1+ (match-beginning 0)) (line-end-position))
+      (goto-char (point-min)) (forward-char 1)
+      (should-not (djot--link-at-point))
+      (should-not (djot--eldoc-function)))
+    (should (vectorp djot--defs-cache))
+    (let ((ind (make-indirect-buffer (current-buffer) "*djot-defs-ind*" t)))
+      (unwind-protect
+          (progn
+            (with-current-buffer ind
+              (should-not djot--defs-cache)
+              (should (hash-table-p (djot--xref-definitions-table)))
+              (should (eq (aref djot--defs-cache 0) ind)))
+            (kill-buffer ind)
+            (should (eq (aref djot--defs-cache 0) (current-buffer))))
+        (when (buffer-live-p ind) (kill-buffer ind))))
+    (fundamental-mode)
+    (should-not djot--defs-cache)))
 
 ;;; djot-mode-tests.el ends here

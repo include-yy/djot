@@ -2457,6 +2457,15 @@ Use \\[widen] to restore access to the whole buffer."
 
 ;;;; Links, Xref, Eldoc, Completion and Lint
 
+(cl-defstruct (djot--defs (:type vector) (:copier nil)
+                          (:constructor djot--make-defs
+                           (owner tick ctx locations)))
+  "Cached widened-buffer definitions for OWNER at character TICK."
+  owner tick ctx locations all links)
+
+(defvar-local djot--defs-cache nil
+  "Cached `djot--defs' snapshot for the current buffer modification tick.")
+
 (defun djot--navigation-record (locations table key source offset)
   "Record KEY in TABLE from SOURCE at OFFSET inside LOCATIONS.
 Each parser table has its own map from normalized names to positions."
@@ -2530,9 +2539,38 @@ Only the occurrence at point needs its suffix and implicit label read."
                  (car entry))
            (cdr (assoc attr-key attrs))))))))
 
+(defun djot--defs-snapshot ()
+  "Return cached `djot--defs' snapshot for the widened buffer at this tick."
+  (let ((tick (buffer-chars-modified-tick))
+        (snap djot--defs-cache))
+    (if (and snap
+             (eq (djot--defs-owner snap) (current-buffer))
+             (eql (djot--defs-tick snap) tick))
+        snap
+      ;; Keep the renderer's first-reference order for heading IDs.
+      (let* ((locations (make-hash-table :test #'eq))
+             (ctx (djot--scan-document
+                   :on-def (lambda (table key source offset)
+                             (djot--navigation-record
+                              locations table key source offset)))))
+        (setf (djot--ctx-observer ctx) nil)
+        (setq djot--defs-cache
+              (djot--make-defs (current-buffer) tick ctx locations))))))
+
+(defun djot--resolve-navigation-target (target locations)
+  "Finalize raw navigation TARGET against heading LOCATIONS."
+  (cond
+   ((integerp target) target)
+   ((or (null target) (string-empty-p target)) nil)
+   ((string-prefix-p "#" target)
+    (djot--navigation-lookup
+     locations 'heading (djot--decode-link (substring target 1))))
+   (t (substring-no-properties target))))
+
 (defun djot--link-local-target (type text beg end from to)
-  "Resolve local link TYPE in TEXT[BEG..END) (label FROM..TO).
-Return a destination string, `fallback', or `none'."
+  "Resolve self-contained link TYPE in TEXT[BEG..END) (label FROM..TO).
+Return a destination string, `fallback' when document-wide tables are
+needed, or `none'."
   (if (eq type 'footnote-ref)
       'fallback
     (pcase (djot--link-extract-suffix type text beg end from to)
@@ -2544,72 +2582,93 @@ Return a destination string, `fallback', or `none'."
       (`(reference ,_ ,_) 'fallback)
       (_ 'none))))
 
-(defun djot--link-at-point-local (pos)
-  "Resolve an inline link or autolink at 0-based POS in the current block.
-Return `fallback' when document-wide tables are needed, `none' when
-POS is not on a link, or a non-empty destination string."
+(defun djot--local-notes-active-p (beg local-ctx local-locs)
+  "Return non-nil if every footnote in LOCAL-CTX wins at BEG + LOCAL-LOCS."
+  (let* ((local-notes (djot--ctx-footnotes local-ctx))
+         (snap (djot--defs-snapshot))
+         (doc-notes (djot--ctx-footnotes (djot--defs-ctx snap)))
+         (doc-locs (djot--defs-locations snap))
+         (base (1- beg))
+         (ok t))
+    (maphash
+     (lambda (key _body)
+       (when ok
+         (let ((lpos (and local-locs
+                          (djot--navigation-lookup
+                           local-locs local-notes key)))
+               (dpos (djot--navigation-lookup doc-locs doc-notes key)))
+           (unless (and lpos dpos (= (+ base lpos) dpos))
+             (setq ok nil)))))
+     local-notes)
+    ok))
+
+(defun djot--block-inline-at-pos (pos)
+  "Locate innermost link, image or footnote-ref at 0-based widened POS.
+Return `(TYPE TEXT BEG END FROM TO)', `none', or `fallback'."
   (let* ((block (save-excursion
                   (goto-char (1+ pos))
                   (djot-block-at-point)))
-         (type (plist-get block :type)))
-    (cond
-     ((or (null block)
-          (memq type '(code-block raw-block thematic-break link-definition)))
-      'none)
-     ((eq type 'footnote-definition)
-      'fallback)
-     (t
+         (btype (plist-get block :type)))
+    (if (or (null block)
+            (memq btype '(code-block raw-block thematic-break
+                          link-definition caption)))
+        'none
       (let* ((beg (plist-get block :beg))
              (end (plist-get block :end))
              (local-pos (- pos (1- beg)))
-             (hit 'none)
+             (local-locs nil)
+             (hit nil)
              (on-inline
               (lambda (type text smap b e from to)
                 ;; Outer labels are reported before their children.
                 (when (and (memq type '(link image footnote-ref))
                            (djot--inline-span-contains-p
                             smap text b e local-pos))
-                  (setq hit (djot--link-local-target type text b e from to)))))
-             (obs (djot--make-observer nil on-inline nil nil))
+                  (setq hit (list type text b e from to)))))
+             (on-def
+              (lambda (table key source offset)
+                (unless (eq table 'heading)
+                  (unless local-locs
+                    (setq local-locs (make-hash-table :test #'eq)))
+                  (djot--navigation-record
+                   local-locs table key source offset))))
+             (obs (djot--make-observer nil on-inline on-def nil))
              (parser (djot--edit-parser beg end obs))
-             (ctx (djot-parser--ctx parser)))
-        (if (> (hash-table-count (djot--ctx-footnotes ctx)) 0)
+             (local-ctx (djot-parser--ctx parser))
+             (has-notes (> (hash-table-count
+                            (djot--ctx-footnotes local-ctx))
+                           0)))
+        (if (and has-notes
+                 (not (djot--local-notes-active-p beg local-ctx local-locs)))
             'fallback
           (while (djot-parser-next parser))
-          hit))))))
+          (when (and (null hit) has-notes)
+            (djot--navigation-unused-notes
+             parser (djot--make-observer nil on-inline nil nil)))
+          (or hit 'none))))))
 
-(defun djot--link-scan-full (pos fragment)
-  "Resolve the link at 0-based POS or heading FRAGMENT via a full parse."
+(defun djot--link-scan-full (pos)
+  "Resolve the link at 0-based POS via a full parse."
   (let* ((locations (make-hash-table :test #'eq))
          ctx
          (target 'unset)
          (on-inline
-          (unless fragment
-            (lambda (type text smap beg end from to)
-              ;; Outer labels are reported before their children.
-              (when (and (memq type '(link image footnote-ref))
-                         (djot--inline-span-contains-p smap text beg end pos))
-                (setq target (djot--navigation-target
-                              ctx locations type text beg end from to)))))))
+          (lambda (type text smap beg end from to)
+            ;; Outer labels are reported before their children.
+            (when (and (memq type '(link image footnote-ref))
+                       (djot--inline-span-contains-p smap text beg end pos))
+              (setq target (djot--navigation-target
+                            ctx locations type text beg end from to))))))
     ;; Keep the renderer's first-reference order for heading IDs.
     (djot--scan-document
      :init-ctx (lambda (c) (setq ctx c))
      :on-def (lambda (table key source offset)
                (djot--navigation-record locations table key source offset))
      :on-inline on-inline
-     :unused-notes (lambda () (and (not fragment) (eq target 'unset)))
-     :unused-observer
-     (when on-inline (djot--make-observer nil on-inline nil nil)))
-    (when (eq target 'unset) (setq target nil))
-    (cond
-     (fragment
-      (djot--navigation-lookup locations 'heading fragment))
-     ((integerp target) target)
-     ((or (null target) (string-empty-p target)) nil)
-     ((string-prefix-p "#" target)
-      (djot--navigation-lookup
-       locations 'heading (djot--decode-link (substring target 1))))
-     (t (substring-no-properties target)))))
+     :unused-notes (lambda () (eq target 'unset))
+     :unused-observer (djot--make-observer nil on-inline nil nil))
+    (unless (eq target 'unset)
+      (djot--resolve-navigation-target target locations))))
 
 (defun djot--link-at-point (&optional fragment)
   "Return an absolute destination position or URL for the link at point.
@@ -2618,15 +2677,32 @@ With FRAGMENT, locate that heading ID instead of reading a link."
     (save-match-data
       (save-restriction
         (widen)
-        (when (and (eobp) (not (bolp))) (backward-char))
-        (let* ((case-fold-search nil)
-               (pos (1- (point)))
-               (fast (and (not fragment) djot-incremental-mode
-                          (djot--link-at-point-local pos))))
-          (cond
-           ((eq fast 'none) nil)
-           ((stringp fast) fast)
-           (t (djot--link-scan-full pos fragment))))))))
+        (let ((case-fold-search nil))
+          (if fragment
+              (djot--navigation-lookup
+               (djot--defs-locations (djot--defs-snapshot))
+               'heading fragment)
+            (when (and (eobp) (not (bolp))) (backward-char))
+            (let ((pos (1- (point))))
+              (if (not djot-incremental-mode)
+                  (djot--link-scan-full pos)
+                (pcase (djot--block-inline-at-pos pos)
+                  ('none nil)
+                  ('fallback (djot--link-scan-full pos))
+                  (`(,type ,text ,b ,e ,from ,to)
+                   (let ((local (djot--link-local-target
+                                 type text b e from to)))
+                     (cond
+                      ((eq local 'none) nil)
+                      ((stringp local) local)
+                      (t
+                       (let* ((snap (djot--defs-snapshot))
+                              (locs (djot--defs-locations snap)))
+                         (djot--resolve-navigation-target
+                          (djot--navigation-target
+                           (djot--defs-ctx snap) locs
+                           type text b e from to)
+                          locs)))))))))))))))
 
 (defun djot--visit-link (buffer pos)
   "Visit POS in BUFFER, saving the origin in the standard xref history."
@@ -2678,18 +2754,12 @@ return after a jump.  Widen if the destination is outside narrowing."
       (user-error "Unsupported link scheme"))
      (t (djot--follow-file target)))))
 
-(defun djot--xref-definitions-table (&optional links-only)
-  "Map definition identifiers to buffer positions.
-With LINKS-ONLY, include just link labels and implicit heading aliases.
-Otherwise also add footnotes as `[^name]' and heading anchors as `#id'."
-  (let* ((locations (make-hash-table :test #'eq))
-         (ctx (djot--scan-document
-               :on-def (lambda (table key source offset)
-                         (djot--navigation-record
-                          locations table key source offset))))
-         (defs (make-hash-table :test #'equal))
-         (links-map (gethash (djot--ctx-links ctx) locations))
-         (heads (gethash 'heading locations)))
+(defun djot--build-definitions-table (ctx locations links-only)
+  "Build a definitions hash table from CTX and LOCATIONS.
+With LINKS-ONLY, include only link labels and implicit heading aliases."
+  (let ((defs (make-hash-table :test #'equal))
+        (links-map (gethash (djot--ctx-links ctx) locations))
+        (heads (gethash 'heading locations)))
     ;; Record heading aliases first so explicit link defs win on ties.
     (when heads
       (maphash (lambda (k entry)
@@ -2715,6 +2785,22 @@ Otherwise also add footnotes as `[^name]' and heading anchors as `#id'."
                      (puthash (concat "#" k) pos defs)))
                  heads)))
     defs))
+
+(defun djot--xref-definitions-table (&optional links-only)
+  "Map definition identifiers to buffer positions.
+With LINKS-ONLY, include just link labels and implicit heading aliases.
+Otherwise also add footnotes as `[^name]' and heading anchors as `#id'.
+Callers must treat the returned hash table as read-only."
+  (let ((snap (djot--defs-snapshot)))
+    (if links-only
+        (or (djot--defs-links snap)
+            (setf (djot--defs-links snap)
+                  (djot--build-definitions-table
+                   (djot--defs-ctx snap) (djot--defs-locations snap) t)))
+      (or (djot--defs-all snap)
+          (setf (djot--defs-all snap)
+                (djot--build-definitions-table
+                 (djot--defs-ctx snap) (djot--defs-locations snap) nil))))))
 
 (defun djot--definition-at-point (node)
   "Return the canonical xref identifier for definition NODE, or nil.
@@ -3082,15 +3168,28 @@ Resolve definitions against CTX and recorded LOCATIONS."
           (when (memq (plist-get item :type) '(link image footnote-ref))
             (setq node item)))
         (when node
-          (let* ((pos (1- (point)))
-                 (fast (and djot-incremental-mode (not (buffer-narrowed-p))
-                            (djot--link-at-point-local pos))))
-            (cond
-             ((eq fast 'none) nil)
-             ((stringp fast)
-              (list :kind (if (eq (plist-get node :type) 'image) 'image 'link)
-                    :url fast))
-             (t (djot--eldoc-scan-full pos)))))))))
+          (let ((pos (1- (point))))
+            (if (not djot-incremental-mode)
+                (djot--eldoc-scan-full pos)
+              (pcase (save-restriction
+                       (widen)
+                       (djot--block-inline-at-pos pos))
+                ('none nil)
+                ('fallback (djot--eldoc-scan-full pos))
+                (`(,type ,text ,b ,e ,from ,to)
+                 (let ((local (djot--link-local-target
+                               type text b e from to)))
+                   (cond
+                    ((eq local 'none) nil)
+                    ((stringp local)
+                     (list :kind (if (eq type 'image) 'image 'link)
+                           :url local))
+                    (t
+                     (let ((snap (djot--defs-snapshot)))
+                       (djot--eldoc-node-info
+                        (djot--defs-ctx snap)
+                        (djot--defs-locations snap)
+                        type text b e from to))))))))))))))
 
 (defun djot--eldoc-trim (text)
   "Collapse whitespace in TEXT and truncate it for a single-line Eldoc hint."
@@ -3706,9 +3805,6 @@ brackets or parentheses."
       (setq n (1+ n)))
     (number-to-string n)))
 
-(defvar djot--pending-footnote-defs nil
-  "Transient `(BUFFER TICK DEFS)' from `djot-insert-footnote' prompt.")
-
 (defun djot--valid-footnote-label-p (name)
   "Return non-nil when NAME can form a valid single-line Djot footnote label."
   (let ((len (length name))
@@ -3735,49 +3831,40 @@ point to the new definition."
   (interactive
    (progn
      (barf-if-buffer-read-only)
-     (let* ((tick (buffer-chars-modified-tick))
-            (defs (djot--xref-definitions-table))
-            (default (djot--next-footnote-label defs))
-            (input (read-string
-                    (format "Footnote label (default %s): " default)
-                    nil nil default)))
-       (setq djot--pending-footnote-defs
-             (list (current-buffer) tick defs))
-       (list input))))
-  (let ((saved djot--pending-footnote-defs))
-    (setq djot--pending-footnote-defs nil)
-    (barf-if-buffer-read-only)
-    (save-match-data
-      (let* ((defs (if (and (eq (car saved) (current-buffer))
-                            (eq (nth 1 saved) (buffer-chars-modified-tick)))
-                       (nth 2 saved)
-                     (djot--xref-definitions-table)))
-             (name (string-trim
-                    (or label (djot--next-footnote-label defs))))
-             (key (djot--normalize-ref name)))
-        (unless (and (djot--valid-footnote-label-p name)
-                     (not (string-empty-p key)))
-          (user-error "Invalid Djot footnote label"))
-        (let ((exists (gethash (concat "[^" key "]") defs))
-              (ref-pos (point)))
-          (atomic-change-group
-            (insert "[^" name "]")
-            (unless exists
-              (setq ref-pos (point))
-              (goto-char (point-max))
-              (let ((sep (cond
-                          ((= (point-min) (point-max)) "")
-                          ((and (>= (- (point-max) (point-min)) 2)
-                                (eq (char-before) ?\n)
-                                (eq (char-before (1- (point))) ?\n))
-                           "")
-                          ((eq (char-before) ?\n) "\n")
-                          (t "\n\n"))))
-                (insert sep "[^" name "]: "))))
+     (let* ((defs (djot--xref-definitions-table))
+            (default (djot--next-footnote-label defs)))
+       (list (read-string
+              (format "Footnote label (default %s): " default)
+              nil nil default)))))
+  (barf-if-buffer-read-only)
+  (save-match-data
+    (let* ((defs (djot--xref-definitions-table))
+           (name (string-trim
+                  (or label (djot--next-footnote-label defs))))
+           (key (djot--normalize-ref name)))
+      (unless (and (djot--valid-footnote-label-p name)
+                   (not (string-empty-p key)))
+        (user-error "Invalid Djot footnote label"))
+      (let ((exists (gethash (concat "[^" key "]") defs))
+            (ref-pos (point)))
+        (atomic-change-group
+          (insert "[^" name "]")
           (unless exists
-            (save-excursion
-              (goto-char ref-pos)
-              (xref-push-marker-stack))))))))
+            (setq ref-pos (point))
+            (goto-char (point-max))
+            (let ((sep (cond
+                        ((= (point-min) (point-max)) "")
+                        ((and (>= (- (point-max) (point-min)) 2)
+                              (eq (char-before) ?\n)
+                              (eq (char-before (1- (point))) ?\n))
+                         "")
+                        ((eq (char-before) ?\n) "\n")
+                        (t "\n\n"))))
+              (insert sep "[^" name "]: "))))
+        (unless exists
+          (save-excursion
+            (goto-char ref-pos)
+            (xref-push-marker-stack)))))))
 
 (defun djot--footnote-context-at-point ()
   "Return `(ref . NAME)' or `(def . NAME)' for footnote at point, or nil."
@@ -6022,6 +6109,7 @@ When FORCE is non-nil, recreate existing overlays and flush cached images."
 (defun djot--detach-cloned-locals ()
   "Drop shallow-copied foreign references in a cloned indirect buffer."
   (setq djot--mode-owner (current-buffer)
+        djot--defs-cache nil
         djot--src-edit-sessions nil
         djot--code-fontify-cache nil
         djot--outline-index nil
@@ -6286,6 +6374,7 @@ toggle task checkboxes, or renumber ordered lists."
     (when (eq (djot--src-session-source session) (current-buffer))
       (djot--src-edit-detach session)))
   (setq djot--src-edit-sessions nil
+        djot--defs-cache nil
         djot--code-fontify-cache nil
         djot--outline-index nil
         djot--lint-report nil)
