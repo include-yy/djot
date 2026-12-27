@@ -222,6 +222,76 @@
       (ert-info ((car case))
         (should (equal (djot-mode-test--face (car case)) (cdr case)))))))
 
+(ert-deftest djot-mode-test-font-lock-link-delimiters ()
+  "Keep link and image delimiters in `djot-markup' and target in target face."
+  (cl-labels ((face-at (pos)
+                (let ((v (get-text-property pos 'face)))
+                  (if (listp v) v (list v))))
+              (assert-spans (text specs)
+                (with-temp-buffer
+                  (insert text "\n")
+                  (djot-mode)
+                  (font-lock-ensure)
+                  (let ((pos 1))
+                    (dolist (spec specs)
+                      (let* ((part (car spec))
+                             (want (cdr spec))
+                             (end (+ pos (length part))))
+                        (should (equal (buffer-substring-no-properties pos end)
+                                       part))
+                        (dotimes (i (length part))
+                          (ert-info ((format "%s @ %S[%d]" text part i))
+                            (should (equal (face-at (+ pos i)) want))))
+                        (setq pos end)))))))
+    (assert-spans "[djot](https://example.com)"
+                  '(("[" djot-markup) ("djot" djot-link) ("](" djot-markup)
+                    ("https://example.com" djot-link-target)
+                    (")" djot-markup)))
+    (assert-spans "![alt](pic.png)"
+                  '(("![" djot-markup) ("alt" djot-link) ("](" djot-markup)
+                    ("pic.png" djot-link-target) (")" djot-markup)))
+    (assert-spans "[djot][ref]"
+                  '(("[" djot-markup) ("djot" djot-link) ("][" djot-markup)
+                    ("ref" djot-link-target) ("]" djot-markup)))
+    (assert-spans "[djot][]"
+                  '(("[" djot-markup) ("djot" djot-link) ("][]" djot-markup)))
+    (assert-spans "[djot]()"
+                  '(("[" djot-markup) ("djot" djot-link) ("]()" djot-markup)))
+    (assert-spans "<https://example.com>"
+                  '(("<" djot-markup) ("https://example.com" djot-link)
+                    (">" djot-markup)))
+    (assert-spans "<https://example.com>{.cls}"
+                  '(("<" djot-markup) ("https://example.com" djot-link)
+                    (">{.cls}" djot-markup)))
+    (assert-spans "[djot](Foo_(bar)){.cls title=\"a)b\"}"
+                  '(("[" djot-markup) ("djot" djot-link) ("](" djot-markup)
+                    ("Foo_(bar)" djot-link-target)
+                    ("){.cls title=\"a)b\"}" djot-markup)))
+    (assert-spans "[djot][a\\]b]{.cls title=\"c]d\"}"
+                  '(("[" djot-markup) ("djot" djot-link) ("][" djot-markup)
+                    ("a\\]b" djot-link-target)
+                    ("]{.cls title=\"c]d\"}" djot-markup)))
+    (assert-spans "[djot](){.cls}"
+                  '(("[" djot-markup) ("djot" djot-link)
+                    ("](){.cls}" djot-markup))))
+  ;; Narrowing across a link closing suffix stays in bounds and accurate.
+  (with-temp-buffer
+    (insert "[djot](https://example.com)\n")
+    (djot-mode)
+    (save-restriction
+      (narrow-to-region 1 15)
+      (font-lock-ensure)
+      (should (eq (get-text-property 1 'face) 'djot-markup))
+      (should (eq (get-text-property 6 'face) 'djot-markup))
+      (should (eq (get-text-property 7 'face) 'djot-markup))
+      (should (eq (get-text-property 8 'face) 'djot-link-target))
+      (should (eq (get-text-property 14 'face) 'djot-link-target)))
+    (save-restriction
+      (narrow-to-region 15 28)
+      (font-lock-ensure)
+      (should (eq (get-text-property 26 'face) 'djot-link-target))
+      (should (eq (get-text-property 27 'face) 'djot-markup)))))
+
 (ert-deftest djot-mode-test-preview-and-first-paint ()
   "Share the initial parse in either order and leave other blocks cold."
   (dolist (preview-first '(nil t))

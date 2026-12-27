@@ -219,7 +219,7 @@ Each entry has the form (KEY TYPE DESCRIPTION)."
 
 (defface djot-link-target
   '((t :inherit font-lock-constant-face))
-  "Link destinations and reference suffixes."
+  "Link destinations, reference labels and link definitions."
   :group 'djot)
 
 (defface djot-deletion
@@ -1321,9 +1321,43 @@ With prefix ARG, enable hiding when positive and disable otherwise."
       (djot--markup-reveal-update))
     (message "Djot markup hiding %s" (if enable "enabled" "disabled"))))
 
+(defun djot--font-lock-link-close (to end start limit)
+  "Paint link or image closing suffix TO..END within START..LIMIT.
+Keep syntax delimiters and trailing attributes in `djot-markup',
+highlighting only the inner destination or reference label with
+`djot-link-target'."
+  (when (< (max to start) (min end limit))
+    (let ((close-pos
+           (save-restriction
+             (widen)
+             (let* ((ch0 (char-after to))
+                    (ch1 (and (< (1+ to) end) (char-after (1+ to)))))
+               (when (and (eq ch0 ?\]) (memq ch1 '(?\( ?\[)))
+                 (let ((want (if (eq ch1 ?\() ?\) ?\])))
+                   (if (and (>= (- end to) 3) (eq (char-before end) want))
+                       (1- end)
+                     (let* ((text (concat
+                                   "["
+                                   (buffer-substring-no-properties to end)))
+                            (pairs (djot--inline-pairs
+                                    text 0 (length text)))
+                            (entry (gethash 2 pairs)))
+                       (cond
+                        ((and (eq ch1 ?\() (consp entry))
+                         (+ to (- (cdr entry) 2)))
+                        ((and (eq ch1 ?\[) (integerp entry))
+                         (+ to (1- entry))))))))))))
+      (if (and close-pos (<= (+ to 2) close-pos) (< close-pos end))
+          (progn
+            (djot--font-lock-paint to (+ to 2) 'djot-markup start limit)
+            (djot--font-lock-paint
+             (+ to 2) close-pos 'djot-link-target start limit)
+            (djot--font-lock-paint close-pos end 'djot-markup start limit))
+        (djot--font-lock-paint to end 'djot-markup start limit)))))
+
 (defun djot--font-lock-row (row base start limit)
   "Apply the relative ROW at BASE within START..LIMIT.
-The closing suffix includes the destination of a link or image."
+The closing suffix of a link or image splits delimiters from its target."
   (let* ((beg (+ base (djot--srow-beg row)))
          (end (+ base (djot--srow-end row)))
          (type (djot--srow-type row))
@@ -1352,9 +1386,9 @@ The closing suffix includes the destination of a link or image."
            (djot--font-lock-paint beg from 'djot-markup start limit))
          (djot--font-lock-paint from to (djot--font-lock-face type) start limit)
          (when close
-           (djot--font-lock-paint
-            to end (if (memq type '(link image)) 'djot-link-target 'djot-markup)
-            start limit))
+           (if (memq type '(link image))
+               (djot--font-lock-link-close to end start limit)
+             (djot--font-lock-paint to end 'djot-markup start limit)))
          (when (and djot-hide-markup
                     (djot--markup-concealable-p type open close from to))
            (djot--font-lock-conceal beg end (and open from) (and close to)
