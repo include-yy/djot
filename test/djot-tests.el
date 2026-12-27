@@ -5539,7 +5539,51 @@ and complete source path, allowing for the shift of the suffix."
     (djot--emit-ir-range (car parsed) 0 (length (car parsed))
                          (cdr parsed) nil (djot--make-pstate :ctx (cdr parsed)))
     (should (equal (nreverse inlines) '(image)))
-    (should (= (length refs) 1))))
+    (should (= (length refs) 1)))
+  ;; Orphan and attached block comments vs attributes emit distinct observers
+  ;; without altering the public event stream or HTML output.
+  (let* ((src (concat "{% orphan-1\n  line-2 %}\n\n"
+                      "{.orphan-cls}\n\n"
+                      "{% attached %}\n{.real}\nPara\n\n"
+                      "> {% q-line-1\n>   q-line-2 %}\n\n"
+                      "::: note\n{% d-note %}\n:::\n\n"
+                      "[^1]: {% fn-note %}\n\n"
+                      "Ref[^1]\n\n"
+                      "{% eof %}"))
+         (kinds nil)
+         (obs (djot--make-observer
+               (lambda (kind &rest _) (push kind kinds)) nil nil nil))
+         (parser (djot--make-parser src nil obs))
+         (evs nil)
+         ev)
+    (while (setq ev (djot-parser-next parser)) (push ev evs))
+    (setq evs (nreverse evs)
+          kinds (nreverse kinds))
+    (should (equal evs (djot-parse src)))
+    (should (memq 'comment kinds))
+    (should (memq 'orphan-attributes kinds))
+    (should (memq 'attributes kinds)))
+  ;; Incremental cache exposes orphan comment/attribute blocks and updates
+  ;; cleanly when indentation toggles between block comment and paragraph.
+  (with-temp-buffer
+    (insert "{% line 1\n  line 2 %}\n\n{.cls}\n\nAfter\n")
+    (djot-incremental-mode 1)
+    (djot-test--check-buffer-events)
+    (goto-char 3)
+    (should (eq (plist-get (djot-block-at-point) :type) 'comment))
+    (search-forward "{.cls}")
+    (goto-char (match-beginning 0))
+    (should (eq (plist-get (djot-block-at-point) :type) 'attributes))
+    (goto-char 11)
+    (delete-char 2)
+    (djot-test--check-buffer-events)
+    (goto-char 3)
+    (should (eq (plist-get (djot-block-at-point) :type) 'paragraph))
+    (goto-char 11)
+    (insert "  ")
+    (djot-test--check-buffer-events)
+    (goto-char 3)
+    (should (eq (plist-get (djot-block-at-point) :type) 'comment))))
 
 (defun djot-t--parse-inlines (str ctx start end)
   "Return inline events for STR[START..END) in document order using CTX."

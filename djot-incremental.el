@@ -401,6 +401,7 @@ range, if any.  CTX resolves heading plain text for unique auto-IDs."
     ('link-def 'link-definition)
     ('footnote-def 'footnote-definition)
     ('orphan-caption 'caption)
+    ('orphan-attr (djot--ir-meta ir))
     (k k)))
 
 (defun djot--edit-paragraph-end (anchor)
@@ -1220,7 +1221,8 @@ consume damage here.  The next fontification checks the final extent."
   (let* (rows
          (on-block
           (lambda (kind b e body close)
-            (let* ((start (djot--scan-hspace src b e))
+            (let* ((kind (if (eq kind 'orphan-attributes) 'attributes kind))
+                   (start (djot--scan-hspace src b e))
                    (finish (djot--source-trim-end src start e)))
               (when (> finish start)
                 (push (djot--make-srow

@@ -292,6 +292,96 @@
       (should (eq (get-text-property 26 'face) 'djot-link-target))
       (should (eq (get-text-property 27 'face) 'djot-markup)))))
 
+(ert-deftest djot-mode-test-font-lock-block-comments ()
+  "Highlight standalone, container, and attached block comments cleanly."
+  (with-temp-buffer
+    (insert "{% single %}\n\n"
+            "{% line 1\n  line 2 %}\n\n"
+            "{.orphan}\n\n"
+            "{% attached %}\n{.real}\nPara\n\n"
+            "> {% q1\n>   q2 %}\n\n"
+            "::: note\n{% d1\n  d2 %}\n:::\n\n"
+            "[^1]: {% fn %}\n\n"
+            "{% eof %}")
+    (djot-mode)
+    (font-lock-ensure)
+    (dolist (case '(("single" font-lock-comment-face)
+                    ("line 1" font-lock-comment-face)
+                    ("line 2" font-lock-comment-face)
+                    (".orphan" djot-markup)
+                    ("attached" font-lock-comment-face)
+                    (".real" djot-markup)
+                    ("q1" font-lock-comment-face djot-blockquote)
+                    ("q2" font-lock-comment-face djot-blockquote)
+                    ("d1" font-lock-comment-face)
+                    ("d2" font-lock-comment-face)
+                    ("fn" font-lock-comment-face)
+                    ("eof" font-lock-comment-face)))
+      (ert-info ((car case))
+        (should (equal (djot-mode-test--face (car case)) (cdr case))))))
+  ;; M-; comments across blank lines render empty and highlight as comments.
+  (with-temp-buffer
+    (insert "line 1\n\nline 2\n")
+    (djot-mode)
+    (comment-region (point-min) (point-max))
+    (font-lock-ensure)
+    (should (equal (djot-render-html (buffer-string)) ""))
+    (should (equal (djot-mode-test--face "line 1") '(font-lock-comment-face)))
+    (should (equal (djot-mode-test--face "line 2") '(font-lock-comment-face))))
+  ;; Toggling continuation indent updates highlighting between prose & comment.
+  (with-temp-buffer
+    (insert "{% line 1\nline 2 %}\n\nAfter\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (should-not (memq 'font-lock-comment-face (djot-mode-test--face "line 1")))
+    (goto-char 11)
+    (insert "  ")
+    (font-lock-ensure)
+    (should (equal (djot-mode-test--face "line 1") '(font-lock-comment-face)))
+    (should (equal (djot-mode-test--face "line 2") '(font-lock-comment-face))))
+  ;; Leading block comment before a table does not break table commands.
+  (with-temp-buffer
+    (insert "{% tbl note %}\n| a | bb |\n|---|---|\n| 1 | 2 |\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "| 1 |")
+    (djot-table-align)
+    (should (string-search "| a | bb |" (buffer-string)))
+    (should (string-search "| 1 | 2  |" (buffer-string))))
+  ;; Lint keeps omitted tight-list attributes across comments and ignores
+  ;; orphan attributes from closed nested blocks.
+  (with-temp-buffer
+    (insert "- {.cls}\n  {% note %}\n  item\n")
+    (djot-mode)
+    (let ((probs (djot--lint-collect)))
+      (should (= (length probs) 1))
+      (should (equal (buffer-substring-no-properties
+                      (nth 0 (car probs)) (nth 1 (car probs)))
+                     "{.cls}"))))
+  (with-temp-buffer
+    (insert "- {% note %}\n  item\n")
+    (djot-mode)
+    (should-not (djot--lint-collect)))
+  (with-temp-buffer
+    (insert "- - ```\n    c\n    ```\n    {.orphan}\n  {.real}\n  para\n")
+    (djot-mode)
+    (let ((probs (djot--lint-collect)))
+      (should (= (length probs) 1))
+      (should (equal (buffer-substring-no-properties
+                      (nth 0 (car probs)) (nth 1 (car probs)))
+                     "{.real}"))))
+  ;; Moving a subtree ending in an orphan comment or attribute keeps a blank
+  ;; separator so it never attaches to the following heading.
+  (with-temp-buffer
+    (insert "# A\n\n---\n# B\n\n{.orphan}\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "# B")
+    (beginning-of-line)
+    (djot-move-subtree-up)
+    (should (equal (buffer-string) "# B\n\n{.orphan}\n\n# A\n\n---\n"))
+    (should-not (string-search "orphan" (djot-render-html (buffer-string))))))
+
 (ert-deftest djot-mode-test-preview-and-first-paint ()
   "Share the initial parse in either order and leave other blocks cold."
   (dolist (preview-first '(nil t))
@@ -4707,6 +4797,48 @@
       (push-mark (point-max) t t)
       (djot-insert-structure-template "quote")
       (should (equal (buffer-string) "> a\n>\n> b"))))
+  ;; Multiline comment wrapping indents continuations and splits blank lines.
+  (with-temp-buffer
+    (insert "line 1\nline 2\n\npara 2\nline 3\n")
+    (djot-mode)
+    (let ((orig (buffer-string))
+          (transient-mark-mode t))
+      (setq buffer-undo-list nil)
+      (undo-boundary)
+      (goto-char (point-min))
+      (push-mark (point-max) t t)
+      (djot-insert-structure-template "comment")
+      (should (equal (buffer-string)
+                     "{% line 1\n  line 2 %}\n\n{% para 2\n  line 3 %}\n"))
+      (should (equal (djot-render-html (buffer-string)) ""))
+      (font-lock-ensure)
+      (should (equal (djot-mode-test--face "line 1")
+                     '(font-lock-comment-face)))
+      (should (equal (djot-mode-test--face "line 3")
+                     '(font-lock-comment-face)))
+      (undo-boundary)
+      (undo)
+      (should (equal (buffer-string) orig))))
+  (with-temp-buffer
+    (insert "pre foo\nbar post\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (goto-char 5)
+      (push-mark 12 t t)
+      (djot-insert-structure-template "comment")
+      (should (equal (buffer-string) "pre {% foo\nbar %} post\n"))
+      (should (equal (djot-render-html (buffer-string)) "<p>pre  post</p>\n"))))
+  (with-temp-buffer
+    (insert "- item\n\n  sub 1\n  sub 2\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (goto-char 9)
+      (push-mark (point-max) t t)
+      (djot-insert-structure-template "comment")
+      (should (equal (buffer-string)
+                     "- item\n\n  {% sub 1\n    sub 2 %}\n"))
+      (should (equal (djot-render-html (buffer-string))
+                     "<ul>\n<li>\n<p>item</p>\n</li>\n</ul>\n"))))
   (with-temp-buffer
     (insert "text")
     (djot-mode)

@@ -1550,6 +1550,17 @@ the preceding segment's end."
         (djot--cframe-pending-attrs-beg cf) nil
         (djot--cframe-pending-attr-spans cf) nil))
 
+(defun djot--cframe-flush-orphan-attrs (cf)
+  "Emit discarded pending attributes on CF as `orphan-attr' IR nodes."
+  (when-let* ((spans (djot--cframe-pending-attr-spans cf)))
+    (let ((out (djot--cframe-out cf)))
+      (dolist (span (nreverse spans))
+        (djot--ir-push
+         out (djot--make-ir :kind 'orphan-attr
+                            :beg (cadr span) :end (cddr span)
+                            :meta (car span)))))
+    (djot--cframe-clear-pending-attrs cf)))
+
 (defsubst djot--pass1-consume-attrs (cf)
   "Finalize and clear pending block attributes on CF.
 Return nil when no attributes are pending, or (ATTRS ATTRS-BEG . ATTR-SPANS)."
@@ -1825,6 +1836,7 @@ DIV-CLOSE-BEG and DIV-CLOSE-END record the closing fence for a div."
          (kind (djot--cframe-kind cf))
          (out (djot--cframe-out cf))
          (end (or div-close-end (djot--cframe-last-end cf))))
+    (djot--cframe-flush-orphan-attrs cf)
     (aset cstack d nil)
     (setf (djot--bstate-cdepth bs) d)
     (pcase kind
@@ -2050,8 +2062,10 @@ Return the new body column offset."
       (puthash id 1 (djot--bstate-used-ids bs)))
     (unless (djot--cframe-pending-attrs-beg cf)
       (setf (djot--cframe-pending-attrs-beg cf) fpos))
-    (push (cons fpos final-end) (djot--cframe-pending-attr-spans cf))
+    (push (cons (if attrs 'attributes 'comment) (cons fpos final-end))
+          (djot--cframe-pending-attr-spans cf))
     (push attrs (djot--cframe-pending-attrs cf))
+    (djot--cframe-touch-end cf final-end)
     (setf (djot--bstate-next-pos bs) new-next)))
 
 (defun djot--pass1-open-heading (bs cf match fpos line-end)
@@ -2233,7 +2247,7 @@ Only list items, quotes and footnotes can open another block on this line."
   "Handle a blank line on the currently matched container stack in BS."
   (djot--pass1-close-leaf bs)
   (let ((top (djot--cstack-top bs)))
-    (djot--cframe-clear-pending-attrs top)
+    (djot--cframe-flush-orphan-attrs top)
     ;; A blank line inside a definition item ends an empty term as well.
     (when (eq (djot--cframe-kind top) 'list-item)
       (when (djot--pass1-in-term-p top)
@@ -2591,7 +2605,7 @@ Return (BLOCKS-VECTOR . CTX)."
                   (djot--pass1-append-code leaf pos line-end)
                 (when leaf (djot--pass1-close-leaf bs))
                 (when (djot--cframe-pending-attrs doc)
-                  (djot--cframe-clear-pending-attrs doc))))
+                  (djot--cframe-flush-orphan-attrs doc))))
              ((djot--hspace-p first)
               (djot--pass1-process-line bs pos line-end))
              ((null leaf)
@@ -2608,6 +2622,7 @@ Return (BLOCKS-VECTOR . CTX)."
         (setq pos (djot--bstate-next-pos bs))))
     ;; Close active leaf and all open containers down to `doc'.
     (djot--pass1-unwind-to bs 1)
+    (djot--cframe-flush-orphan-attrs doc)
     ;; Merge nested footnote definitions without overriding direct ones.
     (when-let* ((nested (djot--fn-scope-nested doc-scope)))
       (djot--pass1-merge-notes nested notes observer))
@@ -2774,7 +2789,7 @@ OBS and NEED-MAP control observer notifications."
          (cslices (djot--text-meta-slices cmeta)))
     (when cslices
       (dolist (span (djot--ir-attr-spans cap))
-        (djot--obs-block obs 'attributes (car span) (cdr span)))
+        (djot--obs-block obs (car span) (cadr span) (cddr span)))
       (djot--obs-block obs 'caption (djot--ir-beg cap) (djot--ir-end cap)
                        (djot--ir-body-beg cap))
       (let* ((partial (djot--partial-slice-end-p ctx (djot--ir-end cap)))
@@ -2866,7 +2881,7 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
              (kind (djot--ir-kind ir)))
         (when (and block-fn (djot--ir-attr-spans ir))
           (dolist (span (djot--ir-attr-spans ir))
-            (funcall block-fn 'attributes (car span) (cdr span) nil nil)))
+            (funcall block-fn (car span) (cadr span) (cddr span) nil nil)))
         (pcase kind
           ('paragraph
            (when block-fn
@@ -2965,7 +2980,14 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
           ('orphan-caption
            (when block-fn
              (funcall block-fn 'caption (djot--ir-beg ir) (djot--ir-end ir)
-                      (djot--ir-body-beg ir) nil)))))
+                      (djot--ir-body-beg ir) nil)))
+          ('orphan-attr
+           (when block-fn
+             (funcall block-fn
+                      (if (eq (djot--ir-meta ir) 'comment)
+                          'comment
+                        'orphan-attributes)
+                      (djot--ir-beg ir) (djot--ir-end ir) nil nil)))))
       (setq i (1+ i)))
     events))
 

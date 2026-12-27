@@ -294,7 +294,7 @@ Full `defsubst' interception applies when `djot.el' is interpreted."
     ('blockquote '(?>))
     ((or 'link-def 'footnote-def) '(?\[))
     ('caption '(?^))
-    ('attributes '(?\{))
+    ((or 'attributes 'orphan-attributes 'comment) '(?\{))
     ('table '(?|))
     (_ nil)))
 

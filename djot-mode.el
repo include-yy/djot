@@ -2117,9 +2117,10 @@ a top-level heading owning its original attributes, if any."
     (let* ((block (save-excursion (goto-char (1- end)) (djot-block-at-point)))
            (nl (if (string-suffix-p "\r\n" sep) "\r\n" "\n"))
            (extra (if (string-match-p "\n.*\n" sep) "" nl)))
-      (if (memq (plist-get block :type) '(paragraph caption nil))
+      (if (memq (plist-get block :type)
+                '(paragraph caption attributes comment nil))
           ;; A paragraph absorbs any nonblank line.  A discarded attribute
-          ;; has no block, but would attach to the following heading.
+          ;; or comment block would attach to the following heading.
           extra
         (let ((left (buffer-substring-no-properties (plist-get block :beg)
                                                     end))
@@ -2650,7 +2651,7 @@ Return `(TYPE TEXT BEG END FROM TO)', `none', or `fallback'."
          (btype (plist-get block :type)))
     (if (or (null block)
             (memq btype '(code-block raw-block thematic-break
-                          link-definition caption)))
+                          link-definition caption attributes comment)))
         'none
       (let* ((beg (plist-get block :beg))
              (end (plist-get block :end))
@@ -3482,10 +3483,14 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
          (ctx (djot--scan-document
                :on-block
                (lambda (type beg end _body _close)
-                 (if (eq type 'attributes)
-                     (when publishing
-                       (unless attr-beg (setq attr-beg beg))
-                       (setq attr-end end))
+                 (cond
+                  ((eq type 'attributes)
+                   (when publishing
+                     (unless attr-beg (setq attr-beg beg))
+                     (setq attr-end end)))
+                  ((eq type 'comment)
+                   nil)
+                  (t
                    (when (and publishing (eq type 'paragraph))
                      (let ((cell (list (and attr-beg
                                             (cons (1+ attr-beg)
@@ -3504,7 +3509,7 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
                                     (<= end table-end))))
                      (push (list (1+ beg) (1+ end)
                                  "Orphan caption (ignored without a table)")
-                           problems)))))
+                           problems))))))
                :on-inline
                (lambda (type text smap beg end _from _to)
                  (when-let* ((ref (djot--lint-autolink-ref
@@ -4191,18 +4196,85 @@ MAKE-OPENER receives the fence string and returns the opening header line."
       (unless (bolp) (insert "\n"))
       (insert "> "))))
 
+(defun djot--comment-wrap-chunk (lines standalone)
+  "Wrap non-blank LINES into a valid Djot `{% ... %}' comment string.
+When STANDALONE is non-nil and LINES has multiple lines, indent
+continuation lines so Djot parses the block as a comment."
+  (let* ((first (car lines))
+         (rest (cdr lines))
+         (lead (if (and standalone (string-match "\\`[ \t]+" first))
+                   (match-string 0 first)
+                 ""))
+         (head (concat lead "{% " (substring first (length lead)))))
+    (if (null rest)
+        (concat head " %}")
+      (let ((body (if standalone
+                      (mapcar (lambda (ln) (concat "  " ln)) rest)
+                    rest)))
+        (concat (mapconcat #'identity (cons head body) "\n") " %}")))))
+
 (defun djot--insert-comment-template ()
   "Insert a Djot comment block or wrap the active region in `{% ... %}'."
   (if-let* ((bounds (djot--active-region-bounds)))
-      (let ((beg (car bounds))
-            (end (cdr bounds)))
+      (let* ((beg (car bounds))
+             (end (cdr bounds))
+             (text (buffer-substring-no-properties beg end)))
         (deactivate-mark)
-        (atomic-change-group
-          (goto-char end)
-          (insert " %}")
-          (goto-char beg)
-          (insert "{% "))
-        (goto-char (+ beg 3)))
+        (if (not (string-search "\n" text))
+            (progn
+              (atomic-change-group
+                (goto-char end)
+                (insert " %}")
+                (goto-char beg)
+                (insert "{% "))
+              (goto-char (+ beg 3)))
+          (let* ((trail-nl (and (string-suffix-p "\n" text) "\n"))
+                 (core (if trail-nl (substring text 0 -1) text))
+                 (bol-ok (save-excursion
+                           (goto-char beg)
+                           (string-match-p
+                            "\\`[ \t]*\\'"
+                            (buffer-substring-no-properties
+                             (line-beginning-position) beg))))
+                 (eol-ok (or trail-nl
+                             (save-excursion
+                               (goto-char end)
+                               (string-match-p
+                                "\\`[ \t]*\\'"
+                                (buffer-substring-no-properties
+                                 end (line-end-position))))))
+                 (lines (split-string core "\n"))
+                 (first-chunk t)
+                 (wrapped-any nil)
+                 out chunk)
+            (dolist (ln lines)
+              (if (string-match-p "\\`[ \t]*\\'" ln)
+                  (progn
+                    (when chunk
+                      (push (djot--comment-wrap-chunk
+                             (nreverse chunk) (or (not first-chunk)
+                                                  (and bol-ok eol-ok)))
+                            out)
+                      (setq chunk nil first-chunk nil wrapped-any t))
+                    (push ln out))
+                (push ln chunk)))
+            (when chunk
+              (push (djot--comment-wrap-chunk
+                     (nreverse chunk) (or (not first-chunk)
+                                          (and bol-ok eol-ok)))
+                    out)
+              (setq wrapped-any t))
+            (let ((wrapped (if wrapped-any
+                               (concat (mapconcat #'identity (nreverse out)
+                                                  "\n")
+                                       (or trail-nl ""))
+                             (concat "{% " text " %}"))))
+              (atomic-change-group
+                (goto-char beg)
+                (delete-region beg end)
+                (insert wrapped))
+              (goto-char beg)
+              (search-forward "{% " (+ beg (length wrapped)) t)))))
     (let (pos)
       (atomic-change-group
         (insert "{% ")
@@ -5185,7 +5257,7 @@ Skip escaped characters and verbatim backtick spans using
       (skip-chars-forward " \t" limit)
       (while-let ((_ (eq (char-after) ?{))
                   (attrs (cadr (djot-source-path-at-point)))
-                  (_ (eq (plist-get attrs :type) 'attributes)))
+                  (_ (memq (plist-get attrs :type) '(attributes comment))))
         (goto-char (plist-get attrs :end))
         (forward-line 1)
         (skip-chars-forward " \t" limit))
