@@ -37,10 +37,10 @@
   "Read the jump destinations and their section depths in MENU."
   (let (result)
     (dolist (item menu)
-      (if (integerp (cdr item))
-          (push (cons depth (cdr item)) result)
+      (if (number-or-marker-p (cdr item))
+          (push (cons depth (+ 0 (cdr item))) result)
         (unless (equal (caadr item) "..") (error "No parent jump"))
-        (push (cons depth (cdadr item)) result)
+        (push (cons depth (+ 0 (cdadr item))) result)
         (dolist (child (djot-q4--flatten (cddr item) (1+ depth)))
           (push child result))))
     (nreverse result)))

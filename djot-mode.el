@@ -1462,9 +1462,10 @@ The next fontification checks the actual extent after refreshing."
         (setcar item label))))
   items)
 
-(defun djot--imenu-tree (headings)
+(defun djot--imenu-tree (headings &optional use-markers)
   "Group fresh HEADINGS under the closest preceding lower level.
-Work backwards so children are complete when their parent is visited."
+Work backwards so children are complete when their parent is visited.
+When USE-MARKERS is non-nil, wrap heading positions in buffer markers."
   (let (stack)
     (dolist (heading (nreverse headings))
       (pcase-let ((`(,level ,pos ,title) heading)
@@ -1472,22 +1473,24 @@ Work backwards so children are complete when their parent is visited."
         (while (and stack (> (caar stack) level))
           (push (cdr (pop stack)) children))
         (when (string-empty-p title) (setq title "(untitled)"))
-        (let ((target (if children
-                          (djot--imenu-siblings
-                           (cons (cons ".." pos) (nreverse children)))
-                        pos)))
+        (let* ((loc (if use-markers (copy-marker pos t) pos))
+               (target (if children
+                           (djot--imenu-siblings
+                            (cons (cons ".." loc) (nreverse children)))
+                         loc)))
           (push (cons level (cons title target)) stack))))
     (djot--imenu-siblings (mapcar #'cdr stack))))
 
 (defun djot--imenu-index ()
   "Build an Imenu index of the document's top-level section headings."
-  (djot--imenu-tree (djot--headings)))
+  (djot--imenu-tree (djot--headings) imenu-use-markers))
 
-(defun djot--imenu-after-change (_beg _end _old-length)
-  "Drop integer jump positions on edits, leaving the next scan to Imenu."
+(defun djot--imenu-refresh-if-active ()
+  "Refresh an active Djot Imenu index without clearing it to nil."
   (when (and imenu--index-alist
              (eq imenu-create-index-function #'djot--imenu-index))
-    (setq imenu--index-alist nil)))
+    (setq imenu--index-alist
+          (save-restriction (widen) (djot--imenu-index)))))
 
 (defvar add-log-current-defun-function)
 (defvar which-func-functions)
@@ -2037,7 +2040,8 @@ one hash.  Inspect the full document but respect the editing restriction."
                      (eq (overlay-get fold 'invisible) 'outline))
             (outline-flag-region (overlay-start fold) (overlay-end fold)
                                  nil)))
-        (djot--fold-reveal-point (line-end-position))))))
+        (djot--fold-reveal-point (line-end-position))
+        (djot--imenu-refresh-if-active)))))
 
 (defun djot-promote-heading (&optional subtree)
   "Remove one hash from the current Djot section heading.
@@ -2186,7 +2190,8 @@ ORIG is original point; LOWER..UPPER is the active buffer restriction."
         (goto-char a-beg)
         (delete-region a-beg b-end)
         (insert replacement))
-      (goto-char new-pos))))
+      (goto-char new-pos)
+      (djot--imenu-refresh-if-active))))
 
 (defun djot-move-subtree-up ()
   "Move the current Djot section subtree above its previous sibling."
@@ -6244,6 +6249,7 @@ When FORCE is non-nil, recreate existing overlays and flush cached images."
         djot--code-fontify-cache nil
         djot--outline-index nil
         djot--lint-report nil
+        imenu--index-alist nil
         djot--revealed-spans nil
         djot--revealed-tick nil
         djot--reveal-beg nil
@@ -6504,7 +6510,10 @@ ARG as the starting number)."
   (remove-hook 'which-func-functions #'djot--current-heading-path t)
   (remove-hook 'eldoc-documentation-functions #'djot--eldoc-function t)
   (remove-hook 'completion-at-point-functions #'djot--completion-at-point t)
-  (remove-hook 'after-change-functions #'djot--imenu-after-change t)
+  (when (eq imenu-create-index-function #'djot--imenu-index)
+    (when (and (eq djot--mode-owner (current-buffer)) imenu--index-alist)
+      (imenu--cleanup))
+    (setq imenu--index-alist nil))
   (dolist (session (copy-sequence djot--src-edit-sessions))
     (when (eq (djot--src-session-source session) (current-buffer))
       (djot--src-edit-detach session)))
@@ -6546,13 +6555,13 @@ inline markup hiding and local image previews.
   (setq-local fill-paragraph-function #'djot--fill-paragraph)
   (setq-local indent-line-function #'djot--indent-line)
   (setq-local imenu-create-index-function #'djot--imenu-index)
+  (setq-local imenu-auto-rescan t)
   (setq-local add-log-current-defun-function #'djot--current-heading-path)
   (add-hook 'which-func-functions #'djot--current-heading-path nil t)
   (add-hook 'eldoc-documentation-functions #'djot--eldoc-function nil t)
   (add-hook 'completion-at-point-functions #'djot--completion-at-point nil t)
   (setq-local outline-search-function #'djot--outline-search)
   (setq-local outline-level #'djot--outline-level)
-  (add-hook 'after-change-functions #'djot--imenu-after-change nil t)
   (setq-local font-lock-defaults '(djot--font-lock-keywords t))
   (setq-local font-lock-extend-region-functions
               (cons #'djot--font-lock-extend font-lock-extend-region-functions))
