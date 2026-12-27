@@ -31,6 +31,8 @@
             (should (eq major-mode 'djot-mode))
             (should (derived-mode-p 'text-mode))
             (should djot-incremental-mode)
+            (should-not
+             (cadr (assq 'djot-incremental-mode minor-mode-alist)))
             (should-not (djot-mt--owner)))
         (should-not (derived-mode-p 'djot-mode))))))
 

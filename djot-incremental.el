@@ -2128,7 +2128,7 @@ WITH-PATH requests a cached source path in the current full buffer."
 A whole-buffer call to `djot-buffer-events', `djot-block-at-point' or
 `djot-render-buffer' builds the cache on demand.  Disabling this mode
 releases the buffer's cache without invalidating previous snapshots."
-  :lighter " DjotΔ"
+  :lighter nil
   (djot--edit-clear)
   (if djot-incremental-mode
       (progn
