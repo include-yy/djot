@@ -1445,10 +1445,15 @@ The closing suffix of a link or image splits delimiters from its target."
 (defvar font-lock-beg)
 (defvar font-lock-end)
 
+(defconst djot--font-lock-extend-limit 4096
+  "Max span to extend synchronously when `jit-lock-mode' is active.
+Wider damage intervals are marked unfontified for lazy JIT Lock repainting.")
+
 (defun djot--font-lock-extend ()
   "Extend the Font Lock region to include text awaiting repaint.
-On the first request there are no old faces to repair.  Read nested
-positions only for the requested portion of the buffer."
+On the first request there are no old faces to repair.  Under
+`jit-lock-mode', keep synchronous extension bounded and mark any
+wider damage unfontified so off-screen blocks repaint lazily."
   (let* ((tick (buffer-chars-modified-tick))
          (damage (djot--edit-take-damage))
          (changed (and djot--font-lock-tick
@@ -1457,9 +1462,26 @@ positions only for the requested portion of the buffer."
     (when (and changed damage
                (or (< (car damage) font-lock-beg)
                    (> (cdr damage) font-lock-end)))
-      (setq font-lock-beg (min font-lock-beg (car damage))
-            font-lock-end (max font-lock-end (cdr damage)))
-      t)))
+      (let* ((dbeg (max (point-min) (car damage)))
+             (dend (min (point-max) (cdr damage)))
+             (new-beg (min font-lock-beg dbeg))
+             (new-end (max font-lock-end dend)))
+        (if (or (not (bound-and-true-p jit-lock-mode))
+                (<= (- new-end new-beg) djot--font-lock-extend-limit))
+            (progn
+              (setq font-lock-beg new-beg
+                    font-lock-end new-end)
+              t)
+          (let ((pre-end (min dend font-lock-beg))
+                (post-beg (max dbeg font-lock-end)))
+            (with-silent-modifications
+              (when (and (< dbeg pre-end)
+                         (text-property-any dbeg pre-end 'fontified t))
+                (put-text-property dbeg pre-end 'fontified nil))
+              (when (and (< post-beg dend)
+                         (text-property-any post-beg dend 'fontified t))
+                (put-text-property post-beg dend 'fontified nil))))
+          nil)))))
 
 (defun djot--font-lock-after-change (beg end _old-length)
   "Tell JIT Lock what to mark stale for BEG..END without parsing in a hook.

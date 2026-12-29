@@ -5933,4 +5933,124 @@
       (djot-toggle-strong)
       (should (equal (buffer-string) "*hello*\n")))))
 
+(ert-deftest djot-mode-test-short-fence-local-edits ()
+  "Keep 1-2 leading backticks/tildes local while guarding 3+ fences."
+  (let* ((rebuilds 0)
+         (target nil)
+         (count-rebuild (lambda (&rest _)
+                          (when (eq (current-buffer) target)
+                            (setq rebuilds (1+ rebuilds))))))
+    (advice-add 'djot--edit-rebuild :before count-rebuild)
+    (unwind-protect
+        (dolist (case '(("`code` tail\n\n# End\n" "`code`")
+                        ("> `code` tail\n\n# End\n" "`code`")
+                        ("- `code` tail\n\n# End\n" "`code`")
+                        (": term\n\n  ~sub~ tail\n\n# End\n" "~sub~")))
+          (with-temp-buffer
+            (setq target (current-buffer))
+            (insert (car case))
+            (djot-mode)
+            (setq-local font-lock-mode t)
+            (font-lock-mode-internal t)
+            (unwind-protect
+                (progn
+                  (font-lock-ensure)
+                  (setq rebuilds 0)
+                  (goto-char 1)
+                  (search-forward (cadr case))
+                  ;; Delete back to the single leading delimiter.
+                  (dotimes (_ (1- (length (cadr case))))
+                    (delete-char -1)
+                    (should (consp (djot--edit-provisional-damage
+                                    (point) (point))))
+                    (font-lock-ensure (line-beginning-position)
+                                      (line-end-position))
+                    (should (= rebuilds 0))
+                    (should (equal (djot-buffer-events)
+                                   (djot-parse (buffer-string))))
+                    (should (equal (djot-mode-test--faces)
+                                   (djot-mode-test--fresh-faces)))))
+              (font-lock-mode -1))))
+      (advice-remove 'djot--edit-rebuild count-rebuild)))
+  ;; Counterexamples: joining into 3 backticks or deleting leading ` must
+  ;; fall back safely and match a fresh parse and fontification.
+  (dolist (src '("`a``\n\n# End\n" "> `a``\n\n# End\n"))
+    (with-temp-buffer
+      (insert src)
+      (djot-mode)
+      (setq-local font-lock-mode t)
+      (font-lock-mode-internal t)
+      (unwind-protect
+          (progn
+            (font-lock-ensure)
+            (goto-char 1)
+            (search-forward "a")
+            (delete-char -1)
+            (should-not (djot--edit-provisional-damage (point) (point)))
+            (font-lock-ensure)
+            (should (equal (djot-buffer-events)
+                           (djot-parse (buffer-string))))
+            (should (equal (djot-mode-test--faces)
+                           (djot-mode-test--fresh-faces))))
+        (font-lock-mode -1))))
+  ;; Removing a leading ` that exposes a heading must rebuild cleanly.
+  (with-temp-buffer
+    (insert "`# Title\n\nBody\n")
+    (djot-mode)
+    (setq-local font-lock-mode t)
+    (font-lock-mode-internal t)
+    (unwind-protect
+        (progn
+          (font-lock-ensure)
+          (goto-char 1)
+          (delete-char 1)
+          (should-not (djot--edit-provisional-damage 1 1))
+          (font-lock-ensure)
+          (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
+          (should (equal (djot-mode-test--faces)
+                         (djot-mode-test--fresh-faces))))
+      (font-lock-mode -1))))
+
+(ert-deftest djot-mode-test-jit-lock-lazy-large-damage ()
+  "Keep large damage off-screen under JIT Lock without stale faces."
+  (let* ((filler (apply #'concat (make-list 300 "Plain filler paragraph.\n\n")))
+         (buf (generate-new-buffer "Djot large JIT test"))
+         (code-calls 0)
+         (count-code (lambda (&rest _) (setq code-calls (1+ code-calls)))))
+    (advice-add 'djot--font-lock-code-block :before count-code)
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "Intro para.\n\n``\n\n" filler
+                  "~~~elisp\n(+ 1 2)\n~~~\n\n# Tail\n\n[^n]: *note*\n")
+          (djot-mode)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (font-lock-ensure 1 300)
+          ;; 1. Opening and closing a 3-backtick fence stays lazy off-screen.
+          (goto-char 16)
+          (setq code-calls 0)
+          (insert "`")
+          (font-lock-ensure 1 300)
+          (should-not (get-text-property (- (point-max) 20) 'fontified))
+          (setq code-calls 0)
+          (delete-char -1)
+          (font-lock-ensure 1 300)
+          (should (= code-calls 0))
+          (should-not (get-text-property (- (point-max) 20) 'fontified))
+          (font-lock-ensure)
+          (should (equal (djot-mode-test--faces)
+                         (djot-mode-test--fresh-faces)))
+          ;; 2. When off-screen regions still carry `fontified' t while actual
+          ;; damage extends past `djot--font-lock-extend-limit', mark them nil.
+          (goto-char 16)
+          (insert "`")
+          (with-silent-modifications
+            (put-text-property (- (point-max) 30) (point-max) 'fontified t))
+          (font-lock-ensure 1 300)
+          (should-not (get-text-property (- (point-max) 5) 'fontified))
+          (font-lock-ensure)
+          (should (equal (djot-mode-test--faces)
+                         (djot-mode-test--fresh-faces))))
+      (advice-remove 'djot--font-lock-code-block count-code)
+      (kill-buffer buf))))
+
 ;;; djot-mode-tests.el ends here

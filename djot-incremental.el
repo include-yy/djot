@@ -464,6 +464,20 @@ to CHUNKS-REV from CHUNK-COUNT and accumulate ranges into RANGES."
   (djot--make-char-table nil '(?\{ ?\[ ?- ?* ?# ?` ?~ ?: ?> ?| ?^))
   "Leading characters that rule out local edits to a container paragraph.")
 
+(defsubst djot--edit-short-fence-p (pos)
+  "Return non-nil if POS begins with 1 or 2 backticks or tildes."
+  (let ((ch (char-after pos)))
+    (and (memq ch '(?` ?~))
+         (not (and (eq (char-after (1+ pos)) ch)
+                   (eq (char-after (+ pos 2)) ch))))))
+
+(defsubst djot--edit-safe-starter-p (pos)
+  "Return non-nil if buffer POS does not start a subblock marker."
+  (let ((ch (char-after pos)))
+    (and ch
+         (or (djot--edit-short-fence-p pos)
+             (not (aref djot--subblock-starter-table ch))))))
+
 (defun djot--buf-all-indented-p (beg end)
   "Return non-nil if all lines in BEG..END begin with horizontal space."
   (goto-char beg)
@@ -494,13 +508,12 @@ contains non-paragraph blocks or lazy lines."
             (unless (and last (> indent 0)
                          (djot--buf-all-indented-p line-beg pend-after))
               (throw 'complex nil))
-            (let ((ch (char-after pbeg)))
-              (when (and ch (not (aref djot--subblock-starter-table ch)))
-                (let ((pend (djot--buf-trim-lf pbeg pend-after)))
-                  (push (djot--make-range
-                         pbeg pend 0 (cons anchor last)
-                         (djot--make-rule 'definition slot) nil)
-                        ranges))))
+            (when (djot--edit-safe-starter-p pbeg)
+              (let ((pend (djot--buf-trim-lf pbeg pend-after)))
+                (push (djot--make-range
+                       pbeg pend 0 (cons anchor last)
+                       (djot--make-rule 'definition slot) nil)
+                      ranges)))
             (setq anchor last idx (1+ idx)))))
       (and (equal (cadr anchor) '(end definition)) (nreverse ranges)))))
 
@@ -558,8 +571,7 @@ ANCHOR starts at the blockquote opener event cell."
                             (djot--ir-beg pir) (djot--ir-end pir)))
                (pend (djot--buf-trim-lf pbeg pend-after))
                (last (djot--edit-paragraph-end anchor)))
-          (unless (and last (not (aref djot--subblock-starter-table
-                                       (char-after pbeg))))
+          (unless (and last (djot--edit-safe-starter-p pbeg))
             (throw 'unsupported nil))
           (push (djot--make-range
                  pbeg pend 0 (cons anchor last)
@@ -593,8 +605,7 @@ Use ANCHOR, SLOT and MARKER; return `(ANCHOR . ITEM-PARTS)' or throw."
                            (djot--hspace-p (char-after p-line-beg)))
                        (or (>= next-line pend-after)
                            (djot--buf-all-indented-p next-line pend-after))
-                       (not (aref djot--subblock-starter-table
-                                  (char-after pbeg))))
+                       (djot--edit-safe-starter-p pbeg))
             (throw 'unsupported nil))
           (let ((single (and first-para (>= next-line pend-after)
                              (equal (cadr last) '(end list-item)))))
@@ -841,8 +852,9 @@ inside that token is safe only while it remains alphanumeric."
           (when prefix-ok
             (skip-chars-forward " \t" beg)
             (and (< (point) beg)
-                 (not (aref djot--subblock-starter-table (char-after)))
-                 (djot--edit-stable-word-p beg))))))))
+                 (or (djot--edit-short-fence-p (point))
+                     (and (not (aref djot--subblock-starter-table (char-after)))
+                          (djot--edit-stable-word-p beg))))))))))
 
 (defun djot--edit-paragraph-tail (cache beg end)
   "Find a plain paragraph in CACHE whose following LFs can absorb BEG..END.
@@ -1151,12 +1163,14 @@ Keep an escaped trailing space as in the block parser."
       (when (= (line-beginning-position) lbol)
         (goto-char lbol)
         (skip-chars-forward " \t" beg)
-        ;; Exclude starters whose trailing edit can complete a fence, div,
-        ;; block attribute, or link definition even past the first word.
-        (and (not (memq (char-after) '(?\` ?~ ?: ?\{ ?\[)))
-             (progn
-               (skip-chars-forward "^ \t\n" beg)
-               (< (point) beg)))))))
+        (and (< (point) beg)
+             (or (djot--edit-short-fence-p (point))
+                 ;; Exclude starters whose trailing edit can complete a fence,
+                 ;; div, block attribute, or link definition even past word 1.
+                 (and (not (memq (char-after) '(?` ?~ ?: ?\{ ?\[)))
+                      (progn
+                        (skip-chars-forward "^ \t\n" beg)
+                        (< (point) beg)))))))))
 
 (defun djot--edit-provisional-damage (beg end)
   "Return a safe local repaint interval for BEG..END, or nil if uncertain.
