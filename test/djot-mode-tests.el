@@ -6053,4 +6053,407 @@
       (advice-remove 'djot--font-lock-code-block count-code)
       (kill-buffer buf))))
 
+(ert-deftest djot-mode-test-narrowed-hooks-and-folding-no-rebuild ()
+  "Reuse widened cache in narrowed passive hooks and folding cycles."
+  (let* ((rebuilds 0)
+         (target nil)
+         (on-rebuild (lambda (&rest _)
+                       (when (eq (current-buffer) target)
+                         (setq rebuilds (1+ rebuilds))))))
+    (advice-add 'djot--edit-rebuild :before on-rebuild)
+    (unwind-protect
+        (with-temp-buffer
+          (setq target (current-buffer))
+          (insert "# Before\n\n"
+                  "# Main\n\n"
+                  "## Child 1\n\n"
+                  "Text with *bold* and [see][r1].\n\n"
+                  "## Child 2\n\n"
+                  "- item one\n  cont line\n\n"
+                  "```python\n# fake\n[code][r1]\n*fake*\n```\n\n"
+                  "# After\n\n"
+                  "[r1]: https://example.org/ok\n")
+          (djot-mode)
+          (let ((inhibit-message t)) (djot-toggle-markup-hiding 1))
+          (setq-local font-lock-mode t)
+          (font-lock-mode-internal t)
+          (unwind-protect
+              (progn
+                (font-lock-ensure)
+                (goto-char 1)
+                (search-forward "# Main")
+                (beginning-of-line)
+                (djot-narrow-to-subtree)
+                (setq rebuilds 0)
+                (goto-char (point-min))
+                (search-forward "bold")
+                (djot--markup-reveal-update)
+                (should-not (djot--eldoc-function))
+                (should (equal (djot--current-heading-path)
+                               "Main > Child 1"))
+                (should (eq (djot--indent-line) 'noindent))
+                (search-forward "[see]")
+                (backward-char 2)
+                (should (equal (djot--eldoc-function)
+                               "[r1] -> https://example.org/ok"))
+                (goto-char (point-min))
+                (search-forward "cont line")
+                (beginning-of-line)
+                (djot--indent-line)
+                (should (djot--meta-lr-key-filter 'cmd))
+                (let ((inhibit-message t))
+                  (djot-global-cycle)
+                  (should (djot-mode-test--hidden-p "## Child 1"))
+                  (djot-global-cycle)
+                  (should-not (djot-mode-test--hidden-p "## Child 1"))
+                  (should (djot-mode-test--hidden-p "Text with"))
+                  (djot-global-cycle)
+                  (should-not (djot-mode-test--hidden-p "Text with")))
+                (goto-char (point-min))
+                (search-forward "- item one")
+                (beginning-of-line)
+                (should (eq (djot--tab-key-filter nil) #'djot-cycle))
+                (let ((inhibit-message t))
+                  (djot-cycle)
+                  (should (djot-mode-test--hidden-p "cont line"))
+                  (djot-cycle)
+                  (should-not (djot-mode-test--hidden-p "cont line")))
+                ;; Zero temporary-buffer rebuilds across all narrowed actions.
+                (should (= rebuilds 0))
+                ;; Narrowing inside the fenced code block keeps `# fake' out
+                ;; of breadcrumbs and blocks Eldoc/CAPF inside code.
+                (widen)
+                (goto-char 1)
+                (search-forward "# fake")
+                (let ((cbeg (line-beginning-position)))
+                  (search-forward "*fake*")
+                  (narrow-to-region cbeg (line-end-position)))
+                (setq rebuilds 0)
+                (goto-char (point-min))
+                (should-not (djot--current-heading-path))
+                (search-forward "[code][r1]")
+                (backward-char 2)
+                (should-not (djot--eldoc-function))
+                (should-not (djot--completion-at-point))
+                (should (= rebuilds 0)))
+            (font-lock-mode -1)))
+      (advice-remove 'djot--edit-rebuild on-rebuild))))
+
+(ert-deftest djot-mode-test-defs-relocation-and-footnote-headings ()
+  "Relocate definitions across local edits and honor footnote heading order."
+  ;; 1. Without headings in footnotes, `djot--defs-snapshot' skips Pass 2,
+  ;; and local non-heading edits shift definition positions with 0 scans.
+  (let* ((scans 0)
+         (nexts 0)
+         (on-scan (lambda (&rest _) (setq scans (1+ scans))))
+         (on-next (lambda (&rest _) (setq nexts (1+ nexts)))))
+    (advice-add 'djot--scan-document :before on-scan)
+    (advice-add 'djot-parser-next :before on-next)
+    (unwind-protect
+        (with-temp-buffer
+          (insert "Editable intro words here.\n\n"
+                  "See [go][ref], [sec](#Target), [^fn], and [try][r\n\n"
+                  "# Target\n\n"
+                  "[ref]: https://example.org/dest\n"
+                  "[^fn]: Footnote body text\n")
+          (djot-mode)
+          (djot-block-at-point)
+          (setq scans 0 nexts 0)
+          (let ((snap (djot--defs-snapshot)))
+            (should snap)
+            (should (= scans 1))
+            (should (= nexts 0)))
+          ;; Local edits before definitions relocate all target offsets
+          ;; without calling `djot--scan-document'.
+          (setq scans 0)
+          (goto-char 1)
+          (insert "Added prefix ")
+          (goto-char 1)
+          (search-forward "[try][r")
+          (dolist (ch '("e" "f"))
+            (insert ch)
+            (let ((capf (djot--completion-at-point)))
+              (should capf)
+              (should (member "ref" (nth 2 capf)))
+              (should (member "Target" (nth 2 capf)))))
+          (goto-char 1)
+          (search-forward "[go][ref]")
+          (backward-char 2)
+          (should (equal (djot--eldoc-function)
+                         "[ref] -> https://example.org/dest"))
+          (should (= (djot--link-at-point)
+                     (save-excursion
+                       (goto-char 1)
+                       (search-forward "[ref]:")
+                       (match-beginning 0))))
+          (goto-char 1)
+          (search-forward "(#Target)")
+          (backward-char 3)
+          (should (= (djot--link-at-point)
+                     (save-excursion
+                       (goto-char 1)
+                       (search-forward "# Target")
+                       (match-beginning 0))))
+          (should (= scans 0))
+          ;; Renaming a single-line heading bumps `def-gen' and rescans.
+          (goto-char 1)
+          (search-forward "# Target")
+          (replace-match "# Renamed" t t)
+          (should (= (djot--link-at-point "Renamed")
+                     (save-excursion
+                       (goto-char 1)
+                       (search-forward "# Renamed")
+                       (match-beginning 0))))
+          (should-not (djot--link-at-point "Target"))
+          (should (= scans 1)))
+      (advice-remove 'djot--scan-document on-scan)
+      (advice-remove 'djot-parser-next on-next)))
+  ;; 2. Headings inside footnotes keep published first-reference priority,
+  ;; and unused footnote headings do not supply page anchors.
+  (with-temp-buffer
+    (insert "Ref [^b] then [^a].\n\n"
+            "[^a]:\n  {#dup}\n  # From A\n\n"
+            "[^b]:\n  {#dup}\n  # From B\n\n"
+            "[^unused]:\n  {#dead}\n  # Hidden\n")
+    (djot-mode)
+    (let ((b-pos (save-excursion
+                   (goto-char 1)
+                   (search-forward "# From B")
+                   (match-beginning 0))))
+      (should (= (djot--link-at-point "dup") b-pos))
+      (should-not (djot--link-at-point "dead")))))
+
+(ert-deftest djot-mode-test-shadowed-notes-and-xref-reuse ()
+  "Avoid fallback full scans on shadowed notes and definition xref lookups."
+  (let ((scans 0))
+    (let ((count-scan (lambda (&rest _) (setq scans (1+ scans)))))
+      (advice-add 'djot--scan-document :before count-scan)
+      (unwind-protect
+          (with-temp-buffer
+            (insert "# Intro\n\n"
+                    "::: box\n"
+                    "Plain [ext](https://example.org) and [ref][k].\n\n"
+                    "[^dup]: Shadowed [dead][k]\n"
+                    ":::\n\n"
+                    "[^dup]: Winning [live][k]\n\n"
+                    "[k]: /first\n"
+                    "[k]: /second\n\n"
+                    "## Tail Heading\n")
+            (djot-mode)
+            (djot-block-at-point)
+            ;; Plain inline link in a block with a shadowed footnote needs
+            ;; zero full-document scans under Eldoc.
+            (setq scans 0)
+            (goto-char 1)
+            (search-forward "ext")
+            (should (equal (djot--eldoc-function)
+                           "Link: https://example.org"))
+            (backward-char 1)
+            (should (equal (djot--eldoc-function)
+                           "Link: https://example.org"))
+            (should (= scans 0))
+            ;; Reference link and shadowed note body populate snapshot once
+            ;; and never fall back on repeated cursor motion.
+            (goto-char 1)
+            (search-forward "[ref][k]")
+            (backward-char 2)
+            (should (equal (djot--eldoc-function) "[k] -> /second"))
+            (goto-char 1)
+            (search-forward "[dead][k]")
+            (backward-char 2)
+            (should-not (djot--eldoc-function))
+            (should-not (djot--link-at-point))
+            (should (= scans 1))
+            ;; Xref identifier + definitions on active definitions reuse the
+            ;; existing snapshot with 0 extra scans; shadowed defs still work.
+            (setq scans 0)
+            (goto-char 1)
+            (search-forward "## Tail Heading")
+            (beginning-of-line)
+            (let ((id (xref-backend-identifier-at-point 'djot)))
+              (should (equal id "#Tail-Heading"))
+              (should (xref-backend-definitions 'djot id)))
+            (should (= scans 0))
+            (goto-char 1)
+            (search-forward "[k]: /first")
+            (beginning-of-line)
+            (let ((id (xref-backend-identifier-at-point 'djot)))
+              (should (equal (substring-no-properties id) "k"))))
+        (advice-remove 'djot--scan-document count-scan)))))
+
+(ert-deftest djot-mode-test-provisional-damage-and-lazy-images ()
+  "Keep attributed/table/word1 edits local and skip off-screen image blocks."
+  (with-temp-buffer
+    (insert "{.lead}\nAttributed first\nsecondLine\n\n"
+            "| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+            "_ _ \n")
+    (djot-mode)
+    (djot--edit-take-damage)
+    ;; Attributed paragraph edit and multiline stable word-1 edit stay local.
+    (goto-char 1)
+    (search-forward "first")
+    (insert "X")
+    (should (consp (djot--edit-provisional-damage (1- (point)) (point))))
+    (djot--edit-take-damage)
+    (search-forward "second")
+    (insert "Y")
+    (should (consp (djot--edit-provisional-damage (1- (point)) (point))))
+    (djot--edit-take-damage)
+    ;; Table cell edit stays local, while breaking pipe visibility does not.
+    (search-forward "1")
+    (insert "0")
+    (should (consp (djot--edit-provisional-damage (1- (point)) (point))))
+    (djot--edit-take-damage)
+    (insert "`")
+    (should-not (djot--edit-provisional-damage (1- (point)) (point)))
+    (djot--edit-take-damage)
+    (delete-char -1)
+    (djot--edit-take-damage)
+    ;; Completing `_ _ _' into a thematic break must not report local damage.
+    (goto-char (point-max))
+    (backward-char 1)
+    (insert "_")
+    (should-not (djot--edit-provisional-damage (1- (point)) (point))))
+  ;; Inline images keep off-screen non-image blocks lazy and avoid full scans.
+  (let ((scans 0)
+        (sindexes 0))
+    (let ((on-scan (lambda (&rest _) (setq scans (1+ scans))))
+          (on-sidx (lambda (&rest _) (setq sindexes (1+ sindexes)))))
+      (advice-add 'djot--scan-document :before on-scan)
+      (advice-add 'djot--source-index :before on-sidx)
+      (unwind-protect
+          (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                    ((symbol-function 'djot--image-resolve-file) #'identity)
+                    ((symbol-function 'djot--image-create)
+                     (lambda (f _) (list 'image :file f))))
+            (with-temp-buffer
+              (insert "![logo][pic] and ![Overview][]\n\n"
+                      "[pic]: ./a.png\n"
+                      "[Overview]: ./b.png\n\n")
+              (dotimes (i 25)
+                (insert (format "Off-screen prose %d with *markup*.\n\n" i)))
+              (insert "{.lead}\nSummary words.\n\n"
+                      "| C1 | C2 |\n|---|---|\n| v1 | v2 |\n")
+              (djot-mode)
+              (djot--edit-take-damage)
+              (setq scans 0 sindexes 0)
+              (let ((inhibit-message t)) (djot-toggle-inline-images))
+              ;; Initial full enable indexes only the single image block.
+              (should (= sindexes 1))
+              (should (= scans 0))
+              (should (= (length (djot--image-overlays-in
+                                  (point-min) (point-max)))
+                         2))
+              ;; Editing table cell, attributed para, and image line does zero
+              ;; full scans and zero source-index builds on the 25 prose paras.
+              (setq scans 0 sindexes 0)
+              (goto-char (point-max))
+              (search-backward "v1")
+              (insert "x")
+              (timer-event-handler djot--image-refresh-timer)
+              (search-backward "Summary")
+              (end-of-line)
+              (insert "!")
+              (timer-event-handler djot--image-refresh-timer)
+              (goto-char 1)
+              (end-of-line)
+              (insert " tail")
+              (timer-event-handler djot--image-refresh-timer)
+              (should (= scans 0))
+              (should (<= sindexes 2))
+              (should (= (length (djot--image-overlays-in
+                                  (point-min) (point-max)))
+                         2))))
+        (advice-remove 'djot--scan-document on-scan)
+        (advice-remove 'djot--source-index on-sidx)))))
+
+(ert-deftest djot-mode-test-hmeta-indirect-sync-and-fast-filters ()
+  "Verify cached heading metadata, indirect cache sync, and fast filters."
+  (let ((rebuilds 0)
+        (bparses 0)
+        (sindexes 0))
+    (let ((on-reb (lambda (&rest _) (setq rebuilds (1+ rebuilds))))
+          (on-blk (lambda (&rest _) (setq bparses (1+ bparses))))
+          (on-sid (lambda (&rest _) (setq sindexes (1+ sindexes)))))
+      (advice-add 'djot--edit-rebuild :before on-reb)
+      (advice-add 'djot--block-parse :before on-blk)
+      (advice-add 'djot--source-index :before on-sid)
+      (unwind-protect
+          (let ((base (generate-new-buffer " *djot-sync-base*"))
+                ind)
+            (unwind-protect
+                (progn
+                  (with-current-buffer base
+                    (dotimes (i 10)
+                      (insert (format "## Sec %d\n\nDr. Smith prose %d.\n\n"
+                                      i i)))
+                    (dotimes (i 15)
+                      (insert (format "- bullet %d\n\n" i)))
+                    (insert "i. one\nii. two\n\nTail words here.\n")
+                    (djot-mode)
+                    (should (equal (djot--current-heading-path) "Sec 9"))
+                    ;; Active Imenu refresh detaches old markers cleanly.
+                    (setq imenu--index-alist (djot--imenu-index))
+                    (let ((old-marker (cdar imenu--index-alist))
+                          (inhibit-message t))
+                      (should (marker-buffer old-marker))
+                      (goto-char 1)
+                      (djot-demote-heading)
+                      (should-not (marker-buffer old-marker))
+                      (djot-promote-heading))
+                    (setq ind (clone-indirect-buffer " *djot-sync-ind*" nil)))
+                  (with-current-buffer ind
+                    (djot-block-at-point))
+                  ;; Local prose edit in base: 0 heading reparses for
+                  ;; breadcrumbs, and 0 rebuilds when indirect buffer syncs.
+                  (setq rebuilds 0 bparses 0 sindexes 0)
+                  (with-current-buffer base
+                    (goto-char (point-max))
+                    (search-backward "here")
+                    (insert " now")
+                    (should (equal (djot--current-heading-path) "Sec 9")))
+                  (with-current-buffer ind
+                    (let ((evs (djot-buffer-events)))
+                      (should (= rebuilds 0))
+                      (should (= bparses 1))
+                      (should (equal evs (djot-parse (buffer-string)))))
+                    (should (eq (djot--cache-owner djot--edit-cache) ind)))
+                  ;; Reverse edit from indirect buffer back to base also syncs.
+                  (with-current-buffer ind
+                    (goto-char (point-max))
+                    (search-backward "now")
+                    (delete-char 3))
+                  (setq rebuilds 0)
+                  (with-current-buffer base
+                    (should (equal (djot-buffer-events)
+                                   (djot-parse (buffer-string))))
+                    (should (eq (djot--cache-owner djot--edit-cache) base)))
+                  (should (= rebuilds 0))
+                  ;; Fast filters: `Dr. Smith' TAB, prose indent, and bullet
+                  ;; list ordered-check build 0 extra source-index trees.
+                  (with-current-buffer base
+                    (when-let* ((p (djot--cache-paths djot--edit-cache)))
+                      (clrhash p))
+                    (goto-char 1)
+                    (search-forward "Dr. Smith")
+                    (setq sindexes 0)
+                    (should-not (djot--tab-key-filter nil))
+                    (should (eq (djot--indent-line) 'noindent))
+                    (should (= sindexes 0))
+                    (search-forward "- bullet 7")
+                    (setq sindexes 0)
+                    (should-not (djot--ordered-list-at-point-p))
+                    (should (= sindexes 1))
+                    ;; Roman numeral second item `ii. two' still renumbers.
+                    (search-forward "ii. two")
+                    (should (djot--ordered-list-at-point-p))
+                    (djot-ctrl-c-ctrl-c)
+                    (should (string-search "i. one\nj. two\n"
+                                           (buffer-string)))))
+              (when (buffer-live-p ind) (kill-buffer ind))
+              (when (buffer-live-p base) (kill-buffer base))))
+        (advice-remove 'djot--edit-rebuild on-reb)
+        (advice-remove 'djot--block-parse on-blk)
+        (advice-remove 'djot--source-index on-sid)))))
+
 ;;; djot-mode-tests.el ends here

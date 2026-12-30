@@ -111,9 +111,9 @@ and damage is discarded."
 (cl-defstruct (djot--prose-change
                (:type vector) (:copier nil)
                (:constructor djot--make-prose-change
-                (chunks index blocks paths beg limit patch)))
-  "Staged prose replacement [CHUNKS INDEX BLOCKS PATHS BEG LIMIT PATCH]."
-  chunks index blocks paths beg limit patch)
+                (chunks index blocks paths hmeta beg limit patch)))
+  "Staged prose replacement [CHUNKS INDEX BLOCKS PATHS HMETA BEG LIMIT PATCH]."
+  chunks index blocks paths hmeta beg limit patch)
 
 (cl-defstruct (djot--cache (:type vector) (:copier nil)
                            (:constructor djot--make-cache))
@@ -123,6 +123,7 @@ by TAIL (closing sections and footnote bodies).  INDEX and BLOCKS are
 sorted vectors whose entries begin with [beg end shift], where SHIFT
 applies to the right half of a binary search below that pivot.
 PATHS maps `djot--block' identity (`eq') to cached source trees.
+HMETA maps heading `djot--block' identity (`eq') to [level rel-pos title].
 DAMAGE is [tick beg end shift] in post-edit coordinates, tracking length
 changes not yet applied to the old block index.
 REFS is three-state: nil (no `][' seen), `stale-links' (a local heading
@@ -130,8 +131,8 @@ edit may have changed heading link aliases while no `][' existed), or t
 (`][' exists so local heading edits must rebuild).
 HEADINGS caches a vector of [level pos title end] records for the
 current snapshot, cleared alongside RESULT on edits."
-  owner tick context blocks index chunks tail result paths
-  dirty pending span damage refs headings)
+  owner tick context blocks index chunks tail result paths hmeta
+  dirty pending span damage refs headings def-gen)
 
 (defvar-local djot--edit-cache nil
   "Active `djot--cache' for this buffer, or nil until first build.")
@@ -991,6 +992,8 @@ notifications also invalidate the accumulated repaint bounds."
                  (if (= end (point-max)) -1 0))))
       (when-let* ((paths (djot--cache-paths cache)))
         (remhash (if items (aref items item-slot) block) paths))
+      (when-let* ((hmeta (djot--cache-hmeta cache)))
+        (remhash block hmeta))
       (when (and items (not (zerop delta)))
         (djot--edit-shift items item-slot delta)))
     (unless (zerop delta)
@@ -1166,11 +1169,27 @@ Keep an escaped trailing space as in the block parser."
         (and (< (point) beg)
              (or (djot--edit-short-fence-p (point))
                  ;; Exclude starters whose trailing edit can complete a fence,
-                 ;; div, block attribute, or link definition even past word 1.
-                 (and (not (memq (char-after) '(?` ?~ ?: ?\{ ?\[)))
-                      (progn
-                        (skip-chars-forward "^ \t\n" beg)
-                        (< (point) beg)))))))))
+                 ;; div, thematic break, block attribute, or link definition.
+                 (and (not (memq (char-after)
+                                 '(?` ?~ ?: ?\{ ?\[ ?- ?* ?_)))
+                      (djot--edit-stable-word-p beg))))))))
+
+(defun djot--edit-table-safe-p (beg end)
+  "Return non-nil if single-line edit BEG..END stays inside a pipe row."
+  (save-excursion
+    (goto-char beg)
+    (let ((lbol (line-beginning-position)))
+      (goto-char end)
+      (when (= (line-beginning-position) lbol)
+        (let* ((leol (djot--buf-trim-cr lbol (line-end-position)))
+               (p (progn (goto-char lbol)
+                         (skip-chars-forward " \t" leol)
+                         (point))))
+          (and (< p beg)
+               (< end leol)
+               (eq (char-after p) ?|)
+               (not (null (djot--table-row
+                           (buffer-substring-no-properties p leol))))))))))
 
 (defun djot--edit-provisional-damage (beg end)
   "Return a safe local repaint interval for BEG..END, or nil if uncertain.
@@ -1184,13 +1203,14 @@ consume damage here.  The next fontification checks the final extent."
               ((and (djot--cache-tick cache) (not (cdr dirty))))
               (rule (djot--range-rule (aref (djot--cache-index cache) slot))))
     ;; Container body edits (definition, item, quote) passed both line
-    ;; checks.  Code and heading ranges verify their opener lines; plain
-    ;; paragraphs trust single-line edits past a safe first word.
+    ;; checks.  Code, heading and table ranges verify their edited lines;
+    ;; paragraphs trust single-line edits past a stable first word.
     (when (pcase (djot--rule-kind rule)
             ((or 'definition 'item 'quote) t)
             ('code (djot--edit-code-safe-p cache slot beg end rule))
             ('heading (djot--edit-heading-safe-p cache slot rule))
-            ('paragraph (djot--edit-paragraph-safe-p beg end)))
+            ('table (djot--edit-table-safe-p beg end))
+            ((or 'paragraph 'attributed) (djot--edit-paragraph-safe-p beg end)))
       (cons start (djot--damage-end state)))))
 
 ;;;; Source-row collection for block path indexes
@@ -1580,12 +1600,13 @@ auto-ID swap when ALLOW-SWAP permits a heading rename."
 ;;;; Splitting, joining and refreshing dirty ranges
 
 (defun djot--edit-resize (index slot count entries delta
-                                &optional paths chunk-delta)
+                                &optional paths chunk-delta hmeta)
   "Replace COUNT entries at SLOT in INDEX with ENTRIES.
 Changing the vector length changes the binary partitions.  Resolve old
 shifts before applying DELTA to the suffix.  Transfer cached rows to
-PATHS under their new keys without modifying the live index.  When
-CHUNK-DELTA is non-nil, shift suffix range chunk indices by CHUNK-DELTA."
+PATHS and HMETA under their new keys without modifying the live index.
+When CHUNK-DELTA is non-nil, shift suffix range chunk indices by
+CHUNK-DELTA."
   (let* ((n (length index)) (offsets (make-vector n 0))
          (result (make-vector (+ (- n count) (length entries)) nil))
          (cshift (or chunk-delta 0))
@@ -1597,7 +1618,9 @@ CHUNK-DELTA is non-nil, shift suffix range chunk indices by CHUNK-DELTA."
           (aset result j entry)
           (setq j (1+ j))))
       (if (and (>= i slot) (< i (+ slot count)))
-          (when paths (remhash (aref index i) paths))
+          (progn
+            (when paths (remhash (aref index i) paths))
+            (when hmeta (remhash (aref index i) hmeta)))
         (let* ((old (aref index i))
                (after (>= i (+ slot count)))
                (offset (+ (aref offsets i) (if after delta 0)))
@@ -1616,6 +1639,10 @@ CHUNK-DELTA is non-nil, shift suffix range chunk indices by CHUNK-DELTA."
                                  (gethash old paths))))
             (remhash old paths)
             (puthash entry data paths))
+          (when-let* ((hm (and hmeta (not (eq old entry))
+                               (gethash old hmeta))))
+            (remhash old hmeta)
+            (puthash entry hm hmeta))
           (aset result j entry)
           (setq j (1+ j)))))
     result))
@@ -1788,31 +1815,35 @@ Only `djot--edit-commit-prose' may install the returned `djot--prose-change'."
       (let ((new-evs (djot--prose-parts-events parts))
             (new-ranges (djot--prose-parts-ranges parts))
             (new-blocks (djot--prose-parts-blocks parts))
-            (paths (djot--cache-paths cache)))
+            (paths (djot--cache-paths cache))
+            (hmeta (djot--cache-hmeta cache)))
         (if (= count (length new-ranges))
             (progn
               (djot--edit-localize index slot new-ranges)
               (djot--edit-localize cblocks block-slot new-blocks)
               (djot--make-prose-change
-               cchunks index cblocks paths beg limit
+               cchunks index cblocks paths hmeta beg limit
                (djot--make-prose-patch
                 slot block-slot c0 delta new-evs new-ranges new-blocks)))
           (when paths (setq paths (copy-hash-table paths)))
+          (when hmeta (setq hmeta (copy-hash-table hmeta)))
           (let ((cdelta (- (length new-ranges) count)))
             (djot--make-prose-change
              (djot--edit-splice-chunks cchunks c0 count new-evs)
              (djot--edit-resize index slot count new-ranges delta nil cdelta)
-             (djot--edit-resize cblocks block-slot count new-blocks delta paths)
-             paths beg limit nil)))))))
+             (djot--edit-resize
+              cblocks block-slot count new-blocks delta paths nil hmeta)
+             paths hmeta beg limit nil)))))))
 
 (defun djot--edit-commit-prose (cache change)
   "Publish CHANGE into CACHE in one step, or rebuild if preparation failed."
   (if (not change)
-      (djot--edit-rebuild)
+      (or (djot--edit-sync-peer) (djot--edit-rebuild))
     (let ((chunks (djot--prose-change-chunks change))
           (next-index (djot--prose-change-index change))
           (next-blocks (djot--prose-change-blocks change))
           (paths (djot--prose-change-paths change))
+          (hmeta (djot--prose-change-hmeta change))
           (beg (djot--prose-change-beg change))
           (limit (djot--prose-change-limit change))
           (patch (djot--prose-change-patch change))
@@ -1833,6 +1864,7 @@ Only `djot--edit-commit-prose' may install the returned `djot--prose-change'."
             (djot--cache-index cache) next-index
             (djot--cache-blocks cache) next-blocks
             (djot--cache-paths cache) paths
+            (djot--cache-hmeta cache) hmeta
             (djot--cache-headings cache) nil
             (djot--cache-dirty cache) nil
             (djot--cache-span cache) nil
@@ -1938,6 +1970,9 @@ Apply any deferred auto-ID CHANGE, HEADING-HIT and PREPARED path."
         (remhash old-id used-ids)
         (puthash new-id 1 used-ids)
         (setf (djot--heading-state-id state) new-id)))
+    (when heading-hit
+      (setf (djot--cache-def-gen cache)
+            (1+ (or (djot--cache-def-gen cache) 0))))
     (when (and heading-hit (null (djot--cache-refs cache)))
       (setf (djot--cache-refs cache) 'stale-links))
     (when prepared
@@ -1989,17 +2024,134 @@ Return nil on failure, leaving event chunks and dirty queue intact."
        cache replacements id-change heading-hit prepared)
       t)))
 
+(defun djot--edit-clone-nodes (old-vec)
+  "Return a 0-shift copy of node vector OLD-VEC."
+  (let* ((n (length old-vec))
+         (offsets (make-vector n 0))
+         (out (make-vector n nil)))
+    (djot--edit-expand-offsets old-vec offsets 0 n 0)
+    (dotimes (i n)
+      (let ((old (aref old-vec i))
+            (off (aref offsets i)))
+        (let ((copy (copy-sequence old)))
+          (setf (djot--node-beg copy) (+ off (djot--node-beg old))
+                (djot--node-end copy) (+ off (djot--node-end old))
+                (djot--node-shift copy) 0)
+          (aset out i copy))))
+    out))
+
+(defun djot--edit-clone-cache (peer)
+  "Clone clean `djot--cache' PEER into `djot--edit-cache' for this buffer."
+  (let* ((old-blocks (djot--cache-blocks peer))
+         (nb (length old-blocks))
+         (new-blocks (djot--edit-clone-nodes old-blocks))
+         (old-paths (djot--cache-paths peer))
+         (new-paths (and old-paths (> (hash-table-count old-paths) 0)
+                         (make-hash-table :test #'eq
+                                          :size (hash-table-count old-paths))))
+         (old-hmeta (djot--cache-hmeta peer))
+         (new-hmeta (and old-hmeta (> (hash-table-count old-hmeta) 0)
+                         (make-hash-table :test #'eq
+                                          :size (hash-table-count old-hmeta))))
+         (old-index (djot--cache-index peer))
+         (ni (length old-index))
+         (new-index (djot--edit-clone-nodes old-index))
+         (pctx (djot--cache-context peer))
+         (new-ctx (copy-sequence pctx)))
+    (setf (djot--ctx-used-ids new-ctx)
+          (copy-hash-table (djot--ctx-used-ids pctx)))
+    (dotimes (i nb)
+      (let* ((ob (aref old-blocks i))
+             (nb-entry (aref new-blocks i))
+             (oitems (djot--block-items ob)))
+        (when oitems
+          (let ((nitems (djot--edit-clone-nodes oitems)))
+            (when new-paths
+              (dotimes (j (length oitems))
+                (when-let* ((d (gethash (aref oitems j) old-paths)))
+                  (puthash (aref nitems j) d new-paths))))
+            (setf (djot--block-items nb-entry) nitems)))
+        (when new-paths
+          (when-let* ((d (gethash ob old-paths)))
+            (puthash nb-entry d new-paths)))
+        (when new-hmeta
+          (when-let* ((hm (gethash ob old-hmeta)))
+            (puthash nb-entry hm new-hmeta)))))
+    (dotimes (i ni)
+      (let* ((nrng (aref new-index i))
+             (rule (djot--range-rule nrng)))
+        (when (and rule (eq (djot--rule-kind rule) 'heading))
+          (let ((nrule (copy-sequence rule)))
+            (setf (djot--rule-extra nrule)
+                  (copy-sequence (djot--rule-extra rule))
+                  (djot--range-rule nrng) nrule)))))
+    (let ((damage (djot--edit-rebuilt-damage djot--edit-cache new-blocks)))
+      (setq djot--edit-cache
+            (djot--make-cache
+             :owner (current-buffer) :tick (djot--cache-tick peer)
+             :context new-ctx :blocks new-blocks :index new-index
+             :chunks (copy-sequence (djot--cache-chunks peer))
+             :tail (djot--cache-tail peer) :result (djot--cache-result peer)
+             :paths new-paths :hmeta new-hmeta :damage damage
+             :refs (djot--cache-refs peer)
+             :def-gen (djot--cache-def-gen peer))))))
+
+(defun djot--edit-sync-peer ()
+  "Adopt a clean cache from a buffer sharing this buffer's text, or nil."
+  (when (not (buffer-narrowed-p))
+    (let* ((self (current-buffer))
+           (root (or (buffer-base-buffer self) self))
+           (tick (buffer-chars-modified-tick))
+           (cands (if (eq self root) nil (list root)))
+           donor)
+      (dolist (buf (buffer-list))
+        (when (and (not (eq buf self))
+                   (not (eq buf root))
+                   (eq (buffer-base-buffer buf) root))
+          (push buf cands)))
+      (while (and cands (not donor))
+        (let* ((buf (pop cands))
+               (pc (and (buffer-live-p buf)
+                        (buffer-local-value 'djot-incremental-mode buf)
+                        (buffer-local-value 'djot--edit-cache buf))))
+          (when (and pc (eq (djot--cache-owner pc) buf))
+            (when (and (or (eq (djot--cache-tick pc) tick)
+                           (djot--cache-span pc))
+                       (or (djot--cache-dirty pc)
+                           (not (eq (djot--cache-tick pc) tick))))
+              (with-current-buffer buf
+                (save-restriction
+                  (widen)
+                  (let ((case-fold-search nil))
+                    (when (eq (djot--cache-tick pc) tick)
+                      (unless (djot--edit-refresh-ranges pc)
+                        (when-let* ((ch (djot--edit-try-repartition pc)))
+                          (djot--edit-commit-prose pc ch))))
+                    (when (and (not (eq (djot--cache-tick pc) tick))
+                               (djot--cache-span pc))
+                      (when-let* ((ch (djot--edit-try-span pc)))
+                        (djot--edit-commit-prose pc ch)))))))
+            (setq pc (buffer-local-value 'djot--edit-cache buf))
+            (when (and pc
+                       (eq (djot--cache-owner pc) buf)
+                       (eq (djot--cache-tick pc) tick)
+                       (null (djot--cache-dirty pc)))
+              (setq donor pc)))))
+      (when donor
+        (djot--edit-clone-cache donor)))))
+
 (defun djot--edit-refresh (&optional path-pos)
   "Refresh dirty ranges, optionally for a path query at PATH-POS.
 Rebuild when a dependency or boundary changed."
   (let ((cache (djot--edit-live-cache)))
     (cond
-     ((not cache) (djot--edit-rebuild))
+     ((not cache)
+      (or (djot--edit-sync-peer) (djot--edit-rebuild)))
      ((not (eq (djot--cache-tick cache) (buffer-chars-modified-tick)))
       ;; A cross-range replacement still refers to the pre-edit indexes.
       (if (djot--cache-span cache)
           (djot--edit-commit-prose cache (djot--edit-try-span cache))
-        (djot--edit-rebuild)))
+        (or (djot--edit-sync-peer) (djot--edit-rebuild))))
      ((djot--cache-dirty cache)
       (unless (djot--edit-refresh-ranges cache path-pos)
         (djot--edit-commit-prose cache (djot--edit-try-repartition cache)))))))
@@ -2258,31 +2410,51 @@ current narrowing and refresh the incremental cache when active."
 
 ;;;; Document headings
 
-(defun djot--edit-heading (beg end &optional offset)
-  "Read [LEVEL POSITION TITLE END] from a known heading block at BEG..END.
-POSITION points at the first #, adjusted by OFFSET for a temporary
-buffer.  Reuse the block parser without building an inline index."
-  (let* ((adj (or offset 0))
-         (text (buffer-substring-no-properties beg end))
+(defun djot--edit-heading-meta (beg end)
+  "Return `[LEVEL REL-POS TITLE]' for heading block BEG..END."
+  (let* ((text (buffer-substring-no-properties beg end))
          (blocks (car (djot--block-parse text)))
          (ir (aref blocks 0))
          (hm (djot--ir-meta ir)))
     (vector (djot--heading-meta-level hm)
-            (+ adj beg (djot--ir-beg ir))
-            (djot--slices-text text (djot--heading-meta-slices hm) " ")
+            (djot--ir-beg ir)
+            (djot--slices-text text (djot--heading-meta-slices hm) " "))))
+
+(defun djot--edit-heading (beg end &optional offset block)
+  "Read [LEVEL POSITION TITLE END] from a known heading block at BEG..END.
+POSITION points at the first #, adjusted by OFFSET for a temporary
+buffer.  When BLOCK is non-nil and OFFSET is nil, cache block-relative
+metadata in `djot--cache-hmeta'."
+  (let* ((adj (or offset 0))
+         (cache (and block (null offset) djot--edit-cache))
+         (hmeta (and cache (djot--cache-hmeta cache)))
+         (meta (or (and hmeta (gethash block hmeta))
+                   (let ((m (djot--edit-heading-meta beg end)))
+                     (when cache
+                       (unless hmeta
+                         (setq hmeta (make-hash-table :test #'eq))
+                         (setf (djot--cache-hmeta cache) hmeta))
+                       (puthash block m hmeta))
+                     m))))
+    (vector (aref meta 0)
+            (+ adj beg (aref meta 1))
+            (aref meta 2)
             (+ adj end))))
 
 (defun djot--edit-headings (&optional offset)
   "Collect a vector of [LEVEL POSITION TITLE END] records shifted by OFFSET."
-  (let ((blocks (djot--cache-blocks djot--edit-cache))
-        headings)
-    (dotimes (i (length blocks))
+  (let* ((blocks (djot--cache-blocks djot--edit-cache))
+         (n (length blocks))
+         (offsets (make-vector n 0))
+         headings)
+    (djot--edit-expand-offsets blocks offsets 0 n 0)
+    (dotimes (i n)
       (let ((block (aref blocks i)))
         (when (eq (djot--block-type block) 'heading)
-          (let ((shift (djot--edit-slot-offset blocks i)))
+          (let ((shift (aref offsets i)))
             (push (djot--edit-heading (+ shift (djot--block-beg block))
                                       (+ shift (djot--block-end block))
-                                      offset)
+                                      offset block)
                   headings)))))
     (vconcat (nreverse headings))))
 
