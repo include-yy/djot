@@ -7891,5 +7891,78 @@ and complete source path, allowing for the shift of the suffix."
     (should (equal (match-string 2) "123"))
     (should (equal (djot-buffer-events) (djot-parse (buffer-string))))))
 
+(ert-deftest djot-test-incremental-peer-and-locate-guards ()
+  "Guard empty-cache table lookup and isolate peer-buffer cache sync."
+  (with-temp-buffer
+    (djot-incremental-mode 1)
+    (djot-buffer-events)
+    (should-not (djot--edit-table-block djot--edit-cache 1))
+    (insert "| a |\n|---|\n| b |\n")
+    (djot-buffer-events)
+    (should (djot--edit-table-block djot--edit-cache 1))
+    (should-not (djot--edit-table-block djot--edit-cache (point-max))))
+  (let ((base (generate-new-buffer " *djot-r03-base*"))
+        ind ind2)
+    (unwind-protect
+        (progn
+          (with-current-buffer base
+            (insert "# Alpha\n\nPara one.\n\n# Beta\n\nPara two.\n")
+            (djot-incremental-mode 1)
+            (djot-buffer-events)
+            (djot--headings))
+          (setq ind (make-indirect-buffer base " *djot-r03-ind*"))
+          ;; 1. Queue a dirty heading in `base', narrow it, then sync in `ind'.
+          (with-current-buffer base
+            (goto-char 3)
+            (delete-char 5)
+            (insert "Gamma")
+            (should (djot--cache-dirty djot--edit-cache))
+            (narrow-to-region 10 22)
+            (goto-char 16))
+          (with-current-buffer ind
+            (djot-incremental-mode 1)
+            (should (equal (djot-buffer-events)
+                           (djot-parse (buffer-string))))
+            (should (eq (djot--cache-tail djot--edit-cache)
+                        (with-current-buffer base
+                          (djot--cache-tail djot--edit-cache))))
+            (should (equal (djot--headings)
+                           '((1 1 "Gamma") (1 21 "Beta")))))
+          (with-current-buffer base
+            (should (equal (list (point-min) (point-max) (point))
+                           '(10 22 16)))
+            (widen)
+            (djot--headings))
+          ;; 2. A fresh indirect buffer adopts the immutable headings vector.
+          (setq ind2 (make-indirect-buffer base " *djot-r03-ind2*"))
+          (with-current-buffer ind2
+            (djot-incremental-mode 1)
+            (djot-buffer-events)
+            (should (eq (djot--cache-headings djot--edit-cache)
+                        (with-current-buffer ind
+                          (djot--cache-headings djot--edit-cache)))))
+          ;; 3. Borrowed trailing LF trimmed via peer sync preserves base state.
+          (with-current-buffer base
+            (goto-char (point-max))
+            (insert "\n")
+            (should (djot--cache-dirty djot--edit-cache))
+            (narrow-to-region 10 22)
+            (goto-char 16))
+          (with-current-buffer ind2
+            (should (equal (djot-buffer-events)
+                           (djot-parse (buffer-string)))))
+          (with-current-buffer base
+            (should (equal (list (point-min) (point-max) (point))
+                           '(10 22 16))))
+          ;; 4. Cloned `used-ids' detects auto-ID collision on the next rename.
+          (with-current-buffer ind
+            (goto-char (point-min))
+            (search-forward "# Beta")
+            (replace-match "# Gamma")
+            (should (equal (djot-buffer-events)
+                           (djot-parse (buffer-string))))))
+      (dolist (b (list ind2 ind base))
+        (when (buffer-live-p b) (kill-buffer b))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

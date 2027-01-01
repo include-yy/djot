@@ -18,6 +18,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'subr-x)
 (require 'djot)
 
 ;; Shared [beg end shift] prefix for deferred-offset range and block indexes.
@@ -120,12 +121,16 @@ and damage is discarded."
 (cl-defstruct (djot--cache (:type vector) (:copier nil)
                            (:constructor djot--make-cache))
   "Per-buffer incremental parse and source-index cache.
+OWNER is the owning buffer, TICK the validated `buffer-chars-modified-tick',
+and CONTEXT the `djot--ctx' from the last full build.
 CHUNKS is a vector of immutable event lists in document order, followed
 by TAIL (closing sections and footnote bodies).  INDEX and BLOCKS are
 sorted vectors whose entries begin with [beg end shift], where SHIFT
 applies to the right half of a binary search below that pivot.
 PATHS maps `djot--block' identity (`eq') to cached source trees.
 HMETA maps heading `djot--block' identity (`eq') to [level rel-pos title].
+DIRTY lists dirty `INDEX' slot numbers, PENDING holds the active
+pre-change hook snapshot, and SPAN coalesces cross-range prose edits.
 DAMAGE is [tick beg end shift] in post-edit coordinates, tracking length
 changes not yet applied to the old block index.
 REFS is three-state: nil (no `][' seen), `stale-links' (a local heading
@@ -719,7 +724,7 @@ When HAS-NOTES is non-nil, record newly referenced footnotes."
     tail))
 
 (defun djot--edit-same-block-p (old new delta)
-  "Do OLD shifted by DELTA and NEW have the same bounds and type?"
+  "Return non-nil if OLD shifted by DELTA matches NEW in bounds and type."
   (and (eq (djot--block-type old) (djot--block-type new))
        (= (+ delta (djot--block-beg old)) (djot--block-beg new))
        (= (+ delta (djot--block-end old)) (djot--block-end new))))
@@ -863,13 +868,13 @@ inside that token is safe only while it remains alphanumeric."
 
 (defun djot--edit-paragraph-tail (cache beg end)
   "Find a plain paragraph in CACHE whose following LFs can absorb BEG..END.
-Only borrow the separator up to END.  The untouched suffix must start
-with a blank line after the edited text, or end after at most one LF."
-  (when (and (not (buffer-narrowed-p))
-             (or (= end (point-max))
-                 (and (eq (char-after end) ?\n)
-                      (or (= (1+ end) (point-max))
-                          (eq (char-after (1+ end)) ?\n)))))
+Called in the widened buffer.  Only borrow the separator up to END; the
+untouched suffix must start with a blank line after the edited text, or
+end after at most one LF."
+  (when (or (= end (point-max))
+            (and (eq (char-after end) ?\n)
+                 (or (= (1+ end) (point-max))
+                     (eq (char-after (1+ end)) ?\n))))
     (let* ((index (djot--cache-index cache))
            (next (djot--edit-locate index (1+ end)))
            (slot (1- (or (car next) (length index)))))
@@ -1438,11 +1443,9 @@ when WITH-PATH is non-nil."
                (djot--edit-clean-ctx-p tctx)
                (equal sig (djot--edit-table-sig (aref blocks 0) text)))
       (let ((ir (aref blocks 0)))
-        ;; Share `used-ids' too because table captions can query IDs.
         (setf (djot--ir-attrs ir) attrs
               (djot--ctx-links tctx) (djot--ctx-links ctx)
-              (djot--ctx-footnotes tctx) (djot--ctx-footnotes ctx)
-              (djot--ctx-used-ids tctx) (djot--ctx-used-ids ctx))
+              (djot--ctx-footnotes tctx) (djot--ctx-footnotes ctx))
         (if (not with-path)
             (cons (nreverse (djot--emit-table-ir text ir tctx nil)) nil)
           (let (events)
@@ -1504,7 +1507,7 @@ Return `(CLOSED . SLICES)' where CLOSED is non-nil on an interior fence."
               (djot--edit-code-events (nth 2 new-fence) body attrs))))))))
 
 (defun djot--edit-heading-suffix-used-p (id used-ids)
-  "Could another heading have skipped ID while allocating a suffix?
+  "Return non-nil if another heading may have skipped ID in USED-IDS.
 An ID like a-1 can be unique yet affect the counter for a.  Empty
 slugs use the same suffixes as s, advancing the empty key in USED-IDS."
   (when-let* ((dash (string-match-p "-[1-9][0-9]*\\'" id))
@@ -1872,6 +1875,7 @@ Only `djot--edit-commit-prose' may install the returned `djot--prose-change'."
             (djot--cache-blocks cache) next-blocks
             (djot--cache-paths cache) paths
             (djot--cache-hmeta cache) hmeta
+            (djot--cache-result cache) nil
             (djot--cache-headings cache) nil
             (djot--cache-dirty cache) nil
             (djot--cache-span cache) nil
@@ -1984,7 +1988,8 @@ Apply any deferred auto-ID CHANGE, HEADING-HIT and PREPARED path."
       (setf (djot--cache-refs cache) 'stale-links))
     (when prepared
       (djot--source-store cache (car prepared) (cdr prepared)))
-    (setf (djot--cache-headings cache) nil
+    (setf (djot--cache-result cache) nil
+          (djot--cache-headings cache) nil
           (djot--cache-dirty cache) nil)))
 
 (defun djot--edit-refresh-ranges (cache &optional path-pos)
@@ -2101,6 +2106,7 @@ Return nil on failure, leaving event chunks and dirty queue intact."
              :tail (djot--cache-tail peer) :result (djot--cache-result peer)
              :paths new-paths :hmeta new-hmeta :damage damage
              :refs (djot--cache-refs peer)
+             :headings (djot--cache-headings peer)
              :def-gen (djot--cache-def-gen peer))))))
 
 (defun djot--edit-sync-peer ()
@@ -2127,17 +2133,18 @@ Return nil on failure, leaving event chunks and dirty queue intact."
                        (or (djot--cache-dirty pc)
                            (not (eq (djot--cache-tick pc) tick))))
               (with-current-buffer buf
-                (save-restriction
-                  (widen)
-                  (let ((case-fold-search nil))
-                    (when (eq (djot--cache-tick pc) tick)
-                      (unless (djot--edit-refresh-ranges pc)
-                        (when-let* ((ch (djot--edit-try-repartition pc)))
-                          (djot--edit-commit-prose pc ch))))
-                    (when (and (not (eq (djot--cache-tick pc) tick))
-                               (djot--cache-span pc))
-                      (when-let* ((ch (djot--edit-try-span pc)))
-                        (djot--edit-commit-prose pc ch)))))))
+                (save-excursion
+                  (save-restriction
+                    (widen)
+                    (let ((case-fold-search nil))
+                      (when (eq (djot--cache-tick pc) tick)
+                        (unless (djot--edit-refresh-ranges pc)
+                          (when-let* ((ch (djot--edit-try-repartition pc)))
+                            (djot--edit-commit-prose pc ch))))
+                      (when (and (not (eq (djot--cache-tick pc) tick))
+                                 (djot--cache-span pc))
+                        (when-let* ((ch (djot--edit-try-span pc)))
+                          (djot--edit-commit-prose pc ch))))))))
             (setq pc (buffer-local-value 'djot--edit-cache buf))
             (when (and pc
                        (eq (djot--cache-owner pc) buf)
