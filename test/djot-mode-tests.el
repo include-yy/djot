@@ -6933,18 +6933,34 @@
 
 (ert-deftest djot-mode-test-ra2-code-block-and-font-lock-edges ()
   "Verify RA.2 code-block filtering, prefix/table faces, narrow and peer tick."
-  ;; Minor modes and djot-mode derivatives are rejected as code-block modes.
+  ;; Minor modes and djot-mode derivatives are rejected as code-block modes,
+  ;; while `bibtex-mode' and `defalias' major modes remain usable.
   (let ((saved-tm transient-mark-mode)
-        (saved-gfl global-font-lock-mode))
-    (should-not (djot--code-block-modes "global-font-lock"))
-    (should-not (djot--code-block-modes "transient-mark"))
-    (should-not (djot--code-block-modes "read-only"))
-    (with-temp-buffer
-      (insert "```global-font-lock\nx\n```\n\n```read-only\ny\n```\n")
-      (djot-mode)
-      (font-lock-ensure))
+        (saved-gfl global-font-lock-mode)
+        (saved-cua (bound-and-true-p cua-mode))
+        (bad-alias 'djot-test-bad-minor-alias-mode))
+    (unwind-protect
+        (progn
+          (defalias bad-alias 'transient-mark-mode)
+          (should-not (djot--code-block-modes "global-font-lock"))
+          (should-not (djot--code-block-modes "transient-mark"))
+          (should-not (djot--code-block-modes "read-only"))
+          (should-not (djot--code-block-modes "cua"))
+          (should-not (djot--code-block-modes "server"))
+          (should-not (djot--code-block-modes "djot-test-bad-minor-alias"))
+          (should (equal (djot--code-block-modes "bibtex") '(bibtex-mode)))
+          (should (equal (djot--code-block-modes "common-lisp")
+                         '(common-lisp-mode)))
+          (should (equal (djot--code-block-modes "shell-script")
+                         '(shell-script-mode)))
+          (with-temp-buffer
+            (insert "```global-font-lock\nx\n```\n\n```cua\ny\n```\n")
+            (djot-mode)
+            (font-lock-ensure)))
+      (fmakunbound bad-alias))
     (should (eq transient-mark-mode saved-tm))
-    (should (eq global-font-lock-mode saved-gfl)))
+    (should (eq global-font-lock-mode saved-gfl))
+    (should (eq (bound-and-true-p cua-mode) saved-cua)))
   ;; Read-only major modes still fontify code blocks instead of failing.
   (let ((mode 'djot-test-ro-code-mode))
     (unwind-protect
@@ -6980,28 +6996,71 @@
                         (if (listp qface) qface (list qface))))
       (should (memq 'font-lock-keyword-face
                     (if (listp dface) dface (list dface))))))
-  ;; Blockquote continuation `>' keeps `djot-markup' ahead of child faces.
+  ;; Blockquote continuation `>' keeps `djot-markup' ahead of child faces,
+  ;; including nested quotes, list-nested quotes, and sub-line matcher chunks.
   (with-temp-buffer
-    (insert "> ```\n> plain\n> ```\n\n> # H1\n> H2\n")
+    (insert "> ```\n> plain\n> ```\n\n> # H1\n> H2\n\n"
+            "- > # LH1\n  > # LH2\n\n- > > q1\n  > > q2\n")
     (djot-mode)
     (font-lock-ensure)
     (goto-char (point-min))
-    (search-forward "> plain")
-    (let ((f1 (get-text-property (match-beginning 0) 'face)))
-      (should (eq (if (listp f1) (car f1) f1) 'djot-markup)))
-    (search-forward "> H2")
-    (let ((f2 (get-text-property (match-beginning 0) 'face)))
-      (should (eq (if (listp f2) (car f2) f2) 'djot-markup))))
-  ;; Multiline table caption line shaped like `|---|' is not a table separator.
+    (dolist (needle '("> plain" "> H2" "> # LH2" "# LH2"
+                      "> > q2" "> q2"))
+      (search-forward needle)
+      (let ((f (get-text-property (match-beginning 0) 'face)))
+        (should (eq (if (listp f) (car f) f) 'djot-markup)))
+      (goto-char (1+ (match-beginning 0)))))
+  (let ((doc "> > # H1\n> > H2\n") full sub)
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char (point-min))
+      (djot--font-lock-match (point-max))
+      (setq full (djot-mode-test--faces)))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (let ((p (point-min)))
+        (while (< p (point-max))
+          (let ((e (min (point-max) (+ p 2))))
+            (goto-char p)
+            (djot--font-lock-match e)
+            (setq p e))))
+      (setq sub (djot-mode-test--faces)))
+    (should (equal full sub)))
+  ;; Multiline table caption line shaped like `|---|' is not a table separator,
+  ;; while list-, footnote-, and list-quote-nested table bodies still paint.
   (with-temp-buffer
-    (insert "| a | b |\n|---|---|\n| 1 | 2 |\n\n^ Cap\n|---|---|\n")
+    (insert "| a | b |\n|---|---|\n| 1 | 2 |\n\n^ Cap\n|---|---|\n\n"
+            "- | c | d |\n  |---|---|\n\n"
+            "[^1]: | e | f |\n      |---|---|\n\n"
+            "- > | g | h |\n  > |---|---|\n\n  > ^ Cap2\n  > |---|---|\n")
     (djot-mode)
     (font-lock-ensure)
-    (goto-char (point-max))
-    (search-backward "|---|---|")
+    (goto-char (point-min))
+    (search-forward "|---|")
+    (should (eq (get-text-property (match-beginning 0) 'face)
+                'djot-table-delimiter))
+    (search-forward "|---|")
     (let ((face (get-text-property (match-beginning 0) 'face)))
       (should-not (memq 'djot-table-delimiter
-                        (if (listp face) face (list face))))))
+                        (if (listp face) face (list face)))))
+    (dotimes (_ 2)
+      (search-forward "|---|")
+      (should (eq (get-text-property (match-beginning 0) 'face)
+                  'djot-table-delimiter)))
+    (search-forward "| g |")
+    (let ((hface (get-text-property (1+ (match-beginning 0)) 'face)))
+      (should (memq 'djot-table-header
+                    (if (listp hface) hface (list hface)))))
+    (search-forward "|---|")
+    (let ((sface (get-text-property (match-beginning 0) 'face)))
+      (should (memq 'djot-table-delimiter
+                    (if (listp sface) sface (list sface)))))
+    (search-forward "|---|")
+    (let ((cface (get-text-property (match-beginning 0) 'face)))
+      (should-not (memq 'djot-table-delimiter
+                        (if (listp cface) cface (list cface))))))
   ;; Narrowed fontify must not swallow whole-buffer damage before `widen'.
   (let ((buf (generate-new-buffer "Djot narrow damage test")))
     (unwind-protect
@@ -7151,7 +7210,32 @@
             (setq-local djot-hide-markup-auto-reveal t)
             (font-lock-fontify-region (point-min) (point-max)))
           (with-current-buffer clone
-            (should (invisible-p 3))))
+            (should (invisible-p 3))
+            ;; Switching base out of `djot-mode' hands reveal ownership to
+            ;; clone so moving away in clone still re-hides `*a*'.
+            (setq-local djot-hide-markup-auto-reveal t)
+            (goto-char 4)
+            (set-window-point win 4)
+            (djot--markup-reveal-update)
+            (should-not (invisible-p 3)))
+          (with-current-buffer base
+            (text-mode)
+            (should-not (local-variable-p 'djot--revealed-spans))
+            (should-not (local-variable-p 'djot--reveal-beg))
+            (should-not (local-variable-p 'djot--font-lock-tick)))
+          (with-current-buffer clone
+            (goto-char 1)
+            (set-window-point win 1)
+            (djot--markup-reveal-update)
+            (should (invisible-p 3))
+            (goto-char 4)
+            (set-window-point win 4)
+            (djot--markup-reveal-update)
+            (should-not (invisible-p 3)))
+          (with-current-buffer base
+            (djot-mode)
+            (should djot--revealed-spans)
+            (should-not (buffer-local-value 'djot--revealed-spans clone))))
       (set-window-buffer win old)
       (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base))))
