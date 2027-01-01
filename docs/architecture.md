@@ -379,7 +379,7 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 只读源可以正常预览。目标只读、正在访问文件或是间接缓冲区时拒绝替换。
 预览内容、光标和缩窄范围要一起恢复，因此 `save-excursion` 和 `save-restriction`
 包住整个 `atomic-change-group`。先撤销更改，再恢复原有位置。
-`djot--replace-preview` 合并 HTML 插入产生的撤销记录。切换 HTML 模式和调用
+`djot--replace-preview-fn` 合并 HTML 插入产生的撤销记录。切换 HTML 模式和调用
 `display-buffer` 也在更改组内，显示动作仍在源缓冲区中调用。
 模式钩子的其他副作用和窗口布局不受文本撤销保护。
 
@@ -433,7 +433,7 @@ HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条�
 
 - **编辑命令调用 HTML**　进入主模式时[启用增量缓存](../djot-mode.el#L6682)。
   [两个自动加载声明](../djot-mode.el#L6688-L6689)让 `C-c C-v` 和 `C-c C-e` 首次调用时再加载渲染器。
-- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1204-L1215)与[缓冲区导出](../djot-html.el#L1374-L1377)
+- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1198-L1209)与[缓冲区导出](../djot-html.el#L1368-L1371)
   仅在[启用缓存且未缩窄](../djot-html.el#L1118-L1120)时读取
   [`djot-buffer-events`](../djot-incremental.el#L2164) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
   选区独立解析，字符串与文件入口无需编辑模块。渲染器不读取增量索引，也不消费 Font Lock 重绘范围。

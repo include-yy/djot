@@ -555,7 +555,7 @@ trailing newline if BODY-END follows one, and return TEXT."
       (setf (djot--ctx-observer ctx) saved))))
 
 (defun djot--notes-have-heading-p (notes)
-  "Return non-nil if any footnote IR vector in NOTES contains a heading."
+  "Return non-nil if any footnote IR vector in NOTES has a heading."
   (let ((found nil))
     (maphash
      (lambda (_key body)

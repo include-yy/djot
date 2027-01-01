@@ -1632,7 +1632,8 @@
   "Keep undo compact even when each text event needs many escapes."
   (with-temp-buffer
     (buffer-enable-undo)
-    (djot--replace-preview (djot-parser-create "first"))
+    (djot--replace-preview-fn
+     (lambda () (djot--insert-html (djot-parser-create "first"))))
     (undo-boundary)
     (undo 1)
     (should (zerop (buffer-size)))
@@ -1642,7 +1643,8 @@
     (set-buffer-modified-p nil)
     (buffer-enable-undo)
     (let ((text (make-string 200 ?&)))
-      (djot--replace-preview (djot-parser-create text))
+      (djot--replace-preview-fn
+       (lambda () (djot--insert-html (djot-parser-create text))))
       (should (equal (buffer-string) (djot-render-html text)))
       (should (< (length buffer-undo-list) 10))
       (undo-boundary)

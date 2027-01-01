@@ -39,6 +39,7 @@ STYLE = """(progn
                             text)
                    (setq status 1)
                    nil))
+         (checkdoc-verb-check-experimental-flag t)
          (checkdoc-create-error-function report))
     (dolist (file command-line-args-left)
       (with-current-buffer (find-file-noselect file)

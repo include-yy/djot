@@ -1146,12 +1146,6 @@ The caller owns the change group."
             (push (cons t (visited-file-modtime)) buffer-undo-list))
           (push (cons (point-min) (point-max)) buffer-undo-list))))))
 
-(defun djot--replace-preview (events &optional options)
-  "Replace the current preview with HTML from EVENTS as one undoable edit.
-EVENTS is a list or a Pull parser; OPTIONS is passed to `djot--insert-html'.
-The caller owns the change group."
-  (djot--replace-preview-fn (lambda () (djot--insert-html events options))))
-
 (defun djot--display-preview (events &optional options)
   "Render EVENTS with OPTIONS, display HTML preview and return its buffer."
   (let ((source (current-buffer)))
