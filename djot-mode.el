@@ -2384,10 +2384,9 @@ The next fontification checks the actual extent after refreshing."
 
 (defun djot--imenu-label (title suffix)
   "Leave space for SUFFIX when Imenu limits the length of TITLE."
-  (let ((room (and (numberp imenu-max-item-length)
+  (let ((room (and (integerp imenu-max-item-length)
                    (> imenu-max-item-length 0)
-                   (max 0 (- (truncate imenu-max-item-length)
-                             (length suffix))))))
+                   (max 0 (- imenu-max-item-length (length suffix))))))
     (concat (if (and room (> (length title) room))
                 (substring title 0 room)
               title)
@@ -2395,16 +2394,37 @@ The next fontification checks the actual extent after refreshing."
 
 (defun djot--imenu-siblings (items)
   "Distinguish sibling ITEMS even after Imenu truncates long titles."
-  (let ((seen (make-hash-table :test #'equal)))
-    (puthash "*Rescan*" 1 seen)
+  (let ((seen (make-hash-table :test #'equal))
+        (next (make-hash-table :test #'equal))
+        (lim (and (integerp imenu-max-item-length)
+                  (> imenu-max-item-length 0)
+                  imenu-max-item-length)))
+    (puthash "*Rescan*" t seen)
     (dolist (item items)
       (let* ((key (djot--imenu-label (car item) ""))
-             (label key) (n (gethash key seen 1)))
+             (label key)
+             (n (gethash key next 1))
+             (stem key))
         (while (gethash label seen)
-          (setq n (1+ n)
-                label (djot--imenu-label key (format " (%d)" n))))
-        (puthash label 1 seen)
-        (puthash key n seen)
+          (let* ((suf (format " (%d)" (1+ n)))
+                 (room (and lim (max 0 (- lim (length suf)))))
+                 (s (if (and room (> (length key) room))
+                        (substring key 0 room)
+                      key))
+                 (m (max (1+ n) (1+ (gethash s next 1)))))
+            (unless (= m (1+ n))
+              (setq suf (format " (%d)" m)
+                    room (and lim (max 0 (- lim (length suf))))
+                    s (if (and room (> (length key) room))
+                          (substring key 0 room)
+                        key)))
+            (setq n m
+                  stem s
+                  label (concat s suf))))
+        (puthash label t seen)
+        (puthash key n next)
+        (unless (equal stem key)
+          (puthash stem n next))
         (setcar item label))))
   items)
 
@@ -2428,24 +2448,30 @@ When USE-MARKERS is non-nil, wrap heading positions in buffer markers."
           (push (cons level (cons title target)) stack))))
     (djot--imenu-siblings (mapcar #'cdr stack))))
 
-(defun djot--imenu-cleanup (&optional alist seen)
-  "Detach markers in ALIST owned by the current buffer, tracking SEEN."
-  (let ((cur (or alist imenu--index-alist)))
-    (when (and (consp cur) (not (memq cur seen)))
-      (setq seen (cons cur seen))
-      (dolist (item cur)
-        (when (consp item)
-          (cond
-           ((markerp (cdr item))
-            (when (eq (marker-buffer (cdr item)) (current-buffer))
-              (set-marker (cdr item) nil)))
-           ((consp (cdr item))
-            (djot--imenu-cleanup (cdr item) seen))))))))
+(defun djot--imenu-cleanup (&optional alist)
+  "Detach markers in ALIST owned by the current buffer."
+  (let ((root (or alist imenu--index-alist)))
+    (when (consp root)
+      (let ((stack (list root))
+            (seen (make-hash-table :test #'eq))
+            (buf (current-buffer)))
+        (while stack
+          (let ((cur (pop stack)))
+            (when (and (consp cur) (not (gethash cur seen)))
+              (puthash cur t seen)
+              (dolist (item cur)
+                (when (consp item)
+                  (let ((val (cdr item)))
+                    (cond
+                     ((markerp val)
+                      (when (eq (marker-buffer val) buf)
+                        (set-marker val nil)))
+                     ((consp val)
+                      (push val stack)))))))))))))
 
 (defun djot--imenu-index ()
   "Build an Imenu index of the document's top-level section headings."
-  (when (and imenu-use-markers
-             imenu--index-alist
+  (when (and imenu--index-alist
              imenu-auto-rescan
              (<= (buffer-size) imenu-auto-rescan-maxout))
     (djot--imenu-cleanup)
@@ -2460,6 +2486,9 @@ When USE-MARKERS is non-nil, wrap heading positions in buffer markers."
                    (widen)
                    (let ((imenu-auto-rescan nil))
                      (djot--imenu-index)))))
+      (when (and (integerp imenu-max-item-length)
+                 (fboundp 'imenu--truncate-items))
+        (imenu--truncate-items fresh))
       (djot--imenu-cleanup)
       (setq imenu--index-alist fresh))))
 
@@ -2510,7 +2539,7 @@ once per text revision and retain neither titles nor buffer markers."
               (let* ((heading (aref entries i))
                      (hbeg (cadr heading)))
                 (goto-char hbeg)
-                (aset entries i (vector (line-beginning-position)
+                (aset entries i (vector (pos-bol)
                                         hbeg
                                         (+ hbeg (car heading))))))
             (setq djot--outline-index (cons tick entries))))))
@@ -2622,13 +2651,35 @@ indentation in the match so motion always lands at line start."
 
 (defun djot--outline-clear (beg end)
   "Unflag `outline' fold overlays overlapping BEG..END when active."
-  (dolist (ov (djot--outline-overlays-in beg end))
-    (when (overlay-buffer ov)
-      (outline-flag-region (overlay-start ov) (overlay-end ov) nil))))
+  (let (lo hi)
+    (dolist (ov (djot--outline-overlays-in beg end))
+      (when (overlay-buffer ov)
+        (let ((s (overlay-start ov))
+              (e (overlay-end ov)))
+          (setq lo (if lo (min lo s) s)
+                hi (if hi (max hi e) e)))))
+    (when lo
+      (save-match-data
+        (save-restriction
+          (widen)
+          (outline-flag-region lo hi nil))))))
+
+(defun djot--fold-enclosed-p (pos)
+  "Return non-nil if POS lies strictly inside an active fold overlay."
+  (let ((outline-p (bound-and-true-p outline-minor-mode))
+        found)
+    (dolist (ov (overlays-at pos))
+      (when (and (not found)
+                 (< (overlay-start ov) pos)
+                 (or (overlay-get ov 'djot-fold)
+                     (and outline-p
+                          (eq (overlay-get ov 'invisible) 'outline))))
+        (setq found t)))
+    found))
 
 (defun djot--fold-make (beg end kind)
   "Create a `djot-fold' overlay of KIND covering BEG..END."
-  (when (< beg end)
+  (when (and (< beg end) (not (djot--fold-enclosed-p beg)))
     (djot--fold-clear beg end)
     (djot--outline-clear beg end)
     (let ((ov (make-overlay beg end nil t nil)))
@@ -2652,16 +2703,30 @@ indentation in the match so motion always lands at line start."
     found))
 
 (defun djot--fold-reveal-point (&optional pos)
-  "Remove any `djot-fold' or active `outline' overlays hiding POS."
-  (let ((p (or pos (point))))
+  "Remove any `djot-fold' or active `outline' overlays hiding POS.
+Return non-nil if any fold overlay was removed."
+  (let ((p (or pos (point)))
+        (outline-p (bound-and-true-p outline-minor-mode))
+        lo hi removed)
     (dolist (ov (overlays-at p))
       (cond
        ((overlay-get ov 'djot-fold)
-        (delete-overlay ov))
-       ((and (bound-and-true-p outline-minor-mode)
+        (delete-overlay ov)
+        (setq removed t))
+       ((and outline-p
              (overlay-buffer ov)
              (eq (overlay-get ov 'invisible) 'outline))
-        (outline-flag-region (overlay-start ov) (overlay-end ov) nil))))))
+        (let ((s (overlay-start ov))
+              (e (overlay-end ov)))
+          (setq lo (if lo (min lo s) s)
+                hi (if hi (max hi e) e)
+                removed t)))))
+    (when lo
+      (save-match-data
+        (save-restriction
+          (widen)
+          (outline-flag-region lo hi nil))))
+    removed))
 
 (defun djot--fold-trim-end (beg end &optional trim-blanks)
   "Trim trailing newline from BEG..END, optionally skipping trailing blanks.
@@ -2671,6 +2736,11 @@ When TRIM-BLANKS is non-nil, stop at the end of the last non-blank line."
       (setq e (1- e))
       (when (and (> e beg) (eq (char-before e) ?\r))
         (setq e (1- e))))
+    (when (and (> e beg)
+               (= e (point-max))
+               (eq (char-before e) ?\r)
+               (save-restriction (widen) (eq (char-after e) ?\n)))
+      (setq e (1- e)))
     (when (and trim-blanks (> e beg))
       (save-excursion
         (let ((trimming t))
@@ -2842,6 +2912,7 @@ When TRIM-BLANKS is non-nil, stop at the end of the last non-blank line."
      (at-eol
       (djot--fold-clear eol sub-end)
       (djot--outline-clear eol sub-end)
+      (setq djot--fold-global-state nil)
       (if (not children)
           (message "SUBTREE")
         (let ((folded-any nil))
@@ -2854,10 +2925,14 @@ When TRIM-BLANKS is non-nil, stop at the end of the last non-blank line."
      (has-child-fold
       (djot--fold-clear eol sub-end)
       (djot--outline-clear eol sub-end)
+      (setq djot--fold-global-state nil)
       (message "SUBTREE"))
      (t
-      (djot--fold-make eol sub-end 'heading)
-      (message "FOLDED")))))
+      (if (djot--fold-make eol sub-end 'heading)
+          (progn
+            (setq djot--fold-global-state nil)
+            (message "FOLDED"))
+        (message "Already folded"))))))
 
 (defun djot-fold-show-all ()
   "Expand all Djot folds in the accessible portion of the buffer."
@@ -2868,7 +2943,7 @@ When TRIM-BLANKS is non-nil, stop at the end of the last non-blank line."
   (message "SHOW ALL"))
 
 (defun djot--fold-global-blocks ()
-  "Fold all multi-line foldable top-level blocks in the accessible region."
+  "Fold all multi-line foldable blocks in the accessible region."
   (let ((lower (point-min))
         (upper (point-max))
         (pos (point-min))
@@ -2879,23 +2954,33 @@ When TRIM-BLANKS is non-nil, stop at the end of the last non-blank line."
         (skip-chars-forward " \t\r\n" upper)
         (setq pos (point))
         (when (< pos upper)
-          (let* ((block (save-restriction (widen) (djot-block-at-point)))
-                 (type (plist-get block :type))
-                 (beg (plist-get block :beg))
-                 (end (plist-get block :end)))
-            (if (not (and beg end (< beg end)))
-                (progn (forward-line 1) (setq pos (max (1+ pos) (point))))
-              (when (memq type '(code-block raw-block div blockquote
-                                            footnote-definition))
-                (let ((body-beg (djot--block-body-beg block))
-                      (stop (min upper end)))
-                  (when (and (<= lower body-beg) (< body-beg stop))
+          (let* ((probe (djot--line-probe-pos
+                         (line-beginning-position) (line-end-position)))
+                 (path (save-restriction
+                         (widen)
+                         (save-excursion
+                           (goto-char probe)
+                           (djot-source-path-at-point))))
+                 node body-beg)
+            (while (and path (not node))
+              (let* ((cand (pop path))
+                     (cbeg (djot--block-body-beg cand)))
+                (when (and cbeg (<= lower cbeg) (< cbeg upper))
+                  (setq node cand body-beg cbeg))))
+            (let ((type (plist-get node :type))
+                  (end (plist-get node :end)))
+              (if (not (and node end (< body-beg end)))
+                  (progn (forward-line 1)
+                         (setq pos (max (1+ pos) (point))))
+                (when (memq type '(code-block raw-block div blockquote
+                                              footnote-definition))
+                  (let ((stop (min upper end)))
                     (goto-char body-beg)
-                    (let* ((eol (line-end-position))
-                           (fend (djot--fold-trim-end eol stop)))
-                      (when (djot--fold-make eol fend 'block)
-                        (setq folded t))))))
-              (setq pos (max (1+ pos) (min upper end))))))))
+                    (let* ((leol (line-end-position))
+                           (fend (djot--fold-trim-end leol stop)))
+                      (when (djot--fold-make leol fend 'block)
+                        (setq folded t)))))
+                (setq pos (max (1+ pos) (min upper end)))))))))
     folded))
 
 (defun djot--fold-global-overview (headings)
@@ -2976,16 +3061,18 @@ With prefix ARG, run `djot-global-cycle' instead."
     (let ((target (djot--fold-target-at-point)))
       (pcase target
         (`(heading ,headings ,idx ,eol ,sub-end)
-         (setq djot--fold-global-state nil)
          (djot--fold-cycle-heading headings idx eol sub-end))
         (`(block ,eol ,fend)
-         (setq djot--fold-global-state nil)
          (if-let* ((ov (djot--fold-at-eol eol)))
              (progn
+               (setq djot--fold-global-state nil)
                (delete-overlay ov)
                (message "OPEN"))
-           (djot--fold-make eol fend 'block)
-           (message "FOLDED")))
+           (if (djot--fold-make eol fend 'block)
+               (progn
+                 (setq djot--fold-global-state nil)
+                 (message "FOLDED"))
+             (message "Already folded"))))
         (_ (message "Nothing to fold at point"))))))
 
 ;;;; Heading level changes and subtree reordering
@@ -3029,11 +3116,11 @@ DELTA is the change to LEFT's level relative to RIGHT's level."
   edits)
 
 (defun djot--heading-edits (delta subtree)
-  "Return `(HEAD-EOL . EDITS)' for shifting by DELTA (and SUBTREE).
+  "Return `(HEAD-BEG HEAD-EOL EDITS)' for shifting by DELTA (and SUBTREE).
 EDITS are in descending position order: `(POSITION . STRING)' to insert
 or `(POSITION)' to remove one hash.  Inspect the full document while
 respecting the active editing restriction."
-  (let ((lower (point-min)) (upper (point-max)) head-eol edits)
+  (let ((lower (point-min)) (upper (point-max)) head-beg head-eol edits)
     (save-restriction
       (widen)
       (let ((pos (djot--point-probe))
@@ -3042,7 +3129,8 @@ respecting the active editing restriction."
           (setq previous (pop rest)))
         (unless (and rest (<= (djot--heading-block-beg (car rest)) pos))
           (user-error "Point is not on a Djot section heading"))
-        (setq head-eol (djot--fold-heading-eol (car rest)))
+        (setq head-beg (cadr (car rest))
+              head-eol (djot--fold-heading-eol (car rest)))
         (let ((level (caar rest)))
           (when (< (+ level delta) 1)
             (user-error "Cannot promote a level-one heading"))
@@ -3062,15 +3150,16 @@ respecting the active editing restriction."
     (dolist (edit edits)
       (unless (<= lower (car edit) upper)
         (user-error "Separating the headings would edit outside narrowing")))
-    (cons head-eol edits)))
+    (list head-beg head-eol edits)))
 
 (defun djot--change-heading-level (delta subtree)
   "Shift the current heading by DELTA, including descendants with SUBTREE."
   (barf-if-buffer-read-only)
   (save-match-data
     (save-excursion
-      (pcase-let* ((`(,head-eol . ,edits)
+      (pcase-let* ((`(,head-beg ,head-eol ,edits)
                     (djot--heading-edits delta subtree))
+                   (beg-marker (copy-marker head-beg nil))
                    (eol-marker (copy-marker head-eol t)))
         (unwind-protect
             (progn
@@ -3078,10 +3167,12 @@ respecting the active editing restriction."
                 (dolist (edit edits)
                   (goto-char (car edit))
                   (if (cdr edit) (insert (cdr edit)) (delete-char 1))))
-              ;; The old fold can now hide peers.  Leave other folds alone.
+              ;; Reveal both parent folds ending at EOL and own folds from EOL.
+              (djot--fold-reveal-point beg-marker)
               (djot--fold-reveal-point eol-marker)
               (setq djot--fold-global-state nil)
               (djot--imenu-refresh-if-active))
+          (set-marker beg-marker nil)
           (set-marker eol-marker nil))))))
 
 (defun djot-promote-heading (&optional subtree)
@@ -3100,7 +3191,7 @@ Insert a blank line if two adjacent headings would otherwise merge."
 
 (defun djot--split-trailing-blanks (text)
   "Split TEXT into (CONTENT . TRAILING) at trailing newlines and blank lines."
-  (if (string-match "\\(\r?\n\\(?:[ \t]*\r?\n\\)*\\)\\'" text)
+  (if (string-match "\\(\r?\n\\(?:[ \t]*\r?\n\\)*[ \t]*\\)\\'" text)
       (cons (substring text 0 (match-beginning 1))
             (match-string 1 text))
     (cons text "")))
@@ -3119,26 +3210,32 @@ a top-level heading owning its original attributes, if any."
 
 (defun djot--extra-heading-gap (end sep next)
   "Return the extra line break, if any, between END and NEXT after SEP."
-  (if (or (not next) (= end (point-min)))
-      ""
-    (let* ((block (save-excursion (goto-char (1- end)) (djot-block-at-point)))
-           (nl (if (string-suffix-p "\r\n" sep) "\r\n" "\n"))
-           (extra (if (string-match-p "\n.*\n" sep) "" nl)))
-      (if (memq (plist-get block :type)
-                '(paragraph caption attributes comment nil))
-          ;; A paragraph absorbs any nonblank line.  A discarded attribute
-          ;; or comment block would attach to the following heading.
-          extra
-        (let ((left (buffer-substring-no-properties (plist-get block :beg)
-                                                    end))
-              (right (buffer-substring-no-properties
-                      (djot--heading-block-beg next) (nth 3 next))))
-          (cond
-           ((djot--separate-heading-p left sep right) "")
-           ((and (not (string-empty-p extra))
-                 (djot--separate-heading-p left (concat sep extra) right))
-            extra)
-           (t (user-error "Moving would put a heading inside a block"))))))))
+  (if-let* ((probe (and next (> end (point-min))
+                        (save-excursion
+                          (goto-char end)
+                          (skip-chars-backward " \t\r\n")
+                          (and (> (point) (point-min)) (1- (point)))))))
+      (let* ((block (save-excursion
+                      (goto-char probe) (djot-block-at-point)))
+             (nl (if (string-suffix-p "\r\n" sep) "\r\n" "\n"))
+             (extra (if (string-match-p "\n.*\n" sep) "" nl)))
+        (if (memq (plist-get block :type)
+                  '(paragraph caption attributes comment nil))
+            ;; A paragraph absorbs any nonblank line.  A discarded attribute
+            ;; or comment block would attach to the following heading.
+            extra
+          (let ((left (buffer-substring-no-properties
+                       (plist-get block :beg) end))
+                (right (buffer-substring-no-properties
+                        (djot--heading-block-beg next) (nth 3 next))))
+            (cond
+             ((djot--separate-heading-p left sep right) "")
+             ((and (not (string-empty-p extra))
+                   (djot--separate-heading-p
+                    left (concat sep extra) right))
+              extra)
+             (t (user-error "Moving would put a heading inside a block"))))))
+    ""))
 
 (defun djot--subtree-leading-gap (beg next)
   "Check the join just before BEG when NEXT becomes the first subtree."
@@ -3222,18 +3319,22 @@ ORIG is original point; LOWER..UPPER is the active buffer restriction."
   "Move the current Djot section subtree in DIRECTION (-1 up, 1 down)."
   (barf-if-buffer-read-only)
   (save-match-data
-    (pcase-let ((`(,a-beg ,b-end ,replacement ,new-pos)
-                 (djot--subtree-swap-plan
-                  direction (point) (point-min) (point-max))))
-      (djot--outline-clear a-beg b-end)
-      (djot--fold-clear a-beg b-end)
-      (setq djot--fold-global-state nil)
-      (atomic-change-group
-        (goto-char a-beg)
-        (delete-region a-beg b-end)
-        (insert replacement))
-      (goto-char new-pos)
-      (djot--imenu-refresh-if-active))))
+    (pcase-let* ((`(,a-beg ,b-end ,replacement ,new-pos)
+                  (djot--subtree-swap-plan
+                   direction (point) (point-min) (point-max)))
+                 (end-marker (copy-marker b-end t)))
+      (unwind-protect
+          (progn
+            (atomic-change-group
+              (goto-char a-beg)
+              (delete-region a-beg b-end)
+              (insert replacement))
+            (djot--outline-clear a-beg end-marker)
+            (djot--fold-clear a-beg end-marker)
+            (setq djot--fold-global-state nil)
+            (goto-char new-pos)
+            (djot--imenu-refresh-if-active))
+        (set-marker end-marker nil)))))
 
 (defun djot-move-subtree-up ()
   "Move the current Djot section subtree above its previous sibling."
@@ -3349,11 +3450,12 @@ ORIG is original point; LOWER..UPPER is the active buffer restriction."
                   rem (1- rem)
                   i (+ i direction)))
            (t (setq i (+ i direction))))))
-      (unless target
+      (when target
+        (goto-char (djot--heading-line-beg target)))
+      (when (> rem 0)
         (user-error (if (< direction 0)
                         "No previous same-level Djot heading"
-                      "No following same-level Djot heading")))
-      (goto-char (djot--heading-line-beg target)))))
+                      "No following same-level Djot heading"))))))
 
 (defun djot-forward-heading-same-level (&optional arg)
   "Move forward ARG sibling Djot headings at the same level."
@@ -3459,58 +3561,141 @@ Use \\[widen] to restore access to the whole buffer."
     (goto-char (nth 0 bounds))
     (push-mark (nth 1 bounds) nil t)))
 
-(defun djot--heading-gap-after (trail end)
-  "Return extra trailing newlines needed for TRAIL before END."
-  (cond
-   ((>= end (point-max)) "")
-   ((string-match-p "\n.*\n" trail) "")
-   ((string-search "\n" trail) "\n")
-   (t "\n\n")))
+(defun djot--heading-gap-after (trail end &optional nl)
+  "Return extra trailing line breaks needed for TRAIL before END.
+Use NL as the line-ending string, defaulting to \"\\n\"."
+  (let ((eol (or nl "\n")))
+    (cond
+     ((>= end (save-restriction (widen) (point-max))) "")
+     ((string-match-p "\n.*\n" trail) "")
+     ((string-search "\n" trail) eol)
+     (t (concat eol eol)))))
+
+(defun djot--fold-prepare-insert (pos limit)
+  "Keep folds within LIMIT closed while exposing insertions at POS."
+  (let ((outline-p (bound-and-true-p outline-minor-mode))
+        lo hi)
+    (dolist (ov (overlays-at pos))
+      (cond
+       ((overlay-get ov 'djot-fold)
+        (let ((s (overlay-start ov))
+              (e (overlay-end ov)))
+          (if (and (<= e limit) (< s pos))
+              (move-overlay ov s pos)
+            (delete-overlay ov))))
+       ((and outline-p
+             (overlay-buffer ov)
+             (eq (overlay-get ov 'invisible) 'outline))
+        (let* ((s (overlay-start ov))
+               (e (overlay-end ov))
+               (from (if (and (<= e limit) (< s pos)) pos s)))
+          (setq lo (if lo (min lo from) from)
+                hi (if hi (max hi e) e))))))
+    (when lo
+      (save-match-data
+        (save-restriction
+          (widen)
+          (outline-flag-region lo hi nil))))))
+
+(defun djot--insert-heading-indent (content-end nl level indent)
+  "Validate heading insertion at CONTENT-END after NL and return indent.
+Fall back to column 0 when INDENT would nest the LEVEL heading inside a
+preceding block, and signal a user error inside an unclosed block."
+  (save-restriction
+    (widen)
+    (let ((probe (save-excursion
+                   (goto-char content-end)
+                   (skip-chars-backward " \t\r\n")
+                   (and (> (point) (point-min)) (1- (point))))))
+      (if (not probe)
+          indent
+        (let* ((block (save-excursion
+                        (goto-char probe)
+                        (djot-block-at-point)))
+               (type (plist-get block :type)))
+          (if (memq type '(paragraph caption attributes comment nil))
+              indent
+            (let* ((left (buffer-substring-no-properties
+                          (plist-get block :beg) content-end))
+                   (sep (concat nl nl))
+                   (hashes (concat (make-string level ?#) " ")))
+              (cond
+               ((djot--separate-heading-p
+                 left sep (concat indent hashes))
+                indent)
+               ((and (not (string-empty-p indent))
+                     (djot--separate-heading-p left sep hashes))
+                "")
+               (t (user-error
+                   "Cannot insert heading inside an unclosed block"))))))))))
 
 (defun djot-insert-heading-respect-content ()
   "Insert a sibling Djot heading at the end of the current section subtree."
   (interactive "*")
   (barf-if-buffer-read-only)
-  (let ((bounds (djot--subtree-bounds)))
-    (if bounds
-        (pcase-let* ((`(,_beg ,end ,heading ,_hs ,_idx ,_eidx) bounds)
-                     (hbeg (cadr heading))
-                     (level (car heading))
-                     (indent (save-excursion
-                               (goto-char hbeg)
-                               (buffer-substring-no-properties
-                                (line-beginning-position) hbeg)))
-                     (content-end (djot--fold-trim-end hbeg end t))
-                     (trail (buffer-substring-no-properties content-end end))
-                     (extra (djot--heading-gap-after trail end))
-                     (prefix (concat "\n\n" indent (make-string level ?#) " "))
-                     (target nil))
-          (djot--fold-reveal-point content-end)
-          (atomic-change-group
-            (goto-char content-end)
-            (insert prefix)
-            (setq target (point))
-            (unless (string-empty-p extra)
-              (insert extra)))
-          (goto-char target))
-      (let* ((headings (djot--fold-visible-headings))
-             (limit (if (> (length headings) 0)
-                        (max (point-min)
-                             (djot--heading-block-beg (aref headings 0)))
-                      (point-max)))
-             (content-end (djot--fold-trim-end (point-min) limit t))
-             (empty (= content-end (point-min)))
-             (trail (buffer-substring-no-properties content-end limit))
-             (after (djot--heading-gap-after trail limit))
-             target)
-        (djot--fold-reveal-point content-end)
-        (atomic-change-group
-          (goto-char content-end)
-          (insert (if empty "# " "\n\n# "))
-          (setq target (point))
-          (unless (string-empty-p after)
-            (insert after)))
-        (goto-char target)))))
+  (save-match-data
+    (let* ((lower (point-min))
+           (upper (point-max))
+           (probe (if (and (> (point) lower) (= (point) upper))
+                      (1- (point))
+                    (point)))
+           (all (save-restriction (widen) (vconcat (djot--headings t))))
+           (n (length all))
+           (idx (save-restriction (widen) (djot--heading-index-at all probe))))
+      (if idx
+          (let* ((heading (aref all idx))
+                 (block-beg (djot--heading-block-beg heading))
+                 (end-idx (djot--fold-subtree-end-idx all idx))
+                 (end (if (< end-idx n)
+                          (djot--heading-block-beg (aref all end-idx))
+                        (save-restriction (widen) (point-max))))
+                 (hbeg (cadr heading))
+                 (level (car heading)))
+            (unless (and (<= lower block-beg) (<= end upper))
+              (user-error "Subtree extends outside the restriction"))
+            (let* ((nl (djot--line-ending-at hbeg))
+                   (raw-indent (save-excursion
+                                 (goto-char hbeg)
+                                 (buffer-substring-no-properties
+                                  (max lower (pos-bol)) hbeg)))
+                   (content-end (djot--fold-trim-end hbeg end t))
+                   (indent (djot--insert-heading-indent
+                            content-end nl level raw-indent))
+                   (trail (buffer-substring-no-properties content-end end))
+                   (extra (djot--heading-gap-after trail end nl))
+                   (prefix (concat nl nl indent (make-string level ?#) " "))
+                   (target nil))
+              (djot--fold-prepare-insert content-end end)
+              (setq djot--fold-global-state nil)
+              (atomic-change-group
+                (goto-char content-end)
+                (insert prefix)
+                (setq target (point))
+                (unless (string-empty-p extra)
+                  (insert extra)))
+              (goto-char target)))
+        (let ((limit (if (> n 0)
+                         (djot--heading-block-beg (aref all 0))
+                       (save-restriction (widen) (point-max)))))
+          (unless (<= limit upper)
+            (user-error "Preamble extends outside the restriction"))
+          (let* ((nl (djot--line-ending-at lower))
+                 (content-end (djot--fold-trim-end lower limit t))
+                 (empty (= content-end lower))
+                 (trail (buffer-substring-no-properties content-end limit))
+                 (after (djot--heading-gap-after trail limit nl))
+                 target)
+            (unless empty
+              (djot--insert-heading-indent content-end nl 1 ""))
+            (djot--fold-prepare-insert content-end limit)
+            (setq djot--fold-global-state nil)
+            (atomic-change-group
+              (goto-char content-end)
+              (insert (if empty "# " (concat nl nl "# ")))
+              (setq target (point))
+              (unless (string-empty-p after)
+                (insert after)))
+            (goto-char target)))))))
 
 ;;;; Link resolution and navigation
 
@@ -7439,7 +7624,9 @@ Use \\[djot-src-edit-exit] to write changes back and close,
                  (<= (point-min) body-start (point-max)))
         (goto-char body-start)
         (forward-line rel-line)
-        (move-to-column (+ (string-width line-pre) rel-col))))))
+        (move-to-column (+ (string-width line-pre) rel-col)))
+      (when (djot--fold-reveal-point)
+        (setq djot--fold-global-state nil)))))
 
 (defun djot-src-edit-exit ()
   "Write edits back to the Djot source buffer and close the edit buffer."
@@ -8028,43 +8215,46 @@ On a folded section heading, insert after the full subtree like
   (cond
    ((djot--innermost-list-item t) (djot-insert-item))
    ((djot--on-section-heading-p)
-    (let* ((pos (djot--point-probe))
-           (lower (point-min))
-           (upper (point-max))
-           (heading
-            (save-restriction
-              (widen)
-              (let ((rest (djot--headings t)) found)
-                (while (and rest (not found))
-                  (let ((h (pop rest)))
-                    (when (and (<= (djot--heading-block-beg h) pos)
-                               (< pos (nth 3 h)))
-                      (setq found h))))
-                found))))
-      (unless heading
-        (user-error "Point is not on a Djot heading or list item"))
-      (let* ((hbeg (cadr heading))
-             (hend-raw (nth 3 heading))
-             (level (car heading))
-             (info (save-restriction
-                     (widen)
-                     (save-excursion
-                       (goto-char hbeg)
-                       (list (buffer-substring-no-properties
-                              (line-beginning-position) hbeg)
-                             (line-end-position)
-                             (djot--fold-trim-end hbeg hend-raw)))))
-             (indent (nth 0 info))
-             (first-eol (nth 1 info))
-             (hend (nth 2 info)))
-        (unless (<= lower hbeg hend upper)
-          (user-error "Heading extends outside the restriction"))
-        (if (or (djot--fold-at-eol first-eol 'heading)
-                (djot--outline-at-eol first-eol))
-            (djot-insert-heading-respect-content)
-          (djot--fold-reveal-point hend)
-          (goto-char hend)
-          (insert "\n\n" indent (make-string level ?#) " ")))))
+    (save-match-data
+      (let* ((pos (djot--point-probe))
+             (lower (point-min))
+             (upper (point-max))
+             (heading
+              (save-restriction
+                (widen)
+                (let ((rest (djot--headings t)) found)
+                  (while (and rest (not found))
+                    (let ((h (pop rest)))
+                      (when (and (<= (djot--heading-block-beg h) pos)
+                                 (< pos (nth 3 h)))
+                        (setq found h))))
+                  found))))
+        (unless heading
+          (user-error "Point is not on a Djot heading or list item"))
+        (let* ((hbeg (cadr heading))
+               (hend-raw (nth 3 heading))
+               (level (car heading))
+               (info (save-restriction
+                       (widen)
+                       (save-excursion
+                         (goto-char hbeg)
+                         (list (buffer-substring-no-properties
+                                (pos-bol) hbeg)
+                               (line-end-position)
+                               (djot--fold-trim-end hbeg hend-raw)))))
+               (indent (nth 0 info))
+               (first-eol (nth 1 info))
+               (hend (nth 2 info)))
+          (unless (<= lower hbeg hend upper)
+            (user-error "Heading extends outside the restriction"))
+          (if (or (djot--fold-at-eol first-eol 'heading)
+                  (djot--outline-at-eol first-eol))
+              (djot-insert-heading-respect-content)
+            (let ((nl (djot--line-ending-at hbeg)))
+              (when (djot--fold-reveal-point hend)
+                (setq djot--fold-global-state nil))
+              (goto-char hend)
+              (insert nl nl indent (make-string level ?#) " ")))))))
    (t (user-error "Point is not on a Djot heading or list item"))))
 
 (defun djot--tab-key-filter (_cmd)
