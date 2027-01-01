@@ -652,11 +652,26 @@ Each parser table has its own map from normalized names to positions."
        tight-stack))
     (_ tight-stack)))
 
-(defconst djot--explicit-id-hint-re
-  (concat "{\\(?:[^}%\"]\\|%[^%}]*%"
-          "\\|\"\\(?:[^\"\\]\\|\\\\\\(?:.\\|\n\\)\\)*\"\\)*#"
-          "\\|#fn\\(?:ref\\)?[0-9]+")
-  "Regexp matching buffers that may carry `{...#id}' or `#fn' anchors.")
+(defun djot--attr-hint-at-p ()
+  "Return non-nil if text after `{' has an unquoted `#' before `}'.
+Skip double-quoted strings with `\\' escapes and `%...%' comments."
+  (let (result done)
+    (while (not done)
+      (skip-chars-forward "^}%\"#")
+      (pcase (char-after)
+        (?# (setq result t done t))
+        (?\"
+         (forward-char 1)
+         (while (progn (skip-chars-forward "^\"\\\\")
+                       (eq (char-after) ?\\))
+           (forward-char (min 2 (- (point-max) (point)))))
+         (if (eobp) (setq done t) (forward-char 1)))
+        (?%
+         (forward-char 1)
+         (skip-chars-forward "^%}")
+         (if (eq (char-after) ?%) (forward-char 1) (setq done t)))
+        (_ (setq done t))))
+    result))
 
 (defun djot--buffer-has-explicit-id-p ()
   "Return non-nil if widened buffer may carry `{...#id}' or `#fn' anchors."
@@ -665,8 +680,15 @@ Each parser table has its own map from normalized names to positions."
       (save-restriction
         (widen)
         (goto-char (point-min))
-        (let ((case-fold-search nil))
-          (not (null (re-search-forward djot--explicit-id-hint-re nil t))))))))
+        (let ((case-fold-search nil) found)
+          (while (and (not found)
+                      (re-search-forward "{\\|#fn\\(?:ref\\)?[0-9]" nil t))
+            (if (not (eq (char-before) ?{))
+                (setq found t)
+              (let ((resume (point)))
+                (setq found (djot--attr-hint-at-p))
+                (goto-char resume))))
+          found)))))
 
 (defun djot--wrap-anchor-observers
     (anchors on-block on-inline on-event unused-notes)

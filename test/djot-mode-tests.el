@@ -6912,4 +6912,23 @@
         (when (buffer-live-p peer-buf) (kill-buffer peer-buf)))
       (ignore-errors (delete-directory root t)))))
 
+(ert-deftest djot-mode-test-explicit-id-hint-long-unclosed-braces ()
+  "Avoid regexp stack overflow when scanning long `{...' runs for `#id'."
+  (let ((words (mapconcat #'identity (make-list 20000 "word word\n") "")))
+    (dolist (text (list (concat "{" (make-string 150000 ?a))
+                        (concat "{\"" (make-string 200000 ?a))
+                        (concat "{" words)
+                        "{title=\"#1\"}"
+                        "{% #id %}"))
+      (with-temp-buffer
+        (insert text)
+        (should-not (djot--buffer-has-explicit-id-p))))
+    (dolist (text (list (concat "{" (make-string 200000 ?a) " #x}")
+                        (concat "{" words "#x}")
+                        "{\"{#x}\"}"
+                        (concat "{\"" (make-string 200000 ?a) "\n#fn1")))
+      (with-temp-buffer
+        (insert text)
+        (should (djot--buffer-has-explicit-id-p))))))
+
 ;;; djot-mode-tests.el ends here
