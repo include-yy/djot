@@ -17,6 +17,8 @@
   - **纯重构**：`djot--parser-refill`、`djot--record-footnote-ref` 的参数按实际改为 `PSTATE`，删除仅测试依赖的双类型分派 `djot--parser-state`（3 处测试改用 `djot-parser--state`）；`djot--parse-blocks` 更名为 `djot--emit-remaining-blocks`，`djot--push-paragraph-slices` 更名为 `djot--emit-paragraph-ir`，同步 `reading-djot.md` 与 `spec/conformance.md`（`spec/links.py --refresh` 后逐条核对 39 处行号对应符号）。历史文档保留原名。
   - **验证**：`python -B test/ci.py` 全部通过（双轨 ERT 各 587/587）；`test/corpus/compare_rev.py HEAD` 11573 个输入的事件与 HTML 一致；`spec/snapshot.py`、`spec/links.py`、`test/check_docs.py`、`git diff --check` 通过。
   - **未验证范围**：本机 Emacs 为 32.0.50，Emacs 30.1 复核与远程 CI 留待 R3；`reading-djot.md` 其余已偏移的源码行号留待 R1；文件头版本与版权年份留待 R2。
+  - **外观整理（基于 `fdac3bc`）**：新增 `djot--start-with-attrs`，把 11 处“无属性共享常量开头、有属性新建开头”的重复写法收为一处，集中表达共享事件只读约定；`djot--block-starter-table` 三段 `while` 改为单循环，`djot--pair-close-paren` 中 `balance` 更名为 `saved-brackets`（同步 FV2-05 变异锚点）。`compare_rev.py HEAD` 11573 个输入一致；FV2-05 在 `.el`/`.elc` 下均 Killed；`ci.py --full` 通过。同构建 7 轮交替中位数（64 MiB GC 阈值）：`syntax.md` / 属性密集 / 纯文本为 `0.968x` / `0.985x` / `1.009x`，在噪声带内；当前 MPS 构建下 `gcs-done` 与分配计数不可作 GC 证据，标为不可测。
+  - **收尾判断**：长函数拆分与 `djot--normalize-ref`、括号配对、嵌套引用等本质复杂处收益低于风险（另受 38 处变异锚点约束），`djot.el` 按稳定维护边界封存，后续仅在规范变更、可复现缺陷或实测瓶颈时调整。
 - [ ] **R0.2　`djot-html.el`（HTML5 渲染与整页导出）**：通读渲染循环、选项合并、扩展回调隔离、预览回滚与原子写盘路径，核对文件头、注释、边界错误处理及多余中间层。
 - [ ] **R0.3　`djot-incremental.el`（增量缓存与源码索引）**：补齐版权头，通读区间索引、局部重解析、源码路径、标题缓存与快照生命周期，核对注释与失效边界；不无故改核心失效算法。
 - [ ] **R0.4　`djot-mode.el`（编辑主模式）**：此前尚未全文件细看，按模块分节逐段精读与整理（定制项与面、键位图、Font Lock / 代码块着色 / 标记隐藏 / 内联图片、导航与折叠、结构化编辑与表格/脚注、`xref` / Eldoc / CAPF / `djot-lint`），补齐版权头，清理重复/冗余辅助，复核撤销、选区、缩窄、只读保护及切换/关闭缓冲区时的资源释放。

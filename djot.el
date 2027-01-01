@@ -2166,12 +2166,8 @@ Return the new body column offset."
     (aset v ?| 'table)
     (aset v ?+ 'list)
     (aset v ?\( 'list)
-    (let ((c ?0))
-      (while (<= c ?9) (aset v c 'list) (setq c (1+ c))))
-    (let ((c ?a))
-      (while (<= c ?z) (aset v c 'list) (setq c (1+ c))))
-    (let ((c ?A))
-      (while (<= c ?Z) (aset v c 'list) (setq c (1+ c))))
+    (dolist (range '((?0 . ?9) (?a . ?z) (?A . ?Z)))
+      (cl-loop for c from (car range) to (cdr range) do (aset v c 'list)))
     v)
   "ASCII first-character dispatch table for Pass 1 block openers.")
 
@@ -2660,6 +2656,11 @@ Return (BLOCKS-VECTOR . CTX)."
   [nil (:level 1) (:level 2) (:level 3) (:level 4) (:level 5) (:level 6)]
   "Immutable heading property plists for levels 1..6.")
 
+(defsubst djot--start-with-attrs (opener attrs)
+  "Return the shared bare OPENER, or a fresh copy of it carrying ATTRS.
+OPENER is an immutable (start KIND nil PROPS) event."
+  (if attrs (list 'start (cadr opener) attrs (nth 3 opener)) opener))
+
 (defsubst djot--list-item-start-event (task tight)
   "Return immutable `(start list-item ...)' event for TASK and TIGHT."
   (if tight
@@ -2715,9 +2716,7 @@ Return (BLOCKS-VECTOR . CTX)."
                         src slices partial single-p)))
          (smap (and (djot--obs-inline-active-p (djot--ctx-observer ctx))
                     (djot--slice-map-create slices))))
-    (push (if attrs (list 'start 'paragraph attrs nil)
-            '(start paragraph nil nil))
-          events)
+    (push (djot--start-with-attrs '(start paragraph nil nil) attrs) events)
     (setq events (djot--push-inlines text ctx events (not partial)
                                      nil nil nil smap))
     (cons '(end paragraph) events)))
@@ -2812,10 +2811,9 @@ OBS and NEED-MAP control observer notifications."
              (ctext (or (djot--text-meta-text cmeta)
                         (djot--paragraph-slices-text src cslices partial nil)))
              (cmap (and need-map (djot--slice-map-create cslices))))
-        (let ((cattrs (djot--ir-attrs cap)))
-          (push (if cattrs (list 'start 'caption cattrs nil)
-                  '(start caption nil nil))
-                events))
+        (push (djot--start-with-attrs '(start caption nil nil)
+                                      (djot--ir-attrs cap))
+              events)
         (setq events (djot--push-inlines ctext ctx events (not partial)
                                          nil nil nil cmap))
         (push '(end caption) events)))
@@ -2867,8 +2865,7 @@ CTX, OBS, IN-FN and NEED-MAP carry inline parsing and observer state."
                 rows))))
     (setq rows (nreverse rows))
     (djot--obs-block obs 'table (djot--ir-beg ir) (djot--ir-end ir))
-    (push (if attrs (list 'start 'table attrs nil) '(start table nil nil))
-          events)
+    (push (djot--start-with-attrs '(start table nil nil) attrs) events)
     (when cap
       (setq events (djot--emit-table-caption
                     src cap ctx events obs need-map)))
@@ -2928,20 +2925,18 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
            (when block-fn
              (funcall block-fn 'div (djot--ir-beg ir) (djot--ir-end ir)
                       (djot--ir-body-beg ir) (djot--ir-close-beg ir)))
-           (let ((attrs (djot--ir-attrs ir)))
-             (push (if attrs (list 'start 'div attrs nil) '(start div nil nil))
-                   events)))
+           (push (djot--start-with-attrs '(start div nil nil)
+                                         (djot--ir-attrs ir))
+                 events))
           ('close-div
            (push '(end div) events))
           ('open-blockquote
            (when block-fn
              (funcall block-fn 'blockquote (djot--ir-beg ir) (djot--ir-end ir)
                       (djot--ir-body-beg ir) nil))
-           (let ((attrs (djot--ir-attrs ir)))
-             (push (if attrs
-                       (list 'start 'blockquote attrs nil)
-                     '(start blockquote nil nil))
-                   events)))
+           (push (djot--start-with-attrs '(start blockquote nil nil)
+                                         (djot--ir-attrs ir))
+                 events))
           ('close-blockquote
            (push '(end blockquote) events))
           ('open-list
@@ -3064,8 +3059,7 @@ Optional IN-FN and SMAP notify the inline observer."
           (push (list 'raw-inline name raw) events)
           (setq next format-end))
       (let ((group (djot--inline-attrs str next limit pairs)))
-        (push (if (car group) (list 'start 'code (car group) nil)
-                '(start code nil nil))
+        (push (djot--start-with-attrs '(start code nil nil) (car group))
               events)
         (push (list 'str raw) events)
         (push '(end code) events)
@@ -3080,7 +3074,7 @@ DISPLAY selects display math.  Attach ATTRS to its opener."
   (let ((opener (if display
                     '(start display-math nil nil)
                   '(start inline-math nil nil))))
-    (push (if attrs (list 'start (cadr opener) attrs nil) opener) events)
+    (push (djot--start-with-attrs opener attrs) events)
     (push (list 'str text) events)
     (cons (if display '(end display-math) '(end inline-math)) events)))
 
@@ -3515,9 +3509,9 @@ extra pass.  Deeper chains share a single normalized string."
      ((or labels (and (> depth 1) needed))
       ;; Keep the tag and its attribute alist available to the inline
       ;; reader.  Fill the final metadata before returning the events.
-      (setcar cell (cond (attrs (list 'start (cadar events) attrs nil))
-                         (image '(start image nil nil))
-                         (t '(start link nil nil))))
+      (setcar cell (djot--start-with-attrs
+                    (if image '(start image nil nil) '(start link nil nil))
+                    attrs))
       (push (djot--make-label-span events cell) labels)
       (if (> depth 0) labels
         (djot--resolve-labels links labels)
@@ -3664,7 +3658,7 @@ Keep any unclosed prefix on OPEN for later, staggered closers."
      ((aref heads (djot--paren-slot))
       (pop (aref heads (djot--paren-slot))))
      ((eq (djot--pending-opener pending) (aref heads (djot--bracket-slot)))
-      (pcase-let ((`[,open ,close ,balance] pending))
+      (pcase-let ((`[,open ,close ,saved-brackets] pending))
         (let* ((pairs (djot--pidx-pairs st))
                (url (djot--scan-destination str (+ close 2) i pairs)))
           (when url
@@ -3672,7 +3666,7 @@ Keep any unclosed prefix on OPEN for later, staggered closers."
             (puthash (1+ close) (cons url after) pairs)
             (setf (djot--pidx-stack st)
                   (djot--pop-through heads (djot--pidx-stack st) open)
-                  (djot--pidx-brackets st) balance)))
+                  (djot--pidx-brackets st) saved-brackets)))
         (setf (djot--pidx-pending st) nil))))))
 
 (defun djot--pair-close-bracket (st str i end next after)
@@ -3985,9 +3979,7 @@ Optional IN-FN and SMAP notify the inline observer."
       (let* ((after (1+ inner))
              (group (djot--inline-attrs str after close pairs))
              (gap (or (cdr group) after)))
-        (push (if (car group) (list 'start (cadr opener) (car group) nil)
-                opener)
-              events)
+        (push (djot--start-with-attrs opener (car group)) events)
         (djot--obs-inline in-fn smap (cadr opener)
                           str start gap (1+ start) inner)
         (push (and (< gap close) (cons gap close)) gaps)
@@ -4032,9 +4024,7 @@ RUN-START, CHUNKS, and EVENTS carry scanner state."
              (closer (cadr pair))
              (in-fn (djot--istate-in-fn st))
              (smap (djot--istate-smap st)))
-        (push (if (car group) (list 'start (cadr opener) (car group) nil)
-                opener)
-              events)
+        (push (djot--start-with-attrs opener (car group)) events)
         (djot--obs-inline in-fn smap (cadr opener) str i resume next close)
         (cond
          (plain
@@ -4182,7 +4172,7 @@ NESTED, LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry scanner state."
              (attrs (car attr-res))
              (resume (or (cdr attr-res) next))
              (opener (car pair)))
-        (push (if attrs (list 'start (cadr opener) attrs nil) opener) events)
+        (push (djot--start-with-attrs opener attrs) events)
         (djot--obs-inline in-fn smap (cadr opener) str i resume
                           (+ i 2) braced-close)
         (djot--inline-set-child st (+ i 2) braced-close (cadr pair) resume)))

@@ -431,10 +431,10 @@ MUTATIONS: tuple[Mutation, ...] = (
         before=(
             "            (setf (djot--pidx-stack st)\n"
             "                  (djot--pop-through heads (djot--pidx-stack st) open)\n"
-            "                  (djot--pidx-brackets st) balance)))"
+            "                  (djot--pidx-brackets st) saved-brackets)))"
         ),
         after=(
-            "            (ignore balance)\n"
+            "            (ignore saved-brackets)\n"
             "            (setf (djot--pidx-stack st)\n"
             "                  (djot--pop-through heads (djot--pidx-stack st) open))))"
         ),
