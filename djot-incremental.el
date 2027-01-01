@@ -21,6 +21,8 @@
 (require 'subr-x)
 (require 'djot)
 
+;;;; Data structures and buffer cache
+
 ;; Shared [beg end shift] prefix for deferred-offset range and block indexes.
 
 (cl-defstruct (djot--node (:type vector) (:constructor nil) (:copier nil))
@@ -255,7 +257,7 @@ depth depends on the logarithm of the block count, not document nesting."
       (djot--edit-expand-offsets index offsets lo mid offset)
       (djot--edit-expand-offsets index offsets (1+ mid) hi (+ offset shift)))))
 
-;;;; Building the editing indexes
+;;;; Index build: Top-level block rules
 
 (defsubst djot--code-raw-p (info)
   "Return non-nil when code fence INFO designates a raw block."
@@ -413,6 +415,8 @@ range, if any.  CTX resolves heading plain text for unique auto-IDs."
     ('orphan-caption 'caption)
     ('orphan-attr (djot--ir-meta ir))
     (k k)))
+
+;;;; Index build: Container subblock partitioning
 
 (defun djot--edit-paragraph-end (anchor)
   "Return the closing cell of a direct plain paragraph after ANCHOR."
@@ -710,6 +714,8 @@ Uses EV and BLK.  Return `(PARTS . ITEMS)' or nil."
                           '(bullet ordered task)))))
       (djot--edit-container ir-blocks cursor next ev blk)))))
 
+;;;; Index build: Single-pass rebuild and damage diff
+
 (defun djot--edit-drain-tail (pstate has-notes)
   "Drain closing section and footnote tail events from PSTATE.
 When HAS-NOTES is non-nil, record newly referenced footnotes."
@@ -824,7 +830,7 @@ keeping nested source positions lazy."
              :chunks (vconcat (nreverse chunks-rev)) :tail tail
              :damage damage :refs (and (string-search "][" src) t))))))
 
-;;;; Change hooks, local validation and damage tracking
+;;;; Change hooks and deferred damage tracking
 
 (defun djot--edit-stable-word-p (beg)
   "At the first token, check that BEG cannot change a block marker."
@@ -1083,6 +1089,8 @@ edges before choosing between a single slot and a cross-range edit."
           (djot--edit-after-invalidate
            cache beg end old-length delta tick (and reuse (not slot))
            (and pending (not matched)))))))))
+
+;;;; Provisional repaint checks
 
 (defun djot--edit-code-fence-compatible-p (old new)
   "Return non-nil when NEW fence matches OLD delimiter, indent and kind."
@@ -1607,7 +1615,7 @@ auto-ID swap when ALLOW-SWAP permits a heading rename."
                            (djot--edit-note-order (car pair))))
       pair)))
 
-;;;; Splitting, joining and refreshing dirty ranges
+;;;; Splitting and joining prose ranges
 
 (defun djot--edit-resize (index slot count entries delta
                                 &optional paths chunk-delta hmeta)
@@ -1935,6 +1943,8 @@ An edit starting on a separator needs the paragraph to its left too."
           (djot--edit-remove-prose cache slot last delta)
         (djot--edit-prepare-prose cache slot last delta)))))
 
+;;;; Refreshing and publishing dirty ranges
+
 (defun djot--edit-trim-tail (cache range beg end)
   "Exclude trailing LFs from dirty paragraph RANGE at BEG..END in CACHE.
 The block owns the first LF.  Both indexes already account for the
@@ -2035,6 +2045,8 @@ Return nil on failure, leaving event chunks and dirty queue intact."
       (djot--edit-publish-ranges
        cache replacements id-change heading-hit prepared)
       t)))
+
+;;;; Peer-buffer cache sync and refresh entry
 
 (defun djot--edit-clone-nodes (old-vec)
   "Return a 0-shift copy of node vector OLD-VEC."
