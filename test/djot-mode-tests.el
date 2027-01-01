@@ -6456,4 +6456,281 @@
         (advice-remove 'djot--block-parse on-blk)
         (advice-remove 'djot--source-index on-sid)))))
 
+(ert-deftest djot-mode-test-explicit-non-heading-anchors ()
+  "Non-heading `{#id}' anchors resolve consistently with `djot-lint'."
+  (let ((dir (make-temp-file "djot-anchor-xref-" t)))
+    (unwind-protect
+        (let ((main (expand-file-name "main.dj" dir))
+              (other (expand-file-name "other.dj" dir)))
+          (with-temp-file other
+            (insert "Intro\n\n{#remote-box}\n::: note\nRemote body\n:::\n"))
+          (with-temp-buffer
+            (setq buffer-file-name main
+                  default-directory (file-name-as-directory dir))
+            (insert "{#warn-box}\n::: warning\nAlert\n:::\n\n"
+                    "Math $$`x=1`{#eq-1} and [span]{#s1} and word{#w1} "
+                    "and <https://example.org>{#auto-1}.\n\n"
+                    "{#tbl-1}\n| a |\n|---|\n| 1 |\n{#cap-1}\n^ Table cap\n\n"
+                    "{#hr-1}\n---\n\n"
+                    "Note ref[^pub].\n\n"
+                    "[^pub]: Published{#in-pub}\n\n"
+                    "[^unused]: Hidden{#unused-omit}\n\n"
+                    "- {#tight-omit}\n  tight item\n\n"
+                    "![[alt]{#alt-omit}](pic.png){#img-1}\n\n"
+                    "{#orphan-cap}\n^ Not a table\n\n"
+                    "Links: [w](#warn-box) [e](#eq-1) [s](#s1) [wd](#w1) "
+                    "[au](#auto-1) [tb](#tbl-1) [cp](#cap-1) [hr](#hr-1) "
+                    "[f1](#fn1) [fr](#fnref1) [ip](#in-pub) [im](#img-1) "
+                    "[rem](other.dj#remote-box)\n"
+                    "Bad: [b1](#tight-omit) [b2](#alt-omit) "
+                    "[b3](#unused-omit) [b4](#orphan-cap)\n")
+            (djot-mode)
+            ;; Lint accepts all valid anchors and flags the 4 excluded IDs.
+            (let ((msgs (mapcar #'cl-third (djot--lint-collect))))
+              (dolist (bad '("#tight-omit" "#alt-omit"
+                             "#unused-omit" "#orphan-cap"))
+                (should (cl-some (lambda (m) (string-search bad m)) msgs)))
+              (dolist (ok '("#warn-box" "#eq-1" "#s1" "#w1" "#auto-1"
+                            "#tbl-1" "#cap-1" "#hr-1" "#fn1" "#fnref1"
+                            "#in-pub" "#img-1"))
+                (should-not (cl-some (lambda (m) (string-search ok m)) msgs))))
+            ;; CAPF `[#` and `C-c C-l` candidates include valid IDs only.
+            (let ((url-cands (djot--link-url-candidates)))
+              (dolist (ok '("#warn-box" "#eq-1" "#s1" "#w1" "#auto-1"
+                            "#tbl-1" "#cap-1" "#hr-1" "#fn1" "#fnref1"
+                            "#in-pub" "#img-1"))
+                (should (member ok url-cands)))
+              (dolist (bad '("#tight-omit" "#alt-omit"
+                             "#unused-omit" "#orphan-cap"))
+                (should-not (member bad url-cands))))
+            (save-excursion
+              (goto-char (point-max))
+              (insert "[go](#")
+              (let* ((capf (djot--completion-at-point))
+                     (cands (nth 2 capf)))
+                (should (member "warn-box" cands))
+                (should (member "eq-1" cands))
+                (should-not (member "tight-omit" cands))
+                (should-not (member "alt-omit" cands)))
+              (delete-region (line-beginning-position) (point)))
+            ;; Follow-link and Eldoc resolve valid non-heading anchors.
+            (dolist (spec '(("[w](#warn-box)" . "::: warning")
+                            ("[e](#eq-1)" . "$$`x=1`{#eq-1}")
+                            ("[s](#s1)" . "[span]{#s1}")
+                            ("[wd](#w1)" . "word{#w1}")
+                            ("[au](#auto-1)" . "<https://example.org>")
+                            ("[tb](#tbl-1)" . "| a |")
+                            ("[cp](#cap-1)" . "^ Table cap")
+                            ("[hr](#hr-1)" . "---")
+                            ("[f1](#fn1)" . "[^pub]:")
+                            ("[fr](#fnref1)" . "[^pub].")
+                            ("[ip](#in-pub)" . "Published{#in-pub}")
+                            ("[im](#img-1)" . "![[alt]{#alt-omit}]")))
+              (goto-char (point-min))
+              (search-forward (car spec))
+              (goto-char (1+ (match-beginning 0)))
+              (let ((hint (djot--eldoc-function)))
+                (should (stringp hint))
+                (should-not (string-prefix-p "Unknown anchor" hint)))
+              (djot-follow-link)
+              (should (looking-at-p (regexp-quote (cdr spec)))))
+            ;; Excluded anchors fail follow-link and report Unknown anchor.
+            (dolist (bad '("[b1](#tight-omit)" "[b2](#alt-omit)"
+                           "[b3](#unused-omit)" "[b4](#orphan-cap)"))
+              (goto-char (point-min))
+              (search-forward bad)
+              (goto-char (1+ (match-beginning 0)))
+              (should (string-prefix-p "Unknown anchor:"
+                                       (djot--eldoc-function)))
+              (should-error (djot-follow-link) :type 'user-error))
+            ;; Xref works directly on `{#warn-box}`, `::: warning` and math.
+            (dolist (spot '(("{#warn-box}" . "#warn-box")
+                            ("::: warning" . "#warn-box")
+                            ("$$`x=1`{#eq-1}" . "#eq-1")))
+              (goto-char (point-min))
+              (search-forward (car spot))
+              (goto-char (1+ (match-beginning 0)))
+              (let* ((id (xref-backend-identifier-at-point 'djot))
+                     (refs (xref-backend-references 'djot id)))
+                (should (equal (substring-no-properties id) (cdr spot)))
+                (should (= (length refs) 1))))
+            ;; Cross-file `other.dj#remote-box` jumps to `::: note`.
+            (goto-char (point-min))
+            (search-forward "[rem](other.dj#remote-box)")
+            (goto-char (1+ (match-beginning 0)))
+            (let ((defs (xref-backend-definitions
+                         'djot (xref-backend-identifier-at-point 'djot))))
+              (should (= (length defs) 1)))
+            (save-window-excursion
+              (djot-follow-link)
+              (unwind-protect
+                  (progn
+                    (should (equal (expand-file-name buffer-file-name)
+                                   (expand-file-name other)))
+                    (should (looking-at-p "::: note")))
+                (kill-buffer (current-buffer))))
+            ;; Local edit renaming `{#eq-1}` -> `{#eq-2}` invalidates anchors.
+            (goto-char (point-min))
+            (search-forward "{#eq-1}")
+            (replace-match "{#eq-2}" t t)
+            (goto-char (point-min))
+            (search-forward "[e](#eq-1)")
+            (goto-char (1+ (match-beginning 0)))
+            (should (string-prefix-p "Unknown anchor:" (djot--eldoc-function)))
+            (should (member "#eq-2" (djot--link-url-candidates)))
+            (should-not (member "#eq-1" (djot--link-url-candidates)))))
+      (ignore-errors (delete-directory dir t)))))
+
+(ert-deftest djot-mode-test-attributed-blocks-and-escaped-footnotes ()
+  "Attributed definitions/blocks and escaped `\\]' footnotes stay aligned."
+  ;; 1. Leading attributes (including multiline) on link/footnote defs & quotes.
+  (with-temp-buffer
+    (insert "Use [guide][] and [^1] and [^a\\]b].\n\n"
+            "{k=\"a\n [fake]: b\"}\n[guide]: https://example.org/guide\n\n"
+            "{.note}\n[^1]: Attributed footnote\n\n"
+            "[^a\\]b]: Escaped bracket body\n\n"
+            "{.callout}\n> quote one\n> quote two\n")
+    (djot-mode)
+    ;; Xref identifier at point on attributed `[guide]:` and `[^1]:`.
+    (goto-char (point-min))
+    (search-forward "[guide]:")
+    (goto-char (match-beginning 0))
+    (let ((id (xref-backend-identifier-at-point 'djot)))
+      (should (equal (substring-no-properties id) "guide"))
+      (should (= (length (xref-backend-references 'djot id)) 1)))
+    (goto-char (point-min))
+    (search-forward "[^1]:")
+    (goto-char (match-beginning 0))
+    (let ((id (xref-backend-identifier-at-point 'djot)))
+      (should (equal (substring-no-properties id) "[^1]"))
+      (should (= (length (xref-backend-references 'djot id)) 1)))
+    ;; `C-c C-c` and `C-c C-x f` on attributed `[^1]:` jump back to `[^1]`.
+    (should (equal (djot--footnote-context-at-point) '(def . "1")))
+    (djot-ctrl-c-ctrl-c)
+    (should (looking-at-p "\\[\\^1\\]"))
+    (djot-footnote-action)
+    (should (looking-at-p "\\[\\^1\\]:"))
+    (djot-footnote-action)
+    (should (looking-at-p "\\[\\^1\\]"))
+    ;; Escaped `\]` footnote label in Eldoc and bidirectional jump.
+    (goto-char (point-min))
+    (search-forward "[^a\\]b].")
+    (goto-char (1+ (match-beginning 0)))
+    (should (equal (djot--eldoc-function)
+                   "[^a\\]b]: Escaped bracket body"))
+    (djot-ctrl-c-ctrl-c)
+    (should (looking-at-p "\\[\\^a\\\\\\]b\\]:"))
+    (should (equal (djot--footnote-context-at-point) '(def . "a\\]b")))
+    (djot-ctrl-c-ctrl-c)
+    (should (looking-at-p "\\[\\^a\\\\\\]b\\]"))
+    ;; `TAB` (`djot-cycle`) folds attributed blockquote on `> quote one`.
+    (goto-char (point-min))
+    (search-forward "> quote one")
+    (goto-char (match-beginning 0))
+    (let ((inhibit-message t)
+          (first-eol (line-end-position)))
+      (djot-cycle)
+      (let ((ovs (djot--fold-overlays-in (point-min) (point-max) 'block)))
+        (should (= (length ovs) 1))
+        (should (= (overlay-start (car ovs)) first-eol)))))
+  ;; 2. Heading-less `S-TAB` keeps opener visible after multiline block attrs.
+  (with-temp-buffer
+    (insert "{k=\"a\n b\"}\n::: note\nBody line\n:::\n")
+    (djot-mode)
+    (let ((inhibit-message t)
+          (opener-eol (save-excursion
+                        (goto-char (point-min))
+                        (search-forward "::: note")
+                        (line-end-position))))
+      (djot-global-cycle)
+      (let ((ovs (djot--fold-overlays-in (point-min) (point-max) 'block)))
+        (should (= (length ovs) 1))
+        (should (= (overlay-start (car ovs)) opener-eol))))))
+
+(ert-deftest djot-mode-test-link-edit-at-point-hooks-and-memos ()
+  "Edit/unwrap link at point, preserve hook match-data, and memoize tables."
+  ;; 1. `djot-insert-link` edits or unwraps bracketed links at point.
+  (with-temp-buffer
+    (insert "Read [click](https://old.org){.btn} and <https://auto.org>.")
+    (djot-mode)
+    (buffer-enable-undo)
+    (undo-boundary)
+    (goto-char (point-min))
+    (search-forward "cl")
+    (djot-insert-link "https://new.org")
+    (should (equal
+             (buffer-string)
+             "Read [click](https://new.org){.btn} and <https://auto.org>."))
+    (should (looking-at-p "ick\\]"))
+    (undo-boundary)
+    (undo 1)
+    (should (equal
+             (buffer-string)
+             "Read [click](https://old.org){.btn} and <https://auto.org>."))
+    ;; Empty input unwraps interactively even with an HTTP URL in `kill-ring'.
+    (goto-char (point-min))
+    (search-forward "cl")
+    (let ((kill-ring '("https://clipboard.org"))
+          (text-prompts 0))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt _coll &optional _pred _req _init _hist def)
+                   (or (if (listp def) (car def) def) "")))
+                ((symbol-function 'read-string)
+                 (lambda (&rest _)
+                   (setq text-prompts (1+ text-prompts))
+                   "unexpected")))
+        (call-interactively #'djot-insert-link)
+        (should (= text-prompts 0))))
+    (should (equal (buffer-string) "Read click and <https://auto.org>."))
+    (should (looking-at-p "ick "))
+    ;; Autolinks are not treated as bracketed links; 2-arg call still inserts.
+    (search-forward "auto.org")
+    (djot-insert-link "https://ins.org" "")
+    (should (string-search "[](https://ins.org)" (buffer-string))))
+  ;; 2. Image change hook and heading path preserve caller `match-data'.
+  (with-temp-buffer
+    (insert "# Intro  \n\nBody\n")
+    (djot-mode)
+    (unwind-protect
+        (let ((sample "item-42"))
+          (setq djot--inline-images-active t)
+          (add-hook 'after-change-functions #'djot--image-after-change nil t)
+          (goto-char (point-max))
+          (should (string-match "\\([a-z]+\\)-\\([0-9]+\\)" sample))
+          (let ((saved (match-data)))
+            (insert "[img]: pic.png\n")
+            (should (equal (djot--current-heading-path) "Intro"))
+            (should (equal (match-data) saved))
+            (should (equal (match-string 1 sample) "item"))
+            (should (equal (match-string 2 sample) "42"))))
+      (djot--mode-cleanup)))
+  ;; 3. Single-slot table memo and single ordered-list scan in `C-c C-c`.
+  (with-temp-buffer
+    (insert "| a | b |\n|---|---|\n| 1 | 22 |\n\n1. one\n9. two\n")
+    (djot-mode)
+    (let ((trows 0)
+          (oinfos 0))
+      (let ((on-rows (lambda (&rest _) (setq trows (1+ trows))))
+            (on-ord (lambda (&rest _) (setq oinfos (1+ oinfos)))))
+        (advice-add 'djot--table-rows :before on-rows)
+        (advice-add 'djot--ordered-list-info :before on-ord)
+        (unwind-protect
+            (progn
+              (goto-char (point-min))
+              (search-forward "1")
+              (should (eq (djot--tab-key-filter nil) #'djot-table-next-cell))
+              (should (djot--table-context t))
+              (should (djot--table-context nil))
+              (should (= trows 1))
+              (let ((inhibit-message t))
+                (djot-ctrl-c-ctrl-c))
+              (should (= trows 1))
+              (goto-char (point-min))
+              (search-forward "9. two")
+              (djot-ctrl-c-ctrl-c)
+              (should (= oinfos 1))
+              (should (string-search "1. one\n2. two\n" (buffer-string))))
+          (advice-remove 'djot--table-rows on-rows)
+          (advice-remove 'djot--ordered-list-info on-ord))))))
+
 ;;; djot-mode-tests.el ends here
