@@ -7922,4 +7922,213 @@
       (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base))))
 
+(ert-deftest djot-mode-test-ra3-outline-folding-and-subtree-edges ()
+  "Verify RA.3 Imenu, Outline, folding coexistence, and heading edit edges."
+  ;; 1. Imenu: non-numeric `imenu-max-item-length', auto-rescan marker
+  ;; detachment, indirect buffer owned markers, and fold reveal on jump.
+  (with-temp-buffer
+    (insert "# Root\n\n## Child\n\nBody.\n\n# Peer\n")
+    (djot-mode)
+    (dolist (lim '(t Unlimited 0))
+      (let ((imenu-max-item-length lim)
+            (imenu-use-markers nil))
+        (should (equal (mapcar #'car (djot--imenu-index)) '("Root" "Peer")))))
+    (imenu "Peer")
+    (let ((old-m (cdr (assoc "Peer" imenu--index-alist))))
+      (should (markerp old-m))
+      (should (marker-buffer old-m))
+      ;; Auto-rescan detaches the previous Imenu markers before rebuilding.
+      (imenu "Peer")
+      (should-not (marker-buffer old-m)))
+    ;; Jumping via `imenu' into a folded section reveals it.
+    (goto-char 1)
+    (djot-cycle)
+    (should (djot-mode-test--hidden-p "## Child"))
+    (let ((sub (cdr (assoc "Root" (imenu--make-index-alist)))))
+      (imenu (assoc "Child" sub)))
+    (should (looking-at-p "## Child"))
+    (should-not (invisible-p (point)))
+    ;; An indirect buffer with `CLONE=t' detaches its own Imenu markers on
+    ;; mode exit without disturbing the base buffer's Imenu markers.
+    (imenu "Peer")
+    (let* ((base (current-buffer))
+           (base-m (cdr (assoc "Peer" imenu--index-alist)))
+           (ind (make-indirect-buffer base "*djot-ra3-imenu-ind*" t)))
+      (unwind-protect
+          (with-current-buffer ind
+            (imenu "Peer")
+            (let ((ind-m (cdr (assoc "Peer" imenu--index-alist))))
+              (should (eq (marker-buffer ind-m) ind))
+              (should (eq (marker-buffer base-m) base))
+              (fundamental-mode)
+              (should-not (marker-buffer ind-m))
+              (should (eq (marker-buffer base-m) base))))
+        (when (buffer-live-p ind) (kill-buffer ind)))))
+  ;; 2. Breadcrumbs at indented heading BOL / leading attrs & Outline narrowing.
+  (with-temp-buffer
+    (insert "~~~\n# fake\n~~~\n\n# Intro\n\n{#s}\n  ## Setup\n\nBody.\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "{#s}")
+    (beginning-of-line)
+    (should (equal (djot--current-heading-path) "Intro > Setup"))
+    (djot-next-visible-heading 1)
+    (should (looking-at-p "  ## Setup"))
+    (should (equal (djot--current-heading-path) "Intro > Setup"))
+    ;; Narrowed right to the first `#' of an indented heading stays searchable
+    ;; in Outline, while cutting `##' in half excludes the partial marker.
+    (let ((hbeg (+ (point) 2)))
+      (save-restriction
+        (narrow-to-region hbeg (point-max))
+        (goto-char (point-min))
+        (should (outline-on-heading-p))
+        (goto-char (point-max))
+        (outline-previous-heading)
+        (should (= (point) hbeg)))
+      (save-restriction
+        (narrow-to-region (1+ hbeg) (point-max))
+        (goto-char (point-min))
+        (should-not (outline-on-heading-p))
+        (should-not (djot--current-heading-path)))
+      (save-restriction
+        (narrow-to-region 1 (1+ hbeg))
+        (goto-char hbeg)
+        (should (equal (djot--current-heading-path) "Intro"))))
+    ;; Narrowed inside a code block with incremental mode off stays nil.
+    (djot-incremental-mode -1)
+    (save-restriction
+      (goto-char 1)
+      (search-forward "# fake")
+      (narrow-to-region (line-beginning-position) (line-end-position))
+      (goto-char (point-min))
+      (should-not (djot--current-heading-path))))
+  ;; 3. `outline-minor-mode' + `djot-fold' coexistence, CRLF empty openers,
+  ;; and global OVERVIEW/CONTENTS on skipped-level root headings.
+  (with-temp-buffer
+    (insert "# Top\n\nIntro.\n\n## Sub\n\nSub body.\n\n# Next\n\nTail.\n")
+    (djot-mode)
+    (outline-minor-mode 1)
+    (goto-char 1)
+    (outline-hide-subtree)
+    (should (invisible-p (save-excursion (goto-char 1)
+                                         (search-forward "## Sub")
+                                         (match-beginning 0))))
+    ;; TAB on an `outline'-folded heading advances to CHILDREN -> SUBTREE.
+    (djot-cycle)
+    (should-not (invisible-p (save-excursion (goto-char 1)
+                                             (search-forward "## Sub")
+                                             (match-beginning 0))))
+    (should (djot-mode-test--hidden-p "Sub body."))
+    (djot-cycle)
+    (should-not (invisible-p (save-excursion (goto-char 1)
+                                             (search-forward "Sub body.")
+                                             (match-beginning 0))))
+    ;; `djot-goto' and `djot-fold-show-all' reveal `outline' folds too.
+    (goto-char 1)
+    (outline-hide-subtree)
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_p _c &rest _) "## Top > Sub")))
+      (djot-goto)
+      (should-not (invisible-p (point))))
+    (goto-char 1)
+    (outline-hide-subtree)
+    (djot-fold-show-all)
+    (should-not (invisible-p (save-excursion (goto-char 1)
+                                             (search-forward "## Sub")
+                                             (match-beginning 0)))))
+  (dolist (doc '("#\r\n\r\nBody\r\n"
+                 ">\r\n> second\r\n"
+                 "-\r\n  second\r\n"
+                 ":\r\n  second\r\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char 1)
+      (should (eq (key-binding (kbd "TAB")) #'djot-cycle))))
+  (with-temp-buffer
+    (insert "## Preface\n\nPre body.\n\n# Chapter\n")
+    (djot-mode)
+    (djot-global-cycle)
+    (should (djot-mode-test--hidden-p "Pre body."))
+    ;; Both headings are roots, so second S-TAB goes straight to SHOW ALL.
+    (djot-global-cycle)
+    (should-not (djot-mode-test--hidden-p "Pre body.")))
+  (with-temp-buffer
+    (insert "# One\n## Sub\n")
+    (djot-mode)
+    (djot-global-cycle)
+    (should (djot-mode-test--hidden-p "## Sub"))
+    (djot-global-cycle)
+    (should-not (djot-mode-test--hidden-p "## Sub"))
+    (should (eq djot--fold-global-state 'all)))
+  (with-temp-buffer
+    (insert "{#code}\n```elisp\n(+ 1 2)\n```\n")
+    (djot-mode)
+    (goto-char 1)
+    (forward-line 1)
+    (save-restriction
+      (narrow-to-region (point) (point-max))
+      (djot-global-cycle)
+      (should (djot-mode-test--hidden-p "(+ 1 2)"))))
+  ;; 4. `djot-goto' collision, CRLF subtree move point clamp, C-RET & M-RET.
+  (with-temp-buffer
+    (insert "# Same\n\n# Same (2)\n\n# Same\n")
+    (djot-mode)
+    (should (equal (djot--goto-candidates)
+                   '(("# Same" . 1)
+                     ("# Same (2)" . 9)
+                     ("# Same (3)" . 21)))))
+  (with-temp-buffer
+    (insert "# A\r\n\r\n# B\n\n# C\n")
+    (djot-mode)
+    (goto-char 1)
+    (end-of-line)
+    (djot-move-subtree-down)
+    (should (equal (buffer-substring-no-properties
+                    (line-beginning-position) (line-end-position))
+                   "# A")))
+  (with-temp-buffer
+    (insert "\n\n# First\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-insert-heading-respect-content)
+    (should (equal (buffer-string) "# \n\n# First\n")))
+  (with-temp-buffer
+    (insert "   ")
+    (djot-mode)
+    (goto-char 1)
+    (djot-insert-heading-respect-content)
+    (should (string-prefix-p "# " (buffer-string))))
+  (with-temp-buffer
+    (insert "## Part 1\n## Part 2\n\nBody.\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-meta-return)
+    (insert "Next")
+    (should (equal (buffer-string)
+                   "## Part 1\n## Part 2\n\n## Next\n\nBody.\n")))
+  ;; 5. Demoting from `{.cls}' or with a leading separator insert reveals folds.
+  (with-temp-buffer
+    (insert "{.cls}\n# Title\n\n## Child\n\nBody.\n")
+    (djot-mode)
+    (outline-minor-mode 1)
+    (goto-char 1)
+    (search-forward "# Title")
+    (outline-hide-subtree)
+    (goto-char 3)
+    (call-interactively (key-binding (kbd "M-<right>")))
+    (should-not (invisible-p (save-excursion (goto-char 1)
+                                             (search-forward "## Child")
+                                             (match-beginning 0)))))
+  (with-temp-buffer
+    (insert "### Prev\n## Cur\n\n### Child\n\nBody.\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "## Cur")
+    (djot-cycle)
+    (djot-demote-heading)
+    (should-not (invisible-p (save-excursion (goto-char 1)
+                                             (search-forward "### Child")
+                                             (match-beginning 0))))))
+
 ;;; djot-mode-tests.el ends here
