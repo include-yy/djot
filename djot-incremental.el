@@ -2169,18 +2169,20 @@ Return nil on failure, leaving event chunks and dirty queue intact."
 (defun djot--edit-refresh (&optional path-pos)
   "Refresh dirty ranges, optionally for a path query at PATH-POS.
 Rebuild when a dependency or boundary changed."
-  (let ((cache (djot--edit-live-cache)))
-    (cond
-     ((not cache)
-      (or (djot--edit-sync-peer) (djot--edit-rebuild)))
-     ((not (eq (djot--cache-tick cache) (buffer-chars-modified-tick)))
-      ;; A cross-range replacement still refers to the pre-edit indexes.
-      (if (djot--cache-span cache)
-          (djot--edit-commit-prose cache (djot--edit-try-span cache))
-        (or (djot--edit-sync-peer) (djot--edit-rebuild))))
-     ((djot--cache-dirty cache)
-      (unless (djot--edit-refresh-ranges cache path-pos)
-        (djot--edit-commit-prose cache (djot--edit-try-repartition cache)))))))
+  (save-match-data
+    (let ((cache (djot--edit-live-cache)))
+      (cond
+       ((not cache)
+        (or (djot--edit-sync-peer) (djot--edit-rebuild)))
+       ((not (eq (djot--cache-tick cache) (buffer-chars-modified-tick)))
+        ;; A cross-range replacement still refers to the pre-edit indexes.
+        (if (djot--cache-span cache)
+            (djot--edit-commit-prose cache (djot--edit-try-span cache))
+          (or (djot--edit-sync-peer) (djot--edit-rebuild))))
+       ((djot--cache-dirty cache)
+        (unless (djot--edit-refresh-ranges cache path-pos)
+          (djot--edit-commit-prose
+           cache (djot--edit-try-repartition cache))))))))
 
 ;;;; Point queries and range traversal
 

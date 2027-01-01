@@ -8728,4 +8728,344 @@
         (dolist (b (list src rep rep2))
           (when (buffer-live-p b) (kill-buffer b)))))))
 
+(ert-deftest djot-mode-test-ra4-audit-fixes ()
+  "Verify all confirmed RA.4 audit fixes across links, xref, eldoc, CAPF, lint."
+  ;; M17: whole-multiline-comment parity in mode autolink resolution & lint.
+  (with-temp-buffer
+    (insert "{% a\n<https://a.org>{href=\"https://X.org\"}")
+    (djot-mode)
+    (goto-char 8)
+    (should (equal (djot--link-at-point) "https://X.org"))
+    (should (equal (djot--eldoc-function) "Link: https://X.org"))
+    (should (equal (substring-no-properties
+                    (xref-backend-identifier-at-point 'djot))
+                   "https://X.org")))
+  (with-temp-buffer
+    (insert "{% a\n<https://a.org>{href=\"#missing\"}\n")
+    (djot-mode)
+    (should (equal (djot--lint-collect)
+                   '((6 38 "Unknown document anchor #missing")))))
+  ;; L10: `djot--defs-snapshot' preserves `match-data' across container builds.
+  (with-temp-buffer
+    (insert "Para\n\n> quoted [a]: https://example.com\n\n# Head\n")
+    (djot-mode)
+    (string-match "\\(345\\)" "0123456789")
+    (let ((before (match-data)))
+      (djot--defs-snapshot nil)
+      (should (equal (match-data) before))))
+  ;; M1: `xref-backend-definitions' widens before seeking saved link position.
+  (with-temp-buffer
+    (insert "# foo\n\n# bar\n\n[to-bar](#bar)\n[to-foo][r]\n\n[r]: #foo\n")
+    (djot-mode)
+    (search-backward "[to-foo]")
+    (let ((id (xref-backend-identifier-at-point 'djot)))
+      (goto-char (point-min))
+      (search-forward "[to-bar]")
+      (narrow-to-region (match-beginning 0) (match-end 0))
+      (should (equal (mapcar #'xref-item-summary
+                             (xref-backend-definitions 'djot id))
+                     '("[r]: #foo")))))
+  ;; M2: `djot--attrs-span-id' requires matching ownership on attrs & spans.
+  (dolist (doc '("{#foo}\nFirst\n\n- {#foo}\n  bar\n"
+                 "{#dup}\nFirst\n\n{#dup}\nSecond\n"
+                 "{#foo}\nFirst\n\n{#foo}\n\nbar\n"
+                 "a[^1]\n\n[^1]: note\n\n[^u]: *a*{#fn1}\n"
+                 "{#tbl}\n| x |\n|---|\n| 1 |\n\n{#tbl}\n^ cap\n"
+                 "[a]{#dup} [b]{#dup}\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char (point-max))
+      (search-backward "{#")
+      (forward-char 1)
+      (should-not (xref-backend-identifier-at-point 'djot))))
+  (with-temp-buffer
+    (insert "| x |\n|---|\n| 1 |\n\n{#cap}\n^ cap\n")
+    (djot-mode)
+    (goto-char 21)
+    (should (equal (xref-backend-identifier-at-point 'djot) "#cap")))
+  ;; M3: unused footnote headings never synthesize phantom `#id' anchors.
+  (with-temp-buffer
+    (insert "[^u]: # Ghost\n")
+    (djot-mode)
+    (goto-char 10)
+    (should-not (xref-backend-identifier-at-point 'djot)))
+  ;; M4: empty `{id=""}' neither creates `#` anchors nor collides with `[#]:'.
+  (with-temp-buffer
+    (insert "[#]: https://a.example\n\n{id=\"\"}\npara\n\n[x](#)\n[y][#]\n")
+    (djot-mode)
+    (goto-char 27)
+    (should-not (xref-backend-identifier-at-point 'djot))
+    (should-not (member "#" (djot--link-url-candidates))))
+  ;; M5: `[#foo]' survives plain-string xref round-trips without clobbering.
+  (with-temp-buffer
+    (insert "[#foo]: https://example.com\n\n[x][#foo]\n")
+    (djot-mode)
+    (let ((table (xref-backend-identifier-completion-table 'djot)))
+      (should (member "[#foo]" table))
+      (should (= (length (xref-backend-definitions 'djot "[#foo]")) 1))
+      (should (= (length (xref-backend-references 'djot "[#foo]")) 1))
+      (should-not (xref-backend-definitions 'djot "#foo"))))
+  (with-temp-buffer
+    (insert "# foo\n\n[#foo]: https://example.com\n\n[h](#foo)\n[r][#foo]\n")
+    (djot-mode)
+    (let ((table (xref-backend-identifier-completion-table 'djot)))
+      (should (member "#foo" table))
+      (should (member "[#foo]" table))
+      (should (equal (djot-mode-test--xref-positions
+                      (xref-backend-definitions 'djot "#foo"))
+                     '(1)))
+      (should (equal (djot-mode-test--xref-positions
+                      (xref-backend-definitions 'djot "[#foo]"))
+                     '(8)))))
+  ;; M6: `djot--block-body-beg' keeps multiline inline spans as body start.
+  (dolist (doc '("{#p1}\n{% a\nb %}\npara\n" "{#p1}\n{#p2\n.c}\npara\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (dolist (pos '(2 8))
+        (goto-char pos)
+        (should (equal (xref-backend-identifier-at-point 'djot) "#p1")))))
+  (with-temp-buffer
+    (insert "- a\n\n  {#p1}\n  {#p2\n .c}\n  para\n")
+    (djot-mode)
+    (goto-char 16)
+    (should (equal (xref-backend-identifier-at-point 'djot) "#p1")))
+  (with-temp-buffer
+    (insert "- a\n\n  {#p1}\n  {#p2\n  .c}\n  para\n")
+    (djot-mode)
+    (goto-char 29)
+    (should (equal (xref-backend-identifier-at-point 'djot) "#p2")))
+  ;; M7: unresolved refs with overrides work in Eldoc/Xref, warn in lint.
+  (with-temp-buffer
+    (insert "# H\n\n[^f]\n\n[^f]: note\n\n"
+            "[x][undef]{href=\"#H\"} [y][undef]{href=\"#fn1\"} "
+            "![i][undef]{src=\"x.png\"}\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "[x]")
+    (backward-char 2)
+    (let ((id (xref-backend-identifier-at-point 'djot)))
+      (should (equal (djot--eldoc-function) "[undef] -> #H (# H)"))
+      (should (equal (substring-no-properties id) "#H"))
+      (should (equal (djot-mode-test--xref-positions
+                      (xref-backend-definitions
+                       'djot (substring-no-properties id)))
+                     '(1))))
+    (search-forward "[y]")
+    (backward-char 2)
+    (should (equal (djot--eldoc-function) "[undef] -> #fn1 ([^f]: note)"))
+    (search-forward "![i]")
+    (backward-char 2)
+    (should (equal (djot--eldoc-function) "[undef] -> x.png"))
+    (should (= (length (djot--lint-collect)) 3)))
+  ;; M8: empty-first-line footnote summary never leaks past `fn-node' `:end'.
+  (dolist (case '(("[^1]\n\n- > [^1]:\n>\n>  body\n" "[^1]")
+                  ("[^1]\n\n- > [^1]:\n  >\n  >  body\n" "[^1]: body")
+                  ("[^a]\n\n[^a]: > [^b]:\n      >\n>  body\n\n  [^b]\n"
+                   "[^b]")
+                  ("[^1]\n\n::: box\n[^1]:\n:::\n  outside\n" "[^1]")))
+    (with-temp-buffer
+      (insert (car case))
+      (djot-mode)
+      (goto-char (if (string-search "[^b]" (car case)) (- (point-max) 3) 2))
+      (should (equal (djot--eldoc-function) (cadr case)))))
+  ;; M9: image alt inner links yield no lint or xref-reference positives.
+  (with-temp-buffer
+    (insert "![alt [x](#bad) <https://a.ex>{href=\"#bad\"} "
+            "[y][missing]](img.png)\n[![img][missing]](u)\n")
+    (djot-mode)
+    (should (equal (mapcar #'cl-third (djot--lint-collect))
+                   '("Undefined image reference")))
+    (should-not (djot--xref-references "#bad")))
+  ;; M11: exact-first anchor lookup matches raw `{id="a%20b"}' via `#a%20b'.
+  (with-temp-buffer
+    (insert "{id=\"a%20b\"}\nPara\n\n[a](#a%20b)\n")
+    (djot-mode)
+    (should-not (djot--lint-collect))
+    (goto-char 21)
+    (should (= (djot--link-at-point) 14))
+    (should (equal (djot--eldoc-function) "#a%20b -> Para"))
+    (should (equal (djot--xref-references "#a%20b") '(20))))
+  ;; M12: `'direct' autolink attr mode avoids rescanning leading text.
+  (with-temp-buffer
+    (let ((text (concat (make-string 1000 ?a)
+                        "<https://e.x>{href=\"#a\"}")))
+      (insert text "\n")
+      (djot-mode)
+      (should (equal (car (djot--autolink-trailing-attrs text 1013 'direct))
+                     '(("href" . "#a"))))))
+  ;; M13 + L6: link, Eldoc & Xref agree at EOB & narrowed `point-max'.
+  (with-temp-buffer
+    (insert "[a](https://x.ex)")
+    (djot-mode)
+    (goto-char (point-max))
+    (should (equal (djot--link-at-point) "https://x.ex"))
+    (should (equal (djot--eldoc-function) "Link: https://x.ex"))
+    (should (equal (xref-backend-identifier-at-point 'djot)
+                   "https://x.ex")))
+  (with-temp-buffer
+    (insert "[go](https://e.org) rest\n")
+    (djot-mode)
+    (narrow-to-region 1 20)
+    (goto-char (point-max))
+    (should (equal (djot--link-at-point) "https://e.org"))
+    (should (equal (djot--eldoc-function) "Link: https://e.org"))
+    (should (equal (xref-backend-identifier-at-point 'djot) "https://e.org")))
+  (with-temp-buffer
+    (insert "{#a}\n# H")
+    (djot-mode)
+    (narrow-to-region 9 9)
+    (goto-char 9)
+    (should (equal (xref-backend-identifier-at-point 'djot) "#a")))
+  ;; M14-M16 + L7-L9: CAPF fence/URL/autolink/unmatched guards & `) '/space IDs.
+  (with-temp-buffer
+    (insert "````el\ncode\n````\n")
+    (djot-mode)
+    (goto-char 4)
+    (should-not (djot--completion-at-point)))
+  (with-temp-buffer
+    (let ((djot-code-block-mode-alist nil))
+      (insert "```el\ncode\n```\n")
+      (djot-mode)
+      (goto-char 6)
+      (should-not (djot--completion-at-point))))
+  (with-temp-buffer
+    (insert "# Heading\n\n[ref]: https://e.org\n\n[^fn1]: note\n\n"
+            "<https://a.com/[^fn>\n\n[x](https://a.com/[^fn)\n\n"
+            "foo][^fn\n\n![alt](#He\n\n\\[a][re\n\nfoo][re\n\n[a][ref][\n\n"
+            "[a](b)](#He\n\n[a][r\r\n")
+    (djot-mode)
+    (dolist (pat '("[^fn>" "[^fn)" "![alt](#He" "\\[a][re" "foo][re"
+                   "[a][ref][" "[a](b)](#He" "[a][r\r"))
+      (goto-char 1)
+      (search-forward pat)
+      (when (member pat '("[^fn>" "[^fn)")) (backward-char 1))
+      (should-not (djot--completion-at-point)))
+    (goto-char 1)
+    (search-forward "[^fn1]:")
+    (backward-char 3)
+    (should-not (djot--completion-at-point))
+    (goto-char 1)
+    (search-forward "foo][^fn")
+    (should (equal (nth 2 (djot--completion-at-point)) '("fn1")))
+    (goto-char 1)
+    (search-forward "[a][r\r")
+    (backward-char 1)
+    (should (equal (nth 2 (djot--completion-at-point)) '("Heading" "ref"))))
+  (with-temp-buffer
+    (insert "{id=\"a)b\"}\nPara1\n\n{id=\"a b\"}\nPara2\n\n[j](#a ")
+    (djot-mode)
+    (should (equal (djot--format-link "txt" "#a)b") "[txt](#a%29b)"))
+    (goto-char (point-max))
+    (let ((capf (djot--completion-at-point)))
+      (should (equal (buffer-substring-no-properties
+                      (nth 0 capf) (nth 1 capf))
+                     "a "))
+      (should (member "a b" (nth 2 capf)))))
+  ;; L1-L5: `djot--follow-file' cleanup, autolink attr Eldoc/link, image `#`,
+  ;; bare word + comment `{#id}', and blockquote-shadowed footnote dead link.
+  (let* ((dir (make-temp-file "djot-ra4-l1-" t))
+         (target (expand-file-name "sub.dj" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file target (insert "# Top\n"))
+          (with-temp-buffer
+            (insert "[go](sub.dj#Top)\n")
+            (djot-mode)
+            (setq default-directory (file-name-as-directory dir))
+            (goto-char 2)
+            (let ((orig (symbol-function 'djot--link-at-point)))
+              (cl-letf (((symbol-function 'djot--link-at-point)
+                         (lambda (&optional frag)
+                           (if frag
+                               (error "Simulated quit")
+                             (funcall orig frag)))))
+                (should-error (djot-follow-link))))
+            (should-not (find-buffer-visiting target))))
+      (when-let* ((b (find-buffer-visiting target))) (kill-buffer b))
+      (delete-directory dir t)))
+  (with-temp-buffer
+    (insert "# Sec\n\n<https://a.org>{href=\"#Sec\"}\n\n"
+            "![pic](#Sec)\n![alt][p]\n\n[p]: #Sec\n")
+    (djot-mode)
+    (let ((p-def (save-excursion
+                   (goto-char 1)
+                   (search-forward "[p]:")
+                   (match-beginning 0))))
+      (goto-char 25)
+      (should (= (djot--link-at-point) 1))
+      (should (equal (djot--eldoc-function) "#Sec -> # Sec"))
+      (goto-char 44)
+      (should-not (djot--link-at-point))
+      (goto-char 56)
+      (should (= (djot--link-at-point) p-def))))
+  (with-temp-buffer
+    (insert "word{% c %}{#w3}\na\\*b{#e}\nfoo{#id} bar\n")
+    (djot-mode)
+    (goto-char 2)
+    (should (equal (xref-backend-identifier-at-point 'djot) "#w3"))
+    (goto-char 18)
+    (should-not (xref-backend-identifier-at-point 'djot))
+    (goto-char 21)
+    (should (equal (xref-backend-identifier-at-point 'djot) "#e"))
+    (goto-char 36)
+    (should-not (xref-backend-identifier-at-point 'djot)))
+  (with-temp-buffer
+    (insert "See [^a].\n\n> [^a]: [old](https://old.org)\n>\n"
+            "> [^a]: [new](https://new.org)\n")
+    (djot-mode)
+    (goto-char 22)
+    (should-not (xref-backend-identifier-at-point 'djot)))
+  ;; L11: Eldoc `[x](#)', invalid `%FF'/'%00', control chars & long fragments.
+  (with-temp-buffer
+    (let ((long-id (make-string 140 ?a)))
+      (insert (format "[x](#) [y](#%%FF) [z](#%%00) [w](#%s)\n\n" long-id)
+              "[^a]\n\n[^a]: hi\x0cthere\n")
+      (djot-mode)
+      (goto-char 2)
+      (should (equal (djot--eldoc-function) "Link: #"))
+      (goto-char 9)
+      (should (equal (djot--eldoc-function) "Unknown anchor: #%FF"))
+      (goto-char 19)
+      (should (equal (djot--eldoc-function) "Unknown anchor: #%00"))
+      (goto-char 29)
+      (should (equal (djot--eldoc-function)
+                     (format "Unknown anchor: #%s..." (make-string 117 ?a))))
+      (search-forward "[^a]")
+      (backward-char 1)
+      (should (equal (djot--eldoc-function) "[^a]: hi there"))))
+  ;; L12: `djot-lint' rejects non-djot buffers; orphaned report refreshes R1.
+  (with-temp-buffer
+    (text-mode)
+    (insert "[x](#bad)\n")
+    (should-error (djot-lint) :type 'user-error))
+  (save-window-excursion
+    (let ((src (generate-new-buffer " *djot-l12-src*"))
+          rep1 rep2)
+      (unwind-protect
+          (progn
+            (with-current-buffer src
+              (insert "[x](#bad)\n")
+              (djot-mode)
+              (setq rep1 (djot-lint)))
+            (with-current-buffer src
+              (text-mode))
+            (with-current-buffer rep1
+              (goto-char (point-min))
+              (forward-line 3)
+              (should-error (push-button) :type 'user-error))
+            (with-current-buffer src
+              (djot-mode)
+              (setq djot--lint-report nil)
+              (setq rep2 (djot-lint)))
+            (with-current-buffer src
+              (insert "\n[y](#also-bad)\n"))
+            (with-current-buffer rep1
+              (let ((refreshed (djot-lint)))
+                (should (eq refreshed rep1))
+                (should (string-search "#also-bad" (buffer-string))))))
+        (dolist (b (list src rep1 rep2))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
 ;;; djot-mode-tests.el ends here

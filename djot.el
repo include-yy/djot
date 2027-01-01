@@ -3742,8 +3742,8 @@ NEXT is the following character.  Return the updated scan position AFTER."
       (aset heads (djot--bracket-slot) (djot--opener-prev open))))
     after))
 
-(defun djot--pair-open-brace (st str i end next after)
-  "Handle opening `{' at I in STR up to END for state ST.
+(defun djot--pair-open-brace (st str i end next after &optional start)
+  "Handle opening `{' at I in STR[0..END) for state ST from optional START.
 NEXT is the following character.  Return the updated scan position AFTER."
   ;; A braced marker and an attribute group are mutually exclusive.
   (if (or (djot--delimiter-event-pair next) (memq next '(?' ?\")))
@@ -3754,9 +3754,22 @@ NEXT is the following character.  Return the updated scan position AFTER."
         (setf (djot--pidx-stack st) frame)
         (aset heads key frame)
         (+ i 2))
-    (let ((group (djot--index-inline-attrs
-                  str i end (djot--pidx-pairs st) (djot--pidx-replay st))))
-      (or (cdr group) after))))
+    (let* ((replay (djot--pidx-replay st))
+           (saved-car (car replay))
+           (saved-cdr (cdr replay))
+           (pairs (djot--pidx-pairs st))
+           (group (djot--index-inline-attrs str i end pairs replay)))
+      (if (and group (eq next ?%) (null (car group))
+               (= i (or start 0)) (= (cdr group) end)
+               (let ((nl (string-search "\n" str i)))
+                 (and nl (< nl end))))
+          (progn
+            ;; Match `djot--inline-read-brace' literal comment fallback.
+            (remhash i pairs)
+            (setcar replay saved-car)
+            (setcdr replay saved-cdr)
+            after)
+        (or (cdr group) after)))))
 
 (defun djot--pair-delimiter (st str start i end c next after)
   "Handle inline delimiter or quote C at I in STR[START..END) for state ST.
@@ -3862,7 +3875,7 @@ AFTER is the first position past the destination or attribute groups."
           (?\]
            (setq after (djot--pair-close-bracket st str i end next after)))
           (?\{
-           (setq after (djot--pair-open-brace st str i end next after)))
+           (setq after (djot--pair-open-brace st str i end next after start)))
           (_
            (setq after (djot--pair-delimiter st str start i end c next after))))
         (setq i after)))

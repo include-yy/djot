@@ -5603,6 +5603,16 @@ and complete source path, allowing for the shift of the suffix."
                  "<p><span class=\"foo\"></span></p>\n"))
   (should (equal (djot-render-html "{% a\n%}\n")
                  "<p>{% a\n%}</p>\n"))
+  (should (equal (djot-render-html "{%\n[a](https://x.org)\n%}\n")
+                 "<p>{%\n<a href=\"https://x.org\">a</a>\n%}</p>\n"))
+  (should (equal
+           (djot-render-html "{% a\n<https://a.org>{href=\"https://X.org\"}\n")
+           "<p>{% a\n<a href=\"https://X.org\">https://a.org</a></p>\n"))
+  (should (equal
+           (djot-render-html
+            "{% a\n\"q\" <https://a.org>{href=\"https://X.org\"}\n")
+           (concat "<p>{% a\n\u201cq\u201d "
+                   "<a href=\"https://X.org\">https://a.org</a></p>\n")))
   ;; R6: Indented `:::' inside footnote-def does not close an outer div.
   (let ((html (djot-render-html "::: outer\n[^a]: hi\n  :::\n\n[^a]\n")))
     (should (string-prefix-p
