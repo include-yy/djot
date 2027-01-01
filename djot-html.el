@@ -162,11 +162,10 @@ in event order, including any generated class before user classes."
                         (djot--push-attrs ,attrs (cons ,prefix ,out))))
      (push ,bare-tag ,out)))
 
-;;;; Shared Event Consumption
+;;;; Event Stream Helpers
 
-;; Batch refill, tight-list stack updates, literal/image-alt readers, and
-;; footnote numbering shared by the HTML render loop and `djot--stream'
-;; (the general-purpose handoff cursor for external streaming consumers).
+;; Batch refill, literal/image-alt readers, and footnote numbering used by
+;; the HTML render loop and Pull handoff.
 
 (defconst djot--html-batch-lines 32
   "Estimated lines per refill, at 64 characters per line.
@@ -188,21 +187,6 @@ The parser rounds up to complete blocks without counting newlines.")
 (defsubst djot--list-item-tight-p (meta)
   "Return non-nil when `list-item' plist META suppresses paragraph wrappers."
   (and (plist-get meta :tight) t))
-
-(defsubst djot--tight-stack-update (event tight-stack)
-  "Return TIGHT-STACK updated after observing container EVENT."
-  (pcase (car event)
-    ('start
-     (pcase (cadr event)
-       ('list-item
-        (cons (djot--list-item-tight-p (caddr event)) tight-stack))
-       ((or 'blockquote 'div) (cons nil tight-stack))
-       (_ tight-stack)))
-    ('end
-     (if (memq (cadr event) '(list-item blockquote div))
-         (cdr tight-stack)
-       tight-stack))
-    (_ tight-stack)))
 
 (defsubst djot--image-has-alt-p (meta)
   "Return non-nil if image plist META should emit its collected alt text.
@@ -269,135 +253,13 @@ Return negative -NUM on first sight of LABEL, or positive NUM later."
           (puthash label num numbers))
         (- num)))))
 
-(defun djot--stream-skip-images (cursor depth)
+(defun djot--html-skip-images (cursor depth)
   "Skip DEPTH already-open images at CURSOR within a complete batch."
   (while (and cursor (> depth 0))
     (pcase (pop cursor)
       (`(start image ,_) (setq depth (1+ depth)))
       ('(end image) (setq depth (1- depth)))))
   cursor)
-
-(defun djot--stream-sections (pstate limit)
-  "Recover open sections before LIMIT in PSTATE's flat block vector.
-Only an explicit handoff to a full stream needs the attributes.  Scan
-back to the nearest top-level heading at each strictly smaller level."
-  (let ((blocks (djot--pstate-blocks pstate)) level sections)
-    (while (and (> limit 0) (not (eq level 1)))
-      (setq limit (1- limit))
-      (let ((ir (aref blocks limit)))
-        (when (eq (djot--ir-kind ir) 'heading)
-          (let* ((hm (djot--ir-meta ir))
-                 (next (djot--heading-meta-level hm)))
-            (when (and (not (djot--heading-meta-nested-p hm))
-                       (or (null level) (< next level)))
-              (setq level next)
-              (push (cons 'section
-                          (if (djot--heading-meta-explicit-id hm)
-                              (djot--ir-attrs ir)
-                            (list (cons "id" (djot--heading-meta-id hm)))))
-                    sections))))))
-    (nreverse sections)))
-
-(defun djot--stream-outer-openers (pstate batch)
-  "Recover containers opened before PSTATE's current Pull BATCH."
-  (let ((index (djot--pstate-cursor pstate))
-        (notes (djot--pstate-footnotes pstate)))
-    (pcase (djot--pstate-phase pstate)
-      ('blocks
-       ;; A public Pull refill produces a single complete top-level block.
-       ;; A heading occupies one IR slot; replay its events below instead.
-       (when (djot--pstate-sections pstate)
-         (djot--stream-sections pstate (if batch (1- index) index))))
-      ('footnotes
-       (cond
-        ;; The final section closers form a batch after the last block.
-        ((equal (car batch) '(end section))
-         (djot--stream-sections pstate index))
-        ((and notes (> (djot--fn-next-num notes) 1)
-              (not (eq (cadar batch) 'footnote-section)))
-         '((footnote-section))))))))
-
-(cl-defstruct (djot--stream
-               (:type vector) (:copier nil)
-               (:constructor djot--make-stream
-                   (cursor pstate openers tight-stack fn-nums)))
-  "Consumer with a snapshot of OPENERS at handoff, innermost first."
-  cursor pstate openers tight-stack fn-nums first-label)
-
-(defun djot--stream-create (source)
-  "Take over a string, event list or Pull parser SOURCE exclusively.
-OPENERS records (KIND . META) at handoff.  An image already entered
-by the caller is skipped as a unit, including any nested images."
-  (let* ((events (if (stringp source) (djot-parser-create source) source))
-         (pstate (and (djot-parser-p events) (djot-parser--state events)))
-         (cursor (if pstate (djot--pstate-events pstate) events))
-         (batch (and pstate (djot--pstate-batch-head pstate)))
-         (openers (and pstate (djot--stream-outer-openers pstate batch)))
-         (images 0) tight)
-    (while (and batch (not (eq batch cursor)))
-      (let* ((ev (pop batch)) (kind (cadr ev)))
-        (cond
-         ((eq kind 'image)
-          (setq images (if (eq (car ev) 'start) (1+ images) (1- images))))
-         ((zerop images)
-          (setq tight (djot--tight-stack-update ev tight))
-          (pcase (car ev)
-            ('start (push (cons kind (caddr ev)) openers))
-            ('end (pop openers)))))))
-    (when pstate
-      (setf (djot--pstate-batch-head pstate) nil
-            (djot--pstate-events pstate) nil))
-    (when (> images 0)
-      (setq cursor (djot--stream-skip-images cursor images)))
-    (let ((notes (and pstate (djot--pstate-footnotes pstate))))
-      (djot--make-stream cursor pstate openers tight
-                         (and notes (djot--fn-numbers notes))))))
-
-(defsubst djot--stream-tight-p (stream)
-  "Return non-nil if STREAM suppresses paragraph wrappers here."
-  (car (djot--stream-tight-stack stream)))
-
-(defun djot--stream-next (stream)
-  "Read one event from STREAM and register any footnote automatically."
-  (let* ((cursor (djot--stream-cursor stream))
-         (pstate (djot--stream-pstate stream))
-         (ev (djot--next-stream-event cursor pstate)))
-    (setf (djot--stream-cursor stream) cursor
-          (djot--stream-first-label stream) nil)
-    (pcase (car ev)
-      ((or 'start 'end)
-       (setf (djot--stream-tight-stack stream)
-             (djot--tight-stack-update ev (djot--stream-tight-stack stream))))
-      ('footnote-ref
-       (let* ((nums (djot--ensure-footnote-numbers
-                     (djot--stream-fn-nums stream) pstate))
-              (label (cadr ev)))
-         (setf (djot--stream-fn-nums stream) nums)
-         (when (< (djot--number-footnote-ref label nums pstate) 0)
-           (setf (djot--stream-first-label stream) label)))))
-    ev))
-
-(defun djot--stream-footnote-ref (stream label)
-  "Look up a previously read footnote LABEL in STREAM.
-Return -NUM immediately after its first reference and +NUM thereafter."
-  (when-let* ((nums (djot--stream-fn-nums stream))
-              (num (gethash label nums)))
-    (if (equal label (djot--stream-first-label stream)) (- num) num)))
-
-(defun djot--stream-image-alt (stream)
-  "Consume an opened image in STREAM and return its plain alt text."
-  (let ((res (djot--consume-image-alt (djot--stream-cursor stream)
-                                      (djot--stream-pstate stream))))
-    (setf (djot--stream-cursor stream) (car res))
-    (cdr res)))
-
-(defun djot--stream-read-text (stream end-kind)
-  "Consume literal text in STREAM through the matching END-KIND."
-  (let ((res (djot--consume-text-until-end end-kind
-                                           (djot--stream-cursor stream)
-                                           (djot--stream-pstate stream))))
-    (setf (djot--stream-cursor stream) (car res))
-    (cdr res)))
 
 ;;;; Options and Extension Callbacks
 
@@ -811,7 +673,7 @@ one batch, so the openers needed here all belong to this batch."
     ;; An image is emitted at its opener.  Its description contributes
     ;; only to alt text, including any nested images.
     (when (> images 0)
-      (setq cursor (djot--stream-skip-images cursor images)))
+      (setq cursor (djot--html-skip-images cursor images)))
     (djot--make-resume cursor closers tight)))
 
 (defun djot--events-plain-text (events)

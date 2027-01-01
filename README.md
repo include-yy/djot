@@ -438,7 +438,7 @@ flowchart LR
 
 `djot-block-at-point` 返回光标所在的**最外层**顶层块（例如位于列表项内时返回整个列表），范围 `[BEG, END)` 为绝对字符位置（`END` 排他），包含附带属性行与末尾换行；位于分隔空行或 `point-max` 时返回 `nil`。
 
-可能的块类型：`paragraph`、`heading`、`list`、`blockquote`、`div`、`code-block`、`raw-block`、`table`、`thematic-break`、`link-definition`、`footnote-definition`、`caption`。其中以 `^ ` 或 `^\t` 开头的题注块在附着表格时并入表格范围，孤立存在时不产出 HTML，但仍按 `caption` 报告（需要字面 `^` 请写 `\^`）。
+可能的块类型：`paragraph`、`heading`、`list`、`blockquote`、`div`、`code-block`、`raw-block`、`table`、`thematic-break`、`link-definition`、`footnote-definition`、`caption`、`comment`、`attributes`。其中以 `^ ` 或 `^\t` 开头的题注块在附着表格时并入表格范围，孤立存在时不产出 HTML，但仍按 `caption` 报告（需要字面 `^` 请写 `\^`）；未附着到后续块的孤立块注释（`{% ... %}`）与孤立块属性（`{.a}`）同样不产出 HTML，分别按 `comment` 与 `attributes` 报告。
 
 ```elisp
 (with-temp-buffer

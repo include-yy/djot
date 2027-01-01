@@ -90,17 +90,15 @@ Nested descriptions contribute in order, never as separate tags."
             num (djot-fv--ev-attrs (nreverse anchor))
             (djot-fv--ev-attrs sup) num)))
 
-(defun djot-fv--ev-render-tail (events k &optional stream)
+(defun djot-fv--ev-render-tail (events k)
   "Model the remaining HTML after pulling K items of EVENTS.
 Recovers enclosing close-stack, tight-stack, image-depth and footnote
 numbers from the prefix EVENTS[0..K) without calling `djot--html-resume',
 skips any remaining alt-text of an already-opened image, and renders
-the unread tail starting from an empty output buffer.
-When given STREAM at the same cut, also verify its snapshot and tail."
+the unread tail starting from an empty output buffer."
   (let* ((events (vconcat events))
          (n (length events))
          (tight nil)
-         (openers nil)
          (closers nil)
          (images 0)
          (fn-nums (make-hash-table :test #'equal))
@@ -113,8 +111,6 @@ When given STREAM at the same cut, also verify its snapshot and tail."
              (meta (caddr ev)))
         (pcase tag
           ('start
-           (when (and (zerop images) (not (eq kind 'image)))
-             (push (cons kind meta) openers))
            (pcase kind
              ('heading (push (plist-get meta :level) closers))
              ('footnote-item (push (plist-get meta :num) closers))
@@ -130,7 +126,6 @@ When given STREAM at the same cut, also verify its snapshot and tail."
              ((or 'blockquote 'div) (push nil tight))
              ('image (setq images (1+ images)))))
           ('end
-           (when (zerop images) (pop openers))
            (pcase kind
              ((or 'heading 'footnote-item 'table-cell 'list) (pop closers))
              ((or 'list-item 'blockquote 'div) (pop tight))
@@ -147,17 +142,6 @@ When given STREAM at the same cut, also verify its snapshot and tail."
           (`(start image ,_) (setq images (1+ images)))
           ('(end image) (setq images (1- images)))))
       (setq i (1+ i)))
-    (when stream
-      (unless (and (equal (djot--stream-openers stream) openers)
-                   (equal (djot--stream-tight-stack stream) tight))
-        (djot-fv-fail "FV6 stream context at k=%d on %S" k events))
-      (let ((j i))
-        (while (< j n)
-          (unless (equal (djot--stream-next stream) (aref events j))
-            (djot-fv-fail "FV6 stream k=%d event %d on %S" k j events))
-          (cl-incf j)))
-      (when (djot--stream-next stream)
-        (djot-fv-fail "FV6 stream left events at k=%d on %S" k events)))
     ;; Phase 3: render remaining events EVENTS[i..n) from fresh empty output.
     (let ((out ""))
       (cl-labels
@@ -368,17 +352,14 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
         (dotimes (k (1+ n))
           (setq cuts (1+ cuts))
           (let ((p (djot-parser-create doc))
-                (other (djot-parser-create doc))
                 pulled)
             (dotimes (_ k)
-              (djot-parser-next other)
               (push (djot-parser-next p) pulled))
             (setq pulled (nreverse pulled))
             (unless (equal pulled (take k full))
               (djot-fv-fail "FV6 pulled prefix mismatch at k=%d on %S" k doc))
             (let ((got (djot-render-html p))
-                  (want (djot-fv--ev-render-tail
-                         full k (djot--stream-create other))))
+                  (want (djot-fv--ev-render-tail full k)))
               (unless (equal got want)
                 (djot-fv-fail
                  "FV6 handoff k=%d/%d mismatch on %S\nwant: %S\ngot:  %S"

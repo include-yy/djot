@@ -20,7 +20,6 @@
   - 将片段入口 `djot-render-html` 统一为与 `djot-export-html` 一致的 `source` 参数（接受 Djot 字符串、只读事件列表或 Pull 游标；`nil` 视为空事件列表返回 `""`），并移除冗余入口 `djot-events-to-html`。
   - 新增独立 HTML5 页面导出接口与命令：`djot-export-html`、`djot-export`、`djot-export-file` 及定制项 `djot-export-language`、`djot-export-viewport`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。
   - 片段渲染、预览、文件写出与整页导出支持通过全局 `djot-html-options` 共享默认选项并由按次传入的 `options` 逐键覆盖（显式 `nil` 可关闭继承项），可定制[符号、公式、代码高亮、原始内容与链接输出](README.md#自定义-html-输出)。回调返回 `nil` 时沿用该元素的默认输出。
-  - 在渲染端提取[共享事件消费逻辑](docs/architecture.md#共享事件消费)，供不同输出方式复用图片描述、脚注编号、紧列表状态与 Pull 中途交接规则。
   - 同一 HTML 标签内的属性名按 ASCII 大小写无关去重（`class` 按序拼接，其余键优先精确小写），不改动公开事件列表与 Djot 显式 ID 语义。
   - 预览命令失败或中断时恢复旧预览内容、光标与缩窄状态；文件写出拒绝覆盖输入文件，采用目录内暂存后原子替换。
 - **增量解析与源码索引（`djot-incremental.el`）**：

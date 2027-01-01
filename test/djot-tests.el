@@ -6810,106 +6810,7 @@ and complete source path, allowing for the shift of the suffix."
 
 ;;;; Event consumption and HTML extensions
 
-(ert-deftest djot-test-stream-consumer-abstraction ()
-  "Verify backend-neutral `djot--stream' consumption across lists and Pull."
-  (let* ((doc (concat "- tight\n"
-                      "- ::: box\n"
-                      "  boxed\n"
-                      "  :::\n"
-                      "- > quoted\n\n"
-                      "![a *b* ![c](u)](pic.png) ![x][missing] ![e]()\n\n"
-                      "Note[^b] and[^a] again[^b] $`x+1`.\n\n"
-                      "```elisp\n(+ 1 2)\n```\n\n"
-                      "```\n```\n\n"
-                      "[^a]: alpha\n\n[^b]: beta\n"))
-         (events (djot-parse doc))
-         (saved (copy-tree events t)))
-    (dolist (src (list doc events (djot-parser-create doc)))
-      (let ((st (djot--stream-create src))
-            para-tights alts has-alts fn-codes codes maths items ev)
-        (while (setq ev (djot--stream-next st))
-          (pcase ev
-            (`(start paragraph ,_)
-             (push (and (djot--stream-tight-p st) t) para-tights))
-            (`(start image ,meta)
-             (push (and (djot--image-has-alt-p meta) t) has-alts)
-             (push (djot--stream-image-alt st) alts))
-            (`(start code-block ,_)
-             (push (djot--stream-read-text st 'code-block) codes))
-            (`(start inline-math ,_)
-             (push (djot--stream-read-text st 'inline-math) maths))
-            (`(footnote-ref ,label . ,_)
-             (push (djot--stream-footnote-ref st label) fn-codes))
-            (`(start footnote-item ,meta)
-             (push (cons (plist-get meta :num) (plist-get meta :label))
-                   items))))
-        ;; List item para is tight; blockquote, div, body, and 2 notes are nil.
-        (should (equal (nreverse para-tights) '(t nil nil nil nil nil nil)))
-        (should (equal (nreverse alts) '("a b c" "x" "e")))
-        (should (equal (nreverse has-alts) '(t nil t)))
-        ;; First sight returns -num, repeat sight returns +num.
-        (should (equal (nreverse fn-codes) '(-1 -2 1)))
-        (should (equal (nreverse items) '((1 . "b") (2 . "a"))))
-        (should (equal (nreverse codes) '("(+ 1 2)\n" "")))
-        (should (equal (nreverse maths) '("x+1")))))
-    (should (equal events saved)))
-  ;; Multi-chunk `str' stream reading and partial Pull handoff inside image.
-  (let ((st (djot--stream-create '((start inline-math nil)
-                                   (str "a") (str "+") (str "b")
-                                   (end inline-math)))))
-    (should (equal (djot--stream-next st) '(start inline-math nil)))
-    (should (equal (djot--stream-read-text st 'inline-math) "a+b"))
-    (should-not (djot--stream-next st)))
-  (let ((p (djot-parser-create "- ![a *b*](pic.png) tail\n")))
-    ;; Pull: start list, start list-item, start paragraph, start image, str,
-    ;; start strong.  Resuming must skip the rest of the image without
-    ;; leaving `strong' dangling in `openers', while keeping tight-stack = (t).
-    (dotimes (_ 6) (djot-parser-next p))
-    (let ((st (djot--stream-create p)))
-      (should (equal (mapcar #'car (djot--stream-openers st))
-                     '(paragraph list-item list)))
-      (should (djot--stream-tight-p st))
-      (should (equal (djot--stream-next st) '(str " tail"))))))
-
-(defun djot-t--drain-stream (stream)
-  "Read all remaining events from STREAM without requesting note numbers."
-  (let (event result)
-    (while (setq event (djot--stream-next stream))
-      (push event result))
-    (should-not (djot--stream-next stream))
-    (nreverse result)))
-
-(ert-deftest djot-test-stream-handoff ()
-  "Recover nested sections, list isolation and notes at every Pull cut."
-  (let* ((doc (concat "{#a .root}\n# A\n\n## B\n\n- a[^x]\n- > b\n\n"
-                      "> # Nested\n\n# C\n\n### D\n\nz[^y] and [^x]\n\n"
-                      "[^x]: see [^y]\n\n[^y]: see [^x]"))
-         (events (djot-parse doc))
-         (tail events)
-         stack tight)
-    (dolist (src (list doc events (djot-parser-create doc)))
-      (should (equal (djot-t--drain-stream (djot--stream-create src))
-                     events)))
-    (dotimes (n (1+ (length events)))
-      (ert-info ((format "After %d events" n))
-        (let ((parser (djot-parser-create doc)))
-          (dotimes (_ n) (djot-parser-next parser))
-          (let ((st (djot--stream-create parser)))
-            (should (equal (djot--stream-openers st) stack))
-            (should (eq (djot--stream-tight-p st) (car tight)))
-            (should (equal (djot-t--drain-stream st) tail))
-            (should-not (djot-parser-next parser)))))
-      (pcase (pop tail)
-        (`(start ,kind ,meta)
-         (push (cons kind meta) stack)
-         (pcase kind
-           ('list-item (push (and (plist-get meta :tight) t) tight))
-           ((or 'blockquote 'div) (push nil tight))))
-        (`(end ,kind)
-         (pop stack)
-         (when (memq kind '(list-item blockquote div)) (pop tight)))))))
-
-(ert-deftest djot-test-stream-case-table ()
+(ert-deftest djot-test-html-case-table ()
   "Keep ASCII autolink rules when the caller uses a local case table."
   (with-temp-buffer
     (let ((table (copy-case-table (standard-case-table)))
@@ -6917,8 +6818,8 @@ and complete source path, allowing for the shift of the suffix."
           (doc "<a\u0130:x>"))
       (set-case-syntax-pair #x0130 ?i table)
       (set-case-table table)
-      (should (equal (djot-t--drain-stream (djot--stream-create doc))
-                     (djot-parse doc))))))
+      (should (equal (djot-render-html doc)
+                     (djot-render-html (djot-parse doc)))))))
 
 (ert-deftest djot-test-html-extension-handlers ()
   "Customize symbol, math, code, raw, and URL HTML rendering cleanly."
@@ -7777,6 +7678,18 @@ and complete source path, allowing for the shift of the suffix."
   (dolist (bad '(42 foo [1 2]))
     (should-error (djot-render-html bad) :type 'wrong-type-argument)
     (should-error (djot-export-html bad) :type 'wrong-type-argument)))
+
+(ert-deftest djot-test-parser-next-type-check ()
+  "Test that `djot-parser-next' rejects non-parser arguments."
+  (dolist (bad (list nil 42 "text" 'sym #'ignore (lambda () 'ev)))
+    (let ((err (should-error (djot-parser-next bad)
+                             :type 'wrong-type-argument)))
+      (should (eq (cadr err) 'djot-parser-p))))
+  (let ((p (djot-parser-create "Hi")))
+    (should (equal (djot-parser-next p) '(start paragraph nil)))
+    (should (equal (djot-parser-next p) '(str "Hi")))
+    (should (equal (djot-parser-next p) '(end paragraph)))
+    (should-not (djot-parser-next p))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

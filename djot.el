@@ -4681,6 +4681,8 @@ Pass the parser to `djot-parser-next', `funcall', or `djot-render-html'."
   "Consume one read-only event from PARSER, or return nil at EOF.
 PARSER is a cursor returned by `djot-parser-create'.  At EOF, repeated
 calls return nil.  Events and their payloads may share storage."
+  (unless (djot-parser-p parser)
+    (signal 'wrong-type-argument (list 'djot-parser-p parser)))
   (funcall parser))
 
 ;;;###autoload
