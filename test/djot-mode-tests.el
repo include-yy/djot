@@ -4454,7 +4454,7 @@
             (insert "x *a* y *b* z\n")
             (djot-mode)
             (setq-local djot-hide-markup t)
-            (djot--markup-apply-state t)
+            (let ((noninteractive nil)) (font-lock-mode 1))
             (font-lock-fontify-region 1 (point-max))
             (setq clone (clone-indirect-buffer "Djot reveal clone" nil)))
           (set-window-buffer window clone)
@@ -6930,5 +6930,230 @@
       (with-temp-buffer
         (insert text)
         (should (djot--buffer-has-explicit-id-p))))))
+
+(ert-deftest djot-mode-test-ra2-code-block-and-font-lock-edges ()
+  "Verify RA.2 code-block filtering, prefix/table faces, narrow and peer tick."
+  ;; Minor modes and djot-mode derivatives are rejected as code-block modes.
+  (let ((saved-tm transient-mark-mode)
+        (saved-gfl global-font-lock-mode))
+    (should-not (djot--code-block-modes "global-font-lock"))
+    (should-not (djot--code-block-modes "transient-mark"))
+    (should-not (djot--code-block-modes "read-only"))
+    (with-temp-buffer
+      (insert "```global-font-lock\nx\n```\n\n```read-only\ny\n```\n")
+      (djot-mode)
+      (font-lock-ensure))
+    (should (eq transient-mark-mode saved-tm))
+    (should (eq global-font-lock-mode saved-gfl)))
+  ;; Read-only major modes still fontify code blocks instead of failing.
+  (let ((mode 'djot-test-ro-code-mode))
+    (unwind-protect
+        (progn
+          (eval `(define-derived-mode ,mode prog-mode "DjotTestRO"
+                   (setq-local font-lock-defaults
+                               '((("HIT" . font-lock-keyword-face)) t))
+                   (setq buffer-read-only t)))
+          (let ((djot-code-block-mode-alist (list (cons "rotest" mode))))
+            (with-temp-buffer
+              (insert "```rotest\nHIT\n```\n")
+              (djot-mode)
+              (font-lock-ensure)
+              (goto-char (point-min))
+              (search-forward "HIT")
+              (let ((face (get-text-property (match-beginning 0) 'face)))
+                (should (memq 'font-lock-keyword-face
+                              (if (listp face) face (list face))))))))
+      (let ((buf (gethash mode djot--fontify-buffers)))
+        (when (buffer-live-p buf) (kill-buffer buf)))
+      (remhash mode djot--fontify-buffers)
+      (fmakunbound mode)))
+  ;; Code block in blockquote nested inside a list item strips inner `> '.
+  (with-temp-buffer
+    (insert "- > ```emacs-lisp\n  > (defun foo () 1)\n  > ```\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (goto-char (point-min))
+    (search-forward "  > (")
+    (let ((qface (get-text-property (- (point) 3) 'face))
+          (dface (get-text-property (point) 'face)))
+      (should-not (memq 'djot-code-block
+                        (if (listp qface) qface (list qface))))
+      (should (memq 'font-lock-keyword-face
+                    (if (listp dface) dface (list dface))))))
+  ;; Blockquote continuation `>' keeps `djot-markup' ahead of child faces.
+  (with-temp-buffer
+    (insert "> ```\n> plain\n> ```\n\n> # H1\n> H2\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (goto-char (point-min))
+    (search-forward "> plain")
+    (let ((f1 (get-text-property (match-beginning 0) 'face)))
+      (should (eq (if (listp f1) (car f1) f1) 'djot-markup)))
+    (search-forward "> H2")
+    (let ((f2 (get-text-property (match-beginning 0) 'face)))
+      (should (eq (if (listp f2) (car f2) f2) 'djot-markup))))
+  ;; Multiline table caption line shaped like `|---|' is not a table separator.
+  (with-temp-buffer
+    (insert "| a | b |\n|---|---|\n| 1 | 2 |\n\n^ Cap\n|---|---|\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (goto-char (point-max))
+    (search-backward "|---|---|")
+    (let ((face (get-text-property (match-beginning 0) 'face)))
+      (should-not (memq 'djot-table-delimiter
+                        (if (listp face) face (list face))))))
+  ;; Narrowed fontify must not swallow whole-buffer damage before `widen'.
+  (let ((buf (generate-new-buffer "Djot narrow damage test")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "para\n\n# Heading\n")
+          (djot-mode)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (font-lock-fontify-region (point-min) (point-max))
+          (should (eq (get-text-property 9 'face) 'djot-heading-1))
+          (save-restriction
+            (narrow-to-region 1 6)
+            (goto-char 1)
+            (insert "```\n")
+            (let ((font-lock-dont-widen t))
+              (font-lock-fontify-region (point-min) (point-max))))
+          (font-lock-fontify-region 1 5)
+          (should (eq (get-text-property 14 'face) 'djot-code)))
+      (kill-buffer buf)))
+  ;; Indirect buffer shares font-lock tick and avoids whole-buffer wipe.
+  (let ((base (generate-new-buffer "Djot tick base"))
+        clone)
+    (unwind-protect
+        (progn
+          (with-current-buffer base
+            (insert "alpha\n\n" (make-string 5000 ?x) "\n")
+            (djot-mode)
+            (let ((noninteractive nil)) (font-lock-mode 1))
+            (font-lock-fontify-region (point-min) (point-max))
+            (with-silent-modifications
+              (put-text-property (point-min) (point-max) 'fontified t))
+            (setq clone (clone-indirect-buffer "Djot tick clone" nil))
+            (goto-char 1)
+            (insert "z")
+            (font-lock-fontify-region 1 10)
+            (with-silent-modifications
+              (put-text-property (point-min) (point-max) 'fontified t)))
+          (with-current-buffer clone
+            (font-lock-fontify-region 1 10)
+            (should (get-text-property 4000 'fontified))))
+      (when (buffer-live-p clone) (kill-buffer clone))
+      (kill-buffer base))))
+
+(ert-deftest djot-mode-test-ra2-markup-hiding-and-shared-edges ()
+  "Verify RA.2 rear-nonsticky, narrow restore, Font Lock gating and peers."
+  ;; Typing right after a concealed closing delimiter does not inherit hidden.
+  (let ((buf (generate-new-buffer "Djot rear-nonsticky test")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "*foo*")
+          (djot-mode)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (djot-toggle-markup-hiding 1)
+          (font-lock-ensure)
+          (should (invisible-p 1))
+          (should (invisible-p 5))
+          (goto-char (point-max))
+          (insert-and-inherit "x")
+          (should-not (get-text-property (1- (point)) 'invisible))
+          (should-not (get-text-property (1- (point)) 'djot-conceal)))
+      (kill-buffer buf)))
+  ;; Narrowed restore still re-hides spans outside the narrowed region.
+  (let ((buf (generate-new-buffer "Djot narrow restore test")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "*line1\nline2* tail\n")
+          (djot-mode)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (djot-toggle-markup-hiding 1)
+          (font-lock-ensure)
+          (should (invisible-p 1))
+          (should (invisible-p 13))
+          (goto-char 2)
+          (djot--markup-reveal-update)
+          (should-not (invisible-p 1))
+          (should-not (invisible-p 13))
+          (save-restriction
+            (narrow-to-region 8 (point-max))
+            (goto-char 15)
+            (djot--markup-reveal-update))
+          (should (invisible-p 1))
+          (should (invisible-p 13)))
+      (kill-buffer buf)))
+  ;; Markup hiding stays dormant while `font-lock-mode' is off.
+  (let ((buf (generate-new-buffer "Djot dormant hiding test")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "*hi*\n")
+          (let ((djot-hide-markup t))
+            (djot-mode)
+            (should-not djot--markup-concealed-p)
+            (should-not (memq 'djot-markup buffer-invisibility-spec))
+            (djot-toggle-markup-hiding 1)
+            (should-not djot--markup-concealed-p)
+            (let ((noninteractive nil)) (font-lock-mode 1))
+            (should djot--markup-concealed-p)
+            (should (memq 'djot-markup buffer-invisibility-spec))))
+      (kill-buffer buf)))
+  ;; Shared buffers stay in sync for reveal, peer disable, and auto-reveal.
+  (let* ((base (generate-new-buffer "Djot shared hide base"))
+         (win (selected-window))
+         (old (window-buffer win))
+         clone)
+    (unwind-protect
+        (progn
+          (with-current-buffer base
+            (insert "x *a* y\n")
+            (djot-mode)
+            (let ((noninteractive nil)) (font-lock-mode 1))
+            (djot-toggle-markup-hiding 1)
+            (font-lock-fontify-region (point-min) (point-max))
+            (setq clone (clone-indirect-buffer "Djot shared hide clone" nil)))
+          ;; Base reveals `*a*'; clone hides it; returning to base re-reveals.
+          (set-window-buffer win base)
+          (with-current-buffer base
+            (goto-char 4)
+            (set-window-point win 4)
+            (djot--markup-reveal-update)
+            (should-not (invisible-p 3)))
+          (set-window-buffer win clone)
+          (with-current-buffer clone
+            (goto-char 1)
+            (set-window-point win 1)
+            (djot--markup-reveal-update)
+            (should (invisible-p 3)))
+          (set-window-buffer win base)
+          (with-current-buffer base
+            (goto-char 4)
+            (set-window-point win 4)
+            (djot--markup-reveal-update)
+            (should-not (invisible-p 3)))
+          ;; Both on `*a*': disabling hiding in base keeps clone's reveal.
+          (set-window-buffer win clone)
+          (with-current-buffer clone
+            (goto-char 4)
+            (set-window-point win 4)
+            (djot--markup-reveal-update)
+            (should-not (invisible-p 3)))
+          (with-current-buffer base
+            (djot-toggle-markup-hiding -1))
+          (with-current-buffer clone
+            (should-not (invisible-p 3))
+            ;; Respect clone's own `djot-hide-markup-auto-reveal' when base
+            ;; refontifies with clone selected.
+            (setq-local djot-hide-markup-auto-reveal nil))
+          (with-current-buffer base
+            (djot-toggle-markup-hiding 1)
+            (setq-local djot-hide-markup-auto-reveal t)
+            (font-lock-fontify-region (point-min) (point-max)))
+          (with-current-buffer clone
+            (should (invisible-p 3))))
+      (set-window-buffer win old)
+      (when (buffer-live-p clone) (kill-buffer clone))
+      (kill-buffer base))))
 
 ;;; djot-mode-tests.el ends here
