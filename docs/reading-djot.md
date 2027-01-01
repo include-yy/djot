@@ -37,8 +37,8 @@ Elisp 表达式。把光标放在右括号之后，按 `C-j` 查看值。若源�
   (list (djot-parser-next p) (funcall p) (djot-parser-next p)))
 ```
 
-前三个事件依次是 `(start section (("id" . "茶")))`、`(start heading (:level 1 :attrs nil))`、
-`(start strong nil)`。这里已经能看到三层结构。章节包住标题和后面的列表，标题包住粗体。
+前三个事件依次是 `(start section (("id" . "茶")) nil)`、`(start heading nil (:level 1))`、
+`(start strong nil nil)`。这里已经能看到三层结构。章节包住标题和后面的列表，标题包住粗体。
 解析器能在读完标题后一直记着未闭合的章节。
 
 ### 第一次读，先跳到文件末尾
@@ -218,7 +218,7 @@ ID 也已预留。它为每个标题提取可见文字，据此生成 ID，再�
 
 `djot-parse` 直接对整个正文调用这套展开逻辑，正文只需整体反转一次。
 普通 Pull 每批反转一次。两者的共同约束是只在构造期间改动私有链表。
-例如 `(start strong nil)` 可能是多个位置共享的常量，给某个元素加属性时，
+例如 `(start strong nil nil)` 可能是多个位置共享的常量，给某个元素加属性时，
 只能替换当前链表单元的内容。可对照 [`djot--attach-trailing-attrs`](../djot.el#L3184) 的 `setcar`。
 
 ## 行内解析　给第二个链接补上地址
@@ -257,7 +257,7 @@ ID 也已预留。它为每个标题提取可见文字，据此生成 ID，再�
    [`djot--inline-enter-child`](../djot.el#L4197) 把父层的结束事件、恢复位置和标签上下文压入 `frames`。
    子层只读 `[1,4)`，也就是 `*茶*`，复用同一份索引。
    [`djot--inline-exit-frame`](../djot.el#L4225) 关闭标签时调用 [`djot--finish-reference`](../djot.el#L3468)，
-   由子事件得到 `茶`，查到 `#茶`，把预留位置填为 `(start link (:href "#茶" :attrs nil))`。
+   由子事件得到 `茶`，查到 `#茶`，把预留位置填为 `(start link nil (:href "#茶"))`。
    父层在偏移 7 恢复，跳过整个 `[]` 后缀。
 
 这里的 `nil` 占位只存在于构造中的批次。外部第一次读到这个链接时，地址已经确定。
@@ -272,7 +272,7 @@ ID 也已预留。它为每个标题提取可见文字，据此生成 ID，再�
 ## 脚注　何时登记，何时输出
 
 拿第 16 次调用做分界。第一遍已经把 `n` 的正文保存在 `ctx` 的 `footnotes` 表中，
-第 7 次调用已经生成引用事件。直到第 16 次真正交付 `(footnote-ref "n")`，
+第 7 次调用已经生成引用事件。直到第 16 次真正交付 `(footnote-ref "n" nil)`，
 [`djot--record-footnote-ref`](../djot.el#L4541) 才给它编号并入队。下面先读 15 条，再读一条。
 
 ```elisp
@@ -284,7 +284,7 @@ ID 也已预留。它为每个标题提取可见文字，据此生成 ID，再�
         (djot--fn-queue (djot--pstate-footnotes st))))
 ```
 
-结果为 `(nil (footnote-ref "n") ("n"))`。第一次读取脚注正文时，
+结果为 `(nil (footnote-ref "n" nil) ("n"))`。第一次读取脚注正文时，
 [`djot--next-footnote`](../djot.el#L4556) 从队首取出 `n`，用同一个 [`djot--emit-ir-range`](../djot.el#L2854) 展开
 那份独立的 IR。脚注正文若引用另一条脚注，交付那条引用时还会向队尾追加。
 已经编过号的标签不会再次入队。删掉原文中的 `[^n]` 引用，保留定义，再读一次，最后一个事件就会变成 `(end section)`。

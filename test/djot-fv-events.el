@@ -62,16 +62,16 @@
     ('(em-dash) "---")
     (_ "")))
 
-(defun djot-fv--ev-image (meta children)
-  "Build the outer image from META and the flat list of CHILDREN.
+(defun djot-fv--ev-image (attrs props children)
+  "Build the outer image from ATTRS, PROPS and the flat list of CHILDREN.
 Nested descriptions contribute in order, never as separate tags."
-  (let* ((src (plist-get meta :src))
+  (let* ((src (plist-get props :src))
          (defaults
-          (when (or src (equal (plist-get meta :reference) ""))
+          (when (or src (equal (plist-get props :reference) ""))
             (cons (cons "alt" (mapconcat #'djot-fv--ev-alt children ""))
                   (when src (list (cons "src" src))))))
-         (attrs (djot--attrs-merge defaults (plist-get meta :attrs))))
-    (concat "<img" (djot-fv--ev-attrs attrs) ">")))
+         (merged (djot--attrs-merge defaults attrs)))
+    (concat "<img" (djot-fv--ev-attrs merged) ">")))
 
 (defun djot-fv--ev-note (num seen attrs)
   "Render reference NUM with ATTRS, using SEEN for earlier occurrences."
@@ -108,21 +108,21 @@ the unread tail starting from an empty output buffer."
       (let* ((ev (aref events i))
              (tag (car ev))
              (kind (cadr ev))
-             (meta (caddr ev)))
+             (props (nth 3 ev)))
         (pcase tag
           ('start
            (pcase kind
-             ('heading (push (plist-get meta :level) closers))
-             ('footnote-item (push (plist-get meta :num) closers))
+             ('heading (push (plist-get props :level) closers))
+             ('footnote-item (push (plist-get props :num) closers))
              ('table-cell
-              (push (if (plist-get meta :head) 'th 'td) closers))
+              (push (if (plist-get props :head) 'th 'td) closers))
              ('list
-              (push (pcase (plist-get meta :kind)
+              (push (pcase (plist-get props :kind)
                       ('ordered 'ol)
                       ('definition 'dl)
                       (_ 'ul))
                     closers))
-             ('list-item (push (and (plist-get meta :tight) t) tight))
+             ('list-item (push (and (plist-get props :tight) t) tight))
              ((or 'blockquote 'div) (push nil tight))
              ('image (setq images (1+ images)))))
           ('end
@@ -139,7 +139,7 @@ the unread tail starting from an empty output buffer."
     (while (and (< i n) (> images 0))
       (let ((ev (aref events i)))
         (pcase ev
-          (`(start image ,_) (setq images (1+ images)))
+          (`(start image ,_ ,_) (setq images (1+ images)))
           ('(end image) (setq images (1- images)))))
       (setq i (1+ i)))
     ;; Phase 3: render remaining events EVENTS[i..n) from fresh empty output.
@@ -154,7 +154,8 @@ the unread tail starting from an empty output buffer."
           (let* ((ev (aref events i))
                  (tag (car ev))
                  (kind (cadr ev))
-                 (meta (caddr ev)))
+                 (attrs (caddr ev))
+                 (props (nth 3 ev)))
             (setq i (1+ i))
             (pcase tag
               ('str (emit (djot-fv--ev-escape (cadr ev))))
@@ -162,18 +163,18 @@ the unread tail starting from an empty output buffer."
                (pcase kind
                  ('paragraph
                   (unless (car tight)
-                    (emit (if meta
+                    (emit (if attrs
                               (substring (djot-render-html
                                           (list ev '(end paragraph)))
                                          0 -5)
                             "<p>"))))
                  ('heading
-                  (let ((lvl (plist-get meta :level)))
+                  (let ((lvl (plist-get props :level)))
                     (push lvl closers)
                     (let ((pair (djot-render-html (list ev '(end heading)))))
                       (emit (substring pair 0 (- (length pair) 6))))))
                  ('list
-                  (let ((ltag (pcase (plist-get meta :kind)
+                  (let ((ltag (pcase (plist-get props :kind)
                                 ('ordered 'ol)
                                 ('definition 'dl)
                                 (_ 'ul))))
@@ -181,8 +182,8 @@ the unread tail starting from an empty output buffer."
                     (let ((pair (djot-render-html (list ev '(end list)))))
                       (emit (substring pair 0 (- (length pair) 6))))))
                  ('list-item
-                  (push (and (plist-get meta :tight) t) tight)
-                  (emit (pcase (plist-get meta :task)
+                  (push (and (plist-get props :tight) t) tight)
+                  (emit (pcase (plist-get props :task)
                           ('checked
                            (concat "<li>\n<input disabled=\"\""
                                    " type=\"checkbox\" checked=\"\"/>\n"))
@@ -200,13 +201,13 @@ the unread tail starting from an empty output buffer."
                   (let ((pair (djot-render-html (list ev '(end div)))))
                     (emit (substring pair 0 (- (length pair) 7)))))
                  ('table-cell
-                  (let ((ctag (if (plist-get meta :head) 'th 'td)))
+                  (let ((ctag (if (plist-get props :head) 'th 'td)))
                     (push ctag closers)
                     (let ((pair (djot-render-html
                                  (list ev '(end table-cell)))))
                       (emit (substring pair 0 (- (length pair) 6))))))
                  ('footnote-item
-                  (let ((num (plist-get meta :num)))
+                  (let ((num (plist-get props :num)))
                     (push num closers)
                     (emit (format "<li id=\"fn%d\">\n" num))))
                  ('image
@@ -215,11 +216,11 @@ the unread tail starting from an empty output buffer."
                       (let ((child (aref events i)))
                         (cl-incf i)
                         (pcase child
-                          (`(start image ,_) (cl-incf depth))
+                          (`(start image ,_ ,_) (cl-incf depth))
                           ('(end image) (cl-decf depth))
                           (_ (push child children)))))
                     (unless (zerop depth) (error "Unclosed image at %d" k))
-                    (emit (djot-fv--ev-image meta (nreverse children)))))
+                    (emit (djot-fv--ev-image attrs props (nreverse children)))))
                  (_
                   ;; Stateless opener: render via balanced pair.
                   (let* ((close-ev (list 'end kind))
@@ -615,9 +616,9 @@ immediately follows an output flush, so its pending output must be empty."
                    (when (equal size budget) (cl-incf batches))
                    (funcall batch state size)))
                 ((symbol-function 'djot--push-link-open)
-                 (lambda (meta out &optional url-fn)
+                 (lambda (attrs props out &optional url-fn)
                    (unless out (cl-incf marks))
-                   (funcall link meta out url-fn))))
+                   (funcall link attrs props out url-fn))))
         (should (equal (djot-render-html doc) expected)))
       (should (= marks blocks))
       (should (= batches blocks))

@@ -87,7 +87,7 @@
 (defun djot-package-check-source ()
   "Check a source checkout without package activation or generated autoloads."
   (require 'djot)
-  (should (equal (djot-parse "Hi") '((start paragraph nil) (str "Hi")
+  (should (equal (djot-parse "Hi") '((start paragraph nil nil) (str "Hi")
                                      (end paragraph))))
   (should-not (featurep 'djot-incremental))
   (dolist (fn djot-package--html-entries)

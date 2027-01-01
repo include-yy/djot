@@ -77,7 +77,7 @@ Pass 1 结束后引用表不再变化，Pass 2 只按消费方式展开正文。
 
 **事件所有权。** 构造批次时用 `push` 逆序累积，交给消费者前再恢复文档顺序。
 共享的事件常量和已返回的快照都应视为只读。当前批次要补写元数据时，替换私有
-链表节点的 `car`。直接改一个共享的 `(start strong nil)` 会影响其他位置。
+链表节点的 `car`。直接改一个共享的 `(start strong nil nil)` 会影响其他位置。
 
 - `djot--plain-string` 可借用无文本属性的输入。Pull 游标耗尽前，调用方应保持源串不变。
   `djot--record-footnote-ref` 只向当前游标的私有队列追加项。
@@ -266,11 +266,11 @@ Pass 1 关闭容器时回写开头 IR 的 `end` 与 `end-idx`。列表紧密度�
 发出事件时仍按源码顺序，先输出外层开头。
 
 ```elisp
-((start paragraph nil)
- (start strong nil)
- (start link (:href "u" :attrs nil))
+((start paragraph nil nil)
+ (start strong nil nil)
+ (start link nil (:href "u"))
  (str "a ")
- (start strong nil) (str "b") (end strong)
+ (start strong nil nil) (str "b") (end strong)
  (end link)
  (end strong)
  (end paragraph))
@@ -355,7 +355,7 @@ Pass 1 关闭容器时回写开头 IR 的 `end` 与 `end-idx`。列表紧密度�
 - 纯文字上的属性修饰最后一段可见文字中的末词。转义和注释能把几个源片段合并成同一条 `str` 事件，
   `djot--wrap-last-word` 在原串的最后一段内向前查找词首，再输出先前的片段和带属性的词。
   空组或注释前的空格不紧邻其后的硬换行。
-- `(footnote-ref LABEL)` 有属性时追加第三项属性表。收集和增量更新继续按第二项识别脚注，
+- `(footnote-ref LABEL ATTRS)` 统一为 3 元组，无属性时第三项为 `nil`。收集和增量更新继续按第二项识别脚注，
   `djot--push-note-reference` 在渲染各次引用时才决定 ID 归属。图片描述中跳过引用及其属性。
   具体冲突策略见[兼容策略](compatibility.md#属性恢复与脚注锚点)。
 

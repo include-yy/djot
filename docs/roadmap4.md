@@ -1,6 +1,6 @@
 # djot.el 第四轮开发清单（Roadmap 4）
 
-**已完成 [E1.5　复用 HTML 渲染配置](#e15-复用-html-渲染配置)（2026-12-26）、[E2　人类体验 `djot-mode` 与琐碎改进](#e2-人类体验-djot-mode-与琐碎改进) 与 [E3　HTML 渲染与导出入口的 `source` 参数统一评估](#e3-html-渲染与导出入口的-source-参数统一评估)（2027-01-01 本地验收）；下一项为 [E4　解析器事件规格与外部可编程能力评估](#e4-解析器事件规格与外部可编程能力评估)，后续按需推进 [E5](#e5-无上下文离线公式math2ml)。** 本轮从 `991d67b` 开始，先解决日常写作和导出时重复传参的问题。
+**已完成 [E1.5　复用 HTML 渲染配置](#e15-复用-html-渲染配置)（2026-12-26）、[E2　人类体验 `djot-mode` 与琐碎改进](#e2-人类体验-djot-mode-与琐碎改进)、[E3　HTML 渲染与导出入口的 `source` 参数统一评估](#e3-html-渲染与导出入口的-source-参数统一评估) 与 [E4　解析器事件规格与外部可编程能力评估](#e4-解析器事件规格与外部可编程能力评估)（2027-01-01 本地验收）；下一项按需推进 [E5　无上下文离线公式（`math2ml`）](#e5-无上下文离线公式math2ml)。** 本轮从 `991d67b` 开始，先解决日常写作和导出时重复传参的问题。
 
 [第三轮](roadmap3.md)已于 2026-12-25 归档。E1 提供[五种按次传入的回调](../README.md#自定义-html-输出)，
 保留按需查看 HTML 片段和整页导出。原第三轮设想的[实时排版预览](roadmap-pesudo.md)已搁置，
@@ -84,13 +84,15 @@
 
 ## E4 解析器事件规格与外部可编程能力评估
 
-- [ ] **补齐公开事件与 `META` 规格文档，并按需评估解析器公开辅助边界**（延后评估）
+- [x] **统一公开事件形状、补齐规格文档，并收口解析器公开辅助边界**（2027-01-01 本地验收）
 
-当前 `djot.el` 公开函数接口精简稳定，但若要方便外部编写事件流变换、自定义后端或静态分析工具，
-可在不破坏核心热路径事件结构与零额外分配原则的前提下按需评估：
-- 补齐完整的公开事件类型与 `META` 形状规格表（明确 plist 与属性 alist 的区分、叶子节点附加字段及只读契约）；
-- 检查 `djot-parser-next` 对非 `djot-parser` 参数的报错清晰度；
-- 仅在确实出现外部自定义后端或分析工具需求时，再评估是否提供薄层公开辅助（如统一读取事件属性或只读源码位置视图）。
+- 将全部 29 种容器的开始事件统一为固定 4 元组 `(start KIND ATTRS PROPS)`（第 3 项恒为用户属性 alist 或 `nil`，第 4 项恒为结构字段 plist 或 `nil`，移出原 `:attrs` 键并共享 `heading` 层级 props，移除 `djot--attach-trailing-attrs` 与 `djot--lint-add-ids` 的 `keywordp` 嗅探），并将 `footnote-ref` 统一为固定 3 元组 `(footnote-ref LABEL ATTRS)`。
+- 性能与分配对照（Emacs 30.1 经典 GC 与 Emacs 32.0.50 MPS，9 轮交替）：真实官方三指南全链路 cons 仅 +0.41%（`syntax.md` 全量 +26 cons），链接/标题/代码/列表负载反降 1.6%～5.5% cons，耗时总体持平到小幅提速；另在独立 worktree 验证了单事件 vector 原型，确认 MPS 下短命 4 槽 vector 存在回退且对真实文档收益有限，保留 S-expression 列表方案。
+- 新增[公开事件规格](events.md)（从 [README](../README.md#事件流约定) 链接），并在 [djot-tests.el](../test/djot-tests.el) 新增 `djot-test-event-meta-shapes` 锁死全部 29 种容器与 16 种叶子事件形状。
+- `djot-parser-next` 已在 `702a67d` 补齐 `djot-parser-p` 参数校验；[README](../README.md#定位顶层块) 已同步孤立 `comment`/`attributes` 块类型；无生产调用方的 `djot--stream-*`（`702a67d`）与 `djot--replace-preview`（`c0d6911`）已清理。
+- 评估结论：当前不新增额外公开辅助函数（不预支无人使用的事件取值或位置视图抽象），`djot.el` 保持 4 个公开符号不变。
+- **离线验证全通过（Emacs 32.0.50）**：`python -B test/ci.py` 全项通过（含核心 `checkdoc` 零警告、全仓 80 列、规范快照与索引、52 项 Python 单测、源码与打包安装验证、源码/严格字节码各 587/587 项 ERT、14,500 例冻结语料、40,366 块源码路径、5,520 次 Font Lock 回放、深度与编辑压测、262 文件 LF 检查）；`python -B test/corpus/compare_rev.py HEAD` 确认 11,573 份输入 HTML 输出 0 差异；`python -B test/fv_mutations.py --list` 锚点校验通过。
+- **未验证范围**：尚未运行远程 GitHub Actions CI（Emacs 30.1 / 30.2 / 31.1）。
 
 ## E5 无上下文离线公式（`math2ml`）
 

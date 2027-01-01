@@ -102,8 +102,10 @@
              (setq found depth))))
     (unless (and (zerop depth) (equal found expected)
                  (pcase family
-                   ('definitions (member '(start definition nil) events))
-                   ('note-body (member '(start footnote-section nil) events))
+                   ('definitions
+                    (member '(start definition nil nil) events))
+                   ('note-body
+                    (member '(start footnote-section nil nil) events))
                    ((or 'list-code 'div-code)
                     (member '(end code-block) events))
                    (_ t)))

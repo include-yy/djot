@@ -351,7 +351,7 @@ Return events and observer ranges normalized to the slice."
           (setq calls 0)
           (let ((s (concat run "*x*")))
             (should (equal (car (djot-fv--inline-output 'loaded s 0 (+ n 3)))
-                           `((str ,run) (start strong nil) (str "x")
+                           `((str ,run) (start strong nil nil) (str "x")
                              (end strong))))
             (should (= calls 2))))))))
 
@@ -369,11 +369,12 @@ Return events and observer ranges normalized to the slice."
         (should (equal groups '(3)))
         (should
          (equal (car result)
-                '((start link (:href "/bax" :attrs (("class" . "b"))))
-                  (str "b ") (start link (:href "/ax" :attrs (("class" . "c"))))
+                '((start link (("class" . "b")) (:href "/bax"))
+                  (str "b ")
+                  (start link (("class" . "c")) (:href "/ax"))
                   (str "a ")
-                  (start link (:href "/x" :attrs (("class" . "base d"))))
-                  (start strong nil) (str "x") (end strong)
+                  (start link (("class" . "base d")) (:href "/x"))
+                  (start strong nil nil) (str "x") (end strong)
                   (end link) (end link) (end link))))))))
 
 (ert-deftest djot-fv-inline-boundaries ()
@@ -393,7 +394,8 @@ Return events and observer ranges normalized to the slice."
     ;; A child has left context and a nesting flag that a copy would lose.
     (should (equal (cadr (events "*'x'*")) '(right-single-quote)))
     (should (equal (car (events "'x'")) '(left-single-quote)))
-    (should (equal (events "*{%a\nb%}*") '((start strong nil) (end strong))))
+    (should (equal (events "*{%a\nb%}*")
+                   '((start strong nil nil) (end strong))))
     (should (equal (events "{%a\nb%}")
                    '((str "{%a") (softbreak) (str "b%}"))))))
 

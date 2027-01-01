@@ -244,9 +244,9 @@ a list of entries (LABEL NUMBER . REFERENCES)."
   (let ((notes nil))
     (dolist (event events)
       (pcase event
-        (`(start footnote-item ,plist)
+        (`(start footnote-item ,_ ,plist)
          (push (list (plist-get plist :num) (plist-get plist :label)) notes))
-        (`(footnote-ref ,label . ,_)
+        (`(footnote-ref ,label ,_)
          (when notes (push label (car notes))))))
     ;; Each entry was collected backward, as (REF... NUMBER LABEL).
     (nreverse (mapcar #'nreverse notes))))

@@ -4,7 +4,7 @@
 
 需要 **Emacs 30.1 及以上版本**；原生编译（`native-comp`）可选，开启后常见文档解析吞吐可达 40～75 MiB/s。
 
-- **快速入口**：[安装](#安装) · [公开接口](#公开接口) · [运行测试与基准](#运行测试与基准)
+- **快速入口**：[安装](#安装) · [公开接口](#公开接口) · [公开事件规格](docs/events.md) · [运行测试与基准](#运行测试与基准)
 - **规范与兼容**：[规范快照](spec/README.md) · [补漏规范](spec/clarifications.md) · [章节与测试对应表](spec/conformance.md)
 - **架构与历史**　[djot.el 源码阅读指南](docs/reading-djot.md) · [维护者架构指南](docs/architecture.md) · [演进历史与性能研究](docs/history/README.md)
 - **变更与计划**　[更新日志](CHANGELOG.md) · [第四轮开发清单](docs/roadmap4.md)
@@ -359,12 +359,12 @@ flowchart LR
 `djot-parse` 按文档顺序返回事件列表。例如 `(djot-parse "One *word*.")` 返回：
 
 ```elisp
-((start paragraph nil) (str "One ") (start strong nil) (str "word")
+((start paragraph nil nil) (str "One ") (start strong nil nil) (str "word")
  (end strong) (str ".") (end paragraph))
 ```
 
-- 容器事件为 `(start KIND META)` 与 `(end KIND)`，`META` 随元素类型而定（例如链接包含 `:href` 与 `:attrs`）。
-- 叶子事件包括 `(str TEXT)`、`(softbreak)`、`(hardbreak)`、`(footnote-ref LABEL)` 等。被引用的脚注正文按首次引用顺序附在主文档之后。不含可见内容的输入（包括只有定义的文档）返回 `nil`。
+- 容器事件统一为固定 4 元组 `(start KIND ATTRS PROPS)` 与 `(end KIND)`：`ATTRS` 始终是用户属性 alist 或 `nil`，`PROPS` 始终是结构字段 plist 或 `nil`（完整事件类型与字段见[公开事件规格](docs/events.md)）。
+- 叶子事件包括 `(str TEXT)`、`(softbreak)`、`(hardbreak)`、`(thematic-break ATTRS)`、`(footnote-ref LABEL ATTRS)` 等。被引用的脚注正文按首次引用顺序附在主文档之后。不含可见内容的输入（包括只有定义的文档）返回 `nil`。
 - **只读约定**：返回的列表、事件单元及嵌套元数据均视为不可变对象。不同解析结果与缓冲区快照可能共享事件结构；同一列表可反复渲染，如需重排请先拷贝。
 
 ### 从 Pull 游标切换至 HTML 渲染
@@ -390,7 +390,7 @@ flowchart LR
 
 ### 脚注与图片标签
 
-- 带属性的脚注引用会附带可选第三元素，例如 `[^n]{.small}` 产出 `(footnote-ref "n" (("class" . "small")))`。HTML 渲染器保留 `href`、`role` 与首个锚点的回链 ID；不冲突的用户 `id` 会落在首次引用的 `<sup>` 或后续引用的 `<a>` 上，与当前脚注 `fnN`/`fnrefN` 同名的 `id` 在 HTML 中忽略（原始事件仍保留）。
+- 脚注引用统一为 3 元组 `(footnote-ref LABEL ATTRS)`，无属性时第三项为 `nil`，例如 `[^n]{.small}` 产出 `(footnote-ref "n" (("class" . "small")))`。HTML 渲染器保留 `href`、`role` 与首个锚点的回链 ID；不冲突的用户 `id` 会落在首次引用的 `<sup>` 或后续引用的 `<a>` 上，与当前脚注 `fnN`/`fnrefN` 同名的 `id` 在 HTML 中忽略（原始事件仍保留）。
 - 引用定义缺失的完整图片语法仍产出图片节点：例如 `![alt][missing]` 的起始事件带 `:src nil` 与 `:reference "missing"`，渲染为 `<img>` 并保留显式属性；而空行内目标 `![alt]()` 拥有空字符串目标，渲染为 `<img alt="alt" src="">`。
 - 图片 `alt` 与隐式引用名取自标签纯文本内容（如 `![a *word*...](url)` 的 `alt` 为 `a word...`）。此类标签内的成对引号事件可能携带第二元素 `paired`，供调用方区分引号定界符与撇号。
 - 脚注内段落支持懒续行：空行后缩进超过定义标记即可开启新段落，该段后续行可省略缩进；空行后接无缩进文本则返回主文档。
@@ -481,7 +481,7 @@ python3 -B test/ci.py
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它发现 91 项 Python 单元测试（`test/` 顶层 52 项、`test/corpus/` 39 项），
 默认运行 88 项，另三项按需启用[真实 Lean 对照](docs/fv-mutations.md#可复现变异工具)。CI 还会
 检查[全仓 Markdown 本地链接与锚点](test/check_docs.py)、[测试资产清单](test/test_inventory.py)、规范快照与索引、临时包安装及 LF 行尾。
-源码和严格编译后的字节码各运行 586 项 ERT，含 51 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
+源码和严格编译后的字节码各运行 587 项 ERT，含 51 项[形式化验证配套测试](docs/formal-verification.md)，无需安装 Lean。
 另核对 14,500 份冻结语料无新增回退，执行源码路径与 Font Lock 编辑回放及深度和编辑压测。
 
 ### 常用分项命令

@@ -55,14 +55,14 @@
 (ert-deftest djot-test-heading-footnote-labels ()
   "Omit complete note labels from IDs and implicit references only."
   (let ((events (djot-parse "See [ABC][].\n\n# A[^x]B[^y]C")))
-    (should (member '(start link (:href "#ABC" :attrs nil)) events))
-    (should (member '(start section (("id" . "ABC"))) events))
-    (should (member '(footnote-ref "y") events)))
+    (should (member '(start link nil (:href "#ABC")) events))
+    (should (member '(start section (("id" . "ABC")) nil) events))
+    (should (member '(footnote-ref "y" nil) events)))
   (should (equal (djot--heading-without-notes "a[^]b[^ok]c[^open[^more")
                  "a[^]bc[^open[^more"))
   (should (equal (djot--heading-without-notes "a[^x[^y]b") "ab"))
   (should (equal (car (djot-parse "# Hi [^a\nthere] *z*"))
-                 '(start section (("id" . "Hi-z"))))))
+                 '(start section (("id" . "Hi-z")) nil))))
 
 (ert-deftest djot-test-heading-id-cleanup ()
   "Normalize heading IDs consistently across simple and complex titles."
@@ -77,8 +77,8 @@
 (ert-deftest djot-test-heading-punctuation ()
   "Generated anchors and forward links share the same separator rules."
   (let ((events (djot-parse "See [A/B][].\n\n# A/B\n\n# A...B")))
-    (should (member '(start link (:href "#A-B" :attrs nil)) events))
-    (should (member '(start section (("id" . "A-B-1"))) events)))
+    (should (member '(start link nil (:href "#A-B")) events))
+    (should (member '(start section (("id" . "A-B-1")) nil) events)))
   (dolist (pair '(("That's all!" . "That's-all") ("中/文！" . "中-文！")
                   ("ab*cd*ef" . "abcdef") ("A/B & C" . "A-B-C")))
     (let ((first (car (djot-parse (concat "# " (car pair))))))
@@ -191,8 +191,8 @@
   (let* ((source (concat "![a [\"b\"][] [c][][^n]][]{.out} [^n]\n\n"
                          "[a b c]: /img\n[b]: /b\n[c]: /c\n[^n]: note"))
          (events (djot-parse source)))
-    (should (member '(start link (:href "/b" :attrs nil)) events))
-    (should (member '(start link (:href "/c" :attrs nil)) events))
+    (should (member '(start link nil (:href "/b")) events))
+    (should (member '(start link nil (:href "/c")) events))
     (should (string-prefix-p
              (concat "<p><img alt=\"a b c\" src=\"/img\" class=\"out\"> "
                      "<a id=\"fnref1\"")
@@ -228,11 +228,12 @@
     (dolist (image '(nil t))
       (let* ((text (concat (if image "!" "") "[x](" url ")"))
              (kind (if image 'image 'link))
-             (meta (list (if image :src :href) url :attrs nil))
+             (props (list (if image :src :href) url))
              (events (djot-parse text)))
         (ert-info ((format "Input %S" text))
           (should (equal events
-                         (list '(start paragraph nil) (list 'start kind meta)
+                         (list '(start paragraph nil nil)
+                               (list 'start kind nil props)
                                '(str "x") (list 'end kind) '(end paragraph))))
           (should (equal (djot-render-html text)
                          (djot-render-html events)))))))
@@ -240,7 +241,7 @@
          (events (djot-parse doc)))
     (should (equal (seq-filter (lambda (ev) (eq (car ev) 'footnote-ref))
                                events)
-                   '((footnote-ref "n"))))
+                   '((footnote-ref "n" nil))))
     (should (string-prefix-p
              (concat "<p><img alt=\"x\" src=\"[^b]\"> <a href=\"[^c]\">y</a>"
                      "<a id=\"fnref1\" href=\"#fn1\"")
@@ -270,17 +271,17 @@
 (ert-deftest djot-test-nested-label-ownership ()
   "Keep balanced literal brackets and resolve inner references locally."
   (should (equal (djot-parse "[a[b]c](u)")
-                 '((start paragraph nil) (start link (:href "u" :attrs nil))
+                 '((start paragraph nil nil) (start link nil (:href "u"))
                    (str "a[b]c") (end link) (end paragraph))))
   (should (equal (djot-parse "![a [b](u) c][]\n\n[a b c]: /img")
-                 '((start paragraph nil) (start image (:src "/img" :attrs nil))
-                   (str "a ") (start link (:href "u" :attrs nil))
+                 '((start paragraph nil nil) (start image nil (:src "/img"))
+                   (str "a ") (start link nil (:href "u"))
                    (str "b") (end link) (str " c") (end image)
                    (end paragraph))))
   (let ((events (djot-parse "![a [b](u) c][missing]")))
-    (should (member '(start image (:src nil :reference "missing" :attrs nil))
+    (should (member '(start image nil (:src nil :reference "missing"))
                     events))
-    (should (member '(start link (:href "u" :attrs nil)) events))
+    (should (member '(start link nil (:href "u")) events))
     (should (equal (djot-render-html events) "<p><img></p>\n"))))
 
 (ert-deftest djot-test-heading-id-collisions ()
@@ -370,12 +371,12 @@
   (should (equal (djot-render-html "a{%a}b{%c%}d") "<p>abd</p>\n"))
   (should (equal (djot-render-html "x{%{%[x](u)}")
                  "<p>x{%{%<a href=\"u\">x</a>}</p>\n"))
-  (should (member '(footnote-ref "n") (djot-parse "x{%a{%[^n]}")))
+  (should (member '(footnote-ref "n" nil) (djot-parse "x{%a{%[^n]}")))
   (should (equal (djot-render-html "![a] b{%x](u)")
                  "<p>![a] b{%x](u)</p>\n"))
   (dolist (prefix '("_a " "_a { " "_a {%"))
     (should (equal (djot-parse (concat prefix ":x_y:"))
-                   (list '(start paragraph nil) (list 'str prefix)
+                   (list '(start paragraph nil nil) (list 'str prefix)
                          '(symbol "x_y") '(end paragraph)))))
   (should (equal (djot-render-html "_a {%:x_y:}z_")
                  "<p><em>a z</em></p>\n")))
@@ -389,7 +390,7 @@
     (should (member '(footnote-ref "n" (("class" . "x y") ("title" . "a&b")))
                     events))
     (should (member '(footnote-ref "n" (("class" . "z"))) events))
-    (should (member '(footnote-ref "n") events))
+    (should (member '(footnote-ref "n" nil) events))
     (should (equal (djot-render-html events) html))
     (should (equal (djot-render-html (djot-parser-create doc)) html))
     (should (string-prefix-p
@@ -424,7 +425,7 @@
       (let ((after (djot-buffer-events)))
         (should (equal after (djot-parse (buffer-string))))
         (should (member '(footnote-ref "n" (("class" . "new"))) after))
-        (should (member '(footnote-ref "n") after))
+        (should (member '(footnote-ref "n" nil) after))
         (should (equal (djot-render-html before) html))
         (should (string-search "class=\"old\"" html))))))
 
@@ -453,7 +454,7 @@
     (should (equal (car (djot-parse doc))
                    '(start paragraph (("id" . "bye") ("x" . "y") ("class" . "z")
                                       ("title"
-                                       . "first second  tail \"ok\""))))))
+                                       . "first second  tail \"ok\"")) nil))))
   (should (equal (djot-render-html "{key=\"a\\a\\*b\\\\z\"}\nx")
                  "<p key=\"a\\a*b\\z\">x</p>\n"))
   (should (equal (djot-render-html "> {.a}\n> {.b}\n> body")
@@ -466,7 +467,7 @@
   (dolist (doc '("{.a\nunindented}\nbody" "{.a\n\n  .b}\nbody"
                  "{.a\n  .b} trailing\nbody" "{.a key=\n  x}\nbody"
                  "{title=\"open\n  still open\nbody"))
-    (should (equal (car (djot-parse doc)) '(start paragraph nil)))))
+    (should (equal (car (djot-parse doc)) '(start paragraph nil nil)))))
 
 (ert-deftest djot-test-div-indented-fences ()
   "Respect the open block of a list item or footnote during div lookahead."
@@ -490,7 +491,7 @@
                            " attr=\"value\">\n"
                            "<h1>heading</h1>\n</section>\n")))
     (should (equal (cadr (djot-parse text))
-                   '(start heading (:level 1 :attrs nil)))))
+                   '(start heading nil (:level 1)))))
   (should (equal (djot-render-html "{.blue}\n# H")
                  "<section id=\"H\">\n<h1 class=\"blue\">H</h1>\n</section>\n"))
   (should (equal (djot-render-html "::: box\n{.blue #id}\n# H\n:::")
@@ -547,7 +548,7 @@
   "Verify bullet, ordered (alpha/Roman), task, and definition lists."
   (dolist (case '(("- a\n\n  b" . nil) ("- a\n\n  - b" . t)))
     (let ((opener (car (djot-parse (car case)))))
-      (should (eq (plist-get (nth 2 opener) :tight) (cdr case)))))
+      (should (eq (plist-get (nth 3 opener) :tight) (cdr case)))))
   (should (equal (djot-render-html "- [ ] todo\n- [x] done\n")
                  (concat
                   "<ul class=\"task-list\">\n<li>\n"
@@ -643,7 +644,7 @@
   ;; Check cursor progress before asking for the rest of the document.
   (let* ((p (djot-parser-create ">\ttext\n>\tmore\n\nend"))
          (pstate (djot-parser--state p)))
-    (should (equal (djot-parser-next p) '(start blockquote nil)))
+    (should (equal (djot-parser-next p) '(start blockquote nil nil)))
     (should (= (djot--pstate-cursor pstate)
                (1- (length (djot--pstate-blocks pstate)))))
     (should (equal (djot-render-html p)
@@ -693,8 +694,8 @@
          (parser (djot-parser-create doc)))
     (dotimes (_ n)
       (should (equal (djot-parser-next parser)
-                     '(start div (("class" . "box"))))))
-    (should (equal (djot-parser-next parser) '(start paragraph nil)))
+                     '(start div (("class" . "box")) nil))))
+    (should (equal (djot-parser-next parser) '(start paragraph nil nil)))
     (should (equal (djot-parser-next parser) '(str "text")))
     (should (equal (djot-parser-next parser) '(end paragraph)))
     (dotimes (_ n)
@@ -782,7 +783,7 @@
          cells)
     (dolist (ev events)
       (when (and (eq (car ev) 'start) (eq (cadr ev) 'table-cell))
-        (push (nth 2 ev) cells)))
+        (push (nth 3 ev) cells)))
     (should (equal (nreverse cells)
                    '((:head t :align left) (:head t :align right)
                      (:head t :align right) (:head t :align center)
@@ -817,7 +818,7 @@
 (ert-deftest djot-test-code-block-bodies ()
   "Preserve code lines at closed, indented and implicit fence boundaries."
   (should (equal (djot-parse "~~~\n~~~")
-                 '((start code-block (:lang "" :attrs nil))
+                 '((start code-block nil (:lang ""))
                    (end code-block))))
   (should (member '(str "\n") (djot-parse "~~~\n\n~~~\n\ntail")))
   (should (member '(str "  a\n\nb\n")
@@ -853,14 +854,14 @@
 (ert-deftest djot-test-math-backtick-boundaries ()
   "Match the opening backtick width before taking math attributes."
   (should (equal (djot-parse "$``a`b``{.m} and $$`x`")
-                 '((start paragraph nil)
-                   (start inline-math (("class" . "m"))) (str "a`b")
+                 '((start paragraph nil nil)
+                   (start inline-math (("class" . "m")) nil) (str "a`b")
                    (end inline-math) (str " and ")
-                   (start display-math nil) (str "x") (end display-math)
+                   (start display-math nil nil) (str "x") (end display-math)
                    (end paragraph))))
   (should (equal (djot-parse "$3 $$x $`open")
-                 '((start paragraph nil) (str "$3 $$x ")
-                   (start inline-math nil) (str "open") (end inline-math)
+                 '((start paragraph nil nil) (str "$3 $$x ")
+                   (start inline-math nil nil) (str "open") (end inline-math)
                    (end paragraph)))))
 
 (ert-deftest djot-test-braced-delimiter-attributes ()
@@ -965,8 +966,8 @@
                   ("{.x\\*}" . "{.x*}")))
     (let* ((s (concat "[x](" (car pair) ") ![x](" (car pair) ")"))
            (events (djot-parse s)) (url (cdr pair)))
-      (should (member (list 'start 'link (list :href url :attrs nil)) events))
-      (should (member (list 'start 'image (list :src url :attrs nil)) events))
+      (should (member (list 'start 'link nil (list :href url)) events))
+      (should (member (list 'start 'image nil (list :src url)) events))
       (should (equal (djot-render-html events) (djot-render-html s))))))
 
 (ert-deftest djot-test-unresolved-reference-images ()
@@ -998,8 +999,8 @@
       (while (setq ev (djot-parser-next parser)) (push ev pulled))
       (should (equal (nreverse pulled) events))))
   (should (equal (djot-parse "![alt][not\n found]")
-                 '((start paragraph nil)
-                   (start image (:src nil :reference "not found" :attrs nil))
+                 '((start paragraph nil nil)
+                   (start image nil (:src nil :reference "not found"))
                    (str "alt") (end image) (end paragraph))))
   (let ((doc "![foo[^x]][missing]\n\n[^x]: Hidden."))
     (should (equal (djot-render-html doc) "<p><img></p>\n"))
@@ -1049,19 +1050,19 @@
 (ert-deftest djot-test-inline-pair-invalidation ()
   "A closer drops younger candidates, keeping completed inner pairs."
   (should (equal (djot-parse "'['](u)'")
-                 '((start paragraph nil)
+                 '((start paragraph nil nil)
                    (left-single-quote) (str "[") (right-single-quote)
                    (str "](u)") (right-single-quote) (end paragraph))))
   (should (equal (djot-parse "'[a](u)'")
-                 '((start paragraph nil) (left-single-quote)
-                   (start link (:href "u" :attrs nil)) (str "a") (end link)
+                 '((start paragraph nil nil) (left-single-quote)
+                   (start link nil (:href "u")) (str "a") (end link)
                    (right-single-quote) (end paragraph))))
   (should (equal (djot-parse "*a *b**")
-                 '((start paragraph nil) (start strong nil) (str "a ")
-                   (start strong nil) (str "b") (end strong)
+                 '((start paragraph nil nil) (start strong nil nil) (str "a ")
+                   (start strong nil nil) (str "b") (end strong)
                    (end strong) (end paragraph))))
   (should (equal (djot-parse "![`][]")
-                 '((start paragraph nil) (str "![") (start code nil)
+                 '((start paragraph nil nil) (str "![") (start code nil nil)
                    (str "][]") (end code) (end paragraph)))))
 
 (ert-deftest djot-test-inline-index-reuse ()
@@ -1088,7 +1089,7 @@
          (run (make-string n ?_))
          (literal (concat "p " run " end")))
     (should (equal (djot-parse literal)
-                   (list '(start paragraph nil)
+                   (list '(start paragraph nil nil)
                          (list 'str literal) '(end paragraph))))
     (should (equal (djot-render-html (concat run "x" run))
                    (concat "<p>" (apply #'concat (make-list n "<em>"))
@@ -1133,7 +1134,7 @@
   (let* ((n 2000)
          (doc (concat (make-string n ?\[) "math" (make-string n ?\]))))
     (should (equal (djot-parse doc)
-                   (list '(start paragraph nil)
+                   (list '(start paragraph nil nil)
                          (list 'str doc) '(end paragraph))))))
 
 (ert-deftest djot-test-braced-search-context ()
@@ -1175,13 +1176,13 @@
 (ert-deftest djot-test-plain-paragraph-prefix ()
   "Keep line boundaries and whitespace when reusing plain paragraph lines."
   (should (equal (djot-parse "  中文\r\nsecond  \n  third  \n")
-                 '((start paragraph nil) (str "中文") (softbreak)
+                 '((start paragraph nil nil) (str "中文") (softbreak)
                    (str "second  ") (softbreak) (str "third") (end paragraph))))
   (should (equal (djot-render-html "one\ntwo\n*open\nclose*")
                  "<p>one\ntwo\n<strong>open\nclose</strong></p>\n"))
   (should (equal (djot-parse "one  \n   *last*")
-                 '((start paragraph nil) (str "one  ") (softbreak)
-                   (start strong nil) (str "last") (end strong)
+                 '((start paragraph nil nil) (str "one  ") (softbreak)
+                   (start strong nil nil) (str "last") (end strong)
                    (end paragraph))))
   (should (equal (djot-render-html "one\ntwo\n'last' and [链接](url)")
                  "<p>one\ntwo\n‘last’ and <a href=\"url\">链接</a></p>\n"))
@@ -1240,13 +1241,13 @@
            (events (djot-parse doc)))
       (should (equal (nthcdr 5 events)
                      '((str "outside") (end paragraph)
-                       (start footnote-section nil)
-                       (start footnote-item (:label "a" :num 1))
-                       (start paragraph nil)
-                       (start strong nil) (str "first") (end strong)
+                       (start footnote-section nil nil)
+                       (start footnote-item nil (:label "a" :num 1))
+                       (start paragraph nil nil)
+                       (start strong nil nil) (str "first") (end strong)
                        (softbreak) (str "more") (end paragraph)
-                       (start paragraph nil) (str "second") (softbreak)
-                       (start link (:href "u" :attrs nil)) (str "link")
+                       (start paragraph nil nil) (str "second") (softbreak)
+                       (start link nil (:href "u")) (str "link")
                        (end link) (end paragraph) (end footnote-item)
                        (end footnote-section))))))
   (let ((html (djot-render-html
@@ -1283,7 +1284,7 @@
       (push ev pulled)
       (when (eq (car ev) 'footnote-ref) (push (cadr ev) refs))
       (when (and (eq (car ev) 'start) (eq (cadr ev) 'footnote-item))
-        (push (nth 2 ev) items)))
+        (push (nth 3 ev) items)))
     (should (equal (nreverse refs) '("a" "a" "m" "b" "a")))
     (should (equal (nreverse items)
                    '((:label "a" :num 1) (:label "m" :num 2)
@@ -1313,12 +1314,12 @@
   "Mark paired delimiters only in labels that need their plain text."
   (should
    (equal (djot-parse "\"hi\" ![\"hi\"](u) [\"hi\"][] \"hi\"\n\n[hi]: /ref")
-          '((start paragraph nil)
+          '((start paragraph nil nil)
             (left-double-quote) (str "hi") (right-double-quote) (str " ")
-            (start image (:src "u" :attrs nil))
+            (start image nil (:src "u"))
             (left-double-quote paired) (str "hi") (right-double-quote paired)
             (end image) (str " ")
-            (start link (:href "/ref" :attrs nil))
+            (start link nil (:href "/ref"))
             (left-double-quote paired) (str "hi") (right-double-quote paired)
             (end link) (str " ")
             (left-double-quote) (str "hi") (right-double-quote)
@@ -1355,14 +1356,15 @@
   (let ((events (djot-parse (concat "See[^a][^b][^c]\n\n[^b]: first\n\n"
                                     "[^a]: [^b]: [^c]: last\n"))))
     (should (equal (nthcdr 6 events)
-                   '((start footnote-section nil)
-                     (start footnote-item (:label "a" :num 1))
-                     (start paragraph nil) (end paragraph) (end footnote-item)
-                     (start footnote-item (:label "b" :num 2))
-                     (start paragraph nil) (str "first")
+                   '((start footnote-section nil nil)
+                     (start footnote-item nil (:label "a" :num 1))
+                     (start paragraph nil nil) (end paragraph)
+                     (end footnote-item)
+                     (start footnote-item nil (:label "b" :num 2))
+                     (start paragraph nil nil) (str "first")
                      (end paragraph) (end footnote-item)
-                     (start footnote-item (:label "c" :num 3))
-                     (start paragraph nil) (str "last")
+                     (start footnote-item nil (:label "c" :num 3))
+                     (start paragraph nil nil) (str "last")
                      (end paragraph) (end footnote-item)
                      (end footnote-section)))))
   (let ((events (djot-parse "See[^a][^b]\n\n[^a]: [^b]: child\n  parent")))
@@ -1418,10 +1420,10 @@
   "A bare inner bracket is not part of the footnote key."
   (dolist (text '("x[^a[b]c]" "x[^a[b"))
     (should (equal (djot-parse text)
-                   (list '(start paragraph nil) (list 'str text)
+                   (list '(start paragraph nil nil) (list 'str text)
                          '(end paragraph)))))
   (let ((events (djot-parse "x[^a\\[b]\n\n[^a\\[b]: note")))
-    (should (member '(footnote-ref "a\\[b") events))
+    (should (member '(footnote-ref "a\\[b" nil) events))
     (should (member '(str "note") events))))
 
 (ert-deftest djot-test-nested-footnote-order ()
@@ -1434,7 +1436,7 @@
     (while (setq ev (djot-parser-next parser))
       (push ev pulled)
       (when (and (eq (car ev) 'start) (eq (cadr ev) 'footnote-item))
-        (push (plist-get (nth 2 ev) :label) labels)))
+        (push (plist-get (nth 3 ev) :label) labels)))
     (should (equal (nreverse labels) '("a" "b" "c" "d")))
     (should (equal (nreverse pulled) events))
     (should (equal (djot-render-html events) (djot-render-html doc)))))
@@ -1456,7 +1458,7 @@
     ;; Before pulling anything, IR cursor is still at block 0.
     (should (= (djot--pstate-cursor pstate) 0))
     ;; Pull first block via both `djot-parser-next' and direct `funcall'.
-    (should (equal (djot-parser-next p) '(start paragraph nil)))
+    (should (equal (djot-parser-next p) '(start paragraph nil nil)))
     (should (equal (funcall p) '(str "First para.")))
     (should (equal (djot-parser-next p) '(end paragraph)))
     ;; Cursor has only advanced past block 1, not to end of IR stream.
@@ -1476,7 +1478,7 @@
   (dolist (end '("\n" "\r\n" "\n\n" "\n \t"))
     (dolist (space '(" " "   " "\t" " \t" "\t "))
       (should (equal (djot-parse (concat "x \t\\" space end))
-                     '((start paragraph nil) (str "x") (hardbreak)
+                     '((start paragraph nil nil) (str "x") (hardbreak)
                        (end paragraph))))))
   (dolist (end '("" "\n" "\r\n"))
     (should (equal (djot-render-html (concat "x\\" end))
@@ -1484,7 +1486,7 @@
     (should (equal (djot-render-html (concat "x\\\\ " end))
                    "<p>x\\</p>\n")))
   (should (equal (djot-parse "x\\ ")
-                 '((start paragraph nil) (str "x") (non-breaking-space)
+                 '((start paragraph nil nil) (str "x") (non-breaking-space)
                    (end paragraph))))
   (should (equal (djot-render-html "x\\\\\\ ") "<p>x\\&nbsp;</p>\n"))
   (should (equal (djot-render-html "x\\\\\\ \n") "<p>x\\<br>\n</p>\n"))
@@ -1534,7 +1536,7 @@
   (let* ((doc "   text\\ \n\n{.x}\n next\nline two\n\nlast")
          (parser (djot-parser-create doc))
          (pstate (djot-parser--state parser)))
-    (should (equal (djot-parser-next parser) '(start paragraph nil)))
+    (should (equal (djot-parser-next parser) '(start paragraph nil nil)))
     (should (= (djot--pstate-cursor pstate) 1))
     (should (equal (djot-render-html parser)
                    (concat "text<br>\n</p>\n"
@@ -1548,7 +1550,7 @@
   (let* ((doc (concat "first\n\n{.a}\n~~~\nx\n~~~\nafter\n\n"
                       "::: box\n# In\n:::\n# Out\n\nx[^n]\n\n[^n]: end"))
          (expected (djot-parse doc)))
-    (should (member '(start section (("id" . "Out"))) expected))
+    (should (member '(start section (("id" . "Out")) nil) expected))
     (should (string-match-p "</code></pre>\n<p>after</p>"
                             (djot-render-html doc)))
     (should (equal (djot-render-html doc) (djot-render-html expected)))
@@ -1856,7 +1858,8 @@
       (insert "|x|")
       (search-forward "more")
       (should (eq (plist-get (djot-block-at-point) :type) 'table))
-      (should (member '(start caption nil) (djot-test--check-buffer-events)))
+      (should (member '(start caption nil nil)
+                      (djot-test--check-buffer-events)))
       (should (equal (djot-render-html old) "<p>p</p>\n<p>end</p>\n"))
       (goto-char (point-min))
       (delete-char 5)
@@ -1874,7 +1877,7 @@
       (should (eq (plist-get (djot-block-at-point) :type) 'paragraph))
       (insert "\n")
       (should (eq (plist-get (djot-block-at-point) :type) 'link-definition))
-      (should (member '(start link (:href "/url" :attrs nil))
+      (should (member '(start link nil (:href "/url"))
                       (djot-test--check-buffer-events)))
       (delete-char -1)
       (should (equal (djot-test--check-buffer-events) old)))))
@@ -2430,10 +2433,10 @@
 (ert-deftest djot-test-spec-symbols ()
   "Keep symbol events distinct even when HTML looks like ordinary text."
   (should (equal (djot-parse ":+1: :scream:")
-                 '((start paragraph nil) (symbol "+1") (str " ")
+                 '((start paragraph nil nil) (symbol "+1") (str " ")
                    (symbol "scream") (end paragraph))))
   (should (equal (djot-parse ":ice:scream:")
-                 '((start paragraph nil) (symbol "ice") (str "scream:")
+                 '((start paragraph nil nil) (symbol "ice") (str "scream:")
                    (end paragraph))))
   (should (equal (djot-render-html ":+1: :scream:")
                  "<p>:+1: :scream:</p>\n")))
@@ -2441,7 +2444,7 @@
 (ert-deftest djot-test-spec-line-breaks ()
   "Distinguish soft breaks, escaped spaces and hard breaks."
   (should (equal (djot-parse "A\nB\\\nC\\ D")
-                 '((start paragraph nil) (str "A") (softbreak)
+                 '((start paragraph nil nil) (str "A") (softbreak)
                    (str "B") (hardbreak) (str "C")
                    (non-breaking-space) (str "D") (end paragraph))))
   (should (equal (djot-render-html "A\nB  \\\t\nC\\ D")
@@ -2472,7 +2475,7 @@
                       "[^x]: root\n\n[^a]:\n - a\n\n"
                       "  [^x]: inner\n\n  [^y]: last\\ "))
          (events (djot-parse doc)))
-    (should (member '(start link (:href "/last" :attrs nil)) events))
+    (should (member '(start link nil (:href "/last")) events))
     (should (member '(str "root") events))
     (should-not (member '(str "inner") events))
     (should (equal (member '(str "last") events)
@@ -2486,22 +2489,20 @@
                       "- c\n:::\n\nafter"))
          (parser (djot-parser-create doc))
          (expected
-          '((start div (("class" . "box")))
-            (start list (:kind bullet :tight nil :style nil
-                               :start nil :attrs nil))
-            (start list-item (:task nil :tight nil))
-            (start paragraph nil) (str "a") (end paragraph)
-            (start blockquote nil)
-            (start list (:kind definition :tight nil :style nil
-                               :start nil :attrs nil))
-            (start term nil) (str "t") (end term)
-            (start definition nil)
-            (start paragraph nil) (str "b") (end paragraph)
+          '((start div (("class" . "box")) nil)
+            (start list nil (:kind bullet :tight nil :style nil :start nil))
+            (start list-item nil (:task nil :tight nil))
+            (start paragraph nil nil) (str "a") (end paragraph)
+            (start blockquote nil nil)
+            (start list nil (:kind definition :tight nil :style nil :start nil))
+            (start term nil nil) (str "t") (end term)
+            (start definition nil nil)
+            (start paragraph nil nil) (str "b") (end paragraph)
             (end definition) (end list) (end blockquote) (end list-item)
-            (start list-item (:task nil :tight nil))
-            (start paragraph nil) (str "c") (end paragraph)
+            (start list-item nil (:task nil :tight nil))
+            (start paragraph nil nil) (str "c") (end paragraph)
             (end list-item) (end list) (end div)
-            (start paragraph nil) (str "after") (end paragraph))))
+            (start paragraph nil nil) (str "after") (end paragraph))))
     (should (equal (djot-parse doc) expected))
     (let ((pstate (djot-parser--state parser)))
       (dolist (event expected)
@@ -2524,7 +2525,7 @@
          (events (djot-parse doc))
          (parser (djot-parser-create doc))
          (closed 0))
-    (should (member '(start link (:href "/deep" :attrs nil)) events))
+    (should (member '(start link nil (:href "/deep")) events))
     (should (member '(str "x\n") events))
     (dolist (ev events)
       (when (equal ev '(end list)) (setq closed (1+ closed)))
@@ -2621,7 +2622,7 @@
       (should (= (length (djot-t--dirty)) 1))
       (let ((current (djot-test--check-draft)))
         (should (eq (nth 1 old) (nth 1 current)))
-        (should (member '(start strong nil) current))
+        (should (member '(start strong nil nil) current))
         (should (= (plist-get (djot-block-at-point) :end)
                    (+ 9 (plist-get table :end)))))
       (search-forward "p|q")
@@ -2655,7 +2656,7 @@
       (insert "new ")
       (should (= 3 (length (djot-t--dirty))))
       (let ((events (djot-test--check-draft)))
-        (should (member '(start link (:href "/url" :attrs nil)) events))
+        (should (member '(start link nil (:href "/url")) events))
         (should (member '(non-breaking-space) events)))
       (should (eq ctx (djot-t--ctx)))
       (should (equal old (djot-parse original))))))
@@ -2808,8 +2809,8 @@
                            "<strong>a</strong></a> and "
                            "<img alt=\"b\" src=\"/b\"></a></p>\n"))))
   (let ((events (djot-parse "![x ![a *b*][] [c *d*][]][]")))
-    (should (equal (plist-get (nth 2 (nth 1 events)) :reference) "x a b c d"))
-    (should (equal (plist-get (nth 2 (nth 3 events)) :reference) "a b"))))
+    (should (equal (plist-get (nth 3 (nth 1 events)) :reference) "x a b c d"))
+    (should (equal (plist-get (nth 3 (nth 3 events)) :reference) "a b"))))
 
 (ert-deftest djot-test-shared-list-prefix ()
   "Peel only markers whose item contains the full continuation."
@@ -2825,12 +2826,12 @@
         (setq lists (1+ lists))
         ;; Only the innermost list directly contains the blank line.
         (if (= lists n)
-            (should-not (plist-get (nth 2 event) :tight))
-          (should (plist-get (nth 2 event) :tight))))
+            (should-not (plist-get (nth 3 event) :tight))
+          (should (plist-get (nth 3 event) :tight))))
       (should (equal (djot-parser-next parser) event)))
     (should (= lists n))
     (should-not (djot-parser-next parser))
-    (should (member '(start link (:href "/u" :attrs nil)) events))
+    (should (member '(start link nil (:href "/u")) events))
     (dolist (tail '("x\n" "x\n\n" "[r]: /u\n"))
       (let ((doc (concat prefix "~~~\n" pad tail pad "~~~")))
         (should (member (list 'str tail) (djot-parse doc)))))
@@ -2847,7 +2848,7 @@
   (let* ((doc "> 1. - - + abc\n>             x\n>              ")
          (first (cadr (djot-parse doc))))
     (should (eq (cadr first) 'list))
-    (should (plist-get (nth 2 first) :tight))))
+    (should (plist-get (nth 3 first) :tight))))
 
 (ert-deftest djot-test-prescan-paragraph-positions ()
   "Keep paragraph continuations intact and advance one block per pull."
@@ -2856,7 +2857,7 @@
          (pstate (djot-parser--state parser))
          (blocks (djot-parser--blocks parser)))
     (should (eq (djot--ir-kind (aref blocks 0)) 'paragraph))
-    (should (equal (djot-parser-next parser) '(start paragraph nil)))
+    (should (equal (djot-parser-next parser) '(start paragraph nil nil)))
     (should (= (djot--pstate-cursor pstate) 1))
     (should (equal (djot-render-html doc)
                    (concat "<p>List\nsecond\n[r]: /hidden</p>\n"
@@ -2896,10 +2897,10 @@
          (other (djot-parser-create doc))
          (rest events)
          delivered frozen notes)
-    (should (member '(start heading (:level 2 :attrs (("id" . "Last"))))
+    (should (member '(start heading (("id" . "Last")) (:level 2))
                     events))
     (should (equal (cadr (member '(end div) events))
-                   '(start section (("id" . "Tail")))))
+                   '(start section (("id" . "Tail")) nil)))
     ;; Pull one complete top-level block or footnote item per batch.
     (dolist (batch-len '(4 22 4 6 2 7 5 5 1))
       (should-not (djot--pstate-events pstate))
@@ -2908,7 +2909,7 @@
         (while event
           (should (equal event (pop rest)))
           (when (and (eq (car event) 'start) (eq (cadr event) 'footnote-item))
-            (push (plist-get (nth 2 event) :label) notes))
+            (push (plist-get (nth 3 event) :label) notes))
           (push event delivered)
           (push (copy-tree event t) frozen)
           (setq event (and (djot--pstate-events pstate)
@@ -2926,7 +2927,7 @@
   "Pulling the first paragraph advances only one block before HTML handoff."
   (let* ((p (djot-parser-create "one\n\ntwo\n\n::: box\nthree\n:::\n"))
          (pstate (djot-parser--state p)))
-    (should (equal (djot-parser-next p) '(start paragraph nil)))
+    (should (equal (djot-parser-next p) '(start paragraph nil nil)))
     (should (= (djot--pstate-cursor pstate) 1))
     (should (equal (djot-render-html p)
                    (concat "one</p>\n<p>two</p>\n"
@@ -4780,7 +4781,7 @@ and complete source path, allowing for the shift of the suffix."
       (search-forward (nth 1 case))
       (let* ((ctx (djot-t--ctx))
              (old (djot-buffer-events))
-             (note (member '(start footnote-section nil) old)))
+             (note (member '(start footnote-section nil nil) old)))
         (djot-test--source-edit (lambda () (replace-match (nth 2 case) t t)))
         (let ((events (djot-test--check-draft)))
           (should (eq (nth 3 case) (eq ctx (djot-t--ctx))))
@@ -4832,11 +4833,12 @@ and complete source path, allowing for the shift of the suffix."
         (should-not (eq ctx (djot-t--ctx)))
         (dolist (event (djot-test--check-draft))
           (when (eq (car event) 'start)
-            (let ((meta (nth 2 event)))
+            (let ((attrs (nth 2 event))
+                  (props (nth 3 event)))
               (pcase (cadr event)
-                ('link (push (plist-get meta :href) links))
-                ('image (push (plist-get meta :src) links))
-                ('section (push (cdr (assoc "id" meta)) ids))))))
+                ('link (push (plist-get props :href) links))
+                ('image (push (plist-get props :src) links))
+                ('section (push (cdr (assoc "id" attrs)) ids))))))
         (should (equal (nreverse links) (nth 3 case)))
         (should (equal (nreverse ids) (nth 4 case)))
         (undo-boundary)
@@ -4903,7 +4905,7 @@ and complete source path, allowing for the shift of the suffix."
         (should-not (next-property-change 0 (cadr ev)))))
     (should (equal (djot-render-html mid) "<p>plain a &amp; b</p>\n"))
     ;; Hand-crafted events carrying read-only text render cleanly without props.
-    (let* ((raw-evs (list '(start paragraph nil)
+    (let* ((raw-evs (list '(start paragraph nil nil)
                           (list 'str (propertize "x & y" 'read-only t))
                           '(end paragraph)))
            (out (djot-render-html raw-evs)))
@@ -5451,11 +5453,11 @@ and complete source path, allowing for the shift of the suffix."
         (progn
           (advice-add 'djot--inline-pairs :before count)
           (should (equal (djot-parse (make-string 512 ?\[))
-                         (list '(start paragraph nil)
+                         (list '(start paragraph nil nil)
                                (list 'str (make-string 512 ?\[))
                                '(end paragraph))))
           (should (equal (djot-parse (make-string 512 ?\{))
-                         (list '(start paragraph nil)
+                         (list '(start paragraph nil nil)
                                (list 'str (make-string 512 ?\{))
                                '(end paragraph))))
           (should (zerop calls)))
@@ -5651,7 +5653,7 @@ and complete source path, allowing for the shift of the suffix."
   ;; R12: Backtick count does not split at slice limit; bare CR rejects link.
   (let ((ctx (cdr (djot--block-parse ""))))
     (should (equal (djot-t--parse-inlines "`a``b" ctx 0 3)
-                   '((start code nil) (str "a`") (end code)))))
+                   '((start code nil nil) (str "a`") (end code)))))
   (should (equal (djot-render-html "<https://a.com/x\ry>\n")
                  "<p>&lt;https://a.com/x\ry&gt;</p>\n")))
 
@@ -6141,7 +6143,7 @@ and complete source path, allowing for the shift of the suffix."
   (let* ((text "x{.a CLASS=b .c}")
          (events (djot-parse text))
          (saved (copy-tree events t)))
-    (should (member '(start span (("class" . "a c") ("CLASS" . "b")))
+    (should (member '(start span (("class" . "a c") ("CLASS" . "b")) nil)
                     events))
     (should (equal events (djot-parse "x{.a .c CLASS=b}")))
     (should (equal (djot-render-html events)
@@ -6236,9 +6238,9 @@ and complete source path, allowing for the shift of the suffix."
 
 (ert-deftest djot-test-multiline-attribute-prefix ()
   "Require the container prefix on attribute continuation lines."
-  (should (member '(start paragraph (("class" . "x b")))
+  (should (member '(start paragraph (("class" . "x b")) nil)
                   (djot-parse "- {.x\n  .b}\n  ab\n")))
-  (should (member '(start paragraph (("class" . "a b")))
+  (should (member '(start paragraph (("class" . "a b")) nil)
                   (djot-parse "- > - {.a\n  >    .b}\n  >   text")))
   (should (equal (djot-render-html "> {.x\n .b}\n> ab\n")
                  "<blockquote>\n<p>\nab</p>\n</blockquote>\n")))
@@ -6265,7 +6267,7 @@ and complete source path, allowing for the shift of the suffix."
   "Treat both ends of the Unicode ranges as ID separators."
   (let ((doc "# A\u2000B\u200aC\ufeffD"))
     (should (equal (car (djot-parse doc))
-                   '(start section (("id" . "A-B-C-D")))))))
+                   '(start section (("id" . "A-B-C-D")) nil)))))
 
 (ert-deftest djot-test-caption-escaped-space ()
   "The multibyte caption cache retains an escaped space only at EOF."
@@ -6278,7 +6280,7 @@ and complete source path, allowing for the shift of the suffix."
 (ert-deftest djot-test-link-label-edges ()
   "Empty labels and failed attribute scans preserve event boundaries."
   (should (equal (djot-parse "[]()")
-                 '((start paragraph nil) (start link (:href "" :attrs nil))
+                 '((start paragraph nil nil) (start link nil (:href ""))
                    (end link) (end paragraph))))
   ;; The closing bracket immediately follows the end of the comment.
   (should (equal (djot-render-html "[a{%b%](u)")
@@ -6365,7 +6367,7 @@ and complete source path, allowing for the shift of the suffix."
     (goto-char 1)
     (insert "# ")
     (should-not (djot--edit-provisional-damage 1 3))
-    (should (member '(start link (:href "#H" :attrs nil))
+    (should (member '(start link nil (:href "#H"))
                     (djot-buffer-events)))))
 
 (ert-deftest djot-test-adjacent-link-ranges ()
@@ -6391,7 +6393,7 @@ and complete source path, allowing for the shift of the suffix."
   (with-temp-buffer
     (insert "> [a *中*\r\n> ![\"b\"](p) `c`{%x%}][]\r\n\r\n[a 中 b c]: /t")
     (djot-incremental-mode 1)
-    (should (member '(start link (:href "/t" :attrs nil))
+    (should (member '(start link nil (:href "/t"))
                     (djot-buffer-events)))
     (goto-char 16)
     (let ((path (djot-source-path-at-point)))
@@ -6443,7 +6445,7 @@ and complete source path, allowing for the shift of the suffix."
          (links (cl-loop for e in (djot-parse doc)
                          when (and (eq (car e) 'start)
                                    (eq (cadr e) 'link))
-                         collect (plist-get (nth 2 e) :href))))
+                         collect (plist-get (nth 3 e) :href))))
     (should (equal links '("#ax" nil nil "#ax" nil nil))))
   (let ((doc (concat "[left[[*x*][]{#id}][]{.mid}right][]{.a}\n\n"
                      "{.ref}\n[x]: /inside\n[leftxright]: /outside")))
@@ -6453,7 +6455,7 @@ and complete source path, allowing for the shift of the suffix."
                            "<a href=\"/inside\" class=\"ref\" id=\"id\">"
                            "<strong>x</strong></a></a>right</a></p>\n"))))
   (let ((doc "![a [[ x *y* ][]][] z][]\n\n[x y]: /p"))
-    (should (equal (plist-get (nth 2 (nth 1 (djot-parse doc))) :reference)
+    (should (equal (plist-get (nth 3 (nth 1 (djot-parse doc))) :reference)
                    "a x y z"))
     (should (equal (djot-render-html (concat doc "\n[a x y z]: /outer"))
                    "<p><img alt=\"a  x y  z\" src=\"/outer\"></p>\n"))))
@@ -6602,8 +6604,8 @@ and complete source path, allowing for the shift of the suffix."
         (let* ((doc (concat prefix "[" key "][] [^" key "]\n\n"
                             "[" key "]: /u\n\n[^" key "]: note"))
                (events (djot-parse doc)))
-          (should (member '(start link (:href "/u" :attrs nil)) events))
-          (should (member (list 'footnote-ref key) events))
+          (should (member '(start link nil (:href "/u")) events))
+          (should (member (list 'footnote-ref key nil) events))
           (should (member '(str "note") events))))))
   ;; An earlier quoted bracket can precede whitespace that needs folding.
   (dolist (name '("中文 a\\]b  continued" "含空白的长标签    text\tend"
@@ -6632,14 +6634,14 @@ and complete source path, allowing for the shift of the suffix."
   (let* ((ctx (cdr (djot--block-parse "")))
          (s "前{-{-a b-} c-} *d*后"))
     (should (equal (djot-t--parse-inlines s ctx 1 (1- (length s)))
-                   '((start delete nil) (start delete nil)
+                   '((start delete nil nil) (start delete nil nil)
                      (str "a b") (end delete) (str " c") (end delete)
-                     (str " ") (start strong nil) (str "d") (end strong)))))
+                     (str " ") (start strong nil nil) (str "d") (end strong)))))
   (let* ((s "[[x]((a))]((b))")
          (ctx (cdr (djot--block-parse ""))))
     (should (equal (djot-t--parse-inlines s ctx 0 (length s))
-                   '((start link (:href "(b)" :attrs nil))
-                     (start link (:href "(a)" :attrs nil)) (str "x")
+                   '((start link nil (:href "(b)"))
+                     (start link nil (:href "(a)")) (str "x")
                      (end link) (end link))))))
 
 (ert-deftest djot-test-autolink-attribute-spans ()
@@ -6652,7 +6654,7 @@ and complete source path, allowing for the shift of the suffix."
          (events (djot--push-inlines "<s:a>{.x}" ctx nil nil nil nil nil 0)))
     (should (equal (nreverse spans) '((link 0 5) (attributes 5 9))))
     (should (equal (nreverse events)
-                   '((start link (:href "s:a" :attrs (("class" . "x"))))
+                   '((start link (("class" . "x")) (:href "s:a"))
                      (str "s:a") (end link))))))
 
 (ert-deftest djot-test-attribute-lookahead-context ()
@@ -6674,18 +6676,18 @@ and complete source path, allowing for the shift of the suffix."
                            (when (and table (> (hash-table-count table) 0))
                              (setq warm t)))
                          col))))
-            (should (member '(start paragraph (("class" . "ok extra")))
+            (should (member '(start paragraph (("class" . "ok extra")) nil)
                             (djot-parse (concat prefix doc))))
             (unless (equal prefix "") (should warm)))))))
   ;; Reading through a quote prefix preserves indentation on a line join.
   (let ((doc "> # H\n>  {title=\"x\\\r\n>    中文\"}{.ok}\r\n> body"))
     (should (member '(start paragraph (("title" . "x   中文")
-                                       ("class" . "ok")))
+                                       ("class" . "ok")) nil)
                     (djot-parse doc)))))
 
 (ert-deftest djot-test-attribute-div-boundaries ()
   "Quotes and notes shield an outer div, but list items do not."
-  (let ((event '(start paragraph (("k" . "l ::: r"))))
+  (let ((event '(start paragraph (("k" . "l ::: r")) nil))
         (item "- :::: b\n  {k=\"l\n   :::\n   r\"}\n  body\n"))
     (dolist (prefix '("" "# P\n {%}{%\n {%}{%\n x\n\n"))
       (dolist (doc (list "::: a\n> {k=\"l\n>  :::\n>  r\"}\n> body\n"
@@ -6702,7 +6704,7 @@ and complete source path, allowing for the shift of the suffix."
     (dolist (indent '("   " "\t \t"))
       (let ((start (concat prefix "{k=\"a\n" indent))
             (end "b\"}\n    body")
-            (event '(start paragraph (("k" . "a b")))))
+            (event '(start paragraph (("k" . "a b")) nil)))
         (should (member event (djot-parse (concat start " " end))))
         (should-not (member event (djot-parse (concat start end))))))))
 
@@ -6718,7 +6720,7 @@ and complete source path, allowing for the shift of the suffix."
       (delete-char -5)
       (djot-test--check-buffer-events)
       (should (eq index (djot-t--index)))
-      (should (member '(start section (("id" . "kept")))
+      (should (member '(start section (("id" . "kept")) nil)
                       (djot-buffer-events))))))
 
 (ert-deftest djot-test-multibyte-inline-boundaries ()
@@ -6738,31 +6740,31 @@ and complete source path, allowing for the shift of the suffix."
 (ert-deftest djot-test-multibyte-assembled-text ()
   "Keep joins, trims and lookup keys distinct from the displayed text."
   (let ((group "{k=\"中 \t\n  文  字\\\n   末\"}"))
-    (should (member '(start span (("k" . "中 文  字末")))
+    (should (member '(start span (("k" . "中 文  字末")) nil)
                     (djot-parse (concat "甲" group))))
-    (should (member '(start paragraph (("k" . "中 文  字   末")))
+    (should (member '(start paragraph (("k" . "中 文  字   末")) nil)
                     (djot-parse (concat group "\np")))))
-  (should (member '(start link (:href "甲`x文`乙" :attrs nil))
+  (should (member '(start link nil (:href "甲`x文`乙"))
                   (djot-parse "[文](甲`x\n文`乙)")))
-  (should (member '(start image (:src nil :reference "中 文" :attrs nil))
+  (should (member '(start image nil (:src nil :reference "中 文"))
                   (djot-parse "![ *中 文* ][]")))
   (let ((events (djot-parse (concat "[[[*中*][] 文][] 尾][]\n\n"
                                     "[中]: /a\n[中 文]: /b\n[中 文 尾]: /c"))))
     (dolist (url '("/a" "/b" "/c"))
-      (should (member (list 'start 'link (list :href url :attrs nil))
+      (should (member (list 'start 'link nil (list :href url))
                       events))))
   ;; Without definitions, each nested image still needs its own key.
   (let ((events (djot-parse "![![![*中*][] 文][] 尾][]")))
     (dolist (key '("中" "中 文" "中 文 尾"))
-      (should (member (list 'start 'image
-                            (list :src nil :reference key :attrs nil))
+      (should (member (list 'start 'image nil
+                            (list :src nil :reference key))
                       events))))
   (should (equal (djot--join-lines "中\r\n文" t) "中\r 文"))
   ;; A raw eight-bit character is distinct from its unibyte counterpart.
   (dolist (raw (list (string #x3ffff0) (unibyte-string 240) "😀"))
     (let ((key (concat raw " " raw)))
-      (should (member (list 'start 'image
-                            (list :src nil :reference key :attrs nil))
+      (should (member (list 'start 'image nil
+                            (list :src nil :reference key))
                       (djot-parse (concat "![ *" raw "  " raw "* ][]"))))
       (should (equal (djot--join-lines (concat raw "\r\n" raw))
                      (concat raw raw)))
@@ -6786,8 +6788,8 @@ and complete source path, allowing for the shift of the suffix."
   ;; Both inner brackets lose eligibility before the star closes.
   ;; Popping the innermost one must not restore the middle one.
   (should (equal (djot-parse "[[*[]]*]()")
-                 '((start paragraph nil) (start link (:href "" :attrs nil))
-                   (str "[") (start strong nil) (str "[]]") (end strong)
+                 '((start paragraph nil nil) (start link nil (:href ""))
+                   (str "[") (start strong nil nil) (str "[]]") (end strong)
                    (end link) (end paragraph))))
   (dolist (case
            '(("[[*x[]]*](u)" . "<a href=\"u\">[<strong>x[]]</strong></a>")
@@ -7007,8 +7009,8 @@ and complete source path, allowing for the shift of the suffix."
         (dotimes (_ n) (djot-parser-next p))
         (dolist (ev (nthcdr n events))
           (pcase ev
-            (`(start code-block ,_) (push 'code expected))
-            (`(start inline-math ,_) (push 'math expected))
+            (`(start code-block ,_ ,_) (push 'code expected))
+            (`(start inline-math ,_ ,_) (push 'math expected))
             (`(symbol ,_) (push 'symbol expected))))
         (setq seen nil)
         (djot-render-html p opts)
@@ -7103,17 +7105,17 @@ and complete source path, allowing for the shift of the suffix."
 (ert-deftest djot-test-bullet-list-start-event ()
   "Bullet lists have a nil style, whether tight or loose."
   (should (equal (car (djot-parse "- a\n"))
-                 '(start list (:kind bullet :tight t
-                                     :style nil :start nil :attrs nil))))
+                 '(start list nil
+                         (:kind bullet :tight t :style nil :start nil))))
   (should (equal (car (djot-parse "- a\n\n- b\n"))
-                 '(start list (:kind bullet :tight nil
-                                     :style nil :start nil :attrs nil)))))
+                 '(start list nil
+                         (:kind bullet :tight nil :style nil :start nil)))))
 
 (ert-deftest djot-test-short-raw-formats ()
   "Raw formats can be one letter long or contain digits."
   (should (equal (djot-parse "``` =a\nx\n```\n") '((raw-block "a" "x\n"))))
   (should (equal (djot-parse "`x`{=h0}\n")
-                 '((start paragraph nil) (raw-inline "h0" "x")
+                 '((start paragraph nil nil) (raw-inline "h0" "x")
                    (end paragraph)))))
 
 (ert-deftest djot-test-quote-openers ()
@@ -7139,7 +7141,7 @@ and complete source path, allowing for the shift of the suffix."
                   ("[a b][]\n\n# *a* b\n\n# a *b*" "#a-b")))
     (should (equal (cl-loop for event in (djot-parse (car case))
                             when (eq (cadr event) 'link)
-                            return (plist-get (nth 2 event) :href))
+                            return (plist-get (nth 3 event) :href))
                    (cadr case)))))
 
 (ert-deftest djot-test-edit-forward-heading-reference ()
@@ -7198,14 +7200,14 @@ and complete source path, allowing for the shift of the suffix."
   ;; INLINE-11: printable ASCII except `=', backtick, braces and whitespace.
   (dolist (fmt '("html5+x" "text/plain" "a.b" "c++" "ns:v1" "a|b"))
     (should (equal (djot-parse (format "`x`{=%s}" fmt))
-                   `((start paragraph nil) (raw-inline ,fmt "x")
+                   `((start paragraph nil nil) (raw-inline ,fmt "x")
                      (end paragraph)))))
   (dolist (fmt '("a=b" "a`b" "a{b" "html #id" "a\tb" ""))
     (should (equal (car (nth 1 (djot-parse (format "`x`{=%s}" fmt))))
                    'start)))
   ;; `}' ends the format token immediately; trailing text remains literal.
   (should (equal (djot-parse "`x`{=a}b}")
-                 '((start paragraph nil) (raw-inline "a" "x") (str "b}")
+                 '((start paragraph nil nil) (raw-inline "a" "x") (str "b}")
                    (end paragraph))))
   ;; INLINE-07: keep symbols and NBSP in image alt, not in heading IDs.
   (let* ((doc "![at 12:30:45 and a\\ b](u) ![x :s:][missing]\n\n# at 12:30:45")
@@ -7440,7 +7442,7 @@ and complete source path, allowing for the shift of the suffix."
          (parser (djot-parser-create doc))
          (cycle (list :symbol-handler nil)))
     (setcdr (cdr cycle) cycle)
-    (should (equal (djot-parser-next parser) '(start paragraph nil)))
+    (should (equal (djot-parser-next parser) '(start paragraph nil nil)))
     (dolist (bad (list 42 '(:symbol-handler) '(:symbol-handler . foo)
                        '(:symbol-handler not-a-fn) cycle))
       (let ((djot-html-options bad))
@@ -7688,10 +7690,106 @@ and complete source path, allowing for the shift of the suffix."
                              :type 'wrong-type-argument)))
       (should (eq (cadr err) 'djot-parser-p))))
   (let ((p (djot-parser-create "Hi")))
-    (should (equal (djot-parser-next p) '(start paragraph nil)))
+    (should (equal (djot-parser-next p) '(start paragraph nil nil)))
     (should (equal (djot-parser-next p) '(str "Hi")))
     (should (equal (djot-parser-next p) '(end paragraph)))
     (should-not (djot-parser-next p))))
+
+(ert-deftest djot-test-event-meta-shapes ()
+  "Verify documented 4-tuple container and leaf event shapes."
+  (let* ((doc (concat "{.sec}\n# H1\n\n"
+                      "Para *s* _e_ `c` [sp]{.k} {=m=} {+i+} {-d-} "
+                      "^u^ ~b~ $`x` $$`y` :ok: `r`{=html} "
+                      "\"q\" 'a' ... -- ---\\\n\\ x\nsoft\n\n"
+                      "[l](/u) ![alt](p.png) ![miss][nope] [^n] [^n]{.f}\n\n"
+                      "> q\n\n::: box\nx\n:::\n\n"
+                      "3. a\n\n- [x] t\n\n: dt\n\n  dd\n\n"
+                      "```elisp\n(+ 1 2)\n```\n\n"
+                      "``` =html\n<br>\n```\n\n"
+                      "| h |\n|:-:|\n| d |\n\n^ cap\n\n"
+                      "{.hr}\n---\n\n"
+                      "[^n]: note\n"))
+         (events (djot-parse doc))
+         (plain-kinds '(section paragraph blockquote div table caption
+                        emphasis strong code span mark insert delete
+                        superscript subscript inline-math display-math
+                        term definition footnote-section))
+         (seen (make-hash-table :test #'eq)))
+    (dolist (ev events)
+      (pcase ev
+        (`(start ,kind ,attrs ,props)
+         (puthash kind t seen)
+         (should (or (null attrs)
+                     (and (consp attrs) (consp (car attrs))
+                          (stringp (caar attrs)))))
+         (cond
+          ((memq kind plain-kinds)
+           (should (null props)))
+          ((eq kind 'heading)
+           (should (integerp (plist-get props :level)))
+           (should-not (plist-member props :attrs)))
+          ((eq kind 'code-block)
+           (should (stringp (plist-get props :lang)))
+           (should-not (plist-member props :attrs)))
+          ((eq kind 'list)
+           (should (memq (plist-get props :kind)
+                         '(bullet ordered task definition)))
+           (should (plist-member props :tight))
+           (should (plist-member props :style))
+           (should (plist-member props :start))
+           (should-not (plist-member props :attrs)))
+          ((eq kind 'link)
+           (should (plist-member props :href))
+           (should-not (plist-member props :attrs)))
+          ((eq kind 'image)
+           (should (plist-member props :src))
+           (should-not (plist-member props :attrs))
+           (when (null (plist-get props :src))
+             (should (stringp (plist-get props :reference)))))
+          ((eq kind 'list-item)
+           (should (memq (plist-get props :task) '(nil checked unchecked)))
+           (should (plist-member props :tight)))
+          ((eq kind 'table-row)
+           (should (plist-member props :head)))
+          ((eq kind 'table-cell)
+           (should (plist-member props :head))
+           (should (memq (plist-get props :align)
+                         '(default left center right))))
+          ((eq kind 'footnote-item)
+           (should (stringp (plist-get props :label)))
+           (should (integerp (plist-get props :num))))
+          (t (ert-fail (format "Unexpected container kind: %S" kind)))))
+        (`(end ,kind) (should (symbolp kind)))
+        (`(thematic-break ,attrs)
+         (puthash 'thematic-break t seen)
+         (should (or (null attrs) (consp (car attrs)))))
+        (`(footnote-ref ,label ,attrs)
+         (puthash 'footnote-ref t seen)
+         (should (stringp label))
+         (should (or (null attrs) (consp (car attrs)))))
+        (`(raw-inline ,fmt ,body)
+         (puthash 'raw-inline t seen)
+         (should (and (stringp fmt) (stringp body))))
+        (`(raw-block ,fmt ,body)
+         (puthash 'raw-block t seen)
+         (should (and (stringp fmt) (stringp body))))
+        (`(symbol ,name)
+         (puthash 'symbol t seen)
+         (should (stringp name)))
+        (`(str ,s)
+         (puthash 'str t seen)
+         (should (stringp s)))
+        (_ (puthash (car ev) t seen))))
+    (dolist (k (append plain-kinds
+                       '(heading code-block list link image list-item
+                         table-row table-cell footnote-item
+                         str softbreak hardbreak
+                         non-breaking-space left-single-quote
+                         right-single-quote left-double-quote
+                         right-double-quote ellipses en-dash em-dash
+                         symbol raw-inline raw-block thematic-break
+                         footnote-ref)))
+      (should (gethash k seen)))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

@@ -3080,11 +3080,12 @@ NODE is a source-path entry of type `link-definition',
 (defun djot--xref-event-url (ev)
   "Return the effective link or image destination URL of opener event EV."
   (when (and (eq (car ev) 'start) (memq (cadr ev) '(link image)))
-    (let* ((meta (nth 2 ev))
+    (let* ((attrs (nth 2 ev))
+           (props (nth 3 ev))
            (image (eq (cadr ev) 'image))
            (key (if image "src" "href")))
-      (or (cdr (assoc key (plist-get meta :attrs)))
-          (plist-get meta (if image :src :href))))))
+      (or (cdr (assoc key attrs))
+          (plist-get props (if image :src :href))))))
 
 (defun djot--xref-inline-name (type text beg end from to ctx)
   "Read an autolink or reference name from an inline observer callback.
@@ -3620,12 +3621,11 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
   (let* ((attrs
           (pcase (car event)
             ('start
-             (let ((meta (nth 2 event)))
-               (when (eq (cadr event) 'footnote-item)
-                 (let ((number (plist-get meta :num)))
-                   (puthash (format "fn%d" number) t ids)
-                   (puthash (format "fnref%d" number) t ids)))
-               (if (keywordp (car-safe meta)) (plist-get meta :attrs) meta)))
+             (when (eq (cadr event) 'footnote-item)
+               (let ((number (plist-get (nth 3 event) :num)))
+                 (puthash (format "fn%d" number) t ids)
+                 (puthash (format "fnref%d" number) t ids)))
+             (nth 2 event))
             ('thematic-break (cadr event))
             ('footnote-ref (nth 2 event))))
          (id (cdr (assoc "id" attrs))))
@@ -3636,10 +3636,11 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
   (if (eq (car event) 'footnote-ref)
       (unless (gethash (cadr event) notes) "Undefined footnote")
     (let* ((image (eq (cadr event) 'image))
-           (meta (nth 2 event))
-           (target (plist-get meta (if image :src :href)))
+           (attrs (nth 2 event))
+           (props (nth 3 event))
+           (target (plist-get props (if image :src :href)))
            (url (and (not image)
-                     (or (cdr (assoc "href" (plist-get meta :attrs)))
+                     (or (cdr (assoc "href" attrs))
                          target))))
       ;; An empty destination is a valid string.  Only nil means that
       ;; the reader failed to resolve a reference definition.
@@ -3656,7 +3657,7 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
   (pcase (car event)
     ('start
      (pcase (cadr event)
-       ('list-item (cons (and (plist-get (caddr event) :tight) t)
+       ('list-item (cons (and (plist-get (nth 3 event) :tight) t)
                          tight-stack))
        ((or 'blockquote 'div) (cons nil tight-stack))
        (_ tight-stack)))
@@ -3675,8 +3676,7 @@ Pass the formatted hint to CALLBACK when given; otherwise return it."
                 (a (djot--slice-map-pos smap beg))
                 (b (djot--slice-map-end smap text (cdr group))))
       (list (1+ a) (1+ b)
-            (list (list 'start 'link
-                        (list :href url :attrs (car group))))))))
+            (list (list 'start 'link (car group) (list :href url)))))))
 
 (defun djot--lint-collect ()
   "Read the widened buffer once and return (BEG END MESSAGE) in source order."

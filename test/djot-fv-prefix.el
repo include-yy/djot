@@ -170,23 +170,24 @@ Return counts of stacks, fence comparisons and continuation calls."
              (events (djot-parse doc)))
         (should (member '(str "body") (cdr (member '(end div) events))))
         ;; The same three colons are literal under a wider opener.
-        (should (member '(start paragraph (("k" . "x ::: y")))
+        (should (member '(start paragraph (("k" . "x ::: y")) nil)
                         (djot-parse (concat ":" doc)))))))
   ;; A list item consumes indentation but a quote also hides the div.
   (let ((item "::: a\n- {k=\"x\n  \t:::\n  y\"}\nbody\n")
         (quote-doc "::: a\n> {k=\"x\n>  \t:::\n>  y\"}\n> body\n"))
     (should (member '(str "body") (cdr (member '(end div) (djot-parse item)))))
-    (should (member '(start paragraph (("k" . "x ::: y")))
+    (should (member '(start paragraph (("k" . "x ::: y")) nil)
                     (djot-parse quote-doc))))
   ;; Vertical space and NBSP are literal on either side of a fence.
   (dolist (gap '("\f" "\v" "\u00a0"))
     (dolist (text (list (concat gap ":::") (concat ":::" gap)))
       (let ((doc (concat "::: a\n{k=\"x\n " text "\n y\"}\nbody\n")))
         (should (member (list 'start 'paragraph
-                              (list (cons "k" (concat "x " text " y"))))
+                              (list (cons "k" (concat "x " text " y")))
+                              nil)
                         (djot-parse doc))))))
   ;; Only the final CR in CR CR LF belongs to the line ending.
-  (should (member '(start paragraph (("k" . "x :::\r y")))
+  (should (member '(start paragraph (("k" . "x :::\r y")) nil)
                   (djot-parse "::: a\n{k=\"x\n \t:::\r\r\n y\"}\nbody\n"))))
 
 (defun djot-fv-prefix-check-full ()

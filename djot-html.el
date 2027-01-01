@@ -184,14 +184,14 @@ The parser rounds up to complete blocks without counting newlines.")
            (setq ,cursor (cdr queue))
            (car queue))))))
 
-(defsubst djot--list-item-tight-p (meta)
-  "Return non-nil when `list-item' plist META suppresses paragraph wrappers."
-  (and (plist-get meta :tight) t))
+(defsubst djot--list-item-tight-p (props)
+  "Return non-nil when `list-item' plist PROPS suppresses paragraph wrappers."
+  (and (plist-get props :tight) t))
 
-(defsubst djot--image-has-alt-p (meta)
-  "Return non-nil if image plist META should emit its collected alt text.
+(defsubst djot--image-has-alt-p (props)
+  "Return non-nil if image plist PROPS should emit its collected alt text.
 Unresolved named references omit alt text; empty references keep it."
-  (or (plist-get meta :src) (equal (plist-get meta :reference) "")))
+  (or (plist-get props :src) (equal (plist-get props :reference) "")))
 
 (defun djot--consume-image-alt (cursor pstate &optional omit)
   "Consume image description events from CURSOR and PSTATE to `(end image)'.
@@ -256,9 +256,11 @@ Return negative -NUM on first sight of LABEL, or positive NUM later."
 (defun djot--html-skip-images (cursor depth)
   "Skip DEPTH already-open images at CURSOR within a complete batch."
   (while (and cursor (> depth 0))
-    (pcase (pop cursor)
-      (`(start image ,_) (setq depth (1+ depth)))
-      ('(end image) (setq depth (1- depth)))))
+    (let ((ev (pop cursor)))
+      (when (eq (cadr ev) 'image)
+        (pcase (car ev)
+          ('start (setq depth (1+ depth)))
+          ('end (setq depth (1- depth)))))))
   cursor)
 
 ;;;; Options and Extension Callbacks
@@ -379,12 +381,12 @@ Return negative -NUM on first sight of LABEL, or positive NUM later."
   ["" "</h1>\n" "</h2>\n" "</h3>\n" "</h4>\n" "</h5>\n" "</h6>\n"]
   "Pre-built closing heading tags indexed by level.")
 
-(defun djot--push-section-open (meta out)
-  "Push a `<section>' opener for attribute alist META onto OUT."
-  (if (and meta (null (cdr meta)) (string= (caar meta) "id"))
-      (cons "\">\n" (cons (djot--escape-attr-str (cdar meta))
+(defun djot--push-section-open (attrs out)
+  "Push a `<section>' opener for attribute alist ATTRS onto OUT."
+  (if (and attrs (null (cdr attrs)) (string= (caar attrs) "id"))
+      (cons "\">\n" (cons (djot--escape-attr-str (cdar attrs))
                           (cons "<section id=\"" out)))
-    (djot--push-open-tag out "<section>\n" "<section" meta ">\n")
+    (djot--push-open-tag out "<section>\n" "<section" attrs ">\n")
     out))
 
 (defun djot--push-heading-open (lvl attrs out)
@@ -408,34 +410,33 @@ Return negative -NUM on first sight of LABEL, or positive NUM later."
   "Return the HTML tag shared by list rendering and Pull resume for KIND."
   (pcase kind ('definition 'dl) ('ordered 'ol) (_ 'ul)))
 
-(defun djot--push-list-open (meta kind out)
-  "Push the list opener for plist META and list KIND onto OUT."
-  (let ((attrs (plist-get meta :attrs)))
-    (pcase kind
-      ('definition
-       (djot--push-open-tag out "<dl>\n" "<dl" attrs ">\n"))
-      ('ordered
-       (let ((start (plist-get meta :start))
-             (type (pcase (plist-get meta :style)
-                     ('lower-alpha "a")
-                     ('upper-alpha "A")
-                     ('lower-roman "i")
-                     ('upper-roman "I")))
-             defaults)
-         (when type (push (cons "type" type) defaults))
-         (when (and start (not (eq start 1)))
-           (push (cons "start" (number-to-string start)) defaults))
-         (when defaults
-           (setq attrs (djot--attrs-merge defaults attrs)))
-         (djot--push-open-tag out "<ol>\n" "<ol" attrs ">\n")))
-      ('task
-       (if attrs
-           (setq out (cons ">\n"
-                           (djot--push-attrs attrs (cons "<ul" out)
-                                             "task-list")))
-         (push "<ul class=\"task-list\">\n" out)))
-      (_ (djot--push-open-tag out "<ul>\n" "<ul" attrs ">\n")))
-    out))
+(defun djot--push-list-open (attrs props kind out)
+  "Push the list opener for ATTRS, plist PROPS and list KIND onto OUT."
+  (pcase kind
+    ('definition
+     (djot--push-open-tag out "<dl>\n" "<dl" attrs ">\n"))
+    ('ordered
+     (let ((start (plist-get props :start))
+           (type (pcase (plist-get props :style)
+                   ('lower-alpha "a")
+                   ('upper-alpha "A")
+                   ('lower-roman "i")
+                   ('upper-roman "I")))
+           defaults)
+       (when type (push (cons "type" type) defaults))
+       (when (and start (not (eq start 1)))
+         (push (cons "start" (number-to-string start)) defaults))
+       (when defaults
+         (setq attrs (djot--attrs-merge defaults attrs)))
+       (djot--push-open-tag out "<ol>\n" "<ol" attrs ">\n")))
+    ('task
+     (if attrs
+         (setq out (cons ">\n"
+                         (djot--push-attrs attrs (cons "<ul" out)
+                                           "task-list")))
+       (push "<ul class=\"task-list\">\n" out)))
+    (_ (djot--push-open-tag out "<ul>\n" "<ul" attrs ">\n")))
+  out)
 
 (defsubst djot--list-item-open-string (task)
   "Return the opening `<li>' string for TASK."
@@ -466,9 +467,9 @@ Return negative -NUM on first sight of LABEL, or positive NUM later."
                       (prog1 second (setq second nil)))))))
     res))
 
-(defsubst djot--html-cell-tag (meta)
-  "Return the HTML tag for a table cell with META."
-  (if (plist-get meta :head) 'th 'td))
+(defsubst djot--html-cell-tag (props)
+  "Return the HTML tag for a table cell with PROPS."
+  (if (plist-get props :head) 'th 'td))
 
 (defsubst djot--cell-open-string (tag align)
   "Return the opening HTML string for table cell TAG and ALIGN."
@@ -484,10 +485,9 @@ Return negative -NUM on first sight of LABEL, or positive NUM later."
       ('right "<td style=\"text-align: right;\">")
       (_ "<td>"))))
 
-(defun djot--push-link-open (meta out &optional url-fn)
-  "Push a link opener for META onto OUT, rewriting `:href' via URL-FN."
-  (let ((href (plist-get meta :href))
-        (attrs (plist-get meta :attrs)))
+(defun djot--push-link-open (attrs props out &optional url-fn)
+  "Push a link opener for ATTRS and PROPS onto OUT, rewriting via URL-FN."
+  (let ((href (plist-get props :href)))
     (when (and url-fn href)
       (setq href (djot--html-rewrite-url url-fn href 'link attrs)))
     (cond
@@ -500,13 +500,12 @@ Return negative -NUM on first sight of LABEL, or positive NUM later."
                         (cons "<a href=\"" out))))
      (t (cons "<a>" out)))))
 
-(defun djot--push-image (meta cursor pstate out &optional url-fn)
-  "Push an image for META onto OUT, consuming CURSOR and PSTATE.
+(defun djot--push-image (attrs props cursor pstate out &optional url-fn)
+  "Push an image for ATTRS and PROPS onto OUT, consuming CURSOR and PSTATE.
 Apply URL-FN to the derived source and return (NEXT-CURSOR . OUT)."
-  (let* ((has-alt (djot--image-has-alt-p meta))
+  (let* ((has-alt (djot--image-has-alt-p props))
          (res (djot--consume-image-alt cursor pstate (not has-alt)))
-         (src (plist-get meta :src))
-         (attrs (plist-get meta :attrs)))
+         (src (plist-get props :src)))
     (when (and url-fn src)
       (setq src (djot--html-rewrite-url url-fn src 'image attrs)))
     (when has-alt
@@ -517,10 +516,9 @@ Apply URL-FN to the derived source and return (NEXT-CURSOR . OUT)."
     (setcdr res (cons ">" (djot--push-attrs attrs (cons "<img" out))))
     res))
 
-(defun djot--push-code-block-open (meta out)
-  "Push `<pre><code>' opener for code-block plist META onto OUT."
-  (let* ((lang (plist-get meta :lang))
-         (attrs (plist-get meta :attrs))
+(defun djot--push-code-block-open (attrs props out)
+  "Push `<pre><code>' opener for code-block ATTRS and PROPS onto OUT."
+  (let* ((lang (plist-get props :lang))
          (has-lang (and lang (not (string-empty-p lang)))))
     (if (and (null attrs) (not has-lang))
         (cons "<pre><code>" out)
@@ -530,28 +528,29 @@ Apply URL-FN to the derived source and return (NEXT-CURSOR . OUT)."
                             (cons "<code class=\"language-" out)))
         (cons "<code>" out)))))
 
-(defun djot--push-math-open (meta display-p out)
-  "Push a math opener for META onto OUT, using display math if DISPLAY-P."
-  (if meta
+(defun djot--push-math-open (attrs display-p out)
+  "Push a math opener for ATTRS onto OUT, using display math if DISPLAY-P."
+  (if attrs
       (let* ((cls (if display-p "math display" "math inline"))
              (delim (if display-p ">\\[" ">\\(")))
-        (cons delim (djot--push-attrs meta (cons "<span" out) cls)))
+        (cons delim (djot--push-attrs attrs (cons "<span" out) cls)))
     (cons (if display-p
               "<span class=\"math display\">\\["
             "<span class=\"math inline\">\\(")
           out)))
 
-(defun djot--push-custom-literal (kind meta cursor pstate escape fn out)
-  "Render a code or math KIND with META using FN, CURSOR and PSTATE.
-Apply ESCAPE on fallback.  Return (NEXT-CURSOR . OUT)."
+(defun djot--push-custom-literal (kind attrs props cursor pstate escape fn out)
+  "Render a code or math KIND with ATTRS and PROPS using FN.
+Read from CURSOR and PSTATE; apply ESCAPE on fallback.
+Return (NEXT-CURSOR . OUT)."
   (let* ((res (djot--consume-text-until-end kind cursor pstate))
          (text (cdr res))
          (code (eq kind 'code-block))
          (display (eq kind 'display-math))
          (value (if code
-                    (djot--html-call fn text (or (plist-get meta :lang) "")
-                                     (plist-get meta :attrs))
-                  (djot--html-call fn text display meta)))
+                    (djot--html-call fn text (or (plist-get props :lang) "")
+                                     attrs)
+                  (djot--html-call fn text display attrs)))
          (inner (and code (eq (car-safe value) 'code)
                      (stringp (cdr value)))))
     (cond
@@ -559,8 +558,8 @@ Apply ESCAPE on fallback.  Return (NEXT-CURSOR . OUT)."
       (let ((html (djot--html-string value)))
         (unless (string-empty-p html) (push html out))))
      (t
-      (setq out (if code (djot--push-code-block-open meta out)
-                  (djot--push-math-open meta display out)))
+      (setq out (if code (djot--push-code-block-open attrs props out)
+                  (djot--push-math-open attrs display out)))
       (let ((body (cond (inner (djot--plain-string (cdr value)))
                         (escape (djot--escape-html-str text))
                         (t text))))
@@ -653,18 +652,20 @@ Return [cursor close-stack tight-stack].  Whole blocks fit in
 one batch, so the openers needed here all belong to this batch."
   (let ((tight nil) (images 0) closers)
     (while (and batch (not (eq batch cursor)))
-      (let* ((ev (pop batch)) (kind (cadr ev)) (meta (caddr ev)))
+      (let* ((ev (pop batch)) (kind (cadr ev)))
         (pcase (car ev)
           ('start
-           (pcase kind
-             ('heading (push (plist-get meta :level) closers))
-             ('footnote-item (push (plist-get meta :num) closers))
-             ('table-cell (push (djot--html-cell-tag meta) closers))
-             ('list (push (djot--html-list-tag (plist-get meta :kind)) closers))
-             ('list-item
-              (push (djot--list-item-tight-p meta) tight))
-             ((or 'blockquote 'div) (push nil tight))
-             ('image (setq images (1+ images)))))
+           (let ((props (nth 3 ev)))
+             (pcase kind
+               ('heading (push (plist-get props :level) closers))
+               ('footnote-item (push (plist-get props :num) closers))
+               ('table-cell (push (djot--html-cell-tag props) closers))
+               ('list
+                (push (djot--html-list-tag (plist-get props :kind)) closers))
+               ('list-item
+                (push (djot--list-item-tight-p props) tight))
+               ((or 'blockquote 'div) (push nil tight))
+               ('image (setq images (1+ images))))))
           ('end
            (pcase kind
              ((or 'heading 'footnote-item 'table-cell 'list) (pop closers))
@@ -756,9 +757,9 @@ Read ahead locally without moving the renderer's cursor."
       (em-dash            . "\u2014"))
     "Fixed HTML strings for stateless inline leaf events."))
 
-(defmacro djot--html-pcase-start (tag-expr out-var meta-var &rest custom)
+(defmacro djot--html-pcase-start (tag-expr out-var attrs-var &rest custom)
   "Compile-time `pcase' over `start' TAG-EXPR pushing into OUT-VAR.
-Uses META-VAR for attribute alists.  CUSTOM clauses precede
+Uses ATTRS-VAR for attribute alists.  CUSTOM clauses precede
 `djot--html-simple-tags' and `djot--html-fixed-opens'."
   `(pcase ,tag-expr
      ,@custom
@@ -768,7 +769,7 @@ Uses META-VAR for attribute alists.  CUSTOM clauses precede
                        (prefix (nth 2 row))
                        (suffix (nth 3 row)))
                    `(',tag (djot--push-open-tag
-                            ,out-var ,bare ,prefix ,meta-var
+                            ,out-var ,bare ,prefix ,attrs-var
                             ,@(when suffix (list suffix))))))
                djot--html-simple-tags)
      ,@(mapcar (lambda (pair)
@@ -847,59 +848,65 @@ rendering callbacks (see `djot-render-html')."
                  (cadr ev))
                out))
         ('start
-         (let ((meta (caddr ev)))
-           (djot--html-pcase-start (cadr ev) out meta
+         (let ((attrs (caddr ev)))
+           (djot--html-pcase-start (cadr ev) out attrs
              ('paragraph
               (unless (car tight-stack)
-                (djot--push-open-tag out "<p>" "<p" meta)))
-             ('link (setq out (djot--push-link-open meta out url-fn)))
-             ('section (setq out (djot--push-section-open meta out)))
+                (djot--push-open-tag out "<p>" "<p" attrs)))
+             ('link (setq out (djot--push-link-open
+                               attrs (nth 3 ev) out url-fn)))
+             ('section (setq out (djot--push-section-open attrs out)))
              ('heading
-              (let ((lvl (plist-get meta :level)))
-                (setq out (djot--push-heading-open
-                           lvl (plist-get meta :attrs) out))
+              (let ((lvl (plist-get (nth 3 ev) :level)))
+                (setq out (djot--push-heading-open lvl attrs out))
                 (when titles
                   (djot--html-consider-title titles lvl cursor))
                 (push lvl close-stack)))
              ('code-block
               (if code-fn
                   (let ((res (djot--push-custom-literal
-                              'code-block meta cursor pstate
+                              'code-block attrs (nth 3 ev) cursor pstate
                               need-escape code-fn out)))
                     (setq cursor (car res) out (cdr res)))
-                (setq out (djot--push-code-block-open meta out))))
+                (setq out (djot--push-code-block-open attrs (nth 3 ev) out))))
              ('list
-              (let ((kind (plist-get meta :kind)))
-                (setq out (djot--push-list-open meta kind out))
+              (let* ((props (nth 3 ev))
+                     (kind (plist-get props :kind)))
+                (setq out (djot--push-list-open attrs props kind out))
                 (push (djot--html-list-tag kind) close-stack)))
              ('list-item
-              (push (djot--list-item-open-string (plist-get meta :task)) out)
-              (push (djot--list-item-tight-p meta) tight-stack))
+              (let ((props (nth 3 ev)))
+                (push (djot--list-item-open-string (plist-get props :task))
+                      out)
+                (push (djot--list-item-tight-p props) tight-stack)))
              ('blockquote
               (djot--push-open-tag out "<blockquote>\n" "<blockquote"
-                                   meta ">\n")
+                                   attrs ">\n")
               (push nil tight-stack))
              ('div
-              (djot--push-open-tag out "<div>\n" "<div" meta ">\n")
+              (djot--push-open-tag out "<div>\n" "<div" attrs ">\n")
               (push nil tight-stack))
              ('table-cell
-              (let ((tag (djot--html-cell-tag meta)))
-                (push (djot--cell-open-string tag (plist-get meta :align)) out)
+              (let* ((props (nth 3 ev))
+                     (tag (djot--html-cell-tag props)))
+                (push (djot--cell-open-string tag (plist-get props :align))
+                      out)
                 (push tag close-stack)))
              ('footnote-item
-              (let ((num (plist-get meta :num)))
+              (let ((num (plist-get (nth 3 ev) :num)))
                 (push (format "<li id=\"fn%d\">\n" num) out)
                 (push num close-stack)))
              ((or 'inline-math 'display-math)
               (if math-fn
                   (let ((res (djot--push-custom-literal
-                              (cadr ev) meta cursor pstate
+                              (cadr ev) attrs nil cursor pstate
                               need-escape math-fn out)))
                     (setq cursor (car res) out (cdr res)))
                 (setq out (djot--push-math-open
-                           meta (eq (cadr ev) 'display-math) out))))
+                           attrs (eq (cadr ev) 'display-math) out))))
              ('image
-              (let ((res (djot--push-image meta cursor pstate out url-fn)))
+              (let ((res (djot--push-image
+                          attrs (nth 3 ev) cursor pstate out url-fn)))
                 (setq cursor (car res) out (cdr res)))))))
         ('end
          (djot--html-pcase-end (cadr ev) out

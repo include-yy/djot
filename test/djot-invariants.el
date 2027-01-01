@@ -43,7 +43,7 @@
     footnote-section footnote-item
     emphasis strong superscript subscript insert delete mark
     span code inline-math display-math link image)
-  "Valid container kinds in `(start KIND META)' / `(end KIND)'.")
+  "Valid container kinds in `(start KIND ATTRS PROPS)' / `(end KIND)'.")
 
 (defconst djot-inv--leaf-tags
   '(str softbreak hardbreak non-breaking-space thematic-break
@@ -78,14 +78,12 @@
            (t (push (car pair) seen)))))
       err)))
 
-(defun djot-inv--check-event-meta (meta)
-  "Check container META plist or attribute alist; return error string or nil."
+(defun djot-inv--check-event-props (props)
+  "Check container structural PROPS plist; return error string or nil."
   (cond
-   ((null meta) nil)
-   ((and (consp meta) (keywordp (car meta)))
-    (let ((attrs (plist-get meta :attrs)))
-      (when attrs (djot-inv--check-attrs attrs))))
-   (t (djot-inv--check-attrs meta))))
+   ((null props) nil)
+   ((and (plistp props) (keywordp (car props))) nil)
+   (t (format "bad event props: %S" props))))
 
 (defun djot-inv--check-events (events)
   "Check EVENTS well-formedness.
@@ -100,13 +98,15 @@ Return `(ok . FOOTNOTE-REF-COUNT)' on success, or an error string."
           (setq err (format "non-cons event: %S" ev)))
          ((eq (car ev) 'start)
           (let ((kind (nth 1 ev))
-                (meta (nth 2 ev)))
+                (attrs (nth 2 ev))
+                (props (nth 3 ev)))
             (cond
-             ((not (= (length ev) 3))
+             ((not (= (length ev) 4))
               (setq err (format "bad start arity: %S" ev)))
              ((not (memq kind djot-inv--container-kinds))
               (setq err (format "unknown container kind: %S" kind)))
-             ((setq err (djot-inv--check-event-meta meta)))
+             ((setq err (djot-inv--check-attrs attrs)))
+             ((setq err (djot-inv--check-event-props props)))
              (t (push kind stack)))))
          ((eq (car ev) 'end)
           (let ((kind (nth 1 ev)))
@@ -128,9 +128,9 @@ Return `(ok . FOOTNOTE-REF-COUNT)' on success, or an error string."
               (setq err (format "str has text props: %S" txt))))))
          ((eq (car ev) 'footnote-ref)
           (setq fn-refs (1+ fn-refs))
-          (unless (and (<= 2 (length ev) 3) (stringp (nth 1 ev)))
+          (unless (and (= (length ev) 3) (stringp (nth 1 ev)))
             (setq err (format "bad footnote-ref: %S" ev)))
-          (when (and (not err) (nth 2 ev))
+          (when (not err)
             (setq err (djot-inv--check-attrs (nth 2 ev)))))
          ((memq (car ev) djot-inv--leaf-tags) nil)
          (t (setq err (format "unknown event tag: %S" ev))))))
@@ -1466,7 +1466,7 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
                  (setq count (1+ count))
                  (apply extract args))))
       (let ((events (djot-parse s)))
-        (should (= n (cl-count '(start link (:href nil :attrs nil))
+        (should (= n (cl-count '(start link nil (:href nil))
                                events :test #'equal)))
         (should (zerop count))))))
 
@@ -1518,7 +1518,7 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
                  (cl-incf chars (- (or end (length text)) (or beg 0)))
                  (funcall normalize text beg end raw))))
       (let ((events (djot-parse s)))
-        (should (= n (cl-count '(start link (:href nil :attrs nil))
+        (should (= n (cl-count '(start link nil (:href nil))
                                events :test #'equal)))
         (should (<= chars (length s)))))))
 
@@ -1564,7 +1564,7 @@ Reads FILE.json and optional INC-LIMIT from `command-line-args-left'."
         (replace-match "#H" t t)
         (let ((new (djot-buffer-events)))
           (should (equal new (djot-parse (buffer-string))))
-          (should (member '(start link (:href "#H-1" :attrs nil)) new)))
+          (should (member '(start link nil (:href "#H-1")) new)))
         (should (equal saved (prin1-to-string old)))))))
 
 (ert-deftest djot-invariants-attribute-fence-threshold ()

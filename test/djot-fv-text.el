@@ -875,10 +875,10 @@ pipe drops only its slash, and a code span preserves its internal pipe."
     (unless (> inlines 8)
       (error "FV3 observer saw too few inline spans: %d" inlines))
     ;; Quoted block attribute preserves continuation indent; inline strips it.
-    (unless (member '(start paragraph (("k" . "\u4e2d \u6587   \u672b")))
+    (unless (member '(start paragraph (("k" . "\u4e2d \u6587   \u672b")) nil)
                     events)
       (djot-fv-fail "FV3 block continuation attr mismatch: %S" events))
-    (unless (member '(start span (("k" . "\u4e2d \u6587\u672b"))) events)
+    (unless (member '(start span (("k" . "\u4e2d \u6587\u672b")) nil) events)
       (djot-fv-fail "FV3 inline continuation attr mismatch: %S" events))
     ;; Unibyte 240 and multibyte raw8 stay distinct through full parsing.
     (let* ((u-doc (concat "[" uni240 "  " uni240 "][]\n\n[" uni240 " " uni240
@@ -889,8 +889,8 @@ pipe drops only its slash, and a code span preserves its internal pipe."
            (r-ev (djot-parse r-doc)))
       (unless (and (not (multibyte-string-p u-doc))
                    (multibyte-string-p r-doc)
-                   (member '(start link (:href "/u" :attrs nil)) u-ev)
-                   (member '(start link (:href "/r" :attrs nil)) r-ev))
+                   (member '(start link nil (:href "/u")) u-ev)
+                   (member '(start link nil (:href "/r")) r-ev))
         (djot-fv-fail "FV3 unibyte/raw8 reference resolution failed")))
     inlines))
 

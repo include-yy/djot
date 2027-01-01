@@ -407,7 +407,7 @@ range, if any.  CTX resolves heading plain text for unique auto-IDs."
 
 (defun djot--edit-paragraph-end (anchor)
   "Return the closing cell of a direct plain paragraph after ANCHOR."
-  (when (equal (cadr anchor) '(start paragraph nil))
+  (when (equal (cadr anchor) '(start paragraph nil nil))
     (let ((events (cdr anchor)))
       (while (and events (not (equal (car events) '(end paragraph))))
         (setq events (cdr events)))
@@ -546,7 +546,7 @@ relative to the public outer BLOCK, or nil when unsupported."
                              (eq (char-after ibeg) ?:))
                   (throw 'unsupported nil))
                 (setq cur (cdr cur))
-                (unless (equal (car cur) '(start definition nil))
+                (unless (equal (car cur) '(start definition nil nil))
                   (throw 'unsupported nil))
                 (push (djot--make-block (- ibeg base) (- iend base) 0 'list)
                       items)
@@ -690,15 +690,15 @@ Uses EV and BLK.  Return `(PARTS . ITEMS)' or nil."
     (cond
      ((and (eq (car opener) 'start)
            (eq (cadr opener) 'list)
-           (eq (plist-get (nth 2 opener) :kind) 'definition)
-           (not (plist-get (nth 2 opener) :attrs)))
+           (null (nth 2 opener))
+           (eq (plist-get (nth 3 opener) :kind) 'definition))
       (djot--edit-definitions ir-blocks cursor next ev blk))
      ((and (eq (car opener) 'start)
-           (or (equal opener '(start blockquote nil))
+           (or (equal opener '(start blockquote nil nil))
                (and (eq (cadr opener) 'list)
-                    (memq (plist-get (nth 2 opener) :kind)
-                          '(bullet ordered task))
-                    (not (plist-get (nth 2 opener) :attrs)))))
+                    (null (nth 2 opener))
+                    (memq (plist-get (nth 3 opener) :kind)
+                          '(bullet ordered task)))))
       (djot--edit-container ir-blocks cursor next ev blk)))))
 
 (defun djot--edit-drain-tail (pstate has-notes)
@@ -1469,9 +1469,10 @@ Return `(CLOSED . SLICES)' where CLOSED is non-nil on an interior fence."
   (if (djot--code-raw-p info)
       (list (list 'raw-block (substring info 1) body))
     (let ((start (if (and (null attrs) (string-empty-p info))
-                     '(start code-block (:lang "" :attrs nil))
-                   (list 'start 'code-block
-                         (list :lang info :attrs attrs)))))
+                     '(start code-block nil (:lang ""))
+                   (list 'start 'code-block attrs
+                         (if (string-empty-p info) '(:lang "")
+                           (list :lang info))))))
       (if (string-empty-p body)
           (list start '(end code-block))
         (list start (list 'str body) '(end code-block))))))
@@ -1545,7 +1546,8 @@ ALLOW-SWAP permits one auto-ID rename; return `(EVENTS . ID-CHANGE)'."
                      (eq (cadr (cadr tail)) 'heading))
             (let ((sec-ev (if id-change
                               (list 'start 'section
-                                    (list (cons "id" (nth 2 id-change))))
+                                    (list (cons "id" (nth 2 id-change)))
+                                    nil)
                             (car tail))))
               (push sec-ev rev)
               (push (cadr tail) rev)
@@ -1590,8 +1592,7 @@ auto-ID swap when ALLOW-SWAP permits a heading rename."
                                      (djot--edit-code
                                       beg end (djot--rule-extra rule)
                                       (and (eq (caar old) 'start)
-                                           (plist-get (nth 2 (car old))
-                                                      :attrs)))))))
+                                           (nth 2 (car old))))))))
                     (cons ev nil))))))
     (when (and pair (equal (djot--edit-note-order old)
                            (djot--edit-note-order (car pair))))
