@@ -1587,20 +1587,13 @@
         (kill-buffer out-buf)))))
 
 (ert-deftest djot-test-insert-html-boundaries ()
-  "Render lists and partial parsers while preserving surrounding text."
+  "Render partial event lists and Pull parsers accurately."
   (let* ((doc "a & b [link](x&y)[^a]\n\n[^a]: <tag>")
          (events (djot-parse doc))
          (parser (djot-parser-create doc)))
     (djot-parser-next parser)
-    (dolist (input (list (cdr events) parser))
-      (with-temp-buffer
-        (insert "before&<>after")
-        (goto-char 7)
-        (let ((expected (djot-render-html (cdr events))))
-          (djot--insert-html input)
-          (should (= (point) (+ 7 (length expected))))
-          (should (equal (buffer-string)
-                         (concat "before" expected "&<>after"))))))
+    (let ((expected (djot-render-html (cdr events))))
+      (should (equal (djot-render-html parser) expected)))
     (should-not (djot-parser-next parser))))
 
 (ert-deftest djot-test-dense-html-escapes ()
@@ -1611,31 +1604,24 @@
                         "&lt;中&gt;\"&amp;amp;")))
       (should (equal (djot-render-html (concat "~~~\n" src "\n~~~"))
                      (concat "<pre><code>" out "\n</code></pre>\n")))
-      (with-temp-buffer
-        (insert "before&<>after")
-        (goto-char 7)
-        (djot--insert-html (list (list 'str src) '(raw-inline "html" "<br>")))
-        (should (= (point) (+ 7 (length out) 4)))
-        (should (equal (buffer-string)
-                       (concat "before" out "<br>&<>after")))))))
+      (should (equal (djot-render-html
+                      (list (list 'str src) '(raw-inline "html" "<br>")))
+                     (concat out "<br>"))))))
 
 (ert-deftest djot-test-escape-around-read-only-text ()
-  "Escape text without editing an unrelated protected suffix."
-  (with-temp-buffer
-    (let ((text (concat "&&before "
-                        (propertize "fixed" 'read-only t) " after")))
-      (djot--insert-html (list (list 'str text)))
-      (should (equal (buffer-string) "&amp;&amp;before fixed after"))
-      (goto-char (point-min))
-      (search-forward "fixed")
-      (should (get-text-property (1- (point)) 'read-only)))))
+  "Escape propertized text and return a plain HTML string without mutating it."
+  (let* ((text (concat "&&before "
+                       (propertize "fixed" 'read-only t) " after"))
+         (html (djot-render-html (list (list 'str text)))))
+    (should (equal html "&amp;&amp;before fixed after"))
+    (should-not (text-property-any 0 (length html) 'read-only t html))
+    (should (get-text-property 9 'read-only text))))
 
 (ert-deftest djot-test-preview-undo ()
-  "Keep undo compact even when each text event needs many escapes."
+  "Keep undo compact even when rendered HTML needs many escapes."
   (with-temp-buffer
     (buffer-enable-undo)
-    (djot--replace-preview-fn
-     (lambda () (djot--insert-html (djot-parser-create "first"))))
+    (djot--replace-preview (djot-render-html "first"))
     (undo-boundary)
     (undo 1)
     (should (zerop (buffer-size)))
@@ -1644,10 +1630,10 @@
     (insert "old preview")
     (set-buffer-modified-p nil)
     (buffer-enable-undo)
-    (let ((text (make-string 200 ?&)))
-      (djot--replace-preview-fn
-       (lambda () (djot--insert-html (djot-parser-create text))))
-      (should (equal (buffer-string) (djot-render-html text)))
+    (let* ((text (make-string 200 ?&))
+           (html (djot-render-html text)))
+      (djot--replace-preview html)
+      (should (equal (buffer-string) html))
       (should (< (length buffer-undo-list) 10))
       (undo-boundary)
       (undo 1)
@@ -1702,13 +1688,13 @@
           ;; If a failed render writes anything, it will differ from the
           ;; HTML already on disk.
           (with-temp-file src (insert "different content"))
-          (advice-add 'djot--insert-html :after fail)
+          (advice-add 'djot--render-html-string :after fail)
           (should-error (djot-render-file src dst))
           (with-temp-buffer
             (set-buffer-multibyte nil)
             (insert-file-contents-literally dst)
             (should (equal (buffer-string) expected))))
-      (advice-remove 'djot--insert-html fail)
+      (advice-remove 'djot--render-html-string fail)
       (dolist (file (list src dst))
         (when (file-exists-p file) (delete-file file)))
       (delete-directory dir))))
@@ -7595,12 +7581,21 @@ and complete source path, allowing for the shift of the suffix."
                   ;; Visited buffer: non-string vs empty `output-file'.
                   (should-error (djot-export 123) :type 'wrong-type-argument)
                   (should-error (djot-export "") :type 'file-error)
-                  ;; Indirect buffer cannot overwrite base buffer's source.
-                  (let ((ib (make-indirect-buffer buf "djot-audit-ind")))
+                  ;; Indirect buffer inherits base file for defaults and guard.
+                  (let ((ib (make-indirect-buffer buf "djot-audit-ind"))
+                        (ind-out (expand-file-name "ind.html" sub)))
                     (unwind-protect
                         (with-current-buffer ib
                           (should-error (djot-export src-file)
-                                        :type 'user-error))
+                                        :type 'user-error)
+                          (delete-file out-preview-exp)
+                          (should (equal (djot-export) out-preview-exp))
+                          (djot-export ind-out)
+                          (dolist (f (list out-preview-exp ind-out))
+                            (with-temp-buffer
+                              (insert-file-contents f)
+                              (should (string-search "<title>post</title>\n"
+                                                     (buffer-string))))))
                       (kill-buffer ib))))
               (kill-buffer buf)))
           ;; 3. Unsaved `.html' buffer and pre-render overwrite protection.

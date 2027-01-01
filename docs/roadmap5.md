@@ -1,6 +1,6 @@
 # djot.el 第五轮开发清单（Roadmap 5）
 
-**下一项：[R0.2　`djot-html.el` 代码整理](#r0-核心四模块代码最后整理)。**
+**下一项：[R0.3　`djot-incremental.el` 代码整理](#r0-核心四模块代码最后整理)。**
 本轮从 `99733cd` 开始，目标是面向 `1.0` 发布做最后的全面整理、静态体检与全量验收，不再新增大功能模块。
 
 [第四轮](roadmap4.md)已于 2027-01-01 归档（完成 E1.5 全局渲染配置、E2 `djot-mode` 体验打磨、E3 `djot-render-html` 统一入口与 E4 4 元组公开事件规格，离线公式 `math2ml` 决定作为独立包移入候选）。
@@ -19,9 +19,20 @@
   - **未验证范围**：本机 Emacs 为 32.0.50，Emacs 30.1 复核与远程 CI 留待 R3；`reading-djot.md` 其余已偏移的源码行号留待 R1；文件头版本与版权年份留待 R2。
   - **外观整理（基于 `fdac3bc`）**：新增 `djot--start-with-attrs`，把 11 处“无属性共享常量开头、有属性新建开头”的重复写法收为一处，集中表达共享事件只读约定；`djot--block-starter-table` 三段 `while` 改为单循环，`djot--pair-close-paren` 中 `balance` 更名为 `saved-brackets`（同步 FV2-05 变异锚点）。`compare_rev.py HEAD` 11573 个输入一致；FV2-05 在 `.el`/`.elc` 下均 Killed；`ci.py --full` 通过。同构建 7 轮交替中位数（64 MiB GC 阈值）：`syntax.md` / 属性密集 / 纯文本为 `0.968x` / `0.985x` / `1.009x`，在噪声带内；当前 MPS 构建下 `gcs-done` 与分配计数不可作 GC 证据，标为不可测。
   - **收尾判断**：长函数拆分与 `djot--normalize-ref`、括号配对、嵌套引用等本质复杂处收益低于风险（另受 38 处变异锚点约束），`djot.el` 按稳定维护边界封存，后续仅在规范变更、可复现缺陷或实测瓶颈时调整。
-- [ ] **R0.2　`djot-html.el`（HTML5 渲染与整页导出）**：通读渲染循环、选项合并、扩展回调隔离、预览回滚与原子写盘路径，核对文件头、注释、边界错误处理及多余中间层。
+- [x] **R0.2　`djot-html.el`（HTML5 渲染与整页导出）**：通读渲染循环、选项合并、扩展回调隔离、预览回滚与原子写盘路径，核对文件头、注释、边界错误处理及多余中间层。（2027-01-01 本地验收，基于 `b8822cd`）
+  - **体检结论**：严格编译与 `checkdoc`（含动词检查）零警告，全部定义无大写参数说明遗漏、无死代码；公开 7 入口（`djot-render-html`、`djot-render-region`、`djot-render-buffer`、`djot-render-file`、`djot-export-html`、`djot-export`、`djot-export-file`）与 6 项 `defcustom` 与 README 一致；核心流式渲染循环、选项合并与 Pull 中途交接恢复未动（12 项 FV6/FV7 变异锚点保持原位）。
+  - **清理遗留中间层（纯重构）**：移除缓冲流式插入时代遗留的单调用点包装 `djot--insert-html` 与 `djot--write-output`，让 `djot-render-file` 与 `djot-export` / `djot-export-file` 统一在调用方缓冲区完成纯字符串渲染（经 `djot--plain-string` 剥离文本属性）后再交 `djot--write-file-atomically` 原子写出；`djot--write-file-atomically` 直接接收 `djot--check-output-target` 已校验的 `(target . exists)` 偶对，消除每次写盘的双倍文件系统探测与闭包分配；`djot--replace-preview-fn` 收敛为直接接收字符串的 `djot--replace-preview`。同步更新 `docs/architecture.md`、`spec/conformance.md`（`Security` 入口改指 `djot--escape-html-str` 并刷新行号）及 `test/djot-tests.el` 中 4 处旧内部辅助调用。
+  - **边界修复**：新增 `djot--buffer-visited-file`，修复 `djot-export` 在关联文件的间接缓冲区中仅对覆盖保护回退到基缓冲区、而交互默认路径、无参默认输出名与 `:default-title` 仍读局部 `buffer-file-name`（恒为 `nil`）的不一致，补充回归断言。
+  - **验证**：`python -B test/ci.py --full` 全部 28 项检查通过（双轨 ERT 各 587/587）；`test/corpus/compare_rev.py HEAD` 11,573 个输入的事件与 HTML 一致；`spec/snapshot.py`、`spec/links.py`、`test/check_docs.py`、`git diff --check` 通过。
+  - **未验证范围**：`docs/architecture.md` 中指向 `djot-html.el` 的偏移行号留待 R1 统一刷新；文件头版本与版权年份留待 R2；Emacs 30.1 与远程 CI 留待 R3。
 - [ ] **R0.3　`djot-incremental.el`（增量缓存与源码索引）**：补齐版权头，通读区间索引、局部重解析、源码路径、标题缓存与快照生命周期，核对注释与失效边界；不无故改核心失效算法。
+  - **预审待办**：静态扫描确认无死代码；补齐 8 处文档字符串漏标的大写参数名（`djot--edit-expand-offsets` 的 `OFFSET`、`djot--edit-code-body-safe-p` 与 `djot--edit-code-slices` 的 `CH`/`CNT`、`djot--edit-splice-chunks` 的 `COUNT`、`djot--map-source-blocks` 的 `ITEMS`/`OFFSET`）；为 `djot--edit-table-block` 补齐 `djot--edit-locate` 返回值的 `when-let*` 判空保护，对齐全文件定位写法。
 - [ ] **R0.4　`djot-mode.el`（编辑主模式）**：此前尚未全文件细看，按模块分节逐段精读与整理（定制项与面、键位图、Font Lock / 代码块着色 / 标记隐藏 / 内联图片、导航与折叠、结构化编辑与表格/脚注、`xref` / Eldoc / CAPF / `djot-lint`），补齐版权头，清理重复/冗余辅助，复核撤销、选区、缩窄、只读保护及切换/关闭缓冲区时的资源释放。
+  - **预审发现的契约断层与边界缺陷（已实测复现，纳入本项一并修复）**：
+    1. **非标题显式 `{#id}` 锚点语义断层**：`djot-lint`（`djot--lint-add-ids`）已识别围栏块、展示公式、表格、图片、跨度及脚注产出的显式 `{#id}`，但导航/提示子系统（`djot--navigation-record`、`djot--resolve-navigation-target`、`djot--eldoc-node-info`、`djot--build-definitions-table`）仅登记与查询 `'heading` 表，导致合法锚点链接（如 `{#warn-box}\n::: warning` 配合 `[w](#warn-box)`，或 `` $$`x=1`{#eq-1} `` 配合 `[e](#eq-1)`）在 Eldoc 误报 `Unknown anchor`，`C-c C-o`、`M-.`、`M-?`、`[#` CAPF 补全与跨文件 `file.dj#id` 跳转全部失效。
+    2. **带前置块属性（`{.attr}`）时的 3 处坐标错位**：① `djot--definition-at-point` 对 `link-definition` / `footnote-definition` 直接取含前置属性行的 `:beg`，与 `djot--obs-def` 记录的 `[` 偏移失配，导致 `{.ext}\n[guide]: url` 与 `{.note}\n[^1]: text` 上 `M-?` 返回 `nil`；② `djot--footnote-context-at-point` 在 `{.note}\n[^1]: text` 上跳至属性行匹配失败，导致 `C-c C-c` 失灵、`C-c C-x f` 误入插入新脚注分支；③ `djot--fold-block-target` 未跳过 `blockquote` 与 `footnote-definition` 的前置属性行（`{.callout}\n> a\n> b` 在 `> a` 按 `TAB` 无法折叠），且 `djot--fold-global-blocks` 按行首 `{` 跳属性在无标题文档遇到跨行块属性 `{k="a\n b"}\n::: note\nBody\n:::` 时会把 `::: note` 开栏行一并折入隐藏区。
+    3. **转义右方括号脚注标签（`[^a\]b]`）手写正则不一致**：`djot--eldoc-summary`（当前重复输出定义头前缀）与 `djot--footnote-context-at-point`（当前返回 `nil`）手写了 `[^]\r\n]+` 正则，统一改为复用解析器 `djot--footnote-def-match`。
+    4. **交互热路径与文档字符串整理**：为 `djot--table-context` 增加类似 `djot--fold-target-memo` 的单槽缓存以消除表格键位 `:filter` 与命令本体的双倍整表解析；优化 `djot--ordered-list-at-point-p` 先检查当前项 `:open` 标记再按需收集 `djot--list-siblings`；评估 `djot-insert-link`（`C-c C-l`）无选区且光标位于既有链接内时的原地修改/剥离体验（对齐 README 描述）；补齐 5 处文档字符串大写参数名（`djot--markup-concealable-p`、`djot--font-lock-block`、`djot--fold-direct-children`）。
 
 ## R1 文档、源码引用与公开说明总整理
 
@@ -36,8 +47,8 @@
 - [ ] **核对全包元信息、自动加载、静态规则与打包安装**
 
 - 统一核对四个核心模块的版权/SPDX 许可年份、包头字段（`Version`、`Package-Requires`、`Keywords`、`URL`）与 `Commentary` 一致性。
-- 逐项复核公开符号的 `;;;###autoload`、`defcustom` 类型与分组、核心 `checkdoc`（含 `checkdoc-verb-check-experimental-flag t`）零警告、全仓 80 列、严格字节编译零警告。
-- 核对 [test/djot-package.el](../test/djot-package.el) 源码与 tar 包安装及按需加载检查，确认符合 `package.el` / MELPA 常规要求。
+- 逐项复核公开符号的 `;;;###autoload`、`defcustom` 类型与分组、核心 `checkdoc`（含 `checkdoc-verb-check-experimental-flag t`）零警告、全仓 80 列、严格字节编译零警告，以及 `djot-parser-create` / `djot-parse` 非字符串入参的边界错误信号一致性。
+- 核对 [test/djot-package.el](../test/djot-package.el) 源码与 tar 包安装及按需加载检查，确认符合 `package.el` / MELPA 常规要求；评估在 `test/`、`bench/` 子目录放置 `.nosearch`（同步更新清单校验）以阻止 `package-vc` 递归编译测试与基准子目录。
 
 ## R3 全量验收、传统 GC 基线与形式化终检
 
@@ -61,6 +72,7 @@
 
 ## 候选方向（不纳入本仓库核心）
 
+- **轻量 `flymake` 诊断桥接（可选）**：复用无外部 I/O 的 `djot--lint-collect` 产出 `(BEG END MESSAGE)`，评估在主模式或独立扩展中提供可选 `flymake-diagnostic-functions` 后端（默认不自动开启 `flymake-mode`）。
 - **无上下文离线公式（`math2ml`）**：拟作为独立纯 Elisp 包开发，通过 `djot-html-options` 的 `:math-handler` 接入，不进入 `djot.el` 本仓库（原设计记录见[第四轮归档](roadmap4.md#候选方向)）。
 - **博客与批量发布**、[实时排版预览](roadmap-pesudo.md)、内置 TOC / 模板引擎 / 文内元数据等继续保持暂缓或不内置，理由见[第四轮归档](roadmap4.md#候选方向)。
 

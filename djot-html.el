@@ -968,14 +968,6 @@ rendering callbacks (see `djot-render-html')."
      (out (apply #'concat (nreverse out)))
      (t ""))))
 
-(defun djot--insert-html (events &optional options source-buffer)
-  "Insert HTML for EVENTS (a list or Pull parser) at point using OPTIONS.
-When SOURCE-BUFFER is live, evaluate rendering callbacks there."
-  (insert (if (buffer-live-p source-buffer)
-              (with-current-buffer source-buffer
-                (djot--render-html-string events nil options))
-            (djot--render-html-string events nil options))))
-
 ;;;; In-Memory Fragment and Page API
 
 ;; Pure rendering entry points returning HTML5 fragment strings
@@ -1136,8 +1128,8 @@ addition to:
       (user-error "Cannot replace a file-visiting or indirect Djot preview"))
     (barf-if-buffer-read-only)))
 
-(defun djot--replace-preview-fn (insert-fn)
-  "Replace current preview buffer via INSERT-FN as one undoable edit.
+(defun djot--replace-preview (html)
+  "Replace current preview buffer text with HTML as one undoable edit.
 The caller owns the change group."
   (let ((inhibit-modification-hooks t))
     (erase-buffer)
@@ -1146,7 +1138,7 @@ The caller owns the change group."
       ;; caller's change group can roll back cleanly.
       (unwind-protect
           (let ((buffer-undo-list t))
-            (funcall insert-fn))
+            (insert html))
         (when (and (not (eq buffer-undo-list t)) (< (point-min) (point-max)))
           ;; Erasing an empty, unmodified preview creates no undo entry.
           (unless modified
@@ -1175,7 +1167,7 @@ The caller owns the change group."
                 (save-restriction
                   (widen)
                   (atomic-change-group
-                    (djot--replace-preview-fn (lambda () (insert html)))
+                    (djot--replace-preview html)
                     (goto-char (point-min))
                     (when (fboundp 'html-mode) (html-mode))
                     (with-current-buffer source (display-buffer buf)))))
@@ -1221,6 +1213,12 @@ full buffer.  The same preview restrictions apply as for
 ;; overwrite the input file, with Windows backup restoration) shared by
 ;; fragment file output (`djot-render-file') and standalone HTML5 page
 ;; exports (`djot-export', `djot-export-file').
+
+(defun djot--buffer-visited-file ()
+  "Return the file visited by the current or base buffer, or nil."
+  (or buffer-file-name
+      (when-let* ((base (buffer-base-buffer)))
+        (buffer-file-name base))))
 
 (defun djot--default-html-file (file)
   "Return FILE with its last extension replaced by `.html'."
@@ -1286,14 +1284,13 @@ When DIRECTORY is non-nil, leave any recovery copy inside it intact."
                      (list "Cannot restore Djot output, original saved at"
                            backup (error-message-string err))))))))))
 
-(defun djot--write-file-atomically (write-fn input output)
-  "Write content produced by WRITE-FN to OUTPUT atomically.
-When INPUT is non-nil, refuse to overwrite INPUT (including hard links)."
-  (let* ((pair (djot--check-output-target input output))
-         (target (car pair)) (exists (cdr pair)) dir temp)
+(defun djot--write-file-atomically (content dest)
+  "Write UTF-8 string CONTENT atomically to validated target pair DEST.
+DEST is `(TARGET . EXISTS)' from `djot--check-output-target'."
+  (let ((target (car dest)) (exists (cdr dest)) dir temp)
     (unwind-protect
         (with-temp-buffer
-          (funcall write-fn)
+          (insert content)
           ;; A private directory keeps even a failed first write
           ;; recoverable.  Keep the basename for file name handlers.
           (let ((inhibit-quit t))
@@ -1311,13 +1308,6 @@ When INPUT is non-nil, refuse to overwrite INPUT (including hard links)."
       (when temp (djot--cleanup-output temp))
       (when dir (djot--cleanup-output dir t)))))
 
-(defun djot--write-output (parser input output &optional options)
-  "Render PARSER from INPUT with OPTIONS and replace OUTPUT atomically."
-  (let ((caller (current-buffer)))
-    (djot--write-file-atomically
-     (lambda () (djot--insert-html parser options caller))
-     input output)))
-
 ;;;###autoload
 (defun djot-render-file (input-file &optional output-file options)
   "Render Djot INPUT-FILE to OUTPUT-FILE and return the output file name.
@@ -1329,19 +1319,21 @@ Signal a `user-error' if the output would overwrite the input.
 Write a temporary file beside the destination before replacing it."
   (interactive "fDjot file: ")
   (let* ((opts (djot--resolve-html-options options))
-         (out (or output-file (djot--default-html-file input-file))))
-    (djot--check-output-target input-file out)
-    (let ((parser (djot-parser-create (djot--read-utf8-file input-file))))
-      (djot--write-output parser input-file out opts)
-      (when (called-interactively-p 'interactive)
-        (message "Wrote %s" out))
-      out)))
+         (out (or output-file (djot--default-html-file input-file)))
+         (dest (djot--check-output-target input-file out))
+         (parser (djot-parser-create (djot--read-utf8-file input-file)))
+         (html (djot--plain-string
+                (djot--render-html-string parser nil opts))))
+    (djot--write-file-atomically html dest)
+    (when (called-interactively-p 'interactive)
+      (message "Wrote %s" out))
+    out))
 
 ;;;###autoload
 (defun djot-export (&optional output-file options)
   "Export the current buffer's accessible Djot text as a standalone HTML5 file.
-Includes unsaved edits and works on read-only buffers.  Narrowed text is
-exported as an independent document; a full buffer with
+Includes unsaved edits and works on read-only or indirect buffers.
+Narrowed text is exported as an independent document; a full buffer with
 `djot-incremental-mode' reuses cached events.
 
 When OUTPUT-FILE is nil, default to the visited file's name with its
@@ -1351,37 +1343,31 @@ input file and write atomically via a temporary file beside OUTPUT-FILE.
 OPTIONS merges over `djot-html-options' as in `djot-export-html'.
 Return the output file name."
   (interactive
-   (let* ((default (and buffer-file-name
-                        (djot--default-html-file buffer-file-name)))
+   (let* ((visited (djot--buffer-visited-file))
+          (default (and visited (djot--default-html-file visited)))
           (dir (and default (file-name-directory default)))
           (init (and default (file-name-nondirectory default))))
      (list (read-file-name "Export Djot HTML to: " dir default nil init))))
   (when (and output-file (not (stringp output-file)))
     (signal 'wrong-type-argument (list 'stringp output-file)))
-  (let ((out (or output-file
-                 (and buffer-file-name
-                      (djot--default-html-file buffer-file-name)))))
+  (let* ((visited (djot--buffer-visited-file))
+         (out (or output-file
+                  (and visited (djot--default-html-file visited)))))
     (unless out
       (user-error "Specify an output file for an unvisited buffer"))
-    (let* ((input (or buffer-file-name
-                      (when-let* ((base (buffer-base-buffer)))
-                        (buffer-file-name base))))
-           (opts (djot--resolve-export-options
+    (let* ((opts (djot--resolve-export-options
                   options
-                  (if buffer-file-name
-                      (file-name-base buffer-file-name)
-                    (buffer-name)))))
-      (djot--check-output-target input out)
-      (let* ((source (if (djot--buffer-incremental-p)
-                         (djot-buffer-events)
-                       (buffer-substring-no-properties
-                        (point-min) (point-max))))
-             (page (djot--export-html-resolved source opts)))
-        (djot--write-file-atomically
-         (lambda () (insert page)) input out)
-        (when (called-interactively-p 'interactive)
-          (message "Exported %s" out))
-        out))))
+                  (if visited (file-name-base visited) (buffer-name))))
+           (dest (djot--check-output-target visited out))
+           (source (if (djot--buffer-incremental-p)
+                       (djot-buffer-events)
+                     (buffer-substring-no-properties
+                      (point-min) (point-max))))
+           (page (djot--export-html-resolved source opts)))
+      (djot--write-file-atomically page dest)
+      (when (called-interactively-p 'interactive)
+        (message "Exported %s" out))
+      out)))
 
 ;;;###autoload
 (defun djot-export-file (input-file &optional output-file options)
@@ -1394,15 +1380,14 @@ When OUTPUT-FILE is nil, replace the last extension of INPUT-FILE with
   (interactive "fDjot file: ")
   (let* ((opts (djot--resolve-export-options
                 options (file-name-base input-file)))
-         (out (or output-file (djot--default-html-file input-file))))
-    (djot--check-output-target input-file out)
-    (let* ((text (djot--read-utf8-file input-file))
-           (page (djot--export-html-resolved text opts)))
-      (djot--write-file-atomically
-       (lambda () (insert page)) input-file out)
-      (when (called-interactively-p 'interactive)
-        (message "Exported %s" out))
-      out)))
+         (out (or output-file (djot--default-html-file input-file)))
+         (dest (djot--check-output-target input-file out))
+         (text (djot--read-utf8-file input-file))
+         (page (djot--export-html-resolved text opts)))
+    (djot--write-file-atomically page dest)
+    (when (called-interactively-p 'interactive)
+      (message "Exported %s" out))
+    out))
 
 (provide 'djot-html)
 ;;; djot-html.el ends here

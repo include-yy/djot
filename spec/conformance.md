@@ -36,7 +36,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 | [Footnote reference](djot/doc/syntax.md#footnote-reference) | [`djot--push-note-reference`](../djot-html.el#L573) | [`djot-test-note-reference-attrs`](../test/djot-tests.el#L384) | [footnotes](djot.js/test/footnotes.test) | [33](djot/doc/syntax.html#L750) | 检查每次引用的属性、生成的回链 ID 和用户 ID |
 | [Line break](djot/doc/syntax.md#line-break) | [`djot--hardbreak-end`](../djot.el#L3128) | [`djot-test-escaped-final-space`](../test/djot-tests.el#L1476) | [escapes](djot.js/test/escapes.test) | [34](djot/doc/syntax.html#L778) | 检查物理换行、文件结尾与转义空格 |
 | [Comment](djot/doc/syntax.md#comment) | [`djot--parse-attrs-at`](../djot.el#L508) | [`djot-test-inline-attribute-recovery`](../test/djot-tests.el#L369) | [attributes](djot.js/test/attributes.test) | [35–36](djot/doc/syntax.html#L796) | 检查注释结束位置及失败候选中的符号与标签 |
-| [Symbols](djot/doc/syntax.md#symbols) | [`djot--symbol-close`](../djot.el#L3162) | [`djot-test-spec-symbols`](../test/djot-tests.el#L2433) | [symb](djot.js/test/symb.test) | [37](djot/doc/syntax.html#L823) | 上游仅有 AST 样例，本地 ERT 另验事件与 HTML |
+| [Symbols](djot/doc/syntax.md#symbols) | [`djot--symbol-close`](../djot.el#L3162) | [`djot-test-spec-symbols`](../test/djot-tests.el#L2419) | [symb](djot.js/test/symb.test) | [37](djot/doc/syntax.html#L823) | 上游仅有 AST 样例，本地 ERT 另验事件与 HTML |
 | [Raw inline](djot/doc/syntax.md#raw-inline) | [`djot--raw-format-end`](../djot.el#L3036) | [`djot-test-inlines-and-math`](../test/djot-tests.el#L839) | [raw](djot.js/test/raw.test) | [38](djot/doc/syntax.html#L837) | 检查格式名和原始 HTML |
 | [Span](djot/doc/syntax.md#span) | [`djot--label-start`](../djot.el#L3413) | [`djot-test-inline-attribute-ownership`](../test/djot-tests.el#L353) | [spans](djot.js/test/spans.test) | [39](djot/doc/syntax.html#L853) | 只有有效属性确认 span，显式标记另行配对 |
 | [Inline attributes](djot/doc/syntax.md#inline-attributes) | [`djot--attach-trailing-attrs`](../djot.el#L3221) | [`djot-test-attribute-text-fragments`](../test/djot-tests.el#L339) | [attributes](djot.js/test/attributes.test) | [40–42](djot/doc/syntax.html#L883) | 核对转义、注释和最后一个单词的属性归属 |
@@ -54,8 +54,8 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 | [Definition list item](djot/doc/syntax.md#definition-list-item) | [`djot--pass1-start-def-body`](../djot.el#L1576) | [`djot-test-lists`](../test/djot-tests.el#L547) | [definition_lists](djot.js/test/definition_lists.test) | [50](djot/doc/syntax.html#L1195) | 检查词条和释义边界 |
 | [List](djot/doc/syntax.md#list) | [`djot--pass1-list-compatible-p`](../djot.el#L2342) | [`djot-test-indented-list-prefixes`](../test/djot-tests.el#L593) | [lists](djot.js/test/lists.test) | [51–55](djot/doc/syntax.html#L1219) | 检查松紧列表及多层共享缩进 |
 | [Code block](djot/doc/syntax.md#code-block) | [`djot--emit-code-ir`](../djot.el#L2724) | [`djot-test-code-block-bodies`](../test/djot-tests.el#L818) | [code_blocks](djot.js/test/code_blocks.test) | [56–57](djot/doc/syntax.html#L1356) | 检查缩进、空行及未闭合围栏 |
-| [Thematic break](djot/doc/syntax.md#thematic-break) | [`djot--thematic-break-p`](../djot.el#L656) | [`djot-test-spec-thematic-break`](../test/djot-tests.el#L2466) | [thematic_breaks](djot.js/test/thematic_breaks.test) | [58](djot/doc/syntax.html#L1402) | 检查与列表起始标记的竞争 |
-| [Raw block](djot/doc/syntax.md#raw-block) | [`djot--emit-code-ir`](../djot.el#L2724) | [`djot-test-spec-raw-content`](../test/djot-tests.el#L2458) | [raw](djot.js/test/raw.test) | [59](djot/doc/syntax.html#L1423) | 检查 HTML 格式直出及其他格式跳过 |
+| [Thematic break](djot/doc/syntax.md#thematic-break) | [`djot--thematic-break-p`](../djot.el#L656) | [`djot-test-spec-thematic-break`](../test/djot-tests.el#L2452) | [thematic_breaks](djot.js/test/thematic_breaks.test) | [58](djot/doc/syntax.html#L1402) | 检查与列表起始标记的竞争 |
+| [Raw block](djot/doc/syntax.md#raw-block) | [`djot--emit-code-ir`](../djot.el#L2724) | [`djot-test-spec-raw-content`](../test/djot-tests.el#L2444) | [raw](djot.js/test/raw.test) | [59](djot/doc/syntax.html#L1423) | 检查 HTML 格式直出及其他格式跳过 |
 | [Div](djot/doc/syntax.md#div) | [`djot--cstack-matching-div`](../djot.el#L1295) | [`djot-test-div-bounds`](../test/djot-tests.el#L663) | [fenced_divs](djot.js/test/fenced_divs.test) | [60](djot/doc/syntax.html#L1450) | 检查嵌套围栏和父级结束行 |
 | [Pipe table](djot/doc/syntax.md#pipe-table) | [`djot--emit-table-ir`](../djot.el#L2843) | [`djot-test-caption-ownership`](../test/djot-tests.el#L720) | [tables](djot.js/test/tables.test) | [61–66](djot/doc/syntax.html#L1472) | 题注归属、多个标题行和列对齐 |
 | [Reference link definition](djot/doc/syntax.md#reference-link-definition) | [`djot--link-def-match`](../djot.el#L1107) | [`djot-test-redefined-links`](../test/djot-tests.el#L510) | [links_and_images](djot.js/test/links_and_images.test) | [67–69](djot/doc/syntax.html#L1616) | 核对前向引用、续行网址及同名显式定义的覆盖顺序 |
@@ -67,8 +67,8 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-incremental.el \
 
 | 规范原文 | 代码入口 | 本地 ERT | 功能样本 | 指南编号 | 核对重点 |
 |---|---|---|---|---|---|
-| [Security](djot/doc/syntax.md#security) | [`djot--insert-html`](../djot-html.el#L971) | [`djot-test-dense-html-escapes`](../test/djot-tests.el#L1606) | — | — | 输出边界，普通文本转义，原始 HTML 允许直出 |
-| [Nesting limits](djot/doc/syntax.md#nesting-limits) | [`djot--pass1-process-line`](../djot.el#L2401) | [`djot-test-deep-block-containers`](../test/djot-tests.el#L2517) | — | — | 单遍开放容器栈与扁平 IR，测试覆盖指定深度 |
+| [Security](djot/doc/syntax.md#security) | [`djot--escape-html-str`](../djot-html.el#L83) | [`djot-test-dense-html-escapes`](../test/djot-tests.el#L1599) | — | — | 输出边界，普通文本转义，原始 HTML 允许直出 |
+| [Nesting limits](djot/doc/syntax.md#nesting-limits) | [`djot--pass1-process-line`](../djot.el#L2401) | [`djot-test-deep-block-containers`](../test/djot-tests.el#L2503) | — | — | 单遍开放容器栈与扁平 IR，测试覆盖指定深度 |
 
 ## 怎样解释结果
 

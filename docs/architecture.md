@@ -379,12 +379,13 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 只读源可以正常预览。目标只读、正在访问文件或是间接缓冲区时拒绝替换。
 预览内容、光标和缩窄范围要一起恢复，因此 `save-excursion` 和 `save-restriction`
 包住整个 `atomic-change-group`。先撤销更改，再恢复原有位置。
-`djot--replace-preview-fn` 合并 HTML 插入产生的撤销记录。切换 HTML 模式和调用
+`djot--replace-preview` 合并 HTML 插入产生的撤销记录。切换 HTML 模式和调用
 `display-buffer` 也在更改组内，显示动作仍在源缓冲区中调用。
 模式钩子的其他副作用和窗口布局不受文本撤销保护。
 
-`djot-render-file`、`djot-export` 与 `djot-export-file` 共用 `djot--write-file-atomically`
-（`djot--write-output` 负责片段写出，`djot--wrap-html-page` 负责独立 HTML5 页面包装）。
+`djot-render-file`、`djot-export` 与 `djot-export-file` 先在源缓冲区完成字符串渲染，
+再经 `djot--check-output-target` 与 `djot--write-file-atomically` 原子写出
+（整页导出由 `djot--wrap-html-page` 包装独立 HTML5 页面）。
 写入前先解析目标的符号链接，用 `file-equal-p` 拒绝覆盖输入，检查写权限，然后在目标目录下创建临时子目录。
 使用原文件名写出，保留按文件名选择处理程序的行为。已有目标沿用普通权限位。
 替换会改变文件身份，其他硬链接仍指向旧文件。
