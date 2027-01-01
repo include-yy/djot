@@ -208,7 +208,7 @@
       (font-lock-ensure)
       (should (= tick (buffer-chars-modified-tick)))
       (should-not (buffer-modified-p))
-      (should (equal (djot-events-to-html (djot-buffer-events)) html)))
+      (should (equal (djot-render-html (djot-buffer-events)) html)))
     (dolist (case '(("Title" djot-heading-1) ("#" djot-markup)
                     ("bold" bold djot-heading-1) ("italic" italic)
                     ("label" bold djot-link) ("url" djot-link-target)
@@ -395,7 +395,7 @@
         (font-lock-ensure 1 2))
       (let ((ctx (djot-mt--ctx)) (blocks (djot-mt--blocks)))
         (when preview-first (font-lock-ensure 1 2))
-        (should (equal (djot-events-to-html (djot-buffer-events))
+        (should (equal (djot-render-html (djot-buffer-events))
                        (djot-render-html
                         (buffer-substring-no-properties 1 (point-max)))))
         (should (eq ctx (djot-mt--ctx)))

@@ -19,7 +19,7 @@
 (defun djot-spec--check (source html)
   "Compare SOURCE to HTML using both render paths."
   (should (equal (djot-render-html source) html))
-  (should (equal (djot-events-to-html (djot-parse source)) html)))
+  (should (equal (djot-render-html (djot-parse source)) html)))
 
 (defun djot-spec--file (file)
   "Check unflagged Djot-to-HTML examples in FILE and return their count."
@@ -161,7 +161,7 @@
               (while (setq event (djot-parser-next parser))
                 (push event pulled))
               (should (equal (nreverse pulled) events))
-              (should (equal html (djot-events-to-html events)))
+              (should (equal html (djot-render-html events)))
               (let ((encoded (encode-coding-string html 'utf-8-unix)))
                 (should (equal (secure-hash 'sha256 encoded)
                                (gethash "reference" doc))))

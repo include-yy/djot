@@ -221,7 +221,7 @@ Return just the final offsets.  Prior values need not be identical."
     (setq events (nreverse events))
     (list (cons 'ir (car parsed)) (cons 'definitions defs)
           (cons 'events events) (cons 'observer (nreverse log))
-          (cons 'html (djot-events-to-html events)))))
+          (cons 'html (djot-render-html events)))))
 
 (defun djot-fv--attr-cold (bs)
   "Copy pass state BS without any shared failure table."

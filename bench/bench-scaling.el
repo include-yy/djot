@@ -337,7 +337,7 @@ outside the timing and allocation samples."
               (when-let* ((url (plist-get meta :href)))
                 (puthash url t urls)))))
         (when (or (djot-parser-next parser)
-                  (not (equal html (djot-events-to-html events))))
+                  (not (equal html (djot-render-html events))))
           (error "Unexpected output in %s at %d" family n))
         (dolist (op '(djot-parse djot-render-html))
           (princ (apply #'format "%s %d %d %d %d %d %d %s %.4f %d %d %d %d\n"
@@ -543,7 +543,7 @@ largest batch and emitted IR ranges, including those yielding no events."
             (advice-add 'djot--parser-refill :after inspect)
             (let ((result (funcall operation doc)))
               (when (and (eq operation 'djot-render-html)
-                         (not (equal result (djot-events-to-html events))))
+                         (not (equal result (djot-render-html events))))
                 (error "HTML mismatch"))))
           (if (eq operation 'djot-bench--pull-first)
               (unless (= batches 1) (error "Expected one nonempty batch"))
@@ -584,7 +584,7 @@ A blank line ends the run."
              (ms (djot-bench--elapsed doc count op nil))
              (alloc (djot-bench--event-allocations doc op))
              (html (djot-render-html doc)))
-        (unless (equal html (djot-events-to-html (djot-parse doc)))
+        (unless (equal html (djot-render-html (djot-parse doc)))
           (error "Rendering paths disagree for job %d" job))
         (princ (json-serialize
                 (vector (vconcat (list ms emacs-version bytes) alloc

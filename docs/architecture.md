@@ -45,7 +45,7 @@ flowchart TD
     IR --> P2["Pass 2 · 按块懒展开 (djot--emit-ir-range / djot--push-inlines)"]
     P2 --> A["全量解析 (djot-parse) · 正文整体反转"]
     P2 --> Q["Pull (djot-parser-next / funcall) · 按块补队列，逐事件返回"]
-    P2 --> H["HTML (djot-render-html / djot-events-to-html) · 按批消费"]
+    P2 --> H["HTML (djot-render-html / djot-export-html) · 按批消费"]
     A --> L["文档顺序的只读事件列表"]
     Q --> N["逐个返回事件"]
     H --> R["HTML 渲染器 (djot-html.el)"]
@@ -62,8 +62,9 @@ Pass 1 结束后引用表不再变化，Pass 2 只按消费方式展开正文。
 - `djot-parser-next`（或直接 `(funcall parser)`）每次返回一个事件或 EOF 的 `nil`。
   空队列由 `djot--parser-refill` 补充。正文阶段跳过不发事件的定义与孤立题注，
   读到首个产生事件的顶层块为止。脚注阶段按项补充。
-- `djot-render-html` 为输入创建新解析器，与接受事件列表或游标的
-  [djot-events-to-html](../djot-html.el#L1117) 共用 `djot--render-html-string`。
+- [djot-render-html](../djot-html.el#L1124) 统一接受 Djot 字符串、事件列表或
+  Pull 游标（字符串路径为其创建新解析器），与 `djot-export-html` 共用
+  `djot--render-html-string`。
   各 HTML 入口均可复用 `djot-html-options` 或传入单次[渲染回调](../README.md#自定义-html-输出)。
   直接消费解析器时，`djot--html-batch-lines` 默认 32，按每行 64 字符估算为 2,048 字符，
   批次在完整顶层块边界结束。紧列表 `<p>` 抑制由布尔栈
@@ -111,7 +112,7 @@ Pass 1 结束后引用表不再变化，Pass 2 只按消费方式展开正文。
 
 ### 从 Pull 交给 HTML
 
-`djot-parser-next` 交付的是只读事件，解析器自身是可推进的游标。`djot-events-to-html`
+`djot-parser-next` 交付的是只读事件，解析器自身是可推进的游标。`djot-render-html`
 接收完整列表时不会修改它，接收解析器时会从当前位置读到 EOF。比如读掉 `# Title` 的
 `start section` 和 `start heading` 后，剩余 HTML 为 `Title</h1>\n</section>\n`。
 重新开始渲染需要新解析器或完整事件列表。
@@ -455,8 +456,8 @@ HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条�
 
 - **编辑命令调用 HTML**　进入主模式时[启用增量缓存](../djot-mode.el#L6682)。
   [两个自动加载声明](../djot-mode.el#L6688-L6689)让 `C-c C-v` 和 `C-c C-e` 首次调用时再加载渲染器。
-- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1340-L1351)与[缓冲区导出](../djot-html.el#L1510-L1513)
-  仅在[启用缓存且未缩窄](../djot-html.el#L1254-L1256)时读取
+- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1342-L1353)与[缓冲区导出](../djot-html.el#L1512-L1515)
+  仅在[启用缓存且未缩窄](../djot-html.el#L1256-L1258)时读取
   [`djot-buffer-events`](../djot-incremental.el#L2164) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
   选区独立解析，字符串与文件入口无需编辑模块。渲染器不读取增量索引，也不消费 Font Lock 重绘范围。
 

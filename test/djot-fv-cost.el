@@ -1588,7 +1588,7 @@ reads their keys for removal from the paths table."
                             "\n\n[r]: /" (make-string m ?a)))
            (ev (djot-parse url-doc))
            (hrefs (make-hash-table :test #'eq))
-           (html (djot-events-to-html ev)))
+           (html (djot-render-html ev)))
       (dolist (e ev)
         (when (and (eq (car e) 'start) (eq (cadr e) 'link))
           (puthash (plist-get (caddr e) :href) t hrefs)))
@@ -1785,8 +1785,8 @@ reads their keys for removal from the paths table."
       (cl-letf (((symbol-function 'djot--block-parse)
                  (lambda (&rest args)
                    (cl-incf reparses) (apply orig-parse args))))
-        (setq h1 (djot-events-to-html events)
-              h2 (djot-events-to-html events)
+        (setq h1 (djot-render-html events)
+              h2 (djot-render-html events)
               page (djot-export-html events '(:preamble nil :postamble nil))))
       (let ((ids-after (djot-fv-cost--collect-identities events)))
         (unless (and (zerop reparses)
@@ -1957,7 +1957,7 @@ reads their keys for removal from the paths table."
              (a (and alloc-ok (memory-use-counts)))
              (ev (djot-parse txt))
              (b (and alloc-ok (memory-use-counts)))
-             (html (djot-events-to-html ev)))
+             (html (djot-render-html ev)))
         (princ (format "FV7 control %s chars=%d events=%d html=%d alloc=%s\n"
                        rel (length txt) (length ev) (length html)
                        (if alloc-ok

@@ -30,7 +30,10 @@
               (error "Pull mismatch at input %d: %S" i doc)))
           (when (djot-parser-next parser)
             (error "Extra Pull event at input %d: %S" i doc))
-          (unless (equal html (djot-events-to-html events))
+          (unless (equal html
+                         (if (fboundp 'djot-events-to-html)
+                             (funcall 'djot-events-to-html events)
+                           (djot-render-html events)))
             (error "HTML mismatch at input %d: %S" i doc))
           (insert (prin1-to-string events) "\n"
                   (prin1-to-string html) "\n"))))))

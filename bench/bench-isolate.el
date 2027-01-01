@@ -240,7 +240,7 @@ REVERSE-ORDER swaps the two roles."
                        (concat "spec/djot/doc/" name ".md")))
                     (buffer-string)))
              (events (djot-parse doc))
-             (html (djot-events-to-html events)))
+             (html (djot-render-html events)))
         ;; Load timer dependencies and warm every public entry before
         ;; measuring even the unchanged control.
         (dolist (op '(djot-parser-create djot-parse djot-render-html))
@@ -265,7 +265,7 @@ reverses the order of variants, not the order of documents."
         (when (or (stringp name) (eq name 'markup))
           (let* ((doc (djot-bench--event-input name))
                  (events (djot-parse doc))
-                 (html (djot-events-to-html events))
+                 (html (djot-render-html events))
                  (op #'djot-render-html))
             (dolist (variant (if reverse-order (reverse cases) cases))
               (djot-isolate--check variant doc events html)
@@ -289,7 +289,7 @@ direct renders under the default GC settings.  See guide-recovery."
       (when (or (stringp name) (eq name 'markup))
         (let* ((doc (djot-bench--event-input name))
                (events (djot-parse doc))
-               (html (djot-events-to-html events))
+               (html (djot-render-html events))
                (hash (secure-hash 'sha256 (prin1-to-string (list events html))))
                (bytes (string-bytes doc))
                (count (max 2 (/ 300000 bytes))))

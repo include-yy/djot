@@ -38,9 +38,9 @@
       (push ev evs))
     (setq evs (nreverse evs))
     (should (equal evs (djot-parse "Hi *there*")))
-    (should (equal (djot-events-to-html evs)
+    (should (equal (djot-render-html evs)
                    "<p>Hi <strong>there</strong></p>\n"))
-    (should (equal (djot-events-to-html (djot-parser-create "Hi *there*"))
+    (should (equal (djot-render-html (djot-parser-create "Hi *there*"))
                    "<p>Hi <strong>there</strong></p>\n"))))
 
 (ert-deftest djot-test-headings-and-forward-refs ()
@@ -121,7 +121,7 @@
                          (concat "<p>" (apply #'concat (make-list n open))
                                  "x" (apply #'concat (make-list n close))
                                  "</p>\n"))))
-        (should (equal (djot-events-to-html events)
+        (should (equal (djot-render-html events)
                        (djot-render-html text))))))
   (should (equal (djot-render-html "\"a [b {*'c'*} d]{.s} e\"")
                  (concat "<p>“a <span class=\"s\">b <strong>’c’</strong>"
@@ -142,7 +142,7 @@
                            "x" (apply #'concat (make-list n (nth 3 case)))
                            "</p>\n")))
         (should (equal (djot-render-html s) html))
-        (should (equal (djot-events-to-html (djot-parse s)) html))))
+        (should (equal (djot-render-html (djot-parse s)) html))))
     (let ((broken (concat (apply #'concat (make-list n "*[a ")) "end")))
       (should (equal (djot-render-html broken)
                      (concat "<p>" broken "</p>\n"))))))
@@ -174,7 +174,7 @@
                        ("][]" "/x") ("][r]" "/r")
                        ("](url)" "url") (_ "img"))))
         (should (= (length events) (+ 3 (* 2 n))))
-        (should (equal (djot-events-to-html events) (djot-render-html text)))
+        (should (equal (djot-render-html events) (djot-render-html text)))
         (should (equal (djot-render-html text)
                        (if image
                            (format "<p><img alt=\"x\" src=\"%s\"></p>\n"
@@ -196,8 +196,8 @@
     (should (string-prefix-p
              (concat "<p><img alt=\"a b c\" src=\"/img\" class=\"out\"> "
                      "<a id=\"fnref1\"")
-             (djot-events-to-html events)))
-    (should (equal (djot-events-to-html events) (djot-render-html source))))
+             (djot-render-html events)))
+    (should (equal (djot-render-html events) (djot-render-html source))))
   (should (equal (djot-render-html
                   "[a ![b](x) c][] \"d\"\n\n[a b c]: /label")
                  (concat "<p><a href=\"/label\">a <img alt=\"b\" src=\"x\">"
@@ -235,7 +235,7 @@
                          (list '(start paragraph nil) (list 'start kind meta)
                                '(str "x") (list 'end kind) '(end paragraph))))
           (should (equal (djot-render-html text)
-                         (djot-events-to-html events)))))))
+                         (djot-render-html events)))))))
   (let* ((doc "![x[^a]]([^b]) [y]([^c])[^n]\n\n[^n]: visible")
          (events (djot-parse doc)))
     (should (equal (seq-filter (lambda (ev) (eq (car ev) 'footnote-ref))
@@ -281,7 +281,7 @@
     (should (member '(start image (:src nil :reference "missing" :attrs nil))
                     events))
     (should (member '(start link (:href "u" :attrs nil)) events))
-    (should (equal (djot-events-to-html events) "<p><img></p>\n"))))
+    (should (equal (djot-render-html events) "<p><img></p>\n"))))
 
 (ert-deftest djot-test-heading-id-collisions ()
   "Skip reserved suffixes and keep empty headings distinct from a literal s."
@@ -390,8 +390,8 @@
                     events))
     (should (member '(footnote-ref "n" (("class" . "z"))) events))
     (should (member '(footnote-ref "n") events))
-    (should (equal (djot-events-to-html events) html))
-    (should (equal (djot-events-to-html (djot-parser-create doc)) html))
+    (should (equal (djot-render-html events) html))
+    (should (equal (djot-render-html (djot-parser-create doc)) html))
     (should (string-prefix-p
              (concat "<p>a<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\""
                      " class=\"x y\" title=\"a&amp;b\"><sup>1</sup></a>"
@@ -417,7 +417,7 @@
     (insert "a[^n]{.old} b[^n]\n\n[^n]: Note.\n")
     (djot-incremental-mode 1)
     (let* ((before (djot-buffer-events))
-           (html (djot-events-to-html before)))
+           (html (djot-render-html before)))
       (goto-char (point-min))
       (search-forward "old")
       (replace-match "new")
@@ -425,7 +425,7 @@
         (should (equal after (djot-parse (buffer-string))))
         (should (member '(footnote-ref "n" (("class" . "new"))) after))
         (should (member '(footnote-ref "n") after))
-        (should (equal (djot-events-to-html before) html))
+        (should (equal (djot-render-html before) html))
         (should (string-search "class=\"old\"" html))))))
 
 (ert-deftest djot-test-attribute-order-and-overrides ()
@@ -477,7 +477,7 @@
            (html (djot-render-html doc)))
       (ert-info ((format "Body %S" body))
         (should (string-suffix-p "</div>\n<p>after</p>\n" html))
-        (should (equal html (djot-events-to-html (djot-parse doc)))))))
+        (should (equal html (djot-render-html (djot-parse doc)))))))
   (should (equal (djot-render-html "::: box\n- text\n  :::\nafter")
                  (concat "<div class=\"box\">\n<ul>\n<li>\ntext\n</li>\n"
                          "</ul>\n</div>\n<p>after</p>\n"))))
@@ -600,7 +600,7 @@
       (let ((doc (concat prefix "a" sep indent "b\n" indent "c"))
             (body (if (equal sep "\n") "a\nb\nc\n" "<p>a</p>\n<p>b\nc</p>\n")))
         (should (equal (djot-render-html doc) (concat open body close)))
-        (should (equal (djot-events-to-html (djot-parse doc))
+        (should (equal (djot-render-html (djot-parse doc))
                        (concat open body close))))))
   ;; 2 spaces belong to the first item; 3 spaces reach the second item.
   (should (equal (djot-render-html "- - - a\n\n  b")
@@ -646,7 +646,7 @@
     (should (equal (djot-parser-next p) '(start blockquote nil)))
     (should (= (djot--pstate-cursor pstate)
                (1- (length (djot--pstate-blocks pstate)))))
-    (should (equal (djot-events-to-html p)
+    (should (equal (djot-render-html p)
                    "<p>text\nmore</p>\n</blockquote>\n<p>end</p>\n"))))
 
 (ert-deftest djot-test-deep-multiline-quotes ()
@@ -702,7 +702,7 @@
     (let ((pstate (djot-parser--state parser)))
       (should (= (djot--pstate-cursor pstate)
                  (1- (length (djot--pstate-blocks pstate))))))
-    (should (equal (djot-events-to-html parser) "<p>next</p>\n"))))
+    (should (equal (djot-render-html parser) "<p>next</p>\n"))))
 
 (ert-deftest djot-test-tables ()
   "Verify pipe tables with headers, alignment, and caption."
@@ -787,7 +787,7 @@
                    '((:head t :align left) (:head t :align right)
                      (:head t :align right) (:head t :align center)
                      (:head nil :align right) (:head nil :align center))))
-    (should (equal (djot-render-html doc) (djot-events-to-html events))))
+    (should (equal (djot-render-html doc) (djot-render-html events))))
   (should (equal (djot-render-html "| :-: |\n|a|")
                  (concat "<table>\n<tr>\n<td>:-:</td>\n</tr>\n"
                          "<tr>\n<td>a</td>\n</tr>\n</table>\n"))))
@@ -967,7 +967,7 @@
            (events (djot-parse s)) (url (cdr pair)))
       (should (member (list 'start 'link (list :href url :attrs nil)) events))
       (should (member (list 'start 'image (list :src url :attrs nil)) events))
-      (should (equal (djot-events-to-html events) (djot-render-html s))))))
+      (should (equal (djot-render-html events) (djot-render-html s))))))
 
 (ert-deftest djot-test-unresolved-reference-images ()
   "A complete reference keeps its element kind even when lookup fails."
@@ -994,7 +994,7 @@
            (parser (djot-parser-create source))
            pulled ev)
       (should (equal (djot-render-html source) html))
-      (should (equal (djot-events-to-html events) html))
+      (should (equal (djot-render-html events) html))
       (while (setq ev (djot-parser-next parser)) (push ev pulled))
       (should (equal (nreverse pulled) events))))
   (should (equal (djot-parse "![alt][not\n found]")
@@ -1003,11 +1003,11 @@
                    (str "alt") (end image) (end paragraph))))
   (let ((doc "![foo[^x]][missing]\n\n[^x]: Hidden."))
     (should (equal (djot-render-html doc) "<p><img></p>\n"))
-    (should (equal (djot-events-to-html (djot-parse doc)) "<p><img></p>\n")))
+    (should (equal (djot-render-html (djot-parse doc)) "<p><img></p>\n")))
   (let* ((doc "![foo[^x]][missing] then[^x]\n\n[^x]: One.")
          (html (djot-render-html doc)))
     (should (string-prefix-p "<p><img> then<a id=\"fnref1\"" html))
-    (should (equal (djot-events-to-html (djot-parse doc)) html)))
+    (should (equal (djot-render-html (djot-parse doc)) html)))
   (should (equal (djot-render-html "![outer ![inner][missing] text](u)")
                  "<p><img alt=\"outer inner text\" src=\"u\"></p>\n")))
 
@@ -1017,10 +1017,10 @@
     (insert "See ![alt][r].")
     (djot-incremental-mode 1)
     (let ((first (djot-buffer-events)) (end (point-max)))
-      (should (equal (djot-events-to-html first) "<p>See <img>.</p>\n"))
+      (should (equal (djot-render-html first) "<p>See <img>.</p>\n"))
       (insert "\n\n[r]: /photo")
       (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
-      (should (equal (djot-events-to-html (djot-buffer-events))
+      (should (equal (djot-render-html (djot-buffer-events))
                      "<p>See <img alt=\"alt\" src=\"/photo\">.</p>\n"))
       (delete-region end (point-max))
       (should (equal (djot-buffer-events) first)))))
@@ -1289,8 +1289,8 @@
                    '((:label "a" :num 1) (:label "m" :num 2)
                      (:label "b" :num 3))))
     (should (equal (nreverse pulled) events))
-    (should (equal (djot-events-to-html events) html))
-    (should (equal (djot-events-to-html (djot-parser-create doc)) html))
+    (should (equal (djot-render-html events) html))
+    (should (equal (djot-render-html (djot-parser-create doc)) html))
     (dolist (n '(1 2 3))
       (dolist (key '("id=\"fnref%d\"" "id=\"fn%d\"" "href=\"#fnref%d\""))
         (let* ((part (format key n)) (pos (string-search part html)))
@@ -1303,7 +1303,7 @@
   "Only visible footnote references start or advance numbering."
   (let* ((doc "![alt[^b]](x) then [^a] and [^b].\n\n[^a]: One\n[^b]: Two")
          (html (djot-render-html doc)))
-    (should (equal html (djot-events-to-html (djot-parse doc))))
+    (should (equal html (djot-render-html (djot-parse doc))))
     (should (string-prefix-p
              "<p><img alt=\"alt\" src=\"x\"> then <a id=\"fnref1\"" html))
     (should (string-match-p (regexp-quote "and <a id=\"fnref2\"") html))
@@ -1341,7 +1341,7 @@
            (expected
             (concat "<p><img alt=\"" (cdr pair) "\" src=\"u\"></p>\n")))
       (should (equal (djot-render-html doc) expected))
-      (should (equal (djot-events-to-html (djot-parse doc)) expected))))
+      (should (equal (djot-render-html (djot-parse doc)) expected))))
   (dolist (source '("![\"hi\"][]\n\n[hi]: /ok" "![{\"hi\"}][]\n\n[hi]: /ok"))
     (should (equal (djot-render-html source)
                    "<p><img alt=\"hi\" src=\"/ok\"></p>\n")))
@@ -1437,7 +1437,7 @@
         (push (plist-get (nth 2 ev) :label) labels)))
     (should (equal (nreverse labels) '("a" "b" "c" "d")))
     (should (equal (nreverse pulled) events))
-    (should (equal (djot-events-to-html events) (djot-render-html doc)))))
+    (should (equal (djot-render-html events) (djot-render-html doc)))))
 
 (ert-deftest djot-test-blank-lines-in-containers ()
   "Retain consecutive blank lines within code in a list and a footnote."
@@ -1536,11 +1536,11 @@
          (pstate (djot-parser--state parser)))
     (should (equal (djot-parser-next parser) '(start paragraph nil)))
     (should (= (djot--pstate-cursor pstate) 1))
-    (should (equal (djot-events-to-html parser)
+    (should (equal (djot-render-html parser)
                    (concat "text<br>\n</p>\n"
                            "<p class=\"x\">next\nline two</p>\n"
                            "<p>last</p>\n")))
-    (should (equal (djot-events-to-html (djot-parse doc))
+    (should (equal (djot-render-html (djot-parse doc))
                    (djot-render-html doc)))))
 
 (ert-deftest djot-test-block-batches ()
@@ -1551,7 +1551,7 @@
     (should (member '(start section (("id" . "Out"))) expected))
     (should (string-match-p "</code></pre>\n<p>after</p>"
                             (djot-render-html doc)))
-    (should (equal (djot-render-html doc) (djot-events-to-html expected)))
+    (should (equal (djot-render-html doc) (djot-render-html expected)))
     ;; Move the first refill batch budget across the document.
     (dotimes (i 12)
       (let ((parser (djot-parser-create doc)) events ev)
@@ -1594,7 +1594,7 @@
       (with-temp-buffer
         (insert "before&<>after")
         (goto-char 7)
-        (let ((expected (djot-events-to-html (cdr events))))
+        (let ((expected (djot-render-html (cdr events))))
           (djot--insert-html input)
           (should (= (point) (+ 7 (length expected))))
           (should (equal (buffer-string)
@@ -1726,7 +1726,7 @@
   (let ((events (djot-buffer-events))
         (source (buffer-substring-no-properties (point-min) (point-max))))
     (should (equal events (djot-parse source)))
-    (should (equal (djot-events-to-html events) (djot-render-html source)))
+    (should (equal (djot-render-html events) (djot-render-html source)))
     events))
 
 (defun djot-test--check-draft ()
@@ -1821,7 +1821,7 @@
     (goto-char (point-min))
     (search-forward "first\n")
     (let* ((snapshot (djot-test--check-buffer-events))
-           (html (djot-events-to-html snapshot)))
+           (html (djot-render-html snapshot)))
       (should (eq (plist-get (djot-block-at-point) :type)
                   'footnote-definition))
       (insert "\n")
@@ -1838,7 +1838,7 @@
       (should (eq (plist-get (djot-block-at-point) :type)
                   'footnote-definition))
       (should (equal (djot-test--check-buffer-events) snapshot))
-      (should (equal (djot-events-to-html snapshot) html)))))
+      (should (equal (djot-render-html snapshot) html)))))
 
 (ert-deftest djot-test-caption-block-edits ()
   "Keep invisible orphan captions addressable and attach them after edits."
@@ -1855,7 +1855,7 @@
       (search-forward "more")
       (should (eq (plist-get (djot-block-at-point) :type) 'table))
       (should (member '(start caption nil) (djot-test--check-buffer-events)))
-      (should (equal (djot-events-to-html old) "<p>p</p>\n<p>end</p>\n"))
+      (should (equal (djot-render-html old) "<p>p</p>\n<p>end</p>\n"))
       (goto-char (point-min))
       (delete-char 5)
       (should (eq (plist-get (djot-block-at-point) :type) 'caption))
@@ -2195,7 +2195,7 @@
       (djot-test--check-buffer-events)
       (should-not (eq index (djot-t--index)))
       (should (string-search "href=\"#Intro2\""
-                             (djot-events-to-html (djot-buffer-events)))))))
+                             (djot-render-html (djot-buffer-events)))))))
 
 (ert-deftest djot-test-incremental-undo-and-narrowing ()
   "Handle undo, narrowing, missed notifications and disabling the mode."
@@ -2476,7 +2476,7 @@
     (should (equal (member '(str "last") events)
                    '((str "last") (non-breaking-space) (end paragraph)
                      (end footnote-item) (end footnote-section))))
-    (should (equal (djot-events-to-html events) (djot-render-html doc)))))
+    (should (equal (djot-render-html events) (djot-render-html doc)))))
 
 (ert-deftest djot-test-block-resume-order ()
   "Close the child, item, list and div before pulling the next block."
@@ -2509,7 +2509,7 @@
                      (1- (length (djot--pstate-blocks pstate)))))
           (should-not (djot--pstate-events pstate)))))
     (should-not (djot-parser-next parser))
-    (should (equal (djot-events-to-html expected) (djot-render-html doc)))))
+    (should (equal (djot-render-html expected) (djot-render-html doc)))))
 
 (ert-deftest djot-test-deep-block-containers ()
   "Read a link definition and a fenced block under deep list prefixes."
@@ -2529,7 +2529,7 @@
       (should (equal (djot-parser-next parser) ev)))
     (should (= closed n))
     (should-not (djot-parser-next parser))
-    (should (equal (djot-events-to-html events) (djot-render-html doc)))))
+    (should (equal (djot-render-html events) (djot-render-html doc)))))
 
 (ert-deftest djot-test-index-shifts ()
   "Compare deferred suffix shifts with eagerly adjusted integer bounds."
@@ -2912,8 +2912,8 @@
           (setq event (and (djot--pstate-events pstate)
                            (djot-parser-next p)))))
       (when (= batch-len 22)
-        (should (equal (djot-events-to-html other)
-                       (djot-events-to-html events)))))
+        (should (equal (djot-render-html other)
+                       (djot-render-html events)))))
     (should-not rest)
     (should-not (djot-parser-next p))
     (should-not (djot-parser-next other))
@@ -2926,7 +2926,7 @@
          (pstate (djot-parser--state p)))
     (should (equal (djot-parser-next p) '(start paragraph nil)))
     (should (= (djot--pstate-cursor pstate) 1))
-    (should (equal (djot-events-to-html p)
+    (should (equal (djot-render-html p)
                    (concat "one</p>\n<p>two</p>\n"
                            "<div class=\"box\">\n<p>three</p>\n"
                            "</div>\n")))))
@@ -2940,10 +2940,10 @@
         (should event)
         (push event prefix)
         (push (copy-tree event t) saved)))
-    (prog1 (djot-events-to-html parser)
+    (prog1 (djot-render-html parser)
       (should (equal prefix saved))
       (should-not (djot-parser-next parser))
-      (should (equal (djot-events-to-html parser) "")))))
+      (should (equal (djot-render-html parser) "")))))
 
 (ert-deftest djot-test-render-partial-containers ()
   "Keep closing metadata when handing a partially read parser to HTML."
@@ -3000,7 +3000,7 @@
                    (djot-parser-next 1 1)
                    (djot-parse 1 1)
                    (djot-render-html 1 2) (djot-export-html 1 2)
-                   (djot-events-to-html 1 2)
+                   (djot-render-html 1 2)
                    (djot-render-region 2 3 t)
                    (djot-render-buffer 0 1 t) (djot-export 0 2 t)
                    (djot-render-file 1 3 t) (djot-export-file 1 3 t)
@@ -3022,8 +3022,8 @@
       (should (equal (djot-render-html source) ""))
       (dotimes (_ 2)
         (should-not (djot-parser-next p))
-        (should (equal (djot-events-to-html p) "")))))
-  (should (equal (djot-events-to-html nil) "")))
+        (should (equal (djot-render-html p) "")))))
+  (should (equal (djot-render-html nil) "")))
 
 (ert-deftest djot-test-reusable-events ()
   "Rendering a list twice must not change its structure or metadata."
@@ -3033,7 +3033,7 @@
          (html (concat "<p><a href=\"u\" class=\"a\">x</a> &amp; "
                        "<b>raw</b> &lt;x&gt;</p>\n")))
     (dotimes (_ 2)
-      (should (equal (djot-events-to-html events) html))
+      (should (equal (djot-render-html events) html))
       (should (equal events saved)))
     (should (equal (djot-render-html text) html))))
 
@@ -3052,7 +3052,7 @@
             (djot-incremental-mode mode)
             (goto-char beg)
             (let ((snapshot (djot-buffer-events)))
-              (should (string-search "/outside" (djot-events-to-html snapshot)))
+              (should (string-search "/outside" (djot-render-html snapshot)))
               (setq preview (djot-render-region beg end))
               (should (equal (with-current-buffer preview (buffer-string))
                              expected))
@@ -3063,7 +3063,7 @@
                 (should (equal (djot-block-at-point) range))
                 (goto-char end)
                 (should-not (djot-block-at-point))
-                (should (equal (djot-events-to-html (djot-buffer-events))
+                (should (equal (djot-render-html (djot-buffer-events))
                                expected))
                 (should (eq preview (djot-render-buffer)))
                 (should (equal (with-current-buffer preview (buffer-string))
@@ -3479,7 +3479,7 @@
          recorded ev)
     (while (setq ev (djot-parser-next p1)) (push ev recorded))
     (unless (and (equal events (nreverse recorded))
-                 (equal html (djot-events-to-html p2)))
+                 (equal html (djot-render-html p2)))
       (error "Recording changed events or HTML"))
     (with-temp-buffer
       (insert source)
@@ -3771,7 +3771,7 @@ and complete source path, allowing for the shift of the suffix."
                 (djot-test--source-edit
                  (lambda () (funcall op beg (+ beg j 1))))
                 (unless (equal (djot-render-html (buffer-string))
-                               (djot-events-to-html (djot-buffer-events)))
+                               (djot-render-html (djot-buffer-events)))
                   (error "HTML differs for %s on %S at %d+%d" op body
                          i (1+ j)))
                 (when (eq ctx (djot-t--ctx)) (setq local (1+ local)))
@@ -3938,7 +3938,7 @@ and complete source path, allowing for the shift of the suffix."
         (should (equal (djot-buffer-events) (djot-parse (buffer-string))))
         (should (eq ctx (djot-t--ctx)))
         (should (equal old (djot-parse src)))
-        (should (equal (djot-events-to-html (djot-buffer-events))
+        (should (equal (djot-render-html (djot-buffer-events))
                        (djot-render-html (buffer-string))))
         (dolist (term '(": A" ": C"))
           (search-forward term)
@@ -3963,7 +3963,7 @@ and complete source path, allowing for the shift of the suffix."
            (delete-char (- (nth 1 step)))
            (insert (nth 2 step))))
         (should-not (eq ctx (djot-t--ctx)))
-        (should (equal (djot-events-to-html (djot-buffer-events))
+        (should (equal (djot-render-html (djot-buffer-events))
                        (djot-render-html (buffer-string))))))))
 
 (ert-deftest djot-test-source-definition-complex ()
@@ -4131,7 +4131,7 @@ and complete source path, allowing for the shift of the suffix."
              (close (plist-get leaf :close)))
         (should (eq (plist-get leaf :type) 'strong))
         (should (= (car close) (1+ (point))))
-        (should (equal (djot-events-to-html (djot-buffer-events))
+        (should (equal (djot-render-html (djot-buffer-events))
                        (djot-render-html (buffer-string))))))))
 
 ;;;; On-demand source index eviction and recovery
@@ -4181,7 +4181,7 @@ and complete source path, allowing for the shift of the suffix."
     (djot-source-path-at-point)
     (insert "b")
     (should (equal (djot-render-html (buffer-string))
-                   (djot-events-to-html (djot-buffer-events))))
+                   (djot-render-html (djot-buffer-events))))
     (should (zerop (hash-table-count (djot-t--paths))))
     (djot-source-path-at-point)
     (insert "c")
@@ -4246,7 +4246,7 @@ and complete source path, allowing for the shift of the suffix."
       (search-forward "cell")
       (djot-test--source-edit (lambda () (insert "x")))
       (should (eq ctx (djot-t--ctx)))
-      (should (equal (djot-events-to-html (djot-buffer-events))
+      (should (equal (djot-render-html (djot-buffer-events))
                      (djot-render-html (buffer-string)))))))
 
 (ert-deftest djot-test-paragraph-split-undo ()
@@ -4288,7 +4288,7 @@ and complete source path, allowing for the shift of the suffix."
         (search-forward "(+ 1")
         (djot-test--source-edit (lambda () (insert "2")))
         (should (eq ctx (djot-t--ctx)))
-        (should (equal (djot-events-to-html (djot-buffer-events))
+        (should (equal (djot-render-html (djot-buffer-events))
                        (djot-render-html (buffer-string))))
         (search-backward ".lisp")
         (forward-char 1)
@@ -4323,7 +4323,7 @@ and complete source path, allowing for the shift of the suffix."
         (dolist (step '("\n" "\n" "新" "x"))
           (djot-test--source-edit (lambda () (insert step)))
           (should (eq ctx (djot-t--ctx)))
-          (should (equal (djot-events-to-html (djot-buffer-events))
+          (should (equal (djot-render-html (djot-buffer-events))
                          (djot-render-html (buffer-string)))))
         (undo-boundary)
         (djot-test--source-edit (lambda () (undo-only 1)))
@@ -4419,7 +4419,7 @@ and complete source path, allowing for the shift of the suffix."
                (should (eq paths (djot-t--paths)))
                (should (equal groups (djot-t--groups))))))
           (should (eq ctx (djot-t--ctx)))
-          (should (equal (djot-events-to-html (djot-buffer-events))
+          (should (equal (djot-render-html (djot-buffer-events))
                          (djot-render-html (buffer-string)))))))))
 
 (ert-deftest djot-test-edit-refresh-retry ()
@@ -4480,7 +4480,7 @@ and complete source path, allowing for the shift of the suffix."
         (search-forward "cell")
         (djot-test--source-edit (lambda () (insert " text")))
         (should (equal (djot-render-html (buffer-string))
-                       (djot-events-to-html (djot-buffer-events))))))))
+                       (djot-render-html (djot-buffer-events))))))))
 
 (ert-deftest djot-test-prose-neighbors ()
   "Absorb two ordinary neighbors but never cross hidden dependencies."
@@ -4626,7 +4626,7 @@ and complete source path, allowing for the shift of the suffix."
               (djot-test--source-edit
                (lambda () (delete-region a b) (insert text)))
               (unless (equal (djot-render-html (buffer-string))
-                             (djot-events-to-html (djot-buffer-events)))
+                             (djot-render-html (djot-buffer-events)))
                 (error "HTML differs for %S at %d..%d with %S" doc a b text))
               (when (eq ctx (djot-t--ctx)) (setq local (1+ local)))
               (setq edits (1+ edits)))))))
@@ -4663,7 +4663,7 @@ and complete source path, allowing for the shift of the suffix."
           (should (eq ranges (djot-t--index)))
           (should (eq ctx (djot-t--ctx)))
           (should (equal (djot-render-html (buffer-string))
-                         (djot-events-to-html (djot-buffer-events)))))
+                         (djot-render-html (djot-buffer-events)))))
         (should (equal block (djot-block-at-point)))))))
 
 (ert-deftest djot-test-container-boundaries ()
@@ -4750,7 +4750,7 @@ and complete source path, allowing for the shift of the suffix."
                 (when (eq ctx (djot-t--ctx)) (setq local (1+ local)))
                 (setq edits (1+ edits))
                 (unless (equal (djot-render-html (buffer-string))
-                               (djot-events-to-html (djot-buffer-events)))
+                               (djot-render-html (djot-buffer-events)))
                   (error "HTML differs for %S + %S at %d" doc text i))
                 (let ((block (djot-block-at-point)))
                   (when (eq (plist-get block :type) 'list)
@@ -4904,12 +4904,12 @@ and complete source path, allowing for the shift of the suffix."
     (let* ((raw-evs (list '(start paragraph nil)
                           (list 'str (propertize "x & y" 'read-only t))
                           '(end paragraph)))
-           (out (djot-events-to-html raw-evs)))
+           (out (djot-render-html raw-evs)))
       (should (equal out "<p>x &amp; y</p>\n"))
       (should-not (text-properties-at 0 out))
       (should-not (next-property-change 0 out)))
     ;; A failed render does not affect subsequent renders.
-    (should-error (djot-events-to-html (list '(str (bad)))))
+    (should-error (djot-render-html (list '(str (bad)))))
     (should (equal (djot-render-html "plain") "<p>plain</p>\n"))
     (should-not (get-buffer " *djot-html-work*"))
     ;; Oversized renders succeed without creating any hidden work buffer.
@@ -5353,7 +5353,7 @@ and complete source path, allowing for the shift of the suffix."
                      (car parsed) 0 (length (car parsed))
                      (cdr parsed) nil ps))))
       (should (equal plain mapped))
-      (should (string-search (cdr pair) (djot-events-to-html plain)))))
+      (should (string-search (cdr pair) (djot-render-html plain)))))
   ;; Zero-gap table cell slice maps preserve trailing escaped pipe offsets.
   (let* ((cell (cadr (djot--table-row "| a\\| |" 0 nil t 0)))
          (txt (car cell))
@@ -5505,7 +5505,7 @@ and complete source path, allowing for the shift of the suffix."
         (error (setq errored t))))
     (should errored)
     (setq events (nreverse events))
-    (should (equal (djot-events-to-html events) (djot-render-html doc))))
+    (should (equal (djot-render-html events) (djot-render-html doc))))
   ;; Observer failure mid-batch rolls back pstate sections cleanly.
   (let* ((boom t)
          (obs (djot--make-observer
@@ -5519,7 +5519,7 @@ and complete source path, allowing for the shift of the suffix."
          (ps (djot--parser-state parser)))
     (should-error (djot--emit-top-batch ps 32))
     (should (null (djot--pstate-sections ps)))
-    (should (equal (djot-events-to-html parser) (djot-render-html doc))))
+    (should (equal (djot-render-html parser) (djot-render-html doc))))
   ;; Definition item opening with a footnote still emits `definition'.
   (with-temp-buffer
     (insert ": term\n\n  [^n]: body\n")
@@ -6019,7 +6019,7 @@ and complete source path, allowing for the shift of the suffix."
                  ": |a|\n  |-|\n" ">   \n> text\n"
                  "- a\n\n: term\n\n  body\n"))
     (should (equal (djot-render-html src)
-                   (djot-events-to-html (djot-parse src)))))
+                   (djot-render-html (djot-parse src)))))
   ;; 6. `djot--make-observer' dispatch on all four event kinds.
   (let ((seen nil))
     (let ((obs (djot--make-observer
@@ -6047,8 +6047,8 @@ and complete source path, allowing for the shift of the suffix."
            (prefix nil))
       ;; Consume through `(start blockquote ...)' / `(start div ...)'.
       (dotimes (_ 3) (push (djot-parser-next p) prefix))
-      (let* ((head-html (djot-events-to-html (nreverse prefix)))
-             (tail-html (djot-events-to-html p)))
+      (let* ((head-html (djot-render-html (nreverse prefix)))
+             (tail-html (djot-render-html p)))
         (should (equal (concat head-html tail-html) full)))))
   ;; 10. Incremental empty code block edit, CRLF list, and quote fallback.
   (with-temp-buffer
@@ -6142,7 +6142,7 @@ and complete source path, allowing for the shift of the suffix."
     (should (member '(start span (("class" . "a c") ("CLASS" . "b")))
                     events))
     (should (equal events (djot-parse "x{.a .c CLASS=b}")))
-    (should (equal (djot-events-to-html events)
+    (should (equal (djot-render-html events)
                    "<p><span class=\"a c b\">x</span></p>\n"))
     (should (equal events saved)))
   (dolist (pair
@@ -6163,7 +6163,7 @@ and complete source path, allowing for the shift of the suffix."
            (events (djot-parse doc))
            (saved (copy-tree events t)))
       (should (equal (djot-render-html doc) (cdr pair)))
-      (should (equal (djot-events-to-html events) (cdr pair)))
+      (should (equal (djot-render-html events) (cdr pair)))
       (should (equal events saved))))
   (should (string-prefix-p "<ul class=\"task-list b\">\n"
                            (djot-render-html "{CLASS=b}\n- [ ] x")))
@@ -6211,7 +6211,7 @@ and complete source path, allowing for the shift of the suffix."
             (ert-info ((format "%S after %d events %S" doc n opts))
               (should (string-search body (djot-export-html parser opts)))
               (should-not (djot-parser-next parser))
-              (should (equal (djot-events-to-html parser) ""))))))))
+              (should (equal (djot-render-html parser) ""))))))))
   (let ((parser (djot-parser-create "# X\n\n## Y\n\n# Z & *W*")))
     (dotimes (_ 2) (djot-parser-next parser))
     (should (string-search "<title>Z &amp; W</title>"
@@ -6514,9 +6514,9 @@ and complete source path, allowing for the shift of the suffix."
     (djot-parser-next head)
     (funcall math)
     (djot-parser-next head)
-    (should (equal (djot-events-to-html math)
+    (should (equal (djot-render-html math)
                    "<span class=\"math display m\">\\[x&amp;y\\]</span></p>\n"))
-    (should (equal (djot-events-to-html head) "H</h7>\n</section>\n"))
+    (should (equal (djot-render-html head) "H</h7>\n</section>\n"))
     (should-not (funcall head))
     (should-not (djot-parser-next math))))
 
@@ -6805,7 +6805,7 @@ and complete source path, allowing for the shift of the suffix."
              ("[x]([*[]]*])" . "[x]([<strong>[]]</strong>])")))
     (let ((expected (concat "<p>" (cdr case) "</p>\n")))
       (should (equal (djot-render-html (car case)) expected))
-      (should (equal (djot-events-to-html (djot-parser-create (car case)))
+      (should (equal (djot-render-html (djot-parser-create (car case)))
                      expected)))))
 
 ;;;; Event consumption and HTML extensions
@@ -6936,7 +6936,7 @@ and complete source path, allowing for the shift of the suffix."
          (saved (copy-tree events t))
          (frag (djot-render-html doc opts))
          (page (djot-export-html doc opts)))
-    (should (equal frag (djot-events-to-html events opts)))
+    (should (equal frag (djot-render-html events opts)))
     (should (equal events saved))
     (should (string-search "<h1>Title 😄</h1>\n" frag))
     (should (string-search "<p>😄 <i class=\"w\">!</i>  :other: " frag))
@@ -6957,7 +6957,7 @@ and complete source path, allowing for the shift of the suffix."
                               (djot--escape-html-str tex)))))))
          (doc "In $`x & y` and $$`E=mc^2`{#eq1} plus $`fallback < 1`.\n")
          (html (djot-render-html doc opts)))
-    (should (equal html (djot-events-to-html (djot-parse doc) opts)))
+    (should (equal html (djot-render-html (djot-parse doc) opts)))
     (should (string-search
              "<math display=\"inline\"><mi>x &amp; y</mi></math>" html))
     (should (string-search
@@ -6984,7 +6984,7 @@ and complete source path, allowing for the shift of the suffix."
                       "```plain\na < b\n```\n\n"
                       "```inner\n```\n"))
          (html (djot-render-html doc opts)))
-    (should (equal html (djot-events-to-html (djot-parse doc) opts)))
+    (should (equal html (djot-render-html (djot-parse doc) opts)))
     (should (string-search "<li>\n<div class=\"hl\">hello</div>\n</li>\n" html))
     (should (string-search
              (concat "<pre id=\"c1\" class=\"box\">"
@@ -7037,7 +7037,7 @@ and complete source path, allowing for the shift of the suffix."
                       "![u][missing]\n"))
          (events (djot-parse doc))
          (saved (copy-tree events t))
-         (html (djot-events-to-html events opts)))
+         (html (djot-render-html events opts)))
     (should (equal events saved))
     (should (string-search "<a href=\"guide.html\" class=\"nav\">doc</a>" html))
     (should (string-search "<a href=\"https://a.org\">ext</a>" html))
@@ -7071,7 +7071,7 @@ and complete source path, allowing for the shift of the suffix."
     (let* ((events (djot-buffer-events))
            ;; A tree copy would still share the strings under test.
            (before (prin1-to-string events))
-           (default (djot-events-to-html events))
+           (default (djot-render-html events))
            (calls 0)
            (edit (lambda (&rest args)
                    (cl-incf calls)
@@ -7085,7 +7085,7 @@ and complete source path, allowing for the shift of the suffix."
            (opts (list :symbol-handler edit :url-handler edit
                        :math-handler edit :code-highlighter edit
                        :raw-handler edit)))
-      (should (equal (djot-events-to-html events opts) default))
+      (should (equal (djot-render-html events opts) default))
       (should (= 6 calls))
       (should (equal before (prin1-to-string events)))
       (should (equal before (prin1-to-string (djot-buffer-events)))))))
@@ -7108,7 +7108,7 @@ and complete source path, allowing for the shift of the suffix."
             (`(start inline-math ,_) (push 'math expected))
             (`(symbol ,_) (push 'symbol expected))))
         (setq seen nil)
-        (djot-events-to-html p opts)
+        (djot-render-html p opts)
         (should (equal seen expected))
         (should-not (djot-parser-next p))))))
 
@@ -7283,7 +7283,7 @@ and complete source path, allowing for the shift of the suffix."
                   ("[r][]\n\n[^f]: [r]: /a\n\n[r]: /b"
                    . "<p><a href=\"/b\">r</a></p>\n")))
     (should (equal (djot-render-html (car case)) (cdr case)))
-    (should (equal (djot-events-to-html (djot-parse (car case))) (cdr case))))
+    (should (equal (djot-render-html (djot-parse (car case))) (cdr case))))
   ;; Edits affecting footnote link definitions match a cold parse.
   (with-temp-buffer
     (insert "[r][]\n\n[^f]: [r]: /old\n")
@@ -7311,8 +7311,8 @@ and complete source path, allowing for the shift of the suffix."
                        "<section id=\"at-1245\">\n"
                        "<h1>at 12:30:45</h1>\n</section>\n")))
     (should (equal (djot-render-html doc) want))
-    (should (equal (djot-events-to-html (djot-parse doc)) want))
-    (should (equal (djot-events-to-html (djot-parser-create doc)) want))))
+    (should (equal (djot-render-html (djot-parse doc)) want))
+    (should (equal (djot-render-html (djot-parser-create doc)) want))))
 
 ;;;; E1.5 Reusable Global HTML Options
 
@@ -7344,7 +7344,7 @@ and complete source path, allowing for the shift of the suffix."
           (djot-export-postamble "<p>End</p>"))
       (should (equal (djot-render-html doc)
                      "<p>OK <a href=\"a.html\">guide</a></p>\n"))
-      (should (equal (djot-events-to-html (djot-parse doc))
+      (should (equal (djot-render-html (djot-parse doc))
                      "<p>OK <a href=\"a.html\">guide</a></p>\n"))
       ;; Explicit nil disables an inherited callback while keeping others.
       (should (equal (djot-render-html doc '(:symbol-handler nil))
@@ -7541,9 +7541,9 @@ and complete source path, allowing for the shift of the suffix."
     (dolist (bad (list 42 '(:symbol-handler) '(:symbol-handler . foo)
                        '(:symbol-handler not-a-fn) cycle))
       (let ((djot-html-options bad))
-        (should-error (djot-events-to-html parser) :type 'wrong-type-argument)
+        (should-error (djot-render-html parser) :type 'wrong-type-argument)
         (should-error (djot-export-html parser) :type 'wrong-type-argument))
-      (should-error (djot-events-to-html parser bad)
+      (should-error (djot-render-html parser bad)
                     :type 'wrong-type-argument)
       (should-error (djot-export-html parser bad)
                     :type 'wrong-type-argument))
@@ -7559,7 +7559,7 @@ and complete source path, allowing for the shift of the suffix."
     (should (equal (djot-parser-next parser) '(str "One ")))
     (let ((djot-html-options
            (list :symbol-handler (lambda (s) (and (string= s "ok") "YES")))))
-      (should (equal (djot-events-to-html parser) "YES</p>\n<p>Two YES</p>\n"))
+      (should (equal (djot-render-html parser) "YES</p>\n<p>Two YES</p>\n"))
       (should-not (djot-parser-next parser))))
   ;; Invalid options fail before creating a fresh `*djot-html*' buffer.
   (with-temp-buffer
@@ -7580,9 +7580,9 @@ and complete source path, allowing for the shift of the suffix."
                                   :url-handler noop)))
     (should (equal (djot-render-html doc)
                    (let ((djot-html-options nil)) (djot-render-html doc))))
-    (should (equal (djot-events-to-html events)
+    (should (equal (djot-render-html events)
                    (let ((djot-html-options nil))
-                     (djot-events-to-html events))))
+                     (djot-render-html events))))
     (should (equal (prin1-to-string events) saved)))
   ;; Failing global options preserve the previous preview and output files.
   (let* ((dir (make-temp-file "djot-e15-err-" t))
@@ -7750,6 +7750,33 @@ and complete source path, allowing for the shift of the suffix."
             (should-not (directory-files sub nil "\\`\\.djot-"))))
       (when-let* ((p (get-buffer "*djot-html*"))) (kill-buffer p))
       (delete-directory dir t))))
+
+(ert-deftest djot-test-render-html-unified-source ()
+  "Test unified SOURCE handling in `djot-render-html' and `djot-export-html'."
+  (should-not (fboundp 'djot-events-to-html))
+  ;; `nil' is an empty event list for both fragment and page entries.
+  (should (equal (djot-render-html nil) ""))
+  (should (string-search "<body>\n</body>\n" (djot-export-html nil)))
+  ;; Strings, reusable event lists, and Pull cursors share one entry point.
+  (let* ((doc "# Title\n\nHi :ok: *world*.\n")
+         (events (djot-parse doc))
+         (snap (prin1-to-string events))
+         (opts (list :symbol-handler (lambda (s) (and (equal s "ok") "OK"))))
+         (expected (concat "<section id=\"Title\">\n<h1>Title</h1>\n"
+                           "<p>Hi OK <strong>world</strong>.</p>\n"
+                           "</section>\n")))
+    (should (equal (djot-render-html doc opts) expected))
+    (should (equal (djot-render-html events opts) expected))
+    (should (equal (djot-render-html (djot-parser-create doc) opts) expected))
+    (should (equal (prin1-to-string events) snap))
+    (let ((p (djot-parser-create "One\n\nTwo :ok:")))
+      (dotimes (_ 3) (djot-parser-next p))
+      (should (equal (djot-render-html p opts) "<p>Two OK</p>\n"))
+      (should (equal (djot-render-html p opts) ""))))
+  ;; Reject invalid non-string, non-list, non-parser sources consistently.
+  (dolist (bad '(42 foo [1 2]))
+    (should-error (djot-render-html bad) :type 'wrong-type-argument)
+    (should-error (djot-export-html bad) :type 'wrong-type-argument)))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

@@ -939,7 +939,7 @@ CUSTOM clauses precede `djot--html-leaf-strings'."
   "Render EVENTS (a list or Pull parser) into an HTML5 fragment string.
 When TITLES is a cons cell `(FIRST-H1 . FALLBACK)', record heading
 candidates for automatic page titles.  Optional plist OPTIONS enables
-rendering callbacks (see `djot-events-to-html')."
+rendering callbacks (see `djot-render-html')."
   (let* ((case-fold-search nil)
          ;; Resolve and validate before taking ownership of a Pull queue.
          (symbol-fn (djot--html-handler options :symbol-handler))
@@ -1110,16 +1110,27 @@ When SOURCE-BUFFER is live, evaluate rendering callbacks there."
 ;;;; In-Memory Fragment and Page API
 
 ;; Pure rendering entry points returning HTML5 fragment strings
-;; (`djot-events-to-html', `djot-render-html') or standalone UTF-8 HTML5
-;; page strings (`djot-export-html') without buffer or file side effects.
+;; (`djot-render-html') or standalone UTF-8 HTML5 page strings
+;; (`djot-export-html') without buffer or file side effects.
+
+(defsubst djot--html-source (source)
+  "Resolve Djot SOURCE (string, event list or Pull parser) for rendering."
+  (cond
+   ((stringp source) (djot-parser-create source))
+   ((or (listp source) (djot-parser-p source)) source)
+   (t (signal 'wrong-type-argument (list 'listp source)))))
 
 ;;;###autoload
-(defun djot-events-to-html (events &optional options)
-  "Return an HTML5 fragment for a Djot event list or Pull parser EVENTS.
-A list from `djot-parse' is reusable and remains unchanged.  A parser
-from `djot-parser-create' is consumed from its current position to EOF.
-Starting inside a block can produce unmatched closing tags.  An empty
-list or exhausted parser yields the empty string.
+(defun djot-render-html (source &optional options)
+  "Return an HTML5 fragment string for Djot SOURCE with optional OPTIONS.
+SOURCE may be a Djot string, a reusable read-only event list from
+`djot-parse', or a Pull parser from `djot-parser-create'.  An event list
+remains unchanged; a parser is consumed from its current position to EOF
+\(starting inside a block can produce unmatched closing tags).  An empty
+string, nil, or exhausted parser yields the empty string.
+
+Raw HTML in SOURCE passes through without sanitization unless overridden
+via `:raw-handler'.
 
 Optional plist OPTIONS merges over `djot-html-options' key by key
 \(explicit nil disables an inherited callback) and supports custom
@@ -1143,17 +1154,8 @@ Rewritten URLs are attribute-escaped; explicit lowercase href or src
 attributes take precedence.  During Pull handoff, only unread opening
 events can trigger a code, math or URL callback."
   (let ((opts (djot--resolve-html-options options)))
-    (djot--plain-string (djot--render-html-string events nil opts))))
-
-;;;###autoload
-(defun djot-render-html (str &optional options)
-  "Return the HTML5 fragment for Djot string STR with optional OPTIONS.
-OPTIONS merges over `djot-html-options' (see `djot-events-to-html').
-Raw HTML in the input passes through without sanitization unless
-overridden via `:raw-handler'."
-  (let ((opts (djot--resolve-html-options options)))
     (djot--plain-string
-     (djot--render-html-string (djot-parser-create str) nil opts))))
+     (djot--render-html-string (djot--html-source source) nil opts))))
 
 (defun djot--export-append-raw (out raw)
   "Push RAW HTML onto reversed list OUT, adding a trailing newline if needed."
@@ -1203,7 +1205,7 @@ variables."
   "Render Djot SOURCE to a standalone HTML5 page using validated OPTIONS."
   ;; Detaching the remaining events would discard a partially consumed
   ;; parser's open containers, image context and footnote numbering.
-  (let* ((events (if (stringp source) (djot-parser-create source) source))
+  (let* ((events (djot--html-source source))
          (title-cell (plist-member options :title))
          (titles (unless title-cell (cons nil nil)))
          (body (djot--render-html-string events titles options))
@@ -1217,11 +1219,11 @@ variables."
   "Render Djot SOURCE into a standalone UTF-8 HTML5 document string.
 SOURCE may be a Djot string, a reusable event list from `djot-parse',
 or a Pull parser from `djot-parser-create'.  The body inside `<body>'
-matches `djot-render-html' / `djot-events-to-html' with OPTIONS.
+matches `djot-render-html' with OPTIONS.
 
 OPTIONS merges over `djot-html-options' key by key (explicit nil
 overrides inherited values) and supports all fragment rendering
-callbacks from `djot-events-to-html' (`:symbol-handler',
+callbacks from `djot-render-html' (`:symbol-handler',
 `:math-handler', `:code-highlighter', `:raw-handler', `:url-handler') in
 addition to:
   :title         Plain-text document title (HTML-escaped; explicit nil
@@ -1325,7 +1327,7 @@ The caller owns the change group."
 (defun djot-render-region (beg end &optional options)
   "Display the Djot region from BEG to END and return buffer `*djot-html*'.
 Parse the region as a separate document and render with OPTIONS merged
-over `djot-html-options' (see `djot-events-to-html').  BEG is inclusive
+over `djot-html-options' (see `djot-render-html').  BEG is inclusive
 and END exclusive.  The preview contains an HTML fragment.  The source
 can be read-only.  Refuse to replace a read-only or file-visiting
 preview, an indirect buffer, or the source itself."
@@ -1340,7 +1342,7 @@ preview, an indirect buffer, or the source itself."
 (defun djot-render-buffer (&optional options)
   "Display the accessible Djot text and return preview buffer `*djot-html*'.
 Render an HTML fragment with OPTIONS merged over `djot-html-options'
-\(see `djot-events-to-html'), treating narrowed text as a separate
+\(see `djot-render-html'), treating narrowed text as a separate
 document.  Use cached events when `djot-incremental-mode' is active in a
 full buffer.  The same preview restrictions apply as for
 `djot-render-region'."
@@ -1457,7 +1459,7 @@ When INPUT is non-nil, refuse to overwrite INPUT (including hard links)."
 (defun djot-render-file (input-file &optional output-file options)
   "Render Djot INPUT-FILE to OUTPUT-FILE and return the output file name.
 Read UTF-8 and write an HTML fragment as UTF-8 with LF line endings,
-applying OPTIONS merged over `djot-html-options' (`djot-events-to-html').
+applying OPTIONS merged over `djot-html-options' (`djot-render-html').
 When OUTPUT-FILE is nil, replace the last extension of INPUT-FILE
 with `.html', or append it if there is no extension.
 Signal a `user-error' if the output would overwrite the input.

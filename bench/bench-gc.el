@@ -64,7 +64,7 @@
      (t (delete-char -1)))
     (font-lock-ensure (1- (point)) (1+ (point)))
     (when (eq kind 'preview)
-      (djot-events-to-html (djot-buffer-events)))))
+      (djot-render-html (djot-buffer-events)))))
 
 (defun djot-gc--rss ()
   "Return resident size in KiB, or zero if unavailable."

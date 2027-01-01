@@ -4470,7 +4470,7 @@ Nested slices share one delimiter index and an explicit stack of frames."
 
 (oclosure-define (djot-parser (:predicate djot-parser-p))
   "Pull parser cursor for a Djot document.
-Consume events with `djot-parser-next', `funcall', or `djot-events-to-html'."
+Consume events with `djot-parser-next', `funcall', or `djot-render-html'."
   ctx blocks state)
 
 (defsubst djot--parser-state (parser)
@@ -4672,7 +4672,7 @@ Optional OBSERVER is a `djot--observer' oclosure passed when parsing."
   "Return a fresh callable Pull parser for the Djot source string STR.
 Parse blocks, definitions and heading IDs now, then expand inlines on demand.
 The parser may retain STR.  Keep it unchanged until the parser is exhausted.
-Pass the parser to `djot-parser-next', `funcall', or `djot-events-to-html'."
+Pass the parser to `djot-parser-next', `funcall', or `djot-render-html'."
   (let ((case-fold-search nil))
     (djot--make-parser (djot--plain-string str))))
 

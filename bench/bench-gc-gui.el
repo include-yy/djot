@@ -157,7 +157,7 @@
             (let ((last-command-event ?x)) (self-insert-command 1)))
            (t (delete-char -1)))
           (when (eq djot-gui--kind 'preview)
-            (setq djot-gui--html (djot-events-to-html (djot-buffer-events)))))
+            (setq djot-gui--html (djot-render-html (djot-buffer-events)))))
       (error (djot-gui--fail err)))))
 
 (defun djot-gui--post ()

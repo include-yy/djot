@@ -10,8 +10,13 @@
 
 (require 'djot)
 
-(declare-function djot-render-html "djot-html" (str &optional options))
-(declare-function djot-events-to-html "djot-html" (events &optional options))
+(declare-function djot-render-html "djot-html" (source &optional options))
+
+(defun djot-corpus--render-events (events)
+  "Render EVENTS on both older and unified `djot-render-html' revisions."
+  (if (fboundp 'djot-events-to-html)
+      (funcall 'djot-events-to-html events)
+    (djot-render-html events)))
 
 (defun djot-corpus-render ()
   "Read input and output paths from the remaining batch arguments.
@@ -27,7 +32,7 @@ Replace each input string with the HTML agreed on by both renderers."
     (dotimes (i (length docs))
       (let* ((source (aref docs i))
              (html (djot-render-html source)))
-        (unless (equal html (djot-events-to-html (djot-parse source)))
+        (unless (equal html (djot-corpus--render-events (djot-parse source)))
           (error "Rendering paths disagree on case %d" (1+ i)))
         (aset docs i html)))
     (with-temp-file output

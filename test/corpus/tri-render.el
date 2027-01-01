@@ -21,7 +21,7 @@
             (condition-case err
                 (let* ((doc (aref docs i))
                        (pull (djot-render-html doc))
-                       (full (djot-events-to-html (djot-parse doc))))
+                       (full (djot-render-html (djot-parse doc))))
                   (if (equal pull full)
                       (vector "OK" pull)
                     (vector "ERR" (format "Pull %S vs full %S" pull full))))

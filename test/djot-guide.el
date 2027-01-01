@@ -65,7 +65,7 @@ output, which are both meaningful in the published examples."
       (lambda ()
         (ert-info ((format "Guide example %d: %S" number source))
           (let ((html (djot-render-html source)))
-            (should (equal (djot-events-to-html (djot-parse source)) html))
+            (should (equal (djot-render-html (djot-parse source)) html))
             (if (and known (not (equal (getenv "DJOT_GUIDE_STRICT") "1")))
                 (progn
                   (should (equal source (gethash "source" known)))

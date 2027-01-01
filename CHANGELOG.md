@@ -7,7 +7,7 @@
 ### 主要变更
 
 - **核心解析器与 Pull 事件流**：
-  - 首遍开放容器栈扫描建立块级 IR、引用定义与文档序标题自动 ID；Pull 游标（`oclosure`）按块惰性吐出只读事件，并支持消费中途无缝交接给 `djot-events-to-html` 或 `djot-export-html`（保留待闭合标签与脚注编号上下文）。
+  - 首遍开放容器栈扫描建立块级 IR、引用定义与文档序标题自动 ID；Pull 游标（`oclosure`）按块惰性吐出只读事件，并支持消费中途无缝交接给 `djot-render-html` 或 `djot-export-html`（保留待闭合标签与脚注编号上下文）。
   - 行内与块级嵌套全部改用显式栈，消除深层递归限制；修复定界符竞争、嵌套链接/图片、属性归属、同行嵌套列表基线、列表紧密度渲染栈、fenced div 跨宽闭合、表格分隔行与多行定义词条内部空白等大量边界问题。
   - 修复四处与规范或两家参考实现不符的输出。
     含标记的标题可以在它之前引用，如 `[a b][]` 后接 `# a *b*`（[HEADING-05](spec/clarifications.md#heading-05-标题的隐式引用不分前后)）；
@@ -17,6 +17,7 @@
   - 修复跨层退栈时重新启用已失效方括号的问题，保留 `[[*[]]*]()` 等输入中[外层链接的完整标签](docs/formal-verification.md#为什么退栈要先检查头槽)。
   - **性能与复杂度改进**：嵌套脚注作用域改为 Pass 1 末尾按开启顺序一次性合并（消除二次转移）；非空引用表下的深层嵌套隐式引用按外层组一次性规范化（消除重复拼接）；表格行校验与拆格合并为单遍 C 级扫描（宽表提速 19%～27%，分配 +0）。
 - **HTML5 渲染与整页导出（`djot-html.el`）**：
+  - 将片段入口 `djot-render-html` 统一为与 `djot-export-html` 一致的 `source` 参数（接受 Djot 字符串、只读事件列表或 Pull 游标；`nil` 视为空事件列表返回 `""`），并移除冗余入口 `djot-events-to-html`。
   - 新增独立 HTML5 页面导出接口与命令：`djot-export-html`、`djot-export`、`djot-export-file` 及定制项 `djot-export-language`、`djot-export-viewport`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。
   - 片段渲染、预览、文件写出与整页导出支持通过全局 `djot-html-options` 共享默认选项并由按次传入的 `options` 逐键覆盖（显式 `nil` 可关闭继承项），可定制[符号、公式、代码高亮、原始内容与链接输出](README.md#自定义-html-输出)。回调返回 `nil` 时沿用该元素的默认输出。
   - 在渲染端提取[共享事件消费逻辑](docs/architecture.md#共享事件消费)，供不同输出方式复用图片描述、脚注编号、紧列表状态与 Pull 中途交接规则。

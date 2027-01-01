@@ -143,7 +143,7 @@
            (djot-incremental-mode 1)
            (djot-block-at-point)
            (unless (and (equal events (djot-buffer-events))
-                        (equal html (djot-events-to-html events)))
+                        (equal html (djot-render-html events)))
              (error "Buffer and parser disagree"))
            (djot--map-source-blocks
             1 (point-max) (lambda (base data) (push (cons base data) rows)))

@@ -130,7 +130,7 @@ Positions are 1-based and clamped to the live buffer range on execution."
 (defun djot-fv--edits-cold-check (str focus)
   "Compare queries near FOCUS with a cold buffer containing STR."
   (let* ((ev (djot-buffer-events))
-         (html (djot-events-to-html ev))
+         (html (djot-render-html ev))
          (pmax (point-max))
          (pts (delete-dups
                (sort (list (point-min)
@@ -222,7 +222,7 @@ Positions are 1-based and clamped to the live buffer range on execution."
                  (pt (point-min)))
              (unless (equal (djot-buffer-events) (djot-parse sub))
                (throw 'fv5-fail (cons 'narrow-events sub)))
-             (unless (equal (djot-events-to-html (djot-buffer-events))
+             (unless (equal (djot-render-html (djot-buffer-events))
                             (djot-render-html sub))
                (throw 'fv5-fail (cons 'narrow-html sub)))
              (goto-char pt)
@@ -265,7 +265,7 @@ Return updated SNAPSHOTS."
          (setq snapshots (djot-fv--edits-record-snapshot ev snapshots))))
       ('html
        (let ((ev (djot-buffer-events)))
-         (unless (equal (djot-events-to-html ev) (djot-render-html str))
+         (unless (equal (djot-render-html ev) (djot-render-html str))
            (throw 'fv5-fail (cons 'html-mismatch (list 'interleaved str))))
          (setq snapshots (djot-fv--edits-record-snapshot ev snapshots))))
       ('block
@@ -680,7 +680,7 @@ Signal `djot-fv-failure' with replay info and a shrunk sequence on failure."
                                  (point-min) (point-max))))
                        (unless (equal (djot-buffer-events) (djot-parse sub))
                          (djot-fv-fail "FV5 narrowed events mismatch"))
-                       (unless (equal (djot-events-to-html
+                       (unless (equal (djot-render-html
                                        (djot-buffer-events))
                                       (djot-render-html sub))
                          (djot-fv-fail "FV5 narrowed html mismatch")))

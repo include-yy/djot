@@ -22,8 +22,8 @@
   (let ((html (djot-render-html text))
         (blocks (djot-test--source-check text))
         (chunks 0))
-    (unless (and (equal html (djot-events-to-html (djot-parse text)))
-                 (equal html (djot-events-to-html (djot-parser-create text))))
+    (unless (and (equal html (djot-render-html (djot-parse text)))
+                 (equal html (djot-render-html (djot-parser-create text))))
       (error "Full, event and Pull rendering disagree"))
     (with-temp-buffer
       (insert text)

@@ -11,11 +11,10 @@
 (require 'ert)
 
 ;; Let the installed autoloads resolve these functions at run time.
-(declare-function djot-render-html "djot-html" (str &optional options))
+(declare-function djot-render-html "djot-html" (source &optional options))
 (declare-function djot-export-html "djot-html" (source &optional options))
 (declare-function djot-parser-create "djot" (str))
 (declare-function djot-parser-next "djot" (parser))
-(declare-function djot-events-to-html "djot-html" (events &optional options))
 (declare-function djot-parse "djot" (str))
 (declare-function djot-incremental-mode "djot-incremental" (&optional arg))
 (declare-function djot-block-at-point "djot-incremental" ())
@@ -70,8 +69,7 @@
     (should (file-exists-p (expand-file-name "LICENSE" dir)))))
 
 (defconst djot-package--html-entries
-  '(djot-events-to-html
-    djot-render-html djot-render-buffer djot-render-region djot-render-file
+  '(djot-render-html djot-render-buffer djot-render-region djot-render-file
     djot-export-html djot-export djot-export-file))
 
 (defun djot-package--check-html-keys ()
@@ -153,10 +151,13 @@
                  "<p>Hello <strong>world</strong>!</p>\n"))
   (should (string-search "<title>Hi</title>"
                          (djot-export-html "# Hi\n\nBody.\n")))
+  (should (equal (djot-render-html (djot-parse "Hello *world*!"))
+                 "<p>Hello <strong>world</strong>!</p>\n"))
   (let ((parser (djot-parser-create "One\n\nTwo")))
     (dotimes (_ 3) (djot-parser-next parser))
-    (should (equal (djot-events-to-html parser) "<p>Two</p>\n"))
+    (should (equal (djot-render-html parser) "<p>Two</p>\n"))
     (should-not (djot-parser-next parser)))
+  (should-not (fboundp 'djot-events-to-html))
   (should (featurep 'djot))
   (should (featurep 'djot-html))
   (should-not (featurep 'djot-incremental))

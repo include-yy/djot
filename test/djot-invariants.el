@@ -467,7 +467,7 @@ EXPECTED-EVENTS and EXPECTED-FN-REFS come from plain `djot-parse'."
           (condition-case exc
               (let ((p (djot-parser-create str)))
                 (dotimes (_ k) (djot-parser-next p))
-                (unless (stringp (djot-events-to-html p))
+                (unless (stringp (djot-render-html p))
                   (setq err (format "resume k=%d returned non-string" k))))
             (error (setq err (format "resume k=%d signaled: %s"
                                      k (error-message-string exc))))))))
@@ -550,8 +550,8 @@ Return nil on success or `(INVARIANT-NAME . DETAIL)'."
                 (or (not (equal (nreverse pulled) ev))
                     (not (null (djot-parser-next p)))))
               (cons 'pull-vs-full "pull parser differed or non-nil EOF"))
-             ((let ((h2 (djot-events-to-html ev))
-                    (h3 (djot-events-to-html (djot-parser-create str))))
+             ((let ((h2 (djot-render-html ev))
+                    (h3 (djot-render-html (djot-parser-create str))))
                 (not (and (stringp html) (equal html h2) (equal html h3))))
               (cons 'html-pipeline "render-html / events-to-html differed"))
              ((let ((herr (djot-inv--check-html-balance html ev)))
@@ -727,7 +727,7 @@ Return nil on success or `(INVARIANT-NAME . DETAIL)'."
         (let ((max-lisp-eval-depth 250))
           (let ((ev (djot-parse (cdr case))))
             (should (consp (djot-inv--check-events ev)))
-            (should (stringp (djot-events-to-html ev)))))))))
+            (should (stringp (djot-render-html ev)))))))))
 
 (ert-deftest djot-invariants-pair-index-bounds ()
   "Adversarial inline runs build `djot--inline-pairs' at most once."
@@ -1092,13 +1092,13 @@ Return `(ok . LOCAL-HITS)' on success or an error string."
       (djot-incremental-mode 1)
       (let* ((old (djot-buffer-events))
              (saved (prin1-to-string old)))
-        (should (string-search "id=\"H-1\"" (djot-events-to-html old)))
+        (should (string-search "id=\"H-1\"" (djot-render-html old)))
         (goto-char (point-min))
         (search-forward "}")
         (delete-char -1)
         (let ((new (djot-buffer-events)))
           (should (equal new (djot-parse (buffer-string))))
-          (should (string-search "id=\"H\"" (djot-events-to-html new))))
+          (should (string-search "id=\"H\"" (djot-render-html new))))
         (insert "}")
         (should (equal old (djot-buffer-events)))
         (should (equal saved (prin1-to-string old)))))))
@@ -1121,7 +1121,7 @@ Return `(ok . LOCAL-HITS)' on success or an error string."
     (with-temp-buffer
       (insert source)
       (should (equal events (djot-parse source)))
-      (should (equal (djot-events-to-html events) (djot-render-html source)))
+      (should (equal (djot-render-html events) (djot-render-html source)))
       (djot-incremental-mode 1)
       (should (equal paths (djot-inv--all-positions))))
     (cons events saved)))

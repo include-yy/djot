@@ -1,6 +1,6 @@
 # djot.el 第四轮开发清单（Roadmap 4）
 
-**已完成 [E1.5　复用 HTML 渲染配置](#e15-复用-html-渲染配置)（2026-12-26 本地验收）与 [E2　人类体验 `djot-mode` 与琐碎改进](#e2-人类体验-djot-mode-与琐碎改进)（2027-01-01 结项）；下一项为 [E3　HTML 渲染与导出入口的 `source` 参数统一评估](#e3-html-渲染与导出入口的-source-参数统一评估)，后续按需推进 [E4](#e4-解析器事件规格与外部可编程能力评估) 与 [E5](#e5-无上下文离线公式math2ml)。** 本轮从 `991d67b` 开始，先解决日常写作和导出时重复传参的问题。
+**已完成 [E1.5　复用 HTML 渲染配置](#e15-复用-html-渲染配置)（2026-12-26）、[E2　人类体验 `djot-mode` 与琐碎改进](#e2-人类体验-djot-mode-与琐碎改进) 与 [E3　HTML 渲染与导出入口的 `source` 参数统一评估](#e3-html-渲染与导出入口的-source-参数统一评估)（2027-01-01 本地验收）；下一项为 [E4　解析器事件规格与外部可编程能力评估](#e4-解析器事件规格与外部可编程能力评估)，后续按需推进 [E5](#e5-无上下文离线公式math2ml)。** 本轮从 `991d67b` 开始，先解决日常写作和导出时重复传参的问题。
 
 [第三轮](roadmap3.md)已于 2026-12-25 归档。E1 提供[五种按次传入的回调](../README.md#自定义-html-输出)，
 保留按需查看 HTML 片段和整页导出。原第三轮设想的[实时排版预览](roadmap-pesudo.md)已搁置，
@@ -73,14 +73,14 @@
 
 ## E3 HTML 渲染与导出入口的 `source` 参数统一评估
 
-- [ ] **评估是否将 `djot-render-html` 与 `djot-export-html` 的 `source` 参数模型对齐**（延后评估）
+- [x] **统一 `djot-render-html` 与 `djot-export-html` 的 `source` 参数模型并移除 `djot-events-to-html`**（2027-01-01 本地验收，基于 `9abfa3c`）
 
-当前整页入口 `djot-export-html` 接受统一的 `source`（字符串、只读事件列表或 Pull 游标），
-而片段侧拆分为 `djot-render-html`（仅字符串）与 `djot-events-to-html`（事件列表或游标）。
-后续评估：
-- 是否将 `djot-render-html` 放宽为统一的 `source` 参数并保留 `djot-events-to-html` 向后兼容；
-- 明确 `nil` 输入由当前 `stringp` 报错变为按空事件列表返回 `""` 的语义变化与文档/测试影响；
-- 当外部通过变换事件流扩展输出时，预览与写文件命令是否继续交由外部包装命令处理。
+经评估，在 `1.0` 前收紧公开面更清晰：
+- 将 `djot-render-html` 统一为 `(djot-render-html source &optional options)`，与 `djot-export-html` 共用内联辅助 `djot--html-source`（接受 Djot 字符串、只读事件列表或 Pull 游标；`nil` 视为空事件列表返回 `""`，非字符串/非列表/非游标一致报 `wrong-type-argument`），并移除冗余公开函数 `djot-events-to-html`。
+- 其余 6 个 HTML 入口（`djot-export-html`、`djot-render-region`、`djot-render-buffer`、`djot-render-file`、`djot-export`、`djot-export-file`）与定制项保持不动；外部变换事件流后仍由调用方包装预览或写盘命令处理。
+- 同步更新全仓测试（新增 `djot-test-render-html-unified-source` 及 [djot-package.el](../test/djot-package.el) 校验）、基准（`bench/*.el`）、跨版本语料驱动（[render.el](../test/corpus/render.el)、[compare-rev.el](../test/corpus/compare-rev.el) 兼容历史提交）与文档（[README](../README.md)、[架构指南](architecture.md)、[源码阅读指南](reading-djot.md)、[CHANGELOG](../CHANGELOG.md)）。
+- **离线验证全通过（Emacs 32.0.50）**：`python -B test/ci.py` 全项通过（含核心 `checkdoc` 零警告、全仓 80 列、规范快照与索引、52 + 39 项 Python 单测、源码与打包安装验证、源码/严格字节码各 587/587 项 ERT、14,500 例冻结语料、源码路径/Font Lock/深度/编辑压测及 261 文件 LF 检查）；`python -B test/corpus/compare_rev.py HEAD` 确认 11,573 份输入事件流与 HTML 输出与 `9abfa3c` 逐字节一致。
+- **未验证范围**：尚未运行远程 GitHub Actions CI（Emacs 30.1 / 30.2 / 31.1）。
 
 ## E4 解析器事件规格与外部可编程能力评估
 

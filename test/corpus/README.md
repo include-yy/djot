@@ -126,7 +126,7 @@ Q0～Q5 在 `3f0859c` 的旧布局中运行。保留这些探针以核验历史�
 `djot.el`。报告与缩减工具即使遇到只有渲染器变化的版本，也会分别运行两边的代码。
 
 脚本逐例比较
-`(djot-render-html s)` 和 `(djot-events-to-html (djot-parse s))`，两条路径不一致时
+`(djot-render-html s)` 和 `(djot-render-html (djot-parse s))`（旧版为 `djot-events-to-html`），两条路径不一致时
 报告样本编号并以非零状态退出。当前版本允许与 djot.js 有差异，这样可以观察修复后的变化。
 历史版本还要通过输出和差异编号的精确校验，只有总数相同也会报错。
 

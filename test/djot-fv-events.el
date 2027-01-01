@@ -163,9 +163,9 @@ When given STREAM at the same cut, also verify its snapshot and tail."
       (cl-labels
           ((emit (s) (setq out (concat out s)))
            (render-single (ev)
-             ;; Render one leaf/tag event via `djot-events-to-html' only where
+             ;; Render one leaf/tag event via `djot-render-html' only where
              ;; no stack state matters; stateful tags are handled below.
-             (djot-events-to-html (list ev))))
+             (djot-render-html (list ev))))
         (while (< i n)
           (let* ((ev (aref events i))
                  (tag (car ev))
@@ -179,14 +179,14 @@ When given STREAM at the same cut, also verify its snapshot and tail."
                  ('paragraph
                   (unless (car tight)
                     (emit (if meta
-                              (substring (djot-events-to-html
+                              (substring (djot-render-html
                                           (list ev '(end paragraph)))
                                          0 -5)
                             "<p>"))))
                  ('heading
                   (let ((lvl (plist-get meta :level)))
                     (push lvl closers)
-                    (let ((pair (djot-events-to-html (list ev '(end heading)))))
+                    (let ((pair (djot-render-html (list ev '(end heading)))))
                       (emit (substring pair 0 (- (length pair) 6))))))
                  ('list
                   (let ((ltag (pcase (plist-get meta :kind)
@@ -194,7 +194,7 @@ When given STREAM at the same cut, also verify its snapshot and tail."
                                 ('definition 'dl)
                                 (_ 'ul))))
                     (push ltag closers)
-                    (let ((pair (djot-events-to-html (list ev '(end list)))))
+                    (let ((pair (djot-render-html (list ev '(end list)))))
                       (emit (substring pair 0 (- (length pair) 6))))))
                  ('list-item
                   (push (and (plist-get meta :tight) t) tight)
@@ -208,17 +208,17 @@ When given STREAM at the same cut, also verify its snapshot and tail."
                           (_ "<li>\n"))))
                  ('blockquote
                   (push nil tight)
-                  (let ((pair (djot-events-to-html
+                  (let ((pair (djot-render-html
                                (list ev '(end blockquote)))))
                     (emit (substring pair 0 (- (length pair) 14)))))
                  ('div
                   (push nil tight)
-                  (let ((pair (djot-events-to-html (list ev '(end div)))))
+                  (let ((pair (djot-render-html (list ev '(end div)))))
                     (emit (substring pair 0 (- (length pair) 7)))))
                  ('table-cell
                   (let ((ctag (if (plist-get meta :head) 'th 'td)))
                     (push ctag closers)
-                    (let ((pair (djot-events-to-html
+                    (let ((pair (djot-render-html
                                  (list ev '(end table-cell)))))
                       (emit (substring pair 0 (- (length pair) 6))))))
                  ('footnote-item
@@ -239,8 +239,8 @@ When given STREAM at the same cut, also verify its snapshot and tail."
                  (_
                   ;; Stateless opener: render via balanced pair.
                   (let* ((close-ev (list 'end kind))
-                         (full (djot-events-to-html (list ev close-ev)))
-                         (close-str (djot-events-to-html (list close-ev))))
+                         (full (djot-render-html (list ev close-ev)))
+                         (close-str (djot-render-html (list close-ev))))
                     (emit (substring full 0 (- (length full)
                                                (length close-str))))))))
               ('end
@@ -342,7 +342,7 @@ When given STREAM at the same cut, also verify its snapshot and tail."
         (plain (djot-parser-create doc)))
     (dolist (p (list fragment page plain))
       (dotimes (_ k) (djot-parser-next p)))
-    (unless (equal (djot-events-to-html fragment opts) expected)
+    (unless (equal (djot-render-html fragment opts) expected)
       (djot-fv-fail "FV6 fallback fragment at k=%d on %S" k doc))
     (unless (equal (djot-export-html page opts) (djot-export-html plain))
       (djot-fv-fail "FV6 fallback page at k=%d on %S" k doc))
@@ -360,9 +360,9 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
              (n (length full))
              (full-html (djot-render-html doc)))
         ;; Base list/pull/render equivalence.
-        (unless (equal full-html (djot-events-to-html full))
+        (unless (equal full-html (djot-render-html full))
           (djot-fv-fail "FV6 list vs render-html mismatch on %S" doc))
-        (unless (equal full-html (djot-events-to-html (djot-parser-create doc)))
+        (unless (equal full-html (djot-render-html (djot-parser-create doc)))
           (djot-fv-fail "FV6 fresh pull vs render-html mismatch on %S" doc))
         ;; Enumerate ALL handoff points 0..N inclusive.
         (dotimes (k (1+ n))
@@ -376,7 +376,7 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
             (setq pulled (nreverse pulled))
             (unless (equal pulled (take k full))
               (djot-fv-fail "FV6 pulled prefix mismatch at k=%d on %S" k doc))
-            (let ((got (djot-events-to-html p))
+            (let ((got (djot-render-html p))
                   (want (djot-fv--ev-render-tail
                          full k (djot--stream-create other))))
               (unless (equal got want)
@@ -395,7 +395,7 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
               ;; Cursor must be completely exhausted after handoff.
               (when (djot-parser-next p)
                 (djot-fv-fail "FV6 parser not exhausted after handoff k=%d" k))
-              (unless (equal (djot-events-to-html p) "")
+              (unless (equal (djot-render-html p) "")
                 (djot-fv-fail
                  "FV6 second handoff did not yield empty string")))))))
     (list doc-n cuts)))
@@ -410,8 +410,8 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
              (cells (let (acc (p events))
                       (while p (push p acc) (setq p (cdr p)))
                       (nreverse acc)))
-             (h1 (djot-events-to-html events))
-             (h2 (djot-events-to-html events))
+             (h1 (djot-render-html events))
+             (h2 (djot-render-html events))
              (page (djot-export-html events '(:preamble nil :postamble nil))))
         (unless (and (equal h1 h2)
                      (string-suffix-p
@@ -419,7 +419,7 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
           (djot-fv-fail "FV6 repeated consumption differed on %S" doc))
         (unless (equal (prin1-to-string events) snap)
           (djot-fv-fail
-           "FV6 djot-events-to-html mutated event payload on %S" doc))
+           "FV6 djot-render-html mutated event payload on %S" doc))
         ;; Verify top-level cons spine identities were not spliced or mutated.
         (let ((p events) (c cells))
           (while c
@@ -447,8 +447,8 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
             (dotimes (_ k)
               (djot-parser-next p-plain)
               (djot-parser-next p-obs))
-            (unless (equal (djot-events-to-html p-obs)
-                           (djot-events-to-html p-plain))
+            (unless (equal (djot-render-html p-obs)
+                           (djot-render-html p-plain))
               (djot-fv-fail
                "FV6 observer altered mid-stream handoff on %S" doc))))))
     (dotimes (i 4)
@@ -484,7 +484,7 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
             (goto-char 6)
             (insert "!")
             (let ((ev1 (djot-buffer-events))
-                  (html1 (djot-events-to-html (djot-buffer-events))))
+                  (html1 (djot-render-html (djot-buffer-events))))
               (unless (equal html1 (djot-render-html (buffer-string)))
                 (djot-fv-fail "FV6 buf-a html mismatch"))
               ;; Render preview buffer and verify damage is still pending!
@@ -511,7 +511,7 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
             (unless (equal (prin1-to-string snap-b0) snap-b0-str)
               (djot-fv-fail "FV6 buf-b snapshot mutated"))
             (let ((want (djot-fv--ev-render-tail snap-b0 2))
-                  (got (djot-events-to-html p-b)))
+                  (got (djot-render-html p-b)))
               (unless (equal got want)
                 (djot-fv-fail
                  "FV6 buf-b pull parser corrupted: %S vs %S" got want))))
@@ -579,13 +579,13 @@ Return (DOCS-COUNT HANDOFFS-COUNT)."
 
 (defun djot-fv--ev-check-long (doc expected)
   "Check DOC against EXPECTED HTML for fresh and partial consumption."
-  (should (equal (djot-events-to-html (djot-parse doc)) expected))
+  (should (equal (djot-render-html (djot-parse doc)) expected))
   (should (equal (djot-render-html doc) expected))
   ;; Hand off inside a preceding paragraph and just after its end.
   (dolist (k '(1 3))
     (let ((cursor (djot-parser-create (concat "lead\n\n" doc))))
       (dotimes (_ k) (djot-parser-next cursor))
-      (should (equal (djot-events-to-html cursor)
+      (should (equal (djot-render-html cursor)
                      (if (= k 1) (concat "lead</p>\n" expected) expected)))
       (should-not (djot-parser-next cursor)))))
 

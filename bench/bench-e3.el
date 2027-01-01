@@ -54,7 +54,7 @@
     (list keys rows slots)))
 
 (defun djot-e3--preview ()
-  (djot-events-to-html (djot-buffer-events)))
+  (djot-render-html (djot-buffer-events)))
 
 (defun djot-e3--ensure ()
   (font-lock-ensure (1- (point)) (point)))

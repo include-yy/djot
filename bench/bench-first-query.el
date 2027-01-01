@@ -45,7 +45,7 @@
       (djot-parser-next (djot-parser-create djot-query--text))
     (when (eq op 'paint-preview)
       (font-lock-ensure (point) (1+ (point))))
-    (djot-events-to-html (djot-buffer-events))
+    (djot-render-html (djot-buffer-events))
     (pcase op
       ('preview-paint (font-lock-ensure (point) (1+ (point))))
       ((or 'preview-path 'edit-path 'split-path)
@@ -65,7 +65,7 @@
                     (list (djot-source-path-at-point)
                           (djot--cache-blocks djot--edit-cache)))))
       (unless (and (equal-including-properties events (djot-parse text))
-                   (equal (djot-events-to-html events) (djot-render-html text))
+                   (equal (djot-render-html events) (djot-render-html text))
                    (equal (car fresh) path)
                    ;; Local edits may leave lazy offsets in the block vector.
                    (or (eq op 'edit-path)

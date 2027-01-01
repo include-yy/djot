@@ -297,7 +297,7 @@ ID 也已预留。它为每个标题提取可见文字，据此生成 ID，再�
 (require 'djot-html)
 (let ((p (djot-parser-create djot-demo-source)))
   (dotimes (_ 28) (djot-parser-next p))
-  (list (djot-events-to-html p) (djot-parser-next p)))
+  (list (djot-render-html p) (djot-parser-next p)))
 ```
 
 返回的 HTML 以 `</section>` 开头，仍然包含“趁热。”，第二个值为 `nil`。

@@ -45,7 +45,7 @@
       (unless (and (eq ctx (djot--cache-context djot--edit-cache))
                    (equal-including-properties (djot-buffer-events)
                                                (djot-parse text))
-                   (equal (djot-events-to-html (djot-buffer-events))
+                   (equal (djot-render-html (djot-buffer-events))
                           (djot-render-html text))
                    (equal old saved)
                    (equal (djot-mode-test--faces)

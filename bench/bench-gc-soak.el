@@ -127,12 +127,12 @@
         (delete-char -1)
         (djot-soak--paint))
       (let ((preview (djot-soak--time
-                       (djot-events-to-html (djot-buffer-events)))))
+                       (djot-render-html (djot-buffer-events)))))
         (when (= i (aref [0 1 19] (% djot-soak--cycle 3)))
           (setq snapshot (djot-buffer-events)
                 saved (djot-parse (buffer-substring-no-properties
                                    (point-min) (point-max))))
-          (unless (equal preview (djot-events-to-html saved))
+          (unless (equal preview (djot-render-html saved))
             (error "Stale preview"))
           (setq djot-soak--digest (secure-hash 'sha256 preview))
           (djot-soak--check snapshot saved)))

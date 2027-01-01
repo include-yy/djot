@@ -81,7 +81,7 @@ python3 -B test/release.py
     (message "%S" ev)))
 
 ;; 一次性收集事件，稍后再渲染
-(djot-events-to-html (djot-parse "Hello *world*!"))
+(djot-render-html (djot-parse "Hello *world*!"))
 
 ;; 导出为完整独立的 UTF-8 HTML5 页面
 (djot-export-html "# 标题\n\n正文。\n" '(:lang "zh-CN"))
@@ -222,8 +222,8 @@ flowchart LR
     B["编辑缓冲区"] -->|djot-buffer-events| E
     S -->|djot-parser-create| P["Pull 游标"]
     P -->|djot-parser-next| N["单条事件或 nil"]
-    E -->|djot-events-to-html| H["HTML5 片段字符串"]
-    P -->|djot-events-to-html| H
+    E -->|djot-render-html| H["HTML5 片段字符串"]
+    P -->|djot-render-html| H
     S -->|djot-render-html| H
     S -->|djot-export-html| D["完整 HTML5 页面"]
     E -->|djot-export-html| D
@@ -236,9 +236,9 @@ flowchart LR
 
 **核心解析与 HTML 片段渲染**
 
-- `(djot-render-html str &optional options)`
+- `(djot-render-html source &optional options)`
 
-  返回 HTML5 片段字符串。
+  将 Djot 字符串、可复用的只读事件列表或 [Pull 游标](#从-pull-游标切换至-html-渲染)渲染为 HTML5 片段字符串；空串、`nil` 或耗尽游标返回 `""`。
 
 - `(djot-parse str)`
 
@@ -255,10 +255,6 @@ flowchart LR
 - `(djot-parser-next parser)` / `(funcall parser)`
 
   消费一条只读事件；到达末尾后持续返回 `nil`。
-
-- `(djot-events-to-html events &optional options)`
-
-  渲染可复用的事件列表，或[从当前位置继续消费 Pull 游标](#从-pull-游标切换至-html-渲染)；`nil` 或耗尽游标返回 `""`。
 
 **预览与独立页面导出**
 
@@ -373,15 +369,15 @@ flowchart LR
 
 ### 从 Pull 游标切换至 HTML 渲染
 
-每个 `djot-parser` 都是独立、单向的游标，按需读取原始字符串。在游标消费完毕前不要原地修改源字符串（如需修改请传入 `(copy-sequence source)`）。可将尚未消费完的游标直接交给 `djot-events-to-html` 渲染剩余部分：
+每个 `djot-parser` 都是独立、单向的游标，按需读取原始字符串。在游标消费完毕前不要原地修改源字符串（如需修改请传入 `(copy-sequence source)`）。可将尚未消费完的游标直接交给 `djot-render-html` 渲染剩余部分：
 
 ```elisp
 (require 'djot-html)
 (let ((parser (djot-parser-create "One\n\nTwo")))
   (dotimes (_ 3) (djot-parser-next parser)) ; 跳过第一段：start、str、end
-  (list (djot-events-to-html parser)
+  (list (djot-render-html parser)
         (djot-parser-next parser)
-        (djot-events-to-html parser)))
+        (djot-render-html parser)))
 ;; => ("<p>Two</p>\n" nil "")
 ```
 
