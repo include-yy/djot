@@ -58,7 +58,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | 文件 | 级别 | 输入、入口及预期 |
 |---|---|---|
 | [README.md](README.md) | 完整可复现 | 本索引。按上表重跑链接和清单测试。 |
-| [ci.py](ci.py) | 完整可复现 | 全套离线入口，串联核心模块 `checkdoc`、Lisp 80 列、快照、包安装、Python 单测、差分、ERT、编辑回放和 LF 检查。`--full` 另跑各 FV 套件的 `*-check-full`。 |
+| [ci.py](ci.py) | 完整可复现 | 全套离线入口，串联核心模块 `checkdoc`、Lisp 80 列、快照、包安装、Python 单测、差分、ERT、编辑回放和 LF 检查。`--full` 另跑各 FV 套件的 `*-check-full`。先严格编译，其余检查按 `--jobs`（默认 CPU 逻辑核数）并行，日志按固定顺序记录各项耗时；`--jobs 1` 串行。 |
 | [check_docs.py](check_docs.py)、[test_check_docs.py](test_check_docs.py)、[test_inventory.py](test_inventory.py) | 完整可复现 | 自维护 Markdown、临时样本及 Git 文件清单。文档单测不需要 Emacs。 |
 | [release.py](release.py)、[djot-package.el](djot-package.el) | 完整可复现 | CI 在临时目录先核对源码直载与主模式快捷键，再打包安装，检查生成的自动加载入口及带渲染回调的首次调用。单独运行 `python -B test/release.py --output scratch/release-check` 需使用新输出路径。 |
 | [djot-tests.el](djot-tests.el)、[djot-mode-tests.el](djot-mode-tests.el) | 完整可复现 | 缓冲区与渲染断言、五种回调的参数隔离与失败恢复、路径编辑和反向着色。用[架构指南中的命令](../docs/architecture.md#验证修改)分别验证源码及字节码。 |

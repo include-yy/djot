@@ -476,6 +476,8 @@ python3 -B test/ci.py
 ```
 
 可用 `--emacs` 指定可执行文件，用 `--expect-version 30.1` 校验版本。驱动会在 `scratch/` 下新建目录，保存 `ci.log` 与[逐例差分报告](test/corpus/README.md#持续集成)。
+驱动先严格编译，再把互不依赖的检查并行运行，默认并发数为 CPU 逻辑核数；`--jobs 1` 按原顺序串行运行，便于排查。
+日志按固定顺序记录各项输出与耗时，末尾给出总墙钟时间。
 各项检查的输入、命令与复现条件见[测试总览](test/README.md)。
 
 离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`。它发现 91 项 Python 单元测试（`test/` 顶层 52 项、`test/corpus/` 39 项），
