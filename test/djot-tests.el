@@ -7561,10 +7561,23 @@ and complete source path, allowing for the shift of the suffix."
                                   "OK"))))
                     (let ((p (djot-render-buffer opts)))
                       (should (equal (with-current-buffer p (buffer-string))
-                                     "<p>Hi OK <a href=\"a.dj\">g</a></p>\n")))
-                    (let ((p (djot-render-region 1 9 opts)))
-                      (should (equal (with-current-buffer p (buffer-string))
-                                     "<p>Hi OK</p>\n")))
+                                     "<p>Hi OK <a href=\"a.dj\">g</a></p>\n"))
+                      (with-current-buffer p
+                        (visual-line-mode 1)
+                        (set-buffer-modified-p nil)
+                        (setq buffer-undo-list nil)))
+                    (let ((p (dlet ((html-mode-hook
+                                     (list (lambda ()
+                                             (error "Unexpected re-init")))))
+                               (djot-render-region 1 9 opts))))
+                      (with-current-buffer p
+                        (should (equal (buffer-string) "<p>Hi OK</p>\n"))
+                        (should (bound-and-true-p visual-line-mode))
+                        (undo-boundary)
+                        (undo 1)
+                        (should (equal (buffer-string)
+                                       "<p>Hi OK <a href=\"a.dj\">g</a></p>\n"))
+                        (should-not (buffer-modified-p))))
                     (djot-export out-preview-exp opts)
                     (djot-render-file src-file out-frag opts)
                     (with-temp-buffer
@@ -7578,9 +7591,23 @@ and complete source path, allowing for the shift of the suffix."
                       (should (equal (file-truename (nth 2 ctx))
                                      (file-truename sub)))
                       (should-not (eq (nth 3 ctx) 'utf-8-unix))))
-                  ;; Visited buffer: non-string vs empty `output-file'.
+                  ;; Visited buffer and file commands: type and missing-input
+                  ;; checks fail with accurate signals.
                   (should-error (djot-export 123) :type 'wrong-type-argument)
                   (should-error (djot-export "") :type 'file-error)
+                  (should-error (djot-render-file nil "absent/out.html")
+                                :type 'wrong-type-argument)
+                  (should-error (djot-export-file nil "absent/out.html")
+                                :type 'wrong-type-argument)
+                  (should-error (djot-render-file src-file 123)
+                                :type 'wrong-type-argument)
+                  (should-error (djot-export-file src-file 123)
+                                :type 'wrong-type-argument)
+                  (let ((missing (expand-file-name "no-dir/in.dj" dir)))
+                    (should-error (djot-render-file missing)
+                                  :type 'file-missing)
+                    (should-error (djot-export-file missing)
+                                  :type 'file-missing))
                   ;; Indirect buffer inherits base file for defaults and guard.
                   (let ((ib (make-indirect-buffer buf "djot-audit-ind"))
                         (ind-out (expand-file-name "ind.html" sub)))

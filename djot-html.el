@@ -106,12 +106,16 @@ When nil or empty, omit the viewport meta tag."
 
 (defun djot--html-attr-key (name)
   "Fold ASCII capitals in NAME independently of buffer-local case tables."
-  (let ((key (copy-sequence name)))
-    (dotimes (i (length key))
-      (let ((ch (aref key i)))
+  (let ((n (length name))
+        (i 0)
+        key)
+    (while (< i n)
+      (let ((ch (aref name i)))
         (when (<= ?A ch ?Z)
-          (aset key i (+ ch (- ?a ?A))))))
-    key))
+          (unless key (setq key (copy-sequence name)))
+          (aset key i (+ ch (- ?a ?A)))))
+      (setq i (1+ i)))
+    (or key name)))
 
 (defun djot--html-fold-attrs (attrs)
   "Merge case variants in ATTRS for one HTML tag, preserving the events.
@@ -275,6 +279,12 @@ Return negative -NUM on first sight of LABEL, or positive NUM later."
   (unless (plistp options)
     (signal 'wrong-type-argument (list 'plistp options)))
   options)
+
+(defsubst djot--check-string (value)
+  "Validate that VALUE is a string and return it."
+  (unless (stringp value)
+    (signal 'wrong-type-argument (list 'stringp value)))
+  value)
 
 (defsubst djot--check-optional-string (value)
   "Validate that VALUE is nil or a string and return it."
@@ -508,12 +518,27 @@ Apply URL-FN to the derived source and return (NEXT-CURSOR . OUT)."
          (src (plist-get props :src)))
     (when (and url-fn src)
       (setq src (djot--html-rewrite-url url-fn src 'image attrs)))
-    (when has-alt
-      (let* ((alt (cons "alt" (cdr res)))
-             (defaults (if src (list alt (cons "src" src)) (list alt))))
-        (setq attrs (djot--attrs-merge defaults attrs))))
     ;; Reuse our own result pair.  Never modify a cell of the input.
-    (setcdr res (cons ">" (djot--push-attrs attrs (cons "<img" out))))
+    (setcdr
+     res
+     (cond
+      (attrs
+       (when has-alt
+         (let* ((alt (cons "alt" (cdr res)))
+                (defaults (if src (list alt (cons "src" src)) (list alt))))
+           (setq attrs (djot--attrs-merge defaults attrs))))
+       (cons ">" (djot--push-attrs attrs (cons "<img" out))))
+      (src
+       (cons "\">"
+             (cons (djot--escape-attr-str src)
+                   (cons "\" src=\""
+                         (cons (djot--escape-attr-str (cdr res))
+                               (cons "<img alt=\"" out))))))
+      (has-alt
+       (cons "\">"
+             (cons (djot--escape-attr-str (cdr res))
+                   (cons "<img alt=\"" out))))
+      (t (cons "<img>" out))))
     res))
 
 (defun djot--push-code-block-open (attrs props out)
@@ -799,7 +824,7 @@ CUSTOM clauses precede `djot--html-leaf-strings'."
                djot--html-leaf-strings)))
 
 (defun djot--render-html-string (events &optional titles options)
-  "Render EVENTS (a list or Pull parser) into an HTML5 fragment string.
+  "Render EVENTS (a list or Pull parser) into a plain HTML5 fragment string.
 When TITLES is a cons cell `(FIRST-H1 . FALLBACK)', record heading
 candidates for automatic page titles.  Optional plist OPTIONS enables
 rendering callbacks (see `djot-render-html')."
@@ -961,12 +986,13 @@ rendering callbacks (see `djot-render-html')."
                      (not (integerp (car close-stack)))))
         (push (apply #'concat (nreverse out)) flushed)
         (setq out nil chunk-n 0)))
-    (cond
-     (flushed
-      (when out (push (apply #'concat (nreverse out)) flushed))
-      (apply #'concat (nreverse flushed)))
-     (out (apply #'concat (nreverse out)))
-     (t ""))))
+    (djot--plain-string
+     (cond
+      (flushed
+       (when out (push (apply #'concat (nreverse out)) flushed))
+       (apply #'concat (nreverse flushed)))
+      (out (apply #'concat (nreverse out)))
+      (t "")))))
 
 ;;;; In-Memory Fragment and Page API
 
@@ -1015,8 +1041,7 @@ Rewritten URLs are attribute-escaped; explicit lowercase href or src
 attributes take precedence.  During Pull handoff, only unread opening
 events can trigger a code, math or URL callback."
   (let ((opts (djot--resolve-html-options options)))
-    (djot--plain-string
-     (djot--render-html-string (djot--html-source source) nil opts))))
+    (djot--render-html-string (djot--html-source source) nil opts)))
 
 (defun djot--export-append-raw (out raw)
   "Push RAW HTML onto reversed list OUT, adding a trailing newline if needed."
@@ -1133,17 +1158,7 @@ addition to:
 The caller owns the change group."
   (let ((inhibit-modification-hooks t))
     (erase-buffer)
-    (let ((modified (buffer-modified-p)))
-      ;; Record only the final insertion, even on a nonlocal exit, so the
-      ;; caller's change group can roll back cleanly.
-      (unwind-protect
-          (let ((buffer-undo-list t))
-            (insert html))
-        (when (and (not (eq buffer-undo-list t)) (< (point-min) (point-max)))
-          ;; Erasing an empty, unmodified preview creates no undo entry.
-          (unless modified
-            (push (cons t (visited-file-modtime)) buffer-undo-list))
-          (push (cons (point-min) (point-max)) buffer-undo-list))))))
+    (insert html)))
 
 (defun djot--display-preview (events &optional options)
   "Render EVENTS with OPTIONS, display HTML preview and return its buffer."
@@ -1152,8 +1167,7 @@ The caller owns the change group."
       (djot--check-preview-buffer source existing))
     ;; Render in SOURCE so callbacks see the source buffer and directory,
     ;; and any render failure exits before creating `*djot-html*'.
-    (let* ((html (djot--plain-string
-                  (djot--render-html-string events nil options)))
+    (let* ((html (djot--render-html-string events nil options))
            (fresh (null (get-buffer "*djot-html*")))
            (buf (get-buffer-create "*djot-html*"))
            (ok nil))
@@ -1169,7 +1183,9 @@ The caller owns the change group."
                   (atomic-change-group
                     (djot--replace-preview html)
                     (goto-char (point-min))
-                    (when (fboundp 'html-mode) (html-mode))
+                    (if (derived-mode-p 'html-mode)
+                        (font-lock-flush)
+                      (when (fboundp 'html-mode) (html-mode)))
                     (with-current-buffer source (display-buffer buf)))))
               (widen)
               (goto-char (point-min)))
@@ -1240,17 +1256,33 @@ full buffer.  The same preview restrictions apply as for
                  (eq t (compare-strings in-true nil nil target nil nil t))
                (equal in-true target))))))
 
+(defun djot--check-output-writable (output target exists)
+  "Verify OUTPUT at TARGET (present when EXISTS) is a writable file path."
+  (unless (and (not (directory-name-p target))
+               (or (not exists) (file-regular-p target))
+               (file-writable-p target))
+    (signal 'file-error (list "Not a writable output file" output))))
+
 (defun djot--check-output-target (input output)
   "Validate OUTPUT against INPUT and return `(TARGET . EXISTS)'."
   (let* ((target (file-truename output))
          (exists (file-exists-p target)))
     (when (djot--same-file-target-p input target exists)
       (user-error "Djot output would overwrite input: %s" input))
-    (unless (and (not (directory-name-p target))
-                 (or (not exists) (file-regular-p target))
-                 (file-writable-p target))
-      (signal 'file-error (list "Not a writable output file" output)))
+    (djot--check-output-writable output target exists)
     (cons target exists)))
+
+(defun djot--prepare-file-target (input-file output-file)
+  "Read UTF-8 INPUT-FILE and validate OUTPUT-FILE without overwriting input.
+Return `(OUT TEXT . DEST)'."
+  (let* ((out (or output-file (djot--default-html-file input-file)))
+         (target (file-truename out))
+         (exists (file-exists-p target)))
+    (when (djot--same-file-target-p input-file target exists)
+      (user-error "Djot output would overwrite input: %s" input-file))
+    (let ((text (djot--read-utf8-file input-file)))
+      (djot--check-output-writable out target exists)
+      (cons out (cons text (cons target exists))))))
 
 (defun djot--cleanup-output (path &optional directory)
   "Remove temporary PATH without masking a write error or a completed save.
@@ -1318,13 +1350,14 @@ with `.html', or append it if there is no extension.
 Signal a `user-error' if the output would overwrite the input.
 Write a temporary file beside the destination before replacing it."
   (interactive "fDjot file: ")
+  (djot--check-string input-file)
+  (djot--check-optional-string output-file)
   (let* ((opts (djot--resolve-html-options options))
-         (out (or output-file (djot--default-html-file input-file)))
-         (dest (djot--check-output-target input-file out))
-         (parser (djot-parser-create (djot--read-utf8-file input-file)))
-         (html (djot--plain-string
-                (djot--render-html-string parser nil opts))))
-    (djot--write-file-atomically html dest)
+         (io (djot--prepare-file-target input-file output-file))
+         (out (car io))
+         (html (djot--render-html-string
+                (djot-parser-create (cadr io)) nil opts)))
+    (djot--write-file-atomically html (cddr io))
     (when (called-interactively-p 'interactive)
       (message "Wrote %s" out))
     out))
@@ -1348,8 +1381,7 @@ Return the output file name."
           (dir (and default (file-name-directory default)))
           (init (and default (file-name-nondirectory default))))
      (list (read-file-name "Export Djot HTML to: " dir default nil init))))
-  (when (and output-file (not (stringp output-file)))
-    (signal 'wrong-type-argument (list 'stringp output-file)))
+  (djot--check-optional-string output-file)
   (let* ((visited (djot--buffer-visited-file))
          (out (or output-file
                   (and visited (djot--default-html-file visited)))))
@@ -1378,13 +1410,14 @@ When OUTPUT-FILE is nil, replace the last extension of INPUT-FILE with
 `.html', or append it if there is no extension.  OPTIONS merges over
 `djot-html-options' as in `djot-export-html'."
   (interactive "fDjot file: ")
+  (djot--check-string input-file)
+  (djot--check-optional-string output-file)
   (let* ((opts (djot--resolve-export-options
                 options (file-name-base input-file)))
-         (out (or output-file (djot--default-html-file input-file)))
-         (dest (djot--check-output-target input-file out))
-         (text (djot--read-utf8-file input-file))
-         (page (djot--export-html-resolved text opts)))
-    (djot--write-file-atomically page dest)
+         (io (djot--prepare-file-target input-file output-file))
+         (out (car io))
+         (page (djot--export-html-resolved (cadr io) opts)))
+    (djot--write-file-atomically page (cddr io))
     (when (called-interactively-p 'interactive)
       (message "Exported %s" out))
     out))
