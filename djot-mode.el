@@ -1354,9 +1354,10 @@ A value of `failed' caches a mode that errored during initialization.")
   "Maximum cached code-block fontification entries per buffer.")
 
 (defconst djot--code-block-excluded-modes
-  '(rmail-mode image-mode tar-mode archive-mode doc-view-mode
-    compilation-mode grep-mode eshell-mode help-mode so-long-mode
-    zone-mode ses-mode ebrowse-tree-mode)
+  '(fundamental-mode elisp-byte-code-mode rmail-mode image-mode
+    tar-mode archive-mode doc-view-mode compilation-mode grep-mode
+    eshell-mode help-mode so-long-mode zone-mode ses-mode
+    ebrowse-tree-mode)
   "Viewer, application or interactive modes excluded from code blocks.")
 
 (defvar-local djot--code-fontify-cache nil
@@ -1410,8 +1411,8 @@ A value of `failed' caches a mode that errored during initialization.")
 When FROM-ALIST is nil, reject minor modes and non-language commands."
   (when-let* ((_ (and mode (symbolp mode)))
               (target (djot--resolve-mode-symbol mode)))
-    (and (not (eq mode 'djot-mode))
-         (not (eq target 'djot-mode))
+    (and (not (memq mode '(djot-mode fundamental-mode)))
+         (not (memq target '(djot-mode fundamental-mode)))
          (not (provided-mode-derived-p mode 'djot-mode))
          (not (provided-mode-derived-p target 'djot-mode))
          (not (eq (gethash mode djot--fontify-buffers) 'failed))
@@ -1852,25 +1853,30 @@ a consistent live `djot-mode' indirect buffer sharing the same text."
 
 (defun djot--markup-active-point ()
   "Return the active cursor position for markup auto-reveal, or nil.
-A selected window on a buffer sharing this text wins, since hiding
-properties are shared and that cursor is the one being edited."
+A selected window on a buffer sharing this text that hides markup wins,
+since hiding properties are shared and that cursor is being edited."
   (let* ((sel (selected-window))
          (sel-buf (window-buffer sel))
-         (same-sel (eq (current-buffer) sel-buf))
-         (win (if (or same-sel
-                      (djot--markup-shares-text-p sel-buf))
-                  sel
-                (get-buffer-window (current-buffer) t))))
-    (if win
-        (with-current-buffer (window-buffer win)
-          (when (and djot-hide-markup djot-hide-markup-auto-reveal)
-            (if (and same-sel
-                     (eq (car-safe djot--font-lock-saved-point)
-                         (current-buffer)))
-                (cdr djot--font-lock-saved-point)
-              (window-point win))))
-      (and djot-hide-markup djot-hide-markup-auto-reveal
-           (djot--local-marker-pos djot--reveal-point)))))
+         (hide-here (and djot-hide-markup djot--markup-concealed-p))
+         (target-buf (if hide-here
+                         (current-buffer)
+                       (djot--markup-shared-active-p)))
+         (win (cond
+               ((djot--markup-shares-text-p sel-buf) sel)
+               (target-buf (get-buffer-window target-buf t)))))
+    (cond
+     (win
+      (with-current-buffer (window-buffer win)
+        (when (and djot-hide-markup djot-hide-markup-auto-reveal)
+          (if (and (eq (current-buffer) sel-buf)
+                   (eq (car-safe djot--font-lock-saved-point)
+                       (current-buffer)))
+              (cdr djot--font-lock-saved-point)
+            (window-point win)))))
+     (target-buf
+      (with-current-buffer target-buf
+        (and djot-hide-markup djot-hide-markup-auto-reveal
+             (djot--local-marker-pos djot--reveal-point)))))))
 
 (defun djot--font-lock-conceal (beg end from to start limit)
   "Hide markers BEG..FROM and TO..END of BEG..END within START..LIMIT."
@@ -2305,7 +2311,9 @@ The closing suffix of a link or image splits delimiters from its target."
   "Fontify BEG..END while keeping the selected window's real cursor.
 Pass LOUDLY to `font-lock-default-fontify-region'."
   (let ((djot--font-lock-saved-point
-         (if (eq (current-buffer) (window-buffer (selected-window)))
+         (if (and (eq (current-buffer) (window-buffer (selected-window)))
+                  (not (eq (car-safe djot--font-lock-saved-point)
+                           (current-buffer))))
              (cons (current-buffer) (window-point (selected-window)))
            djot--font-lock-saved-point)))
     (font-lock-default-fontify-region beg end loudly)))

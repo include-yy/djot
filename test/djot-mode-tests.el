@@ -7853,6 +7853,73 @@
             (should-not (get-text-property 1 'invisible))))
       (set-window-buffer win old)
       (when (buffer-live-p clone) (kill-buffer clone))
+      (kill-buffer base)))
+  ;; 7. Re-entrant `font-lock-fontify-region' keeps saved real cursor,
+  ;; split-window unhidden `base' preserves visible hiding `clone' cursor,
+  ;; and `fundamental-mode' / `elisp-byte-code-mode' are rejected upfront.
+  (should-not (djot--code-block-mode-usable-p 'fundamental-mode))
+  (should-not (djot--code-block-mode-usable-p 'elisp-byte-code-mode))
+  (let* ((buf (generate-new-buffer "Djot reentrant fl cursor"))
+         (win (selected-window))
+         (old (window-buffer win)))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "*first\nsecond*\n\n*other*\n")
+          (djot-mode)
+          (let ((noninteractive nil))
+            (font-lock-mode 1)
+            (jit-lock-mode nil))
+          (djot-toggle-markup-hiding 1)
+          (set-window-buffer win buf)
+          (goto-char 3)
+          (set-window-point win 3)
+          (font-lock-fontify-region (point-min) (point-max))
+          (djot--markup-reveal-update)
+          (goto-char 23)
+          (insert "!")
+          (goto-char 20)
+          (set-window-point win 20)
+          (font-lock-fontify-region 17 (point-max))
+          (font-lock-fontify-region 8 16)
+          (should (eq (get-text-property 1 'invisible) 'djot-markup))
+          (should-not (get-text-property 17 'invisible)))
+      (set-window-buffer win old)
+      (kill-buffer buf)))
+  (let* ((base (generate-new-buffer "Djot split base"))
+         (win (selected-window))
+         (old (window-buffer win))
+         clone win2)
+    (unwind-protect
+        (progn
+          (with-current-buffer base
+            (insert "*bold* and *tail*\n")
+            (djot-mode)
+            (let ((noninteractive nil))
+              (font-lock-mode 1)
+              (jit-lock-mode 1))
+            (font-lock-ensure)
+            (setq clone (clone-indirect-buffer "Djot split clone" nil)))
+          (with-current-buffer clone
+            (djot-toggle-markup-hiding 1))
+          (with-current-buffer base
+            (let ((noninteractive nil)) (jit-lock-fontify-now)))
+          (set-window-buffer win base)
+          (setq win2 (split-window win 5))
+          (set-window-buffer win2 clone)
+          (set-window-point win2 3)
+          (with-current-buffer clone
+            (goto-char 3)
+            (djot--markup-reveal-update))
+          (with-current-buffer base
+            (goto-char 16)
+            (insert "!")
+            (set-window-point win (point))
+            (let ((noninteractive nil)) (jit-lock-fontify-now)))
+          (should-not (get-text-property 1 'invisible base))
+          (should (eq (get-text-property 12 'invisible base) 'djot-markup)))
+      (when (and win2 (window-live-p win2)) (delete-window win2))
+      (set-window-buffer win old)
+      (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base))))
 
 ;;; djot-mode-tests.el ends here
