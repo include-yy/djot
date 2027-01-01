@@ -1,5 +1,7 @@
 ;;; djot-incremental.el --- Djot buffer snapshots -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
+
 ;; SPDX-License-Identifier: MIT
 
 ;;; Commentary:
@@ -130,7 +132,9 @@ REFS is three-state: nil (no `][' seen), `stale-links' (a local heading
 edit may have changed heading link aliases while no `][' existed), or t
 (`][' exists so local heading edits must rebuild).
 HEADINGS caches a vector of [level pos title end] records for the
-current snapshot, cleared alongside RESULT on edits."
+current snapshot, cleared alongside RESULT on edits.
+DEF-GEN counts local heading updates so downstream definition caches
+refresh without requiring a full rebuild."
   owner tick context blocks index chunks tail result paths hmeta
   dirty pending span damage refs headings def-gen)
 
@@ -236,7 +240,7 @@ Only pivots strictly after SLOT need their start moved as well."
          (car hit))))
 
 (defun djot--edit-expand-offsets (index offsets lo hi offset)
-  "Fill OFFSETS[LO..HI) with the pending shifts in INDEX.
+  "Fill OFFSETS[LO..HI) with pending shifts in INDEX starting from OFFSET.
 Descend the same balanced partitions as `djot--edit-locate'.  Stack
 depth depends on the logarithm of the block count, not document nesting."
   (when (< lo hi)
@@ -1031,8 +1035,10 @@ A deletion may join ] and [ across a paragraph boundary.  Check both
 edges before choosing between a single slot and a cross-range edit."
   (or (eq (djot--cache-refs cache) t)
       (save-excursion
-        (goto-char (max (point-min) (1- beg)))
-        (not (search-forward "][" (min (point-max) (1+ end)) t)))
+        (save-match-data
+          (let ((case-fold-search nil))
+            (goto-char (max (point-min) (1- beg)))
+            (not (search-forward "][" (min (point-max) (1+ end)) t)))))
       (and (null (djot--cache-refs cache))
            (setf (djot--cache-refs cache) t))))
 
@@ -1083,7 +1089,7 @@ edges before choosing between a single slot and a cross-range edit."
            (djot--code-raw-p (nth 2 new)))))
 
 (defun djot--edit-code-body-safe-p (open-end beg end rend ch cnt)
-  "Return non-nil if edited body lines between BEG and END avoid closing CH/CNT.
+  "Return non-nil if lines in BEG..END avoid closing fence CH of width CNT.
 OPEN-END is the body start and REND is the exclusive range end."
   (let ((ok t))
     (goto-char (max open-end beg))
@@ -1449,7 +1455,7 @@ when WITH-PATH is non-nil."
               (cons (nreverse events) data))))))))
 
 (defun djot--edit-code-slices (text pos len ch cnt)
-  "Collect body line slices of TEXT[POS..LEN) unless closed by CH/CNT.
+  "Collect line slices of TEXT[POS..LEN) unless closed by CH of width CNT.
 Return `(CLOSED . SLICES)' where CLOSED is non-nil on an interior fence."
   (let (closed slices)
     (while (and (< pos len) (not closed))
@@ -1649,7 +1655,7 @@ CHUNK-DELTA."
     result))
 
 (defun djot--edit-splice-chunks (chunks c0 count new-events)
-  "Return a fresh chunk vector replacing CHUNKS[C0..C0+COUNT) with NEW-EVENTS."
+  "Return a copy of CHUNKS replacing COUNT slots at C0 with NEW-EVENTS."
   (let* ((old-len (length chunks))
          (new-count (length new-events))
          (out (make-vector (+ (- old-len count) new-count) nil))
@@ -1948,11 +1954,11 @@ total edit length, so their deferred suffix shifts stay unchanged."
 (defun djot--edit-table-block (cache beg)
   "Return the top-level table block starting at BEG in CACHE, or nil.
 A table with preceding attribute lines needs the wider source slice."
-  (let* ((blocks (djot--cache-blocks cache))
-         (hit (djot--edit-locate blocks (1+ beg)))
-         (block (aref blocks (car hit))))
-    (and (= beg (+ (cdr hit) (djot--block-beg block)))
-         block)))
+  (when-let* ((blocks (djot--cache-blocks cache))
+              (hit (djot--edit-locate blocks (1+ beg)))
+              (block (aref blocks (car hit)))
+              ((= beg (+ (cdr hit) (djot--block-beg block)))))
+    block))
 
 (defun djot--edit-publish-ranges
     (cache replacements change heading-hit prepared)
@@ -2246,7 +2252,8 @@ Rebuild when a dependency or boundary changed."
                                 (plist-get block :type) key)))))
 
 (defun djot--map-source-blocks (beg end function &optional items offset)
-  "Call FUNCTION with the base and source index of blocks touching BEG..END.
+  "Call FUNCTION with `(BASE DATA)' for blocks touching BEG..END.
+Optional sub-block vector ITEMS and base OFFSET recurse into list items.
 The caller has already refreshed both position indexes.  FUNCTION borrows
 private rows for this call only.  They can be reused on the next edit."
   (let* ((index (or items (djot--cache-blocks djot--edit-cache)))

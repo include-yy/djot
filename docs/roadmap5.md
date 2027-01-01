@@ -1,6 +1,6 @@
 # djot.el 第五轮开发清单（Roadmap 5）
 
-**下一项：[R0.3　`djot-incremental.el` 代码整理](#r0-核心四模块代码最后整理)。**
+**下一项：[R0.4　`djot-mode.el` 代码整理](#r0-核心四模块代码最后整理)。**
 本轮从 `99733cd` 开始，目标是面向 `1.0` 发布做最后的全面整理、静态体检与全量验收，不再新增大功能模块。
 
 [第四轮](roadmap4.md)已于 2027-01-01 归档（完成 E1.5 全局渲染配置、E2 `djot-mode` 体验打磨、E3 `djot-render-html` 统一入口与 E4 4 元组公开事件规格，离线公式 `math2ml` 决定作为独立包移入候选）。
@@ -25,8 +25,12 @@
   - **边界修复**：① 新增 `djot--buffer-visited-file`，修复 `djot-export` 在关联文件的间接缓冲区中仅对覆盖保护回退到基缓冲区、而交互默认路径、无参默认输出名与 `:default-title` 仍读局部 `buffer-file-name`（恒为 `nil`）的不一致，并将 `djot-export` 交互提示改为 `format-prompt` + `DEFAULT-FILENAME`（省略阻碍跨目录遮蔽与改名的 `INITIAL`）；② `djot--display-preview` 在 `*djot-html*` 已派生自 `html-mode` 时改为调用 `font-lock-flush`（配合正常变更钩子刷新 `syntax-ppss` 语法缓存），避免每次刷新重跑 `html-mode` 清空预览缓冲区的局部状态；③ 新增 `djot--prepare-file-target` 与 `djot--check-string`，统一三个文件命令的非字符串入参错误信号，并让 `djot-render-file` / `djot-export-file` 在自覆盖检查后先读取 `input-file`，修复缺失输入路径被误报为输出不可写的问题；补充回归断言。
   - **验证**：`python -B test/ci.py --full` 全部 28 项检查通过（双轨 ERT 各 587/587）；`djot-html.el` 关联 12 项 FV6/FV7 变异双轨全部符合预期（20 Killed / 4 Equivalent）；`test/corpus/compare_rev.py b8822cd` 11,573 个输入的事件与 HTML 一致；`spec/snapshot.py`、`spec/links.py`、`test/check_docs.py`、`git diff --check` 通过。
   - **未验证范围**：`docs/architecture.md` 中指向 `djot-html.el` 的偏移行号留待 R1 统一刷新；文件头版本与版权年份留待 R2；Emacs 30.1 与远程 CI 留待 R3。
-- [ ] **R0.3　`djot-incremental.el`（增量缓存与源码索引）**：补齐版权头，通读区间索引、局部重解析、源码路径、标题缓存与快照生命周期，核对注释与失效边界；不无故改核心失效算法。
-  - **预审待办**：静态扫描确认无死代码；补齐 8 处文档字符串漏标的大写参数名（`djot--edit-expand-offsets` 的 `OFFSET`、`djot--edit-code-body-safe-p` 与 `djot--edit-code-slices` 的 `CH`/`CNT`、`djot--edit-splice-chunks` 的 `COUNT`、`djot--map-source-blocks` 的 `ITEMS`/`OFFSET`）；为 `djot--edit-table-block` 补齐 `djot--edit-locate` 返回值的 `when-let*` 判空保护，对齐全文件定位写法。
+- [x] **R0.3　`djot-incremental.el`（增量缓存与源码索引）**：补齐版权头，通读区间索引、局部重解析、源码路径、标题缓存与快照生命周期，核对注释与失效边界；不无故改核心失效算法。（2027-01-01 本地验收，基于 `30fe57f`）
+  - **体检结论**：严格编译与 `checkdoc`（含动词检查）零警告；13 个结构体与 128 个函数/宏加上 `djot-incremental-mode` 无死代码（5 个本文件无自调用入口均由 `djot-mode` 及测试消费）；公开 4 入口（`djot-incremental-mode`、`djot-buffer-events`、`djot-block-at-point`、`djot-source-path-at-point`）与 README 及 `djot-package.el` 一致；延迟偏移索引、失效与局部重解析核心算法及 22 项 FV4/FV5/FV7 变异锚点保持原位。
+  - **文档与文件头**：补齐文件版权声明头，补充 `djot--cache` 中 `DEF-GEN` 槽位说明，修复 5 个函数共 8 处独立大写参数标识遗漏（`djot--edit-expand-offsets` 的 `OFFSET`、`djot--edit-code-body-safe-p` 与 `djot--edit-code-slices` 的 `CH`/`CNT`、`djot--edit-splice-chunks` 的 `COUNT`、`djot--map-source-blocks` 的 `ITEMS`/`OFFSET`），复跑 AST 参数符号边界扫描确认 128 处定义 0 遗漏。
+  - **边界修复**：① `djot--edit-track-refs` 在 `after-change-functions`（`djot--edit-after`）路径中调用 `search-forward` 检测新增 `][` 时补齐 `save-match-data` 与 `case-fold-search` 绑定，修复缓冲区编辑引入引用链接语法时覆写调用方全局 `match-data` 的问题；② `djot--edit-table-block` 改用 `when-let*` 校验 `djot--edit-locate` 返回值，对齐全文件越界安全约定；补充回归测试 `djot-test-incremental-change-hook-preserves-match-data`。
+  - **验证**：`python -B test/ci.py --full` 全部 28 项检查通过（双轨 ERT 各 588/588）；`djot-incremental.el` 关联 22 项 FV4/FV5/FV7 变异双轨全部符合预期（42 Killed / 2 Equivalent / 0 Survived）；`test/corpus/compare_rev.py HEAD` 11,573 个输入的事件与 HTML 一致；`test/check_docs.py`、`git diff --check` 通过。
+  - **未验证范围**：公开文档中指向 `djot-incremental.el` 的偏移行号留待 R1 统一刷新；版权年份与包元数据统一留待 R2；Emacs 30.1（传统 GC）与远程 CI 留待 R3。
 - [ ] **R0.4　`djot-mode.el`（编辑主模式）**：此前尚未全文件细看，按模块分节逐段精读与整理（定制项与面、键位图、Font Lock / 代码块着色 / 标记隐藏 / 内联图片、导航与折叠、结构化编辑与表格/脚注、`xref` / Eldoc / CAPF / `djot-lint`），补齐版权头，清理重复/冗余辅助，复核撤销、选区、缩窄、只读保护及切换/关闭缓冲区时的资源释放。
   - **预审发现的契约断层与边界缺陷（已实测复现，纳入本项一并修复）**：
     1. **非标题显式 `{#id}` 锚点语义断层**：`djot-lint`（`djot--lint-add-ids`）已识别围栏块、展示公式、表格、图片、跨度及脚注产出的显式 `{#id}`，但导航/提示子系统（`djot--navigation-record`、`djot--resolve-navigation-target`、`djot--eldoc-node-info`、`djot--build-definitions-table`）仅登记与查询 `'heading` 表，导致合法锚点链接（如 `{#warn-box}\n::: warning` 配合 `[w](#warn-box)`，或 `` $$`x=1`{#eq-1} `` 配合 `[e](#eq-1)`）在 Eldoc 误报 `Unknown anchor`，`C-c C-o`、`M-.`、`M-?`、`[#` CAPF 补全与跨文件 `file.dj#id` 跳转全部失效。

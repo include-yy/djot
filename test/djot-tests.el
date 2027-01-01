@@ -7876,5 +7876,20 @@ and complete source path, allowing for the shift of the suffix."
                          footnote-ref)))
       (should (gethash k seen)))))
 
+(ert-deftest djot-test-incremental-change-hook-preserves-match-data ()
+  "Preserve caller `match-data' when `djot--edit-after' scans new `][' refs."
+  (with-temp-buffer
+    (insert "foo-123 bar\n\n[b]: https://djot.net\n")
+    (djot-incremental-mode 1)
+    (should (djot-buffer-events))
+    ;; Out-of-bounds lookup on `djot--edit-table-block' returns nil cleanly.
+    (should-not (djot--edit-table-block djot--edit-cache (point-max)))
+    (goto-char (point-min))
+    (should (re-search-forward "\\([a-z]+\\)-\\([0-9]+\\)"))
+    (insert " [a][b]")
+    (should (equal (match-string 1) "foo"))
+    (should (equal (match-string 2) "123"))
+    (should (equal (djot-buffer-events) (djot-parse (buffer-string))))))
+
 (provide 'djot-tests)
 ;;; djot-tests.el ends here
