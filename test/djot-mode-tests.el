@@ -6862,8 +6862,8 @@
     (dolist (id '("#qid" "#w1" "#w2" "#sqid" "#cid"))
       (should (member id (djot--link-url-candidates))))
     (dolist (spec '(("[g1](#qid)" . "::: note")
-                    ("[g2](#w1)" . "\\*word2{#w1}")
-                    ("[g3](#w2)" . "\\*{#w2}")
+                    ("[g2](#w1)" . "*word2{#w1}")
+                    ("[g3](#w2)" . "*{#w2}")
                     ("[g4](#sqid)" . "[s]{k=\"a\\\"}\" #sqid}")
                     ("[g5](#cid)" . "[c]{% a \" quote % #cid}")))
       (goto-char (point-min))
@@ -7239,5 +7239,182 @@
       (set-window-buffer win old)
       (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base))))
+
+(ert-deftest djot-mode-test-ra1-cross-review-edges ()
+  "Verify RA.1 O(N) ID scan, `id=', cross-file `#fn', attrs, quotes and keys."
+  ;; 1. Linear-time O(N) scan on dense unclosed `{' runs, `id=' vs `data-id=',
+  ;; and percent-encoded `#%66n1' / escaped `a\*{#id}' offsets.
+  (dolist (text (list (concat (make-string 40000 ?{) (make-string 120000 ?a))
+                      (concat (apply #'concat (make-list 15000 "{\""))
+                              (make-string 100000 ?a))
+                      "{data-id=foo valid=\"bar\"}"))
+    (with-temp-buffer
+      (insert text)
+      (should-not (djot--buffer-has-explicit-id-p))))
+  (with-temp-buffer
+    (insert "{id=b1}\n::: note\nBody\n:::\n\n"
+            "[span]{.c id=\"s1\"} a\\*{#esc1} text[^n]\n\n"
+            "[^n]: Footnote body.\n\n"
+            "[jb](#b1) [js](#s1) [je](#esc1) [jf](#%66n1)\n")
+    (djot-mode)
+    (should (djot--buffer-has-explicit-id-p))
+    (dolist (spec '(("[jb](#b1)" . "::: note")
+                    ("[js](#s1)" . "[span]{.c id=\"s1\"}")
+                    ("[je](#esc1)" . "*{#esc1}")
+                    ("[jf](#%66n1)" . "[^n]: Footnote body.")))
+      (goto-char (point-min))
+      (search-forward (car spec))
+      (goto-char (1+ (match-beginning 0)))
+      (djot-follow-link)
+      (should (looking-at-p (regexp-quote (cdr spec))))))
+  ;; 2. Cross-file `peer.dj#fn1' (without explicit IDs in peer.dj) and
+  ;; empty-fragment `peer.dj#' + `file:///C%3A/...' target parsing.
+  (let* ((root (make-temp-file "djot-ra1-fn-" t))
+         (main-file (expand-file-name "main.dj" root))
+         (peer-file (expand-file-name "peer.dj" root))
+         main-buf peer-buf)
+    (unwind-protect
+        (progn
+          (with-temp-file peer-file
+            (insert "# Peer\n\nRef[^alpha] here.\n\n[^alpha]: Target note.\n"))
+          (with-temp-file main-file
+            (insert "[n](peer.dj#fn1) [r](peer.dj#fnref1) [e](peer.dj#)\n"))
+          (setq main-buf (find-file-noselect main-file))
+          (with-current-buffer main-buf
+            (djot-mode)
+            (pcase-let ((`(,_f ,path ,frag)
+                         (djot--parse-local-target "peer.dj#")))
+              (should (equal path "peer.dj"))
+              (should-not frag))
+            (pcase-let ((`(,_f ,path ,frag)
+                         (djot--parse-local-target
+                          "file:///C%3A/dir/doc.dj#" t)))
+              (should (equal path "C:/dir/doc.dj"))
+              (should-not frag))
+            ;; Unvisited peer.dj resolves via xref temp buffer too.
+            (goto-char (point-min))
+            (let ((defs (xref-backend-definitions
+                         'djot (xref-backend-identifier-at-point 'djot))))
+              (should (= (length defs) 1)))
+            ;; Visited peer.dj resolves `#fn1', `#fnref1', and `peer.dj#'.
+            (djot-follow-link)
+            (setq peer-buf (current-buffer))
+            (should (looking-at-p (regexp-quote "[^alpha]: Target note."))))
+          (with-current-buffer main-buf
+            (goto-char (point-min))
+            (search-forward "[r]")
+            (goto-char (1+ (match-beginning 0)))
+            (djot-follow-link)
+            (should (looking-at-p (regexp-quote "[^alpha] here."))))
+          (with-current-buffer main-buf
+            (goto-char (point-min))
+            (search-forward "[e]")
+            (goto-char (1+ (match-beginning 0)))
+            (djot-follow-link)
+            (should (eq (current-buffer) peer-buf))))
+      (when (buffer-live-p main-buf) (kill-buffer main-buf))
+      (when (buffer-live-p peer-buf) (kill-buffer peer-buf))
+      (ignore-errors (delete-directory root t))))
+  ;; 3. `djot--block-body-beg' keeps inline leading comments and narrowed
+  ;; tables inside outer code blocks; `djot--explicit-anchor-at-point'
+  ;; distinguishes inline first-word `{#id}', quoted multiline attrs & narrow.
+  (with-temp-buffer
+    (insert "{#p1}\n{% inline %} hello\n\n"
+            "foo{#w1} bar\n\n"
+            "{.cls}\nbaz{#w2} qux\n\n"
+            "> {.box\n>   #qid}\n> ::: note\n> Body\n> :::\n\n"
+            "```djot\n{.tbl}\n| x |\n|---|\n```\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "hello")
+    (should (equal (xref-backend-identifier-at-point 'djot) "#p1"))
+    (search-forward "bar")
+    (should-not (xref-backend-identifier-at-point 'djot))
+    (search-forward "qux")
+    (should-not (xref-backend-identifier-at-point 'djot))
+    (search-forward "> {.box")
+    (let ((qbeg (match-beginning 0)))
+      (search-forward "#qid")
+      (should (equal (xref-backend-identifier-at-point 'djot) "#qid"))
+      (search-forward "::: note")
+      (should (equal (xref-backend-identifier-at-point 'djot) "#qid"))
+      (let ((mid (- (point) 2))
+            (qend (save-excursion (search-forward "> :::\n") (point))))
+        (save-restriction
+          (narrow-to-region qbeg qend)
+          (goto-char mid)
+          (should (equal (djot--explicit-anchor-at-point
+                          (djot-source-path-at-point) mid)
+                         "#qid")))))
+    (search-forward "{.tbl}")
+    (let ((nbeg (match-beginning 0))
+          (nend (save-excursion (search-forward "|---|\n") (point))))
+      (save-restriction
+        (narrow-to-region nbeg nend)
+        (goto-char (point-min))
+        (search-forward "| x |")
+        (let ((tbl (car (djot-source-path-at-point))))
+          (should (= (length (djot--table-rows tbl)) 2))))))
+  ;; 4. Quote prefix edges (`blank-p' trim, bare `>\r' at EOF, tab-only `>\t').
+  (with-temp-buffer
+    (insert "> lazy\n>\t   \n>\r")
+    (should (equal (djot--quote-blank-prefix 1 2) ">"))
+    (goto-char (point-min))
+    (forward-line 1)
+    (should (= (djot--skip-quote-prefix (point) (line-end-position) 1)
+               (line-end-position)))
+    (forward-line 1)
+    (should-not (djot--quote-marker-at-p (point))))
+  ;; 5. `C-u TAB' global cycle filter, case-insensitive mode alist, empty
+  ;; template guard, positive-int/template widgets, auto-reveal off & M-arrows.
+  (require 'wid-edit)
+  (let ((w-ind (widget-convert (get 'djot-list-indent-width 'custom-type)))
+        (w-img (widget-convert (get 'djot-inline-image-max-width 'custom-type)))
+        (w-tpl (widget-convert
+                (get 'djot-structure-template-alist 'custom-type))))
+    (should-not (widget-apply w-ind :match 0))
+    (should (widget-apply w-ind :match 2))
+    (should-not (widget-apply w-img :match 0))
+    (should (widget-apply w-img :match 320))
+    (should (widget-apply w-tpl :match djot-structure-template-alist))
+    (should-not (widget-apply w-tpl :match '((?x "bogus" "Bad")))))
+  (let ((djot-code-block-mode-alist '(("ELISP" . emacs-lisp-mode))))
+    (should (equal (djot--code-block-modes "elisp") '(emacs-lisp-mode))))
+  (with-temp-buffer
+    (djot-mode)
+    (let ((djot-structure-template-alist nil))
+      (should-error (djot-insert-structure-template) :type 'user-error)))
+  (with-temp-buffer
+    (insert "# H\n\nPara\n\n| a |\n|---|\n\n- item\n  cont\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "Para")
+    (let ((current-prefix-arg '(4)))
+      (should (eq (key-binding (kbd "TAB")) #'djot-cycle)))
+    (search-forward "| a |")
+    (let ((current-prefix-arg '(4)))
+      (should (eq (key-binding (kbd "TAB")) #'djot-cycle)))
+    (save-restriction
+      (narrow-to-region (point) (point))
+      (should-not (djot--meta-lr-key-filter #'djot-promote-or-dedent)))
+    (search-forward "cont")
+    (save-restriction
+      (narrow-to-region (line-beginning-position) (line-end-position))
+      (should-not (djot--meta-lr-key-filter #'djot-promote-or-dedent))))
+  (let ((buf (generate-new-buffer "Djot auto-reveal off test")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "x *foo* y\n")
+          (djot-mode)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (djot-toggle-markup-hiding 1)
+          (font-lock-ensure)
+          (goto-char 4)
+          (djot--markup-reveal-update)
+          (should-not (invisible-p 3))
+          (setq-local djot-hide-markup-auto-reveal nil)
+          (djot--markup-reveal-update)
+          (should (invisible-p 3)))
+      (kill-buffer buf))))
 
 ;;; djot-mode-tests.el ends here

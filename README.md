@@ -280,6 +280,7 @@ flowchart LR
 | `C-c C-t a` | `djot-table-align` | 按显示宽度对齐各列与分隔行。 |
 | `C-c C-t r` / `C-c C-t R` | `djot-table-insert-row` / `djot-table-delete-row` | 插入或删除数据行（表格内也可用 `M-S-<down>` / `M-S-<up>`）。 |
 | `C-c C-t c` / `C-c C-t C` | `djot-table-insert-column` / `djot-table-delete-column` | 插入或删除列（表格内也可用 `M-S-<right>` / `M-S-<left>`）。 |
+| `C-c C-t n` / `C-c C-t p` | `djot-table-next-cell` / `djot-table-previous-cell` | 跳到下一格（末格追加新行）或上一格（表格内也可用 `TAB` / `S-TAB`）。 |
 
 **显示、预览与检查**
 
