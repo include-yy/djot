@@ -1,0 +1,60 @@
+# djot.el 第五轮开发清单（Roadmap 5）
+
+**下一项：[R0.1　`djot.el` 代码整理](#r0-核心四模块代码最后整理)。**
+本轮从 `99733cd` 开始，目标是面向 `1.0` 发布做最后的全面整理、静态体检与全量验收，不再新增大功能模块。
+
+[第四轮](roadmap4.md)已于 2027-01-01 归档（完成 E1.5 全局渲染配置、E2 `djot-mode` 体验打磨、E3 `djot-render-html` 统一入口与 E4 4 元组公开事件规格，离线公式 `math2ml` 决定作为独立包移入候选）。
+
+本页维护当前进度。每次推进一项，验收后勾选并记录日期、验证结果和未验证范围，更新“下一项”。
+
+## R0 核心四模块代码最后整理
+
+逐文件通读并整理四个核心模块；纯重构与行为修复分开验证，涉及解析器与增量核心时遵循[基础模块维护边界](architecture.md#基础模块的维护边界)。
+
+- [ ] **R0.1　`djot.el`（Pull 解析器）**：核对文件头与注释、公开 4 入口、内部辅助命名与分节结构，排查遗留死代码或陈旧注释；如无明确缺陷或瓶颈，不动核心算法与不变量。
+- [ ] **R0.2　`djot-html.el`（HTML5 渲染与整页导出）**：通读渲染循环、选项合并、扩展回调隔离、预览回滚与原子写盘路径，核对文件头、注释、边界错误处理及多余中间层。
+- [ ] **R0.3　`djot-incremental.el`（增量缓存与源码索引）**：补齐版权头，通读区间索引、局部重解析、源码路径、标题缓存与快照生命周期，核对注释与失效边界；不无故改核心失效算法。
+- [ ] **R0.4　`djot-mode.el`（编辑主模式）**：此前尚未全文件细看，按模块分节逐段精读与整理（定制项与面、键位图、Font Lock / 代码块着色 / 标记隐藏 / 内联图片、导航与折叠、结构化编辑与表格/脚注、`xref` / Eldoc / CAPF / `djot-lint`），补齐版权头，清理重复/冗余辅助，复核撤销、选区、缩窄、只读保护及切换/关闭缓冲区时的资源释放。
+
+## R1 文档、源码引用与公开说明总整理
+
+- [ ] **核对并同步全仓公开文档、源码行号引用与测试计数**
+
+- 通查 [README.md](../README.md)、[CHANGELOG.md](../CHANGELOG.md)、[docs/events.md](events.md)、[docs/architecture.md](architecture.md)、[docs/reading-djot.md](reading-djot.md)、[docs/formal-verification.md](formal-verification.md)、[test/README.md](../test/README.md)、[bench/README.md](../bench/README.md) 与 [docs/history/README.md](history/README.md)。
+- 核对公开函数签名、定制项、键绑定、事件形状示例与当前源码一致，刷新 [docs/reading-djot.md](reading-djot.md) 中已偏移的 `../djot.el#L...` 源码行号并人工核对对应符号。
+- 核对 `python -B spec/snapshot.py`、`python -B spec/links.py`、`python -B test/check_docs.py` 与 `python -B test/test_inventory.py` 零错误。
+
+## R2 元数据、打包与静态体检
+
+- [ ] **核对全包元信息、自动加载、静态规则与打包安装**
+
+- 统一核对四个核心模块的版权/SPDX 许可年份、包头字段（`Version`、`Package-Requires`、`Keywords`、`URL`）与 `Commentary` 一致性。
+- 逐项复核公开符号的 `;;;###autoload`、`defcustom` 类型与分组、核心 `checkdoc`（含 `checkdoc-verb-check-experimental-flag t`）零警告、全仓 80 列、严格字节编译零警告。
+- 核对 [test/djot-package.el](../test/djot-package.el) 源码与 tar 包安装及按需加载检查，确认符合 `package.el` / MELPA 常规要求。
+
+## R3 全量验收、传统 GC 基线与形式化终检
+
+- [ ] **完成离线扩展验收、传统 GC 复测、Lean/FV8 复核与远程 CI 核对**
+
+- 运行 `python -B test/ci.py --full`（含扩展形式化校验），确保全部检查通过。
+- 在传统 GC（Emacs 30.1）上复测 `bench-scaling.el` 与 `bench-research.el`（验证 `memory-use-counts` 探针有效、计时窗口 0 GC），记录收尾基线数据。
+- 使用本地 Lean 4.22.0 复跑全部证明文件（`-DwarningAsError=true`）、向量一致性校验（`DJOT_FV8_TEST_LEAN=1`）与全量 78 项 FV8 变异复核（确认 0 Survived）。
+- 确认远程 GitHub Actions CI（Emacs 30.1 / 30.2 / 31.1）全绿。
+
+## R4 工作区清理与发布收尾
+
+- [ ] **收尾版本元数据与发布说明**
+
+- 核对工作区与分支整洁度（按约定保留 `codex/event-vector` 实验分支及关联工作区，清理不再需要的临时文件与残留配置）。
+- 敲定目标版本号（如 `1.0.0`），整理 [CHANGELOG.md](../CHANGELOG.md) 正式发布节与升级注意事项（明确记录 4 元组 `start`、3 元组 `footnote-ref`、统一 `djot-render-html` 等破坏性变更），按维护者确认执行打标与推送。
+
+## 候选方向（不纳入本仓库核心）
+
+- **无上下文离线公式（`math2ml`）**：拟作为独立纯 Elisp 包开发，通过 `djot-html-options` 的 `:math-handler` 接入，不进入 `djot.el` 本仓库（原设计记录见[第四轮归档](roadmap4.md#候选方向)）。
+- **博客与批量发布**、[实时排版预览](roadmap-pesudo.md)、内置 TOC / 模板引擎 / 文内元数据等继续保持暂缓或不内置，理由见[第四轮归档](roadmap4.md#候选方向)。
+
+## 查阅记录
+
+- [第一轮](roadmap.md) · [第二轮](roadmap2.md) · [第三轮](roadmap3.md) · [第四轮](roadmap4.md) · [暂缓的实时排版预览](roadmap-pesudo.md)
+- [五轮质量专项](history/README.md#五轮质量专项) · [形式化验证](formal-verification.md) · [变异复核](fv-mutations.md)
+- [公开事件规格](events.md) · [架构指南](architecture.md) · [复杂度](complexity.md) · [测试总览](../test/README.md) · [基准索引](../bench/README.md)

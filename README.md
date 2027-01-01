@@ -7,7 +7,7 @@
 - **快速入口**：[安装](#安装) · [公开接口](#公开接口) · [公开事件规格](docs/events.md) · [运行测试与基准](#运行测试与基准)
 - **规范与兼容**：[规范快照](spec/README.md) · [补漏规范](spec/clarifications.md) · [章节与测试对应表](spec/conformance.md)
 - **架构与历史**　[djot.el 源码阅读指南](docs/reading-djot.md) · [维护者架构指南](docs/architecture.md) · [演进历史与性能研究](docs/history/README.md)
-- **变更与计划**　[更新日志](CHANGELOG.md) · [第四轮开发清单](docs/roadmap4.md)
+- **变更与计划**　[更新日志](CHANGELOG.md) · [第五轮开发清单](docs/roadmap5.md)
 
 ## 特性概览
 
@@ -527,14 +527,12 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 
 ## 后续计划
 
-当前进度与候选方向见[第四轮开发清单](docs/roadmap4.md)。已完成 **E1.5 复用 HTML 渲染配置**，
-交互命令与程序入口现可通过全局 `djot-html-options` 共享[五种渲染回调](#自定义-html-输出)及页面选项，
-并由单次 `options` 逐键覆盖。后续候选方向将按实际文档与站点需要再行选定。
+当前进度见[第五轮开发清单](docs/roadmap5.md)（面向发布的文档整理、静态体检与全量验收）。
 
 [实时排版预览](docs/roadmap-pesudo.md)已暂缓。现有的 `C-c C-v` 查看 HTML 源码、
 `C-c C-e` 导出独立页面和 `C-c C-x C-v` 本地图片内联预览均可继续使用。
 
-过往工作见[第一轮](docs/roadmap.md)、[第二轮](docs/roadmap2.md)和[第三轮](docs/roadmap3.md)归档。
+过往工作见[第一轮](docs/roadmap.md)、[第二轮](docs/roadmap2.md)、[第三轮](docs/roadmap3.md)和[第四轮](docs/roadmap4.md)归档。
 [五轮质量专项](docs/history/README.md#五轮质量专项)和[形式化验证](docs/formal-verification.md)均已验收。
 
 ## 许可

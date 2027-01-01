@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > 2026-12-25 以 [E1](#e1-渲染器扩展与事件消费)（`991d67b`）收尾。当前进度和下一项见
-> [第四轮开发清单](roadmap4.md)。实时排版预览 E2～E4 已移至[暂缓方案](roadmap-pesudo.md)。
+> [第五轮开发清单](roadmap5.md)（[第四轮](roadmap4.md)已归档）。实时排版预览 E2～E4 已移至[暂缓方案](roadmap-pesudo.md)。
 > 以下日期、检查计数和分支名称记录各阶段验收时的状态。
 
 本清单承接已归档的[第一轮开发清单](roadmap.md)与[第二轮开发清单](roadmap2.md)。
@@ -223,7 +223,7 @@ FV3 至 FV6 由 `codex/quality-audit-5-carbon` 推进并合入，FV7 与 FV8 由
   [补漏规范](../spec/clarifications.md)由 34 条增至 51 条，另列[四项待裁决](../spec/clarifications.md#待裁决事项)。
   合入 `matchingDiv_closes` 证明和[模型向量](formal-verification.md#模型向量与代码漂移)，变异目录为 78 项。
   新增[短输入穷举](../test/corpus/tri_diff.md#穷举短输入)与[何时跑什么](../test/README.md#何时跑什么)。
-  该 PR 基于 `9c70a4a`，合入主线时一并保留 E1 收口。当前进度见[第四轮开发清单](roadmap4.md)。
+  该 PR 基于 `9c70a4a`，合入主线时一并保留 E1 收口。当前进度见[第五轮开发清单](roadmap5.md)。
 
 - [x] **J7 二次深挖（2026-12-20）**　[热点、对照和限制](history/quality-audit-4/hotspots.md)。
   修复多字节定义名的重复定位，并在按需查询表格路径时共用本次行内展开。未更改公开接口。
@@ -786,7 +786,7 @@ E2～E4 尚未实施。原定的排版对照、局部更新和交互刷新统一
 
 ## 常用入口
 
-- [第四轮开发清单](roadmap4.md) · [暂缓方案](roadmap-pesudo.md)
+- [第五轮开发清单](roadmap5.md) · [第四轮开发清单](roadmap4.md) · [暂缓方案](roadmap-pesudo.md)
 - [第一轮开发清单（已归档）](roadmap.md) · [第二轮开发清单（已归档）](roadmap2.md)
 - [公开 API 与测试命令](../README.md#运行测试与基准)
 - [维护者架构指南](architecture.md) · [时间与空间复杂度](complexity.md)
