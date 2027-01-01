@@ -1557,7 +1557,7 @@
     ;; Move the first refill batch budget across the document.
     (dotimes (i 12)
       (let ((parser (djot-parser-create doc)) events ev)
-        (djot--parser-refill parser (1+ i))
+        (djot--parser-refill (djot-parser--state parser) (1+ i))
         (while (setq ev (djot-parser-next parser)) (push ev events))
         (should (equal (nreverse events) expected))))))
 
@@ -5502,7 +5502,7 @@ and complete source path, allowing for the shift of the suffix."
          (events nil)
          (errored nil)
          ev)
-    (while (not (eq (djot--pstate-phase (djot--parser-state parser)) 'done))
+    (while (not (eq (djot--pstate-phase (djot-parser--state parser)) 'done))
       (condition-case nil
           (when (setq ev (djot-parser-next parser))
             (push ev events))
@@ -5520,7 +5520,7 @@ and complete source path, allowing for the shift of the suffix."
                nil nil nil))
          (doc "# H\n\npara\n")
          (parser (djot--make-parser doc nil obs))
-         (ps (djot--parser-state parser)))
+         (ps (djot-parser--state parser)))
     (should-error (djot--emit-top-batch ps 32))
     (should (null (djot--pstate-sections ps)))
     (should (equal (djot-render-html parser) (djot-render-html doc))))

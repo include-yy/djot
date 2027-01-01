@@ -50,7 +50,7 @@ Elisp 表达式。把光标放在右括号之后，按 `C-j` 查看值。若源�
 |---|---|---|
 | 创建 | [`djot-parser-create`](../djot.el#L4649) → [`djot--make-parser`](../djot.el#L4633) → [`djot--block-parse`](../djot.el#L2559) | 第一次拉取之前已经做了什么？ |
 | 拉取 | [`djot-parser-next`](../djot.el#L4658) → [`djot--pstate-next`](../djot.el#L4606) → [`djot--parser-refill`](../djot.el#L4584) | 返回一个事件需要展开多少内容？ |
-| 收集 | [`djot-parse`](../djot.el#L4665) → [`djot--parse-blocks`](../djot.el#L4513) → [`djot--emit-ir-range`](../djot.el#L2854) | 一次性解析和逐条拉取在哪里共用代码？ |
+| 收集 | [`djot-parse`](../djot.el#L4665) → [`djot--emit-remaining-blocks`](../djot.el#L4552) → [`djot--emit-ir-range`](../djot.el#L2854) | 一次性解析和逐条拉取在哪里共用代码？ |
 
 `djot-parser-create` 返回一个可调用的闭包，类型是 [`djot-parser`](../djot.el#L4449)。`oclosure` 为这个闭包声明了三个字段，
 `blocks` 保存正文块，`ctx` 保存文档上下文，`state` 保存本次读取的进度。`djot-parser-next` 的函数体只有 `(funcall parser)`，
@@ -211,7 +211,7 @@ ID 也已预留。它为每个标题提取可见文字，据此生成 ID，再�
 
 ### 读懂反向累积的事件
 
-[`djot--emit-ir-range`](../djot.el#L2854) 按下标递增遍历 IR。遇到段落，看 [`djot--push-paragraph-slices`](../djot.el#L2684)，
+[`djot--emit-ir-range`](../djot.el#L2854) 按下标递增遍历 IR。遇到段落，看 [`djot--emit-paragraph-ir`](../djot.el#L2706)，
 它先 `push` 开头，再让 [`djot--push-inlines`](../djot.el#L4263) 把行内事件压在同一条链表上，最后压入结尾。
 所以读完 `*茶*` 后，临时列表的头部依次是 `end strong`、`str`、`start strong`。
 交付前一次 `nreverse` 就恢复了阅读顺序。
@@ -331,7 +331,7 @@ ID 也已预留。它为每个标题提取可见文字，据此生成 ID，再�
 开始的完整缓冲区中对应位置 8。只有一个连续切片时，映射只需保存整数起点。
 
 [`djot--make-observer`](../djot.el#L74) 允许调用方按需接收块、行内元素、定义和引用回调。
-例如 [`djot--push-paragraph-slices`](../djot.el#L2684) 只在要报告行内位置或引用时才调用
+例如 [`djot--emit-paragraph-ir`](../djot.el#L2706) 只在要报告行内位置或引用时才调用
 [`djot--slice-map-create`](../djot.el#L1466)。回到编辑器时，再通过 [`djot--slice-map-pos`](../djot.el#L1488) 换算字符位置。
 完整的跨行和表格规则见[源码偏移换算](architecture.md#源码偏移换算)。
 

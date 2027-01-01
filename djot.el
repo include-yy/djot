@@ -87,7 +87,9 @@ or `ref', with direct typed slot accessors for fast nil checks."
       (when fn (apply fn args)))))
 
 (defmacro djot--obs-def (obs table key source pos)
-  "Report definition write of KEY in TABLE at POS to OBS when present."
+  "Report a write of KEY into TABLE at POS to OBS when present.
+SOURCE is the document string, or the nested table that a transferred
+definition came from, in which case POS is nil."
   (let ((o (gensym "obs-"))
         (fn (gensym "fn-")))
     `(when-let* ((,o ,obs)
@@ -103,7 +105,8 @@ or `ref', with direct typed slot accessors for fast nil checks."
        (funcall ,fn ,type ,beg ,end ,body ,close))))
 
 (defmacro djot--obs-inline (in-fn smap type text beg end &optional from to)
-  "Report inline TYPE in TEXT[BEG..END) with SMAP to IN-FN when active."
+  "Report inline TYPE in TEXT[BEG..END) with SMAP to IN-FN when active.
+Optional FROM and TO delimit its content."
   (let ((fn (gensym "fn-")))
     `(when-let* ((,fn ,in-fn))
        (funcall ,fn ,type ,text ,smap ,beg ,end ,from ,to))))
@@ -885,7 +888,7 @@ Otherwise return an 8-slot list-marker vector."
 
 (defsubst djot--list-marker-at (src fpos col pred-only line-end)
   "Match a list marker in SRC[COL..LINE-END) with first nonblank at FPOS.
-Exclude thematic breaks (`- - -`, `* * *'), which take precedence over lists.
+Exclude thematic breaks (`- - -', `* * *'), which take precedence over lists.
 Pass PRED-ONLY through to `djot--list-marker-match'."
   (and (< fpos line-end)
        (djot--list-plausible-p src fpos nil line-end)
@@ -1622,7 +1625,9 @@ At a PARTIAL end, preserve escaped spaces, just one for a single-line ITEM."
       stop)))
 
 (defun djot--paragraph-slices-text (src slices partial single-item-p)
-  "Extract paragraph text for SLICES in SRC without touching sliced strings."
+  "Extract paragraph text for SLICES in SRC without touching sliced strings.
+PARTIAL and SINGLE-ITEM-P select the final-line trimming rule of
+`djot--paragraph-last-end'."
   (if (null (cdr slices))
       (let* ((s (car slices))
              (b (car s))
@@ -1679,7 +1684,7 @@ At a PARTIAL end, preserve escaped spaces, just one for a single-line ITEM."
 ;;;; Pass 1: Closing a leaf
 
 (defun djot--pass1-close-leaf (bs &optional closed-code-p close-beg close-end)
-  "Finalize and emit the active leaf in BS, clearing `leaf'.
+  "Finalize and emit the active leaf in BS, clearing its leaf slot.
 CLOSED-CODE-P marks a closed code fence spanning CLOSE-BEG..CLOSE-END."
   (when-let* ((leaf (djot--bstate-leaf bs)))
     (setf (djot--bstate-leaf bs) nil)
@@ -2698,8 +2703,8 @@ Return (BLOCKS-VECTOR . CTX)."
   "Return non-nil if END reaches EOF without a trailing LF in CTX."
   (and (djot--ctx-no-final-lf ctx) (= end (length (djot--ctx-src ctx)))))
 
-(defun djot--push-paragraph-slices (src ir ctx events)
-  "Emit paragraph IR node in SRC onto reversed EVENTS."
+(defun djot--emit-paragraph-ir (src ir ctx events)
+  "Emit paragraph IR in SRC with CTX onto reversed EVENTS."
   (let* ((pm (djot--ir-meta ir))
          (slices (djot--para-meta-slices pm))
          (single-p (djot--para-meta-single-item-p pm))
@@ -2718,7 +2723,7 @@ Return (BLOCKS-VECTOR . CTX)."
     (cons '(end paragraph) events)))
 
 (defun djot--emit-code-ir (src ir ctx events)
-  "Emit code-block or raw-block IR node in SRC onto reversed EVENTS."
+  "Emit code-block or raw-block IR in SRC with CTX onto reversed EVENTS."
   (let* ((cm (djot--ir-meta ir))
          (info (djot--code-meta-info cm))
          (attrs (djot--ir-attrs ir))
@@ -2748,7 +2753,9 @@ Return (BLOCKS-VECTOR . CTX)."
         (cons '(end code-block) events)))))
 
 (defun djot--emit-heading-ir (src ir ctx events pstate)
-  "Emit heading IR node in SRC onto reversed EVENTS, updating PSTATE sections."
+  "Emit heading IR in SRC with CTX onto reversed EVENTS.
+Update the open sections in PSTATE.  Without PSTATE, treat the heading
+as nested."
   (let* ((hm (djot--ir-meta ir))
          (obs (djot--ctx-observer ctx))
          (nested (or (djot--heading-meta-nested-p hm) (null pstate)))
@@ -2901,7 +2908,7 @@ PSTATE is non-nil only for the root document stream (which owns sections)."
            (when block-fn
              (funcall block-fn 'paragraph (djot--ir-beg ir) (djot--ir-end ir)
                       nil nil))
-           (setq events (djot--push-paragraph-slices src ir ctx events)))
+           (setq events (djot--emit-paragraph-ir src ir ctx events)))
           ('heading
            (setq events (djot--emit-heading-ir src ir ctx events pstate)))
           ('code
@@ -3670,7 +3677,7 @@ Keep any unclosed prefix on OPEN for later, staggered closers."
 
 (defun djot--pair-close-bracket (st str i end next after)
   "Handle closing `]' at I in STR up to END for state ST.
-Return the updated scan position AFTER."
+NEXT is the following character.  Return the updated scan position AFTER."
   (let* ((heads (djot--pidx-heads st))
          (pairs (djot--pidx-pairs st))
          (pending (djot--pidx-pending st))
@@ -3743,7 +3750,7 @@ Return the updated scan position AFTER."
 
 (defun djot--pair-open-brace (st str i end next after)
   "Handle opening `{' at I in STR up to END for state ST.
-Return the updated scan position AFTER."
+NEXT is the following character.  Return the updated scan position AFTER."
   ;; A braced marker and an attribute group are mutually exclusive.
   (if (or (djot--delimiter-event-pair next) (memq next '(?' ?\")))
       (let* ((heads (djot--pidx-heads st))
@@ -3759,7 +3766,7 @@ Return the updated scan position AFTER."
 
 (defun djot--pair-delimiter (st str start i end c next after)
   "Handle inline delimiter or quote C at I in STR[START..END) for state ST.
-Return the updated scan position AFTER."
+NEXT is the following character.  Return the updated scan position AFTER."
   (let* ((heads (djot--pidx-heads st))
          (pairs (djot--pidx-pairs st))
          (pending (djot--pidx-pending st))
@@ -3899,7 +3906,8 @@ AFTER is the first position past the destination or attribute groups."
   closer resume beg len label-kind deferred active-gaps)
 
 (defsubst djot--inline-set-child (st start end closer resume)
-  "Record a pending nested inline child slice [START..END) in ST."
+  "Record a pending nested inline child slice [START..END) in ST.
+CLOSER is its closing event.  RESUME is the position after the parent."
   (setf (djot--istate-child-start st) start
         (djot--istate-child-end st) end
         (djot--istate-child-closer st) closer
@@ -3969,7 +3977,8 @@ until a complex case.  Read the cached table after this lookup."
 (defun djot--open-run (str start close pairs opener events &optional in-fn smap)
   "Read inner pairs after START up to CLOSE in STR using PAIRS.
 Reuse OPENER unless a pair has its own attributes.  Return the updated
-EVENTS, child bounds and any gaps to parse between successive closers."
+EVENTS, child bounds and any gaps to parse between successive closers.
+Optional IN-FN and SMAP notify the inline observer."
   (let ((marker (aref str (1- start))) gaps inner)
     (while (and (< start close) (= (aref str start) marker)
                 (setq inner (gethash start pairs)))
@@ -3986,7 +3995,8 @@ EVENTS, child bounds and any gaps to parse between successive closers."
     (vector events start close gaps)))
 
 (defun djot--inline-read-delimiter (st c i run-start chunks events)
-  "Handle standard inline delimiter C (`_', `*', `^', `~') at I in ST."
+  "Handle standard inline delimiter C (`_', `*', `^', `~') at I in ST.
+RUN-START, CHUNKS, and EVENTS carry scanner state."
   (let* ((str (djot--istate-str st))
          (beg (djot--istate-beg st))
          (len (djot--istate-len st))
@@ -4043,7 +4053,9 @@ EVENTS, child bounds and any gaps to parse between successive closers."
     (djot--inline-save-state st i run-start chunks events)))
 
 (defun djot--inline-read-label (st c label-kind i run-start chunks events)
-  "Handle link, image, span, or footnote reference for C (`[' or `!') in ST."
+  "Handle link, image, span, or footnote reference for C at I in ST.
+C is `[' or `!'.  LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry
+scanner state."
   ;; Images share label and suffix handling with links.
   ;; A literal ! leaves the following [ free to start a span.
   (let* ((str (djot--istate-str st))
@@ -4197,7 +4209,8 @@ NESTED, LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry scanner state."
     (djot--inline-save-state st i run-start chunks events)))
 
 (defun djot--inline-read-quote (st c label-kind i run-start chunks events)
-  "Handle ASCII smart quote C (`'' or `\"') at I in ST."
+  "Handle ASCII smart quote C (`'' or `\"') at I in ST.
+LABEL-KIND, RUN-START, CHUNKS, and EVENTS carry scanner state."
   (let ((str (djot--istate-str st))
         (beg (djot--istate-beg st))
         (len (djot--istate-len st)))
@@ -4481,10 +4494,6 @@ Nested slices share one delimiter index and an explicit stack of frames."
 Consume events with `djot-parser-next', `funcall', or `djot-render-html'."
   ctx blocks state)
 
-(defsubst djot--parser-state (parser)
-  "Return the internal mutable `djot--pstate' of PARSER."
-  (if (djot-parser-p parser) (djot-parser--state parser) parser))
-
 (defsubst djot--ir-next-top (blocks idx)
   "Return the index in BLOCKS after the top-level IR block starting at IDX."
   (1+ (or (djot--ir-end-idx (aref blocks idx)) idx)))
@@ -4540,7 +4549,7 @@ CHAR-BUDGET source characters have been covered (or EOF)."
       (unless committed
         (setf (djot--pstate-sections pstate) saved-sections)))))
 
-(defun djot--parse-blocks (pstate)
+(defun djot--emit-remaining-blocks (pstate)
   "Emit all remaining body blocks of PSTATE and return reversed events."
   (let* ((blocks (djot--pstate-blocks pstate))
          (total (length blocks))
@@ -4568,10 +4577,9 @@ CHAR-BUDGET source characters have been covered (or EOF)."
              :queue nil :numbers (make-hash-table :test #'equal :size 8)
              :next-num 1 :tail nil))))
 
-(defun djot--record-footnote-ref (parser label)
-  "Record footnote reference LABEL in PARSER if not seen yet."
-  (let* ((pstate (djot--parser-state parser))
-         (fn-state (djot--footnote-state pstate))
+(defun djot--record-footnote-ref (pstate label)
+  "Record footnote reference LABEL in cursor state PSTATE if not seen yet."
+  (let* ((fn-state (djot--footnote-state pstate))
          (seen (djot--fn-numbers fn-state)))
     (unless (gethash label seen)
       ;; HTML can take over after any number of references were pulled.
@@ -4612,27 +4620,27 @@ CHAR-BUDGET source characters have been covered (or EOF)."
         (setf (djot--fn-next-num state) (1+ num))
         (nreverse events)))))
 
-(defun djot--parser-refill (parser &optional batch-lines)
-  "Fill PARSER's empty event queue with one block or footnote item.
+(defun djot--parser-refill (pstate &optional batch-lines)
+  "Fill the empty event queue of cursor state PSTATE with one batch.
+A batch holds top-level blocks or one footnote item.
 With BATCH-LINES, budget 64 characters per estimated line.  Always
 finish the current top-level block, even if it exceeds the budget."
-  (let ((pstate (djot--parser-state parser)))
-    (while (and (null (djot--pstate-events pstate))
-                (not (eq (djot--pstate-phase pstate) 'done)))
-      (cond
-       ((eq (djot--pstate-phase pstate) 'blocks)
-        (if (< (djot--pstate-cursor pstate)
-               (length (djot--pstate-blocks pstate)))
-            (djot--emit-top-batch
-             pstate (and batch-lines (* batch-lines 64)))
-          (djot--close-sections pstate)
-          (setf (djot--pstate-phase pstate) 'footnotes))
-        (setf (djot--pstate-events pstate)
-              (nreverse (djot--pstate-events pstate))))
-       ((djot--pstate-footnotes pstate)
-        (setf (djot--pstate-events pstate)
-              (djot--next-footnote pstate (djot--pstate-footnotes pstate))))
-       (t (setf (djot--pstate-phase pstate) 'done))))))
+  (while (and (null (djot--pstate-events pstate))
+              (not (eq (djot--pstate-phase pstate) 'done)))
+    (cond
+     ((eq (djot--pstate-phase pstate) 'blocks)
+      (if (< (djot--pstate-cursor pstate)
+             (length (djot--pstate-blocks pstate)))
+          (djot--emit-top-batch
+           pstate (and batch-lines (* batch-lines 64)))
+        (djot--close-sections pstate)
+        (setf (djot--pstate-phase pstate) 'footnotes))
+      (setf (djot--pstate-events pstate)
+            (nreverse (djot--pstate-events pstate))))
+     ((djot--pstate-footnotes pstate)
+      (setf (djot--pstate-events pstate)
+            (djot--next-footnote pstate (djot--pstate-footnotes pstate))))
+     (t (setf (djot--pstate-phase pstate) 'done)))))
 
 (defun djot--pstate-next (pstate)
   "Consume one read-only event from internal PSTATE, or return nil at EOF."
@@ -4703,7 +4711,7 @@ first reference.  Return nil when the source produces no events."
   (let* ((case-fold-search nil)
          (parser (djot-parser-create str))
          (pstate (djot-parser--state parser))
-         (events (nreverse (djot--parse-blocks pstate))))
+         (events (nreverse (djot--emit-remaining-blocks pstate))))
     ;; Only references can add footnote batches.  Scan them in output
     ;; order, including references discovered inside earlier notes.
     (if (not (string-search "[^" str))

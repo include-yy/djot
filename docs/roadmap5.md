@@ -1,6 +1,6 @@
 # djot.el 第五轮开发清单（Roadmap 5）
 
-**下一项：[R0.1　`djot.el` 代码整理](#r0-核心四模块代码最后整理)。**
+**下一项：[R0.2　`djot-html.el` 代码整理](#r0-核心四模块代码最后整理)。**
 本轮从 `99733cd` 开始，目标是面向 `1.0` 发布做最后的全面整理、静态体检与全量验收，不再新增大功能模块。
 
 [第四轮](roadmap4.md)已于 2027-01-01 归档（完成 E1.5 全局渲染配置、E2 `djot-mode` 体验打磨、E3 `djot-render-html` 统一入口与 E4 4 元组公开事件规格，离线公式 `math2ml` 决定作为独立包移入候选）。
@@ -11,7 +11,12 @@
 
 逐文件通读并整理四个核心模块；纯重构与行为修复分开验证，涉及解析器与增量核心时遵循[基础模块维护边界](architecture.md#基础模块的维护边界)。
 
-- [ ] **R0.1　`djot.el`（Pull 解析器）**：核对文件头与注释、公开 4 入口、内部辅助命名与分节结构，排查遗留死代码或陈旧注释；如无明确缺陷或瓶颈，不动核心算法与不变量。
+- [x] **R0.1　`djot.el`（Pull 解析器）**：核对文件头与注释、公开 4 入口、内部辅助命名与分节结构，排查遗留死代码或陈旧注释；如无明确缺陷或瓶颈，不动核心算法与不变量。（2027-01-01 本地验收，基于 `9d7cf47`）
+  - **体检结论**：严格编译与 `checkdoc`（含动词检查）零警告；287 个定义中仅 `djot--make-observer`、`djot--slice-map-end` 在本文件无调用，均供增量缓存、主模式与测试使用，无死代码、TODO 或陈旧说法；公开入口 `djot-parse`、`djot-parser-create`、`djot-parser-next`、`djot-parser-p` 与 README 一致；核心算法与不变量未动。
+  - **文档字符串**：补齐 14 处遗漏的参数说明（`checkdoc` 未报出），修正 `djot--list-marker-at` 引号与 `djot--pass1-close-leaf` 中的非符号引用。
+  - **纯重构**：`djot--parser-refill`、`djot--record-footnote-ref` 的参数按实际改为 `PSTATE`，删除仅测试依赖的双类型分派 `djot--parser-state`（3 处测试改用 `djot-parser--state`）；`djot--parse-blocks` 更名为 `djot--emit-remaining-blocks`，`djot--push-paragraph-slices` 更名为 `djot--emit-paragraph-ir`，同步 `reading-djot.md` 与 `spec/conformance.md`（`spec/links.py --refresh` 后逐条核对 39 处行号对应符号）。历史文档保留原名。
+  - **验证**：`python -B test/ci.py` 全部通过（双轨 ERT 各 587/587）；`test/corpus/compare_rev.py HEAD` 11573 个输入的事件与 HTML 一致；`spec/snapshot.py`、`spec/links.py`、`test/check_docs.py`、`git diff --check` 通过。
+  - **未验证范围**：本机 Emacs 为 32.0.50，Emacs 30.1 复核与远程 CI 留待 R3；`reading-djot.md` 其余已偏移的源码行号留待 R1；文件头版本与版权年份留待 R2。
 - [ ] **R0.2　`djot-html.el`（HTML5 渲染与整页导出）**：通读渲染循环、选项合并、扩展回调隔离、预览回滚与原子写盘路径，核对文件头、注释、边界错误处理及多余中间层。
 - [ ] **R0.3　`djot-incremental.el`（增量缓存与源码索引）**：补齐版权头，通读区间索引、局部重解析、源码路径、标题缓存与快照生命周期，核对注释与失效边界；不无故改核心失效算法。
 - [ ] **R0.4　`djot-mode.el`（编辑主模式）**：此前尚未全文件细看，按模块分节逐段精读与整理（定制项与面、键位图、Font Lock / 代码块着色 / 标记隐藏 / 内联图片、导航与折叠、结构化编辑与表格/脚注、`xref` / Eldoc / CAPF / `djot-lint`），补齐版权头，清理重复/冗余辅助，复核撤销、选区、缩窄、只读保护及切换/关闭缓冲区时的资源释放。

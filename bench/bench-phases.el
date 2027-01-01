@@ -103,10 +103,10 @@ Check the instrumented path against HTML before starting the clocks."
                   (setq scan (+ scan (- (float-time) start))
                         scanning nil)))))
       (list 'djot--parser-refill :around
-            (lambda (fn parser &optional lines)
+            (lambda (fn pstate &optional lines)
               (setq fills (1+ fills))
               (let ((start (float-time)))
-                (prog1 (funcall fn parser lines)
+                (prog1 (funcall fn pstate lines)
                   (setq blocks (+ blocks (- (float-time) start)))))))
       (list 'djot--push-inlines :around
             (lambda (fn &rest args)
