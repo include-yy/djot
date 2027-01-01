@@ -1540,7 +1540,9 @@ When FROM-ALIST is nil, reject minor modes and non-language commands."
                   (commandp target)
                   (let ((fn (symbol-function target)))
                     (if (autoloadp fn)
-                        (let* ((doc (nth 2 fn))
+                        (let* ((doc (save-match-data
+                                      (ignore-errors
+                                        (documentation target t))))
                                (nl (and (stringp doc)
                                         (string-search "\n" doc)))
                                (l1 (and (stringp doc)
