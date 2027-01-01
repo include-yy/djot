@@ -45,7 +45,7 @@
 
 ## RA 主模式分区走查与专项复核
 
-`djot-mode.el`（7,403 行、28 个 `;;;;` 分节）体量接近其余三个核心模块之和（占核心总代码近半）。在进入 R1 文档封板前，按自底向上依赖职责划为 **8 个互不重叠的连续分区**（每区 765～1,276 行），逐区完成维护者人工走查与独立会话交叉审查：
+`djot-mode.el`（7,420 行、28 个 `;;;;` 分节）体量接近其余三个核心模块之和（占核心总代码近半）。在进入 R1 文档封板前，按自底向上依赖职责划为 **8 个互不重叠的连续分区**（每区 765～1,276 行），逐区完成维护者人工走查与独立会话交叉审查：
 
 - **通用编辑与状态准绳**：所有写缓冲区的命令统一复核**只读前置拦截**（不在读取交互输入后才报只读）、**缩窄越界保护**、**选区与光标落点**及**单步 `undo` 原子性**；各区登记本区持有的 `defvar-local`、Overlay、Marker 与 Timer，在 `RA.8` 集中核销克隆脱离与退出释放。
 - **单区验收与留痕**：纯整理与行为修复分开验证；无代码改动时记录走查结论，发生修改时刷新后续分区的行号锚点、在 [test/djot-mode-tests.el](../test/djot-mode-tests.el) 补最小回归并跑双轨 ERT（涉及 `RA.2` / `RA.8` 加跑 Font Lock 编辑回放），8 区全部收口后复跑 `python -B test/ci.py --full`。
@@ -58,26 +58,30 @@
     2. **带引号/注释属性块 `{#id}` 嗅探与转义词锚点定位**：新增与 `djot--parse-attrs-at` 词法分支一一对应的无回溯正则 `djot--explicit-id-hint-re`，修复 `djot--buffer-has-explicit-id-p` 在 `{data-x="}" #id}`、`{% a " % #id}` 上提前截断漏判（同时消除 `{title="#1"}` 与 `{% #id %}` 假阳性）；`djot--wrap-anchor-observers` 在 `'escape` 观察点将 `last-end` 设为转义起点 `beg`（顺带移除冗余状态 `last-type`），修复 `word1\*word2{#id}`、`[link](u)\*{#id}` 等回扫越过转义落到前方元素或注释闭合符上的偏移问题。
     3. **`match-data` 隔离与间接缓冲相对路径解析**：为 `djot--decode-link`、`djot--buffer-has-explicit-id-p` 与 `djot--parse-local-target` 补齐 `save-match-data`；`djot--parse-local-target` 统一优先按所访问文件目录（含回退读取 `buffer-base-buffer` 的关联文件）解析本地相对目标（消除冗余 `fallback-dir` 参数），并兼容 `file:///C:\...` 反斜杠写法；新增回归测试 `djot-mode-test-ra1-prefix-anchor-and-target-boundaries`。
   - **验证**：严格字节编译与 `checkdoc`（含动词检查）、80 列及 LF 检查通过；双轨 ERT `djot-mode-tests` 134/134 通过；5,520 步 Font Lock 编辑回放通过；14,500 份冻结语料 + 对抗样本上 `djot--wrap-anchor-observers` 块/行内 FIFO 队列 1:1 双射 0 偏差、非纯脚注锚点集合与 `djot--lint-add-ids` 0 差异。
-- [ ] **RA.2　Font Lock、代码块语言着色与行内标记隐藏**（第 5～8 节，[djot-mode.el](../djot-mode.el#L922-L1788)，867 行）
-  - **分节范围**：`Parser-driven Font Lock`（`L922–1081`）· `Code block language fontification`（`L1082–1318`）· `Inline markup hiding`（`L1319–1614`）· `Font Lock dispatcher and JIT Lock region extension`（`L1615–1788`）；关联增量桥接 [djot-incremental.el](../djot-incremental.el#L1213-L1233)（`djot--edit-provisional-damage`）、[djot-incremental.el](../djot-incremental.el#L2334-L2354)（`djot--edit-take-damage`）与 [djot-incremental.el](../djot-incremental.el#L2413-L2436)（`djot--map-buffer-source-blocks`）。
+- [ ] **RA.2　Font Lock、代码块语言着色与行内标记隐藏**（第 5～8 节，[djot-mode.el](../djot-mode.el#L922-L1803)，882 行）
+  - **分节范围**：`Parser-driven Font Lock`（`L922–1081`）· `Code block language fontification`（`L1082–1318`）· `Inline markup hiding`（`L1319–1629`）· `Font Lock dispatcher and JIT Lock region extension`（`L1630–1803`）；关联增量桥接 [djot-incremental.el](../djot-incremental.el#L1213-L1233)（`djot--edit-provisional-damage`）、[djot-incremental.el](../djot-incremental.el#L2334-L2354)（`djot--edit-take-damage`）与 [djot-incremental.el](../djot-incremental.el#L2413-L2436)（`djot--map-buffer-source-blocks`）。
   - **重点核查**：任意 `START..LIMIT` 分片进入块中部时的祖先样式恢复顺序、`djot--font-lock-blockquote` 续行字面 `>text` 不误涂 `djot-markup`（复用 `djot--quote-marker-at-p`）、子模式隐藏缓冲池隔离与防递归/语法缓存失效、共享文本间接缓冲区下的 `djot-markup` 显隐互不踩踏、`post-command-hook` 自动展开在非活动窗口与编辑跨 tick 下的收敛，以及超 `4096` 字符损伤区在 `jit-lock-mode` 下的懒重绘不漏刷、不抢走或遗留 `damage`。
-- [ ] **RA.3　章节大纲、原生折叠与标题子树编辑/导航**（第 9～12 节，[djot-mode.el](../djot-mode.el#L1789-L2836)，1,048 行）
-  - **分节范围**：`Section navigation and Outline`（`L1789–1926`）· `Native folding`（`L1927–2321`）· `Heading level changes and subtree reordering`（`L2322–2577`）· `Heading motion, goto and subtree selection`（`L2578–2836`）；关联标题索引桥接 [djot-incremental.el](../djot-incremental.el#L2501-L2521)（`djot--headings`）。
+  - **走查记录**（2027-01-02，基于 `c34f34c`；待交叉复核后勾选）：
+    - **结论**：① 中段起绘沿最后一个起点早于 `START` 的行向上收集祖先，按外到内重绘，与全量绘制的面叠放顺序一致；含嵌套括号/转义括号/连续属性的链接后缀、引用与列表内带空行的代码块、跨行标题与引用、含行内代码管道的表格、` ```djot ` 代码块与未闭合围栏的样例，在 LF 与 CRLF、开关隐藏下按 1/2/5/11/37 字符分片绘制，面、`invisible` 与 `djot-conceal` 逐字符与全量一致；缩窄后绘制可见部分与全量一致。② 隐藏缓冲按主模式全局复用，正文不带属性插入，修改钩子照常运行并清语法缓存，`djot--fontifying-code-block` 阻止递归，未闭合字符串的代码块不影响随后代码块的着色；初始化失败的模式记为 `failed`，本会话内不再重试。③ 共享文本的间接缓冲区各自用不可见规格控制显隐，关闭一方时仍有同源缓冲区隐藏则不清属性。④ 自动展开在修改计数变化后刷新旧边界并由重绘收敛。⑤ 超限损伤只同步扩展 4096 字符以内部分，其余标记为未绘制交给 JIT Lock，损伤在首次重绘时一次取走；同一修改计数内的后续分片不再重复扩展。在 JIT Lock 下对 8 KB 以上文档末尾增删引用定义、隐式标题引用目标、首行增删围栏与多步编辑后，文首立即标为未绘制，重绘结果与新建缓冲区一致；缩窄状态下编辑后放宽重绘亦一致。⑥ 着色、切换隐藏与自动展开不改变 `buffer-modified-p`、撤销表与调用方 `match-data`。
+    - **缺陷修复一**：隐藏标记只由重绘维护。隐藏开启时关闭 `font-lock-mode`，已隐藏的定界符会一直不可见，之后在其后输入的文字还会继承 `invisible` 而看不见。新增 `djot--markup-font-lock-sync`，挂在缓冲区局部 `font-lock-mode-hook` 上：关闭 Font Lock 时停止隐藏，重新开启时恢复；`djot-hide-markup` 的取值保持不变。退出模式时一并移除该钩子（RA.8 核销时计入）。新增回归 `djot-mode-test-markup-hiding-follows-font-lock`，修复前失败、修复后通过。
+    - **缺陷修复二**：隐藏属性在基缓冲区与间接缓冲区间共享，但重绘只参考本缓冲区的光标。两者都开启隐藏、选中窗口显示克隆且光标位于 `*a*` 内时，基缓冲区重绘会把克隆刚展开的定界符重新隐藏，克隆在同一修改计数内的后续命令也不会恢复。`djot--markup-active-point` 改为在选中窗口显示同源且开启隐藏的缓冲区时采用其光标，同源判断抽为 `djot--markup-shares-text-p` 并供 `djot--markup-shared-active-p` 复用。新增回归 `djot-mode-test-markup-reveal-shared-text`，修复前失败、修复后通过。
+- [ ] **RA.3　章节大纲、原生折叠与标题子树编辑/导航**（第 9～12 节，[djot-mode.el](../djot-mode.el#L1804-L2851)，1,048 行）
+  - **分节范围**：`Section navigation and Outline`（`L1804–1941`）· `Native folding`（`L1942–2336`）· `Heading level changes and subtree reordering`（`L2337–2592`）· `Heading motion, goto and subtree selection`（`L2593–2851`）；关联标题索引桥接 [djot-incremental.el](../djot-incremental.el#L2501-L2521)（`djot--headings`）。
   - **重点核查**：Imenu 标记清理与缩窄可见性、`outline-minor-mode` 与原生 `djot-fold` overlay 混用、`TAB` / `S-TAB` 状态机与 `isearch` 自动展开、标题升降级与子树交换时的空行粘连保护及未闭合围栏吞并检测。
-- [ ] **RA.4　链接解析、Xref 后端、Eldoc、CAPF 补全与引用完整性检查**（第 13～16 节，[djot-mode.el](../djot-mode.el#L2837-L4112)，1,276 行）
-  - **分节范围**：`Link resolution and navigation`（`L2837–3213`）· `Xref backend`（`L3214–3611`）· `Eldoc and CAPF completion`（`L3612–3906`）· `Reference integrity lint`（`L3907–4112`）；关联私有缓存桥接 `:def-gen`、[djot-incremental.el](../djot-incremental.el#L201-L217)（`djot--edit-locate`）与 [djot-incremental.el](../djot-incremental.el#L249-L258)（`djot--edit-expand-offsets`）。
+- [ ] **RA.4　链接解析、Xref 后端、Eldoc、CAPF 补全与引用完整性检查**（第 13～16 节，[djot-mode.el](../djot-mode.el#L2852-L4127)，1,276 行）
+  - **分节范围**：`Link resolution and navigation`（`L2852–3228`）· `Xref backend`（`L3229–3626`）· `Eldoc and CAPF completion`（`L3627–3921`）· `Reference integrity lint`（`L3922–4127`）；关联私有缓存桥接 `:def-gen`、[djot-incremental.el](../djot-incremental.el#L201-L217)（`djot--edit-locate`）与 [djot-incremental.el](../djot-incremental.el#L249-L258)（`djot--edit-expand-offsets`）。
   - **重点核查**：`djot--defs-snapshot` 缓存失效与零扫描偏移重定位条件（尤其核查单独增删改块/行内显式 `{#id}` 时是否会误走 `:def-gen` 未变的 `djot--relocate-defs` 快路径，以及无 `#fn<N>` 正文的目标文档被跨文件 `notes.dj#fn1` / `[#` CAPF 查询时的 `#fn`/`#fnref` 解析边界）、阴影局部脚注定义裁剪、百分比编码路径与跨文件 `#fragment` 定位、`xref` 字符串属性携带的精确目标防串味、Eldoc/CAPF 在代码块与注释内的静默边界、`djot-lint` 报告缓冲区的源缓冲生命周期检查。
-- [ ] **RA.5　行内标记切换、链接/脚注命令与结构块模板**（第 17～19 节，[djot-mode.el](../djot-mode.el#L4113-L4877)，765 行）
-  - **分节范围**：`Inline markup and link commands`（`L4113–4421`）· `Footnote commands`（`L4422–4638`）· `Structure templates`（`L4639–4877`）。
+- [ ] **RA.5　行内标记切换、链接/脚注命令与结构块模板**（第 17～19 节，[djot-mode.el](../djot-mode.el#L4128-L4892)，765 行）
+  - **分节范围**：`Inline markup and link commands`（`L4128–4436`）· `Footnote commands`（`L4437–4653`）· `Structure templates`（`L4654–4892`）。
   - **重点核查**：行内代码反引号防撞包裹与剥离、`C-c C-l` 选区/光标处原地改链与尾部属性保留、数字脚注按引用序重排时的同行容器缩进空白补偿、结构块模板包裹多行/半行选区时的围栏长度防撞与单步 `undo`。
-- [ ] **RA.6　结构感知折行、列表编辑与智能续行缩进**（第 20～23 节，[djot-mode.el](../djot-mode.el#L4878-L5744)，867 行）
-  - **分节范围**：`Paragraph filling`（`L4878–5110`）· `List structure and indentation commands`（`L5111–5320`）· `List markers, checkboxes, renumbering and item motion`（`L5321–5599`）· `Smart line indentation`（`L5600–5744`）。
+- [ ] **RA.6　结构感知折行、列表编辑与智能续行缩进**（第 20～23 节，[djot-mode.el](../djot-mode.el#L4893-L5759)，867 行）
+  - **分节范围**：`Paragraph filling`（`L4893–5125`）· `List structure and indentation commands`（`L5126–5335`）· `List markers, checkboxes, renumbering and item motion`（`L5336–5614`）· `Smart line indentation`（`L5615–5759`）。
   - **重点核查**：`M-q` 在嵌套引用/列表/定义项中的续行前缀保持与 `\` 硬换行/CJK 宽度处理、紧邻列表项缩进时自动补空行语义、同行嵌套列表移动禁令与有序列表重编号（数字/字母/罗马数字边界）、`djot--indent-line` 在空行与代码块内的退出契约。
-- [ ] **RA.7　管道表格编辑与专用代码块编辑（`djot-src-edit-mode`）**（第 24～25 节，[djot-mode.el](../djot-mode.el#L5745-L6632)，888 行）
-  - **分节范围**：`Pipe table editing`（`L5745–6267`）· `Dedicated code block editing`（`L6268–6632`）。
+- [ ] **RA.7　管道表格编辑与专用代码块编辑（`djot-src-edit-mode`）**（第 24～25 节，[djot-mode.el](../djot-mode.el#L5760-L6647)，888 行）
+  - **分节范围**：`Pipe table editing`（`L5760–6282`）· `Dedicated code block editing`（`L6283–6647`）。
   - **重点核查**：单元格内转义 `\|` 与行内代码反引号中的管道符跳过、宽字符列宽对齐、表头/分隔行删移保护与题注保留、`djot--table-context-memo` 失效边界；`C-c '` 编辑会话的源块变动/缩窄检测、容器前缀回写、围栏碰撞自动加长及多会话缓冲销毁清理。
-- [ ] **RA.8　本地图片内联预览、上下文分派与模式生命周期**（第 26～28 节，[djot-mode.el](../djot-mode.el#L6633-L7403)，771 行）
-  - **分节范围**：`Inline image previews`（`L6633–7109`）· `Context-sensitive dispatch`（`L7110–7285`）· `Mode lifecycle and major mode entry`（`L7286–7403`）；关联私有缓存桥接 `:refs`（`'stale-links`）与 `djot--edit-provisional-damage`。
+- [ ] **RA.8　本地图片内联预览、上下文分派与模式生命周期**（第 26～28 节，[djot-mode.el](../djot-mode.el#L6648-L7420)，773 行）
+  - **分节范围**：`Inline image previews`（`L6648–7124`）· `Context-sensitive dispatch`（`L7125–7300`）· `Mode lifecycle and major mode entry`（`L7301–7420`）；关联私有缓存桥接 `:refs`（`'stale-links`）与 `djot--edit-provisional-damage`。
   - **重点核查**：远程 URL 与越界路径阻断、远端 `[id]: img.png` 定义变更时引用图片预览的失效与刷新范围、空闲定时器回调在缓冲已关闭/切换主模式/克隆间接缓冲时的防御、窗口宽度缩放与强制重载、`RA.1` 键位表 4 个 `:filter` 谓词开销及 `M-RET` / `M-方向键` / `TAB` / `C-c C-c` 上下文优先级一致性，以及 `djot--detach-cloned-locals` / `djot--mode-cleanup` 对全文件 19 个 `defvar-local` 状态（含未置空的 `djot--font-lock-tick`、`djot--inline-images-active`、`djot--lint-source` 等在 `clone-indirect-buffer` 下的自洽性）、钩子、overlay 与 invisibility-spec 的总账核销。
 
 ## R1 文档、源码引用与公开说明总整理

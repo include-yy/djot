@@ -4413,6 +4413,71 @@
       (when (buffer-live-p buf) (kill-buffer buf))
       (when (buffer-live-p other) (kill-buffer other)))))
 
+(ert-deftest djot-mode-test-markup-hiding-follows-font-lock ()
+  "Stop hiding while Font Lock is off so typed text stays visible."
+  (let ((buffer (generate-new-buffer "Djot hiding font lock test")))
+    (unwind-protect
+        (with-current-buffer buffer
+          (insert "a *bold* c\n")
+          (djot-mode)
+          (setq-local djot-hide-markup t)
+          (djot--markup-apply-state t)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (font-lock-ensure)
+          (should (eq (get-text-property 3 'invisible) 'djot-markup))
+          (font-lock-mode -1)
+          (should-not (get-text-property 3 'invisible))
+          (should-not (invisible-p 3))
+          (goto-char 9)
+          (insert-and-inherit "x")
+          (should-not (invisible-p 9))
+          (should djot-hide-markup)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (font-lock-ensure)
+          (should (memq #'djot--markup-reveal-update post-command-hook))
+          (should (invisible-p 3))
+          (should-not (get-text-property 9 'invisible))
+          (text-mode)
+          (should-not (memq #'djot--markup-font-lock-sync
+                            font-lock-mode-hook)))
+      (kill-buffer buffer))))
+
+(ert-deftest djot-mode-test-markup-reveal-shared-text ()
+  "Refontifying a sibling buffer keeps the selected cursor's reveal."
+  (let* ((base (generate-new-buffer "Djot reveal base"))
+         (window (selected-window))
+         (old (window-buffer window))
+         clone)
+    (unwind-protect
+        (progn
+          (with-current-buffer base
+            (insert "x *a* y *b* z\n")
+            (djot-mode)
+            (setq-local djot-hide-markup t)
+            (djot--markup-apply-state t)
+            (font-lock-fontify-region 1 (point-max))
+            (setq clone (clone-indirect-buffer "Djot reveal clone" nil)))
+          (set-window-buffer window clone)
+          (with-current-buffer clone
+            (goto-char 4)
+            (set-window-point window 4)
+            (djot--markup-reveal-update)
+            (should-not (invisible-p 3)))
+          (with-current-buffer base
+            (font-lock-fontify-region 1 (point-max)))
+          (with-current-buffer clone
+            (should-not (invisible-p 3))
+            (should-not (invisible-p 5))
+            (should (invisible-p 9))
+            ;; A sibling that shows markup does not steer base hiding.
+            (djot-toggle-markup-hiding -1))
+          (with-current-buffer base
+            (font-lock-fontify-region 1 (point-max))
+            (should (invisible-p 3))))
+      (set-window-buffer window old)
+      (when (buffer-live-p clone) (kill-buffer clone))
+      (kill-buffer base))))
+
 (ert-deftest djot-mode-test-markup-deep-reveal ()
   "Reveal a deep path, repaint it and leave it without growing the Lisp stack."
   (with-temp-buffer

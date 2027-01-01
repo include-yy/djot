@@ -1425,11 +1425,22 @@ container prefix or indentation, or is nil for an unclosed block."
            (nend (if old-end (max old-end end) end)))
       (djot--markup-set-bounds nbeg nend))))
 
+(defun djot--markup-shares-text-p (buf)
+  "Return non-nil if BUF shares text with the current buffer and hides markup."
+  (and (eq (or (buffer-base-buffer buf) buf)
+           (or (buffer-base-buffer) (current-buffer)))
+       (with-current-buffer buf
+         (and (derived-mode-p 'djot-mode) djot-hide-markup))))
+
 (defun djot--markup-active-point ()
-  "Return the active cursor position for markup auto-reveal, or nil."
-  (let ((win (if (eq (current-buffer) (window-buffer (selected-window)))
-                 (selected-window)
-               (get-buffer-window (current-buffer) t))))
+  "Return the active cursor position for markup auto-reveal, or nil.
+A selected window on a buffer sharing this text wins, since hiding
+properties are shared and that cursor is the one being edited."
+  (let* ((sel (selected-window))
+         (win (if (or (eq (current-buffer) (window-buffer sel))
+                      (djot--markup-shares-text-p (window-buffer sel)))
+                  sel
+                (get-buffer-window (current-buffer) t))))
     (if win
         (window-point win)
       (djot--local-marker-pos djot--reveal-point))))
@@ -1552,15 +1563,9 @@ container prefix or indentation, or is nil for an unclosed block."
 (defun djot--markup-shared-active-p ()
   "Return non-nil if another live buffer sharing this text hides markup."
   (let ((self (current-buffer))
-        (root (or (buffer-base-buffer) (current-buffer)))
         found)
     (dolist (buf (buffer-list) found)
-      (when (and (not (eq buf self))
-                 (buffer-live-p buf)
-                 (eq (or (buffer-base-buffer buf) buf) root)
-                 (with-current-buffer buf
-                   (and (derived-mode-p 'djot-mode)
-                        djot-hide-markup)))
+      (when (and (not (eq buf self)) (djot--markup-shares-text-p buf))
         (setq found t)))))
 
 (defun djot--markup-apply-state (enable &optional flush)
@@ -1596,6 +1601,16 @@ When FLUSH is non-nil and ENABLE is non-nil, refontify the buffer."
              (eq (marker-buffer djot--reveal-point) (current-buffer)))
         (set-marker djot--reveal-point nil)
       (setq djot--reveal-point nil))))
+
+(defun djot--markup-font-lock-sync ()
+  "Keep markup hiding in step with `font-lock-mode'.
+Only fontification maintains hidden delimiters, so stop hiding while
+Font Lock is off and resume when it is turned back on."
+  (when djot-hide-markup
+    (cond
+     ((not font-lock-mode) (djot--markup-apply-state nil))
+     ((not (memq #'djot--markup-reveal-update post-command-hook))
+      (djot--markup-apply-state t)))))
 
 (defun djot-toggle-markup-hiding (&optional arg)
   "Toggle hiding of inline Djot delimiters and link targets in this buffer.
@@ -7322,6 +7337,7 @@ ARG as the starting number)."
   (remove-hook 'which-func-functions #'djot--current-heading-path t)
   (remove-hook 'eldoc-documentation-functions #'djot--eldoc-function t)
   (remove-hook 'completion-at-point-functions #'djot--completion-at-point t)
+  (remove-hook 'font-lock-mode-hook #'djot--markup-font-lock-sync t)
   (when (eq imenu-create-index-function #'djot--imenu-index)
     (when (and (eq djot--mode-owner (current-buffer)) imenu--index-alist)
       (imenu--cleanup))
@@ -7382,6 +7398,7 @@ inline markup hiding and local image previews.
   (setq-local font-lock-extend-after-change-region-function
               #'djot--font-lock-after-change)
   (add-hook 'xref-backend-functions #'djot--xref-backend nil t)
+  (add-hook 'font-lock-mode-hook #'djot--markup-font-lock-sync nil t)
   (add-hook 'clone-indirect-buffer-hook #'djot--detach-cloned-locals nil t)
   (add-hook 'change-major-mode-hook #'djot--mode-cleanup nil t)
   (add-hook 'kill-buffer-hook #'djot--mode-cleanup nil t)
