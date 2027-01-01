@@ -1003,7 +1003,7 @@ POS is the first non-horizontal-space position after matching quote markers."
   (djot--font-lock-cont-lines
    beg end start limit
    (lambda (q lend)
-     (when (and (< q lend) (eq (char-after q) ?>))
+     (when (and (< q lend) (djot--quote-marker-at-p q))
        (djot--font-lock-paint q (1+ q) 'djot-markup start limit)))))
 
 (defun djot--table-sep-span (lbeg lend qdepth)
@@ -1132,17 +1132,18 @@ Prefer any `major-mode-remap' target, keeping the base mode as fallback."
       (let ((buf (generate-new-buffer (format " *djot-fontify:%s*" mode))))
         (condition-case nil
             (with-current-buffer buf
-              (buffer-disable-undo)
-              (let ((inhibit-message t)
-                    (message-log-max nil)
-                    (enable-local-variables nil)
-                    (buffer-file-name nil)
-                    (vc-handled-backends nil)
-                    (font-lock-verbose nil))
-                (delay-mode-hooks (funcall mode))
-                (unless (djot--ts-mode-ready-p mode)
-                  (error "Tree-sitter grammar unavailable for %s" mode))
-                (font-lock-set-defaults))
+              (save-match-data
+                (buffer-disable-undo)
+                (let ((inhibit-message t)
+                      (message-log-max nil)
+                      (enable-local-variables nil)
+                      (buffer-file-name nil)
+                      (vc-handled-backends nil)
+                      (font-lock-verbose nil))
+                  (delay-mode-hooks (funcall mode))
+                  (unless (djot--ts-mode-ready-p mode)
+                    (error "Tree-sitter grammar unavailable for %s" mode))
+                  (font-lock-set-defaults)))
               (puthash mode buf djot--fontify-buffers)
               buf)
           (error
@@ -1150,31 +1151,14 @@ Prefer any `major-mode-remap' target, keeping the base mode as fallback."
            (puthash mode 'failed djot--fontify-buffers)
            nil)))))))
 
-(defun djot--code-block-extract (beg from end close)
-  "Extract code body for fence BEG..END (opener BEG..FROM, closer at CLOSE).
-Return nil if empty, `too-large' if over `djot-fontify-code-block-max-size',
-or (TEXT LINE-MAP BODY-BEG BODY-END)."
-  (save-excursion
-    (goto-char from)
-    (let* ((body-beg (1+ (line-end-position)))
-           (body-end (if close
-                         (progn (goto-char close) (line-beginning-position))
-                       end)))
-      (cond
-       ((>= body-beg body-end) nil)
-       ((and djot-fontify-code-block-max-size
-             (> (- body-end body-beg) djot-fontify-code-block-max-size))
-        'too-large)
-       (t
-        (pcase-let* ((`(,qdepth . ,after-q) (djot--quote-prefix-info beg))
-                     (indent (- beg after-q)))
-          (if (and (= qdepth 0) (= indent 0))
-              (list (buffer-substring-no-properties body-beg body-end)
-                    nil body-beg body-end)
-            (pcase-let ((`(,text . ,line-map)
-                         (djot--strip-code-body
-                          body-beg body-end qdepth indent t)))
-              (list text line-map body-beg body-end)))))))))
+(defun djot--code-block-extract (beg body-beg body-end)
+  "Extract code body BODY-BEG..BODY-END for fence starting at BEG.
+Return `(TEXT . LINE-MAP)', where LINE-MAP is nil when unprefixed."
+  (pcase-let* ((`(,qdepth . ,after-q) (djot--quote-prefix-info beg))
+               (indent (- beg after-q)))
+    (if (and (= qdepth 0) (= indent 0))
+        (cons (buffer-substring-no-properties body-beg body-end) nil)
+      (djot--strip-code-body body-beg body-end qdepth indent t))))
 
 (defun djot--code-block-fontify-runs (mode text)
   "Fontify TEXT in MODE and return relative face spans or `fallback'.
@@ -1285,7 +1269,8 @@ container prefix or indentation, or is nil for an unclosed block."
                  (modes (and fence (djot--code-block-modes (nth 2 fence))))
                  (need-body (and (< body-start limit) (> body-stop start)))
                  (ext (and modes need-body
-                           (djot--code-block-extract beg from end close))))
+                           (djot--code-block-extract
+                            beg body-start body-stop))))
             (while (and modes (not handled))
               (let ((mode (pop modes)))
                 (if (not need-body)
@@ -1294,13 +1279,13 @@ container prefix or indentation, or is nil for an unclosed block."
                     (when (djot--fontify-buffer-for-mode mode)
                       (setq handled t))
                   (when (consp ext)
-                    (pcase-let* ((`(,text ,line-map ,body-beg ,body-end) ext)
+                    (pcase-let* ((`(,text . ,line-map) ext)
                                  (runs (djot--code-block-cached-runs
                                         mode text)))
                       (unless (eq runs 'fallback)
                         (if (not line-map)
                             (djot--font-lock-paint
-                             body-beg body-end 'djot-code-block start limit)
+                             body-start body-stop 'djot-code-block start limit)
                           (dotimes (i (length line-map))
                             (let* ((seg (aref line-map i))
                                    (b (nth 2 seg))
@@ -1308,7 +1293,7 @@ container prefix or indentation, or is nil for an unclosed block."
                               (djot--font-lock-paint
                                b e 'djot-code-block start limit))))
                         (djot--paint-code-runs
-                         runs line-map body-beg start limit)
+                         runs line-map body-start start limit)
                         (setq handled t)))))))))))
     (unless handled
       (djot--font-lock-paint (or from beg) (or close end)
@@ -1427,10 +1412,13 @@ container prefix or indentation, or is nil for an unclosed block."
 
 (defun djot--markup-shares-text-p (buf)
   "Return non-nil if BUF shares text with the current buffer and hides markup."
-  (and (eq (or (buffer-base-buffer buf) buf)
+  (and (buffer-live-p buf)
+       (eq (or (buffer-base-buffer buf) buf)
            (or (buffer-base-buffer) (current-buffer)))
        (with-current-buffer buf
-         (and (derived-mode-p 'djot-mode) djot-hide-markup))))
+         (and (derived-mode-p 'djot-mode)
+              djot-hide-markup
+              djot--markup-concealed-p))))
 
 (defun djot--markup-active-point ()
   "Return the active cursor position for markup auto-reveal, or nil.
@@ -1610,7 +1598,8 @@ Font Lock is off and resume when it is turned back on."
     (cond
      ((not font-lock-mode) (djot--markup-apply-state nil))
      ((not (memq #'djot--markup-reveal-update post-command-hook))
-      (djot--markup-apply-state t)))))
+      (djot--markup-apply-state t)
+      (djot--markup-reveal-update)))))
 
 (defun djot-toggle-markup-hiding (&optional arg)
   "Toggle hiding of inline Djot delimiters and link targets in this buffer.

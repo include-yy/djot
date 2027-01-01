@@ -4473,10 +4473,34 @@
             (djot-toggle-markup-hiding -1))
           (with-current-buffer base
             (font-lock-fontify-region 1 (point-max))
-            (should (invisible-p 3))))
+            (should (invisible-p 3)))
+          ;; A sibling with Font Lock off (`djot-hide-markup' still t,
+          ;; `djot--markup-concealed-p' nil) neither steers reveal nor
+          ;; traps `invisible' on shared text when base exits `djot-mode'.
+          (with-current-buffer clone
+            (djot-toggle-markup-hiding 1)
+            (let ((noninteractive nil)) (font-lock-mode 1))
+            (font-lock-mode -1)
+            (should djot-hide-markup)
+            (should-not djot--markup-concealed-p))
+          (with-current-buffer base
+            (font-lock-fontify-region 1 (point-max))
+            (should (invisible-p 3))
+            (text-mode)
+            (should-not (get-text-property 3 'invisible))
+            (should-not (invisible-p 3))))
       (set-window-buffer window old)
       (when (buffer-live-p clone) (kill-buffer clone))
-      (kill-buffer base))))
+      (kill-buffer base)))
+  ;; Lazy blockquote continuation `>literal' keeps `djot-blockquote' on `>'.
+  (with-temp-buffer
+    (insert "> > hello\n> >literal\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (goto-char (point-min))
+    (search-forward ">literal")
+    (let ((faces (get-text-property (match-beginning 0) 'face)))
+      (should (eq faces 'djot-blockquote)))))
 
 (ert-deftest djot-mode-test-markup-deep-reveal ()
   "Reveal a deep path, repaint it and leave it without growing the Lisp stack."
