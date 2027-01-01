@@ -1379,8 +1379,10 @@ Return the output file name."
    (let* ((visited (djot--buffer-visited-file))
           (default (and visited (djot--default-html-file visited)))
           (dir (and default (file-name-directory default)))
-          (init (and default (file-name-nondirectory default))))
-     (list (read-file-name "Export Djot HTML to: " dir default nil init))))
+          (prompt (format-prompt "Export Djot HTML to"
+                                 (and default
+                                      (file-name-nondirectory default)))))
+     (list (read-file-name prompt dir default))))
   (djot--check-optional-string output-file)
   (let* ((visited (djot--buffer-visited-file))
          (out (or output-file

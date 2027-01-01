@@ -7617,6 +7617,23 @@ and complete source path, allowing for the shift of the suffix."
                                         :type 'user-error)
                           (delete-file out-preview-exp)
                           (should (equal (djot-export) out-preview-exp))
+                          (delete-file out-preview-exp)
+                          (let (rfn)
+                            (let ((read-file-name-function
+                                   (lambda (&rest args)
+                                     (setq rfn args)
+                                     (nth 2 args))))
+                              (should (equal
+                                       (call-interactively #'djot-export)
+                                       out-preview-exp)))
+                            (should (equal (car rfn)
+                                           (format-prompt "Export Djot HTML to"
+                                                          "post.html")))
+                            (should (equal (nth 1 rfn)
+                                           (file-name-directory
+                                            out-preview-exp)))
+                            (should (equal (nth 2 rfn) out-preview-exp))
+                            (should-not (nth 4 rfn)))
                           (djot-export ind-out)
                           (dolist (f (list out-preview-exp ind-out))
                             (with-temp-buffer
@@ -7625,6 +7642,20 @@ and complete source path, allowing for the shift of the suffix."
                                                      (buffer-string))))))
                       (kill-buffer ib))))
               (kill-buffer buf)))
+          (with-temp-buffer
+            (insert "Draft.\n")
+            (let ((unvis-out (expand-file-name "unvis.html" sub))
+                  rfn)
+              (let ((read-file-name-function
+                     (lambda (&rest args)
+                       (setq rfn args)
+                       unvis-out)))
+                (should (equal (call-interactively #'djot-export) unvis-out)))
+              (should (equal (car rfn)
+                             (format-prompt "Export Djot HTML to" nil)))
+              (should-not (nth 1 rfn))
+              (should-not (nth 2 rfn))
+              (should-not (nth 4 rfn))))
           ;; 3. Unsaved `.html' buffer and pre-render overwrite protection.
           (let* ((calls 0)
                  (opts (list :symbol-handler
