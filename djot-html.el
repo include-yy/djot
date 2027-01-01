@@ -1156,9 +1156,8 @@ addition to:
 (defun djot--replace-preview (html)
   "Replace current preview buffer text with HTML as one undoable edit.
 The caller owns the change group."
-  (let ((inhibit-modification-hooks t))
-    (erase-buffer)
-    (insert html)))
+  (erase-buffer)
+  (insert html))
 
 (defun djot--display-preview (events &optional options)
   "Render EVENTS with OPTIONS, display HTML preview and return its buffer."

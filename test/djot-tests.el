@@ -7542,7 +7542,39 @@ and complete source path, allowing for the shift of the suffix."
             (dlet ((html-mode-hook (list (lambda () (error "Hook boom")))))
               (when (fboundp 'html-mode)
                 (should-error (djot-render-buffer))
-                (should-not (get-buffer "*djot-html*")))))
+                (should-not (get-buffer "*djot-html*"))))
+            (when (fboundp 'html-mode)
+              (with-temp-buffer
+                (insert "``` =html\n<p>pad</p><!-- unclosed comment "
+                        "with long trailing padding text\n```\n")
+                (with-current-buffer (djot-render-buffer)
+                  (font-lock-mode 1)
+                  (font-lock-ensure)))
+              (with-temp-buffer
+                (insert "``` =html\n<!-- short -->\n```\n\nHi *world*!\n")
+                (with-current-buffer (djot-render-buffer)
+                  (font-lock-ensure)
+                  (let ((html (buffer-substring-no-properties
+                               (point-min) (point-max)))
+                        actual expected)
+                    (dotimes (i (buffer-size))
+                      (let ((pos (1+ i)))
+                        (push (list (get-text-property pos 'face)
+                                    (get-text-property pos 'syntax-table))
+                              actual)))
+                    (with-temp-buffer
+                      (insert html)
+                      (html-mode)
+                      (font-lock-mode 1)
+                      (font-lock-ensure)
+                      (dotimes (i (buffer-size))
+                        (let ((pos (1+ i)))
+                          (push (list (get-text-property pos 'face)
+                                      (get-text-property pos 'syntax-table))
+                                expected))))
+                    (should (equal actual expected)))))
+              (when-let* ((p (get-buffer "*djot-html*")))
+                (kill-buffer p))))
           ;; 2. Preview, export and render-file evaluate callbacks in caller.
           (let ((buf (find-file-noselect src-file)))
             (unwind-protect

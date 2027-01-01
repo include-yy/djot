@@ -375,18 +375,20 @@ Pass 1 不再预先切行，而是直接记录原始字符串的半开行切片�
 
 ## 预览和文件输出的失败处理
 
-`djot--display-preview` 在写入前检查预览缓冲区与源缓冲区是否共用正文。
-只读源可以正常预览。目标只读、正在访问文件或是间接缓冲区时拒绝替换。
+`djot--display-preview` 先在源缓冲区完成 HTML 字符串渲染并校验目标预览缓冲区，
+只读源可以正常预览；渲染回调看到的是源缓冲区及其目录，首次预览若在渲染、模式钩子或显示阶段出错不会残留孤立的 `*djot-html*`。
+目标只读、正在访问文件或是间接缓冲区时拒绝替换。
 预览内容、光标和缩窄范围要一起恢复，因此 `save-excursion` 和 `save-restriction`
-包住整个 `atomic-change-group`。先撤销更改，再恢复原有位置。
-`djot--replace-preview` 合并 HTML 插入产生的撤销记录。切换 HTML 模式和调用
-`display-buffer` 也在更改组内，显示动作仍在源缓冲区中调用。
+包住整个 `atomic-change-group`，回滚时先撤销更改，再恢复原有位置。
+`djot--replace-preview` 在同一更改组内一次性擦除并插入整段 HTML 字符串，保留正常的缓冲区变更钩子以刷新语法与着色缓存；
+若 `*djot-html*` 已派生自 `html-mode` 则调用 `font-lock-flush` 保留既有局部次模式，否则初始化 `html-mode`。
+调用 `display-buffer` 也在更改组内，显示动作仍在源缓冲区中执行。
 模式钩子的其他副作用和窗口布局不受文本撤销保护。
 
-`djot-render-file`、`djot-export` 与 `djot-export-file` 先在源缓冲区完成字符串渲染，
-再经 `djot--check-output-target` 与 `djot--write-file-atomically` 原子写出
-（整页导出由 `djot--wrap-html-page` 包装独立 HTML5 页面）。
-写入前先解析目标的符号链接，用 `file-equal-p` 拒绝覆盖输入，检查写权限，然后在目标目录下创建临时子目录。
+`djot-export`（通过 `djot--buffer-visited-file` 兼容间接缓冲区的关联文件）经 `djot--check-output-target` 校验输出目标；
+`djot-render-file` 与 `djot-export-file` 经 `djot--prepare-file-target` 先拒绝覆盖输入文件，再读取 UTF-8 源文件并校验输出路径可写（缺失输入优先报 `file-missing`）。
+三者均在调用方缓冲区完成字符串渲染（整页导出由 `djot--wrap-html-page` 包装独立 HTML5 页面），再交 `djot--write-file-atomically` 原子写出。
+写入前先解析目标的符号链接，通过 `djot--same-file-target-p` 拒绝覆盖输入，检查写权限，然后在目标目录下创建临时子目录。
 使用原文件名写出，保留按文件名选择处理程序的行为。已有目标沿用普通权限位。
 替换会改变文件身份，其他硬链接仍指向旧文件。
 
