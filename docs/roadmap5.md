@@ -1,6 +1,6 @@
 # djot.el 第五轮开发清单（Roadmap 5）
 
-**下一项：[R1　文档、源码引用与公开说明总整理](#r1-文档源码引用与公开说明总整理)。**
+**下一项：[RA　主模式分区走查与专项复核](#ra-主模式分区走查与专项复核)。**
 本轮从 `99733cd` 开始，目标是面向 `1.0` 发布做最后的全面整理、静态体检与全量验收，不再新增大功能模块。
 
 [第四轮](roadmap4.md)已于 2027-01-01 归档（完成 E1.5 全局渲染配置、E2 `djot-mode` 体验打磨、E3 `djot-render-html` 统一入口与 E4 4 元组公开事件规格，离线公式 `math2ml` 决定作为独立包移入候选）。
@@ -40,7 +40,39 @@
     3. **转义右方括号脚注标签（`[^a\]b]`）统一解析**：`djot--eldoc-summary` 与 `djot--footnote-context-at-point` 移除手写 `[^]\r\n]+` 正则，统一复用解析器 `djot--footnote-def-match`。
     4. **钩子隔离、热路径缓存与 `C-c C-l` 原地编辑**：为 `djot--image-after-change`（`after-change-functions`）与 `djot--current-heading-path`（`which-func-functions`）补齐 `save-match-data` 保护；新增单槽缓存 `djot--table-context-memo`（在克隆脱离与模式清理时同步清空）消除表格键位 `:filter` 与表格命令间的重复解析，并在 `djot-ctrl-c-ctrl-c` 中复用单次 `djot--ordered-list-info` 扫描结果；新增 `djot--bracket-link-at-point` 与 `djot--replace-or-unwrap-link`，支持 `djot-insert-link`（`C-c C-l`）在无选区且光标位于既有方括号链接内时直接替换目标（保留尾部 `{...}` 属性）或输入空目标剥离为纯文本（编辑既有链接时不默认填入剪贴板 URL，避免空回车无法剥离）；新增 3 组回归测试。
   - **验证**：`python -B test/ci.py --full` 全部 28 项检查通过（双轨 ERT 各 592/592，5,520 步 Font Lock 编辑回放与 14,503 篇源码路径校验通过）；`test/check_docs.py`、`git diff --check` 通过。
-  - **未验证范围**：公开文档中关于锚点跳转说明的扩展同步与偏移源码行号留待 R1；文件头版本与版权年份统一留待 R2；Emacs 30.1（传统 GC）与远程 CI 留待 R3。
+  - **未验证范围**：`djot-mode.el` 逐功能区人工走查与交叉会话复核归入下方 **RA**；公开文档中关于锚点跳转说明的扩展同步与偏移源码行号留待 R1；文件头版本与版权年份统一留待 R2；Emacs 30.1（传统 GC）与远程 CI 留待 R3。
+
+## RA 主模式分区走查与专项复核
+
+`djot-mode.el`（7,377 行、28 个 `;;;;` 分节）体量接近其余三个核心模块之和（占核心总代码近半）。在进入 R1 文档封板前，按自底向上依赖职责划为 **8 个互不重叠的连续分区**（每区 765～1,276 行），逐区完成维护者人工走查与独立会话交叉审查：
+
+- **通用编辑与状态准绳**：所有写缓冲区的命令统一复核**只读前置拦截**（不在读取交互输入后才报只读）、**缩窄越界保护**、**选区与光标落点**及**单步 `undo` 原子性**；各区登记本区持有的 `defvar-local`、Overlay、Marker 与 Timer，在 `RA.8` 集中核销克隆脱离与退出释放。
+- **单区验收与留痕**：纯整理与行为修复分开验证；无代码改动时记录走查结论，发生修改时刷新后续分区的行号锚点、在 [test/djot-mode-tests.el](../test/djot-mode-tests.el) 补最小回归并跑双轨 ERT（涉及 `RA.2` / `RA.8` 加跑 Font Lock 编辑回放），8 区全部收口后复跑 `python -B test/ci.py --full`。
+
+- [ ] **RA.1　底座设施：定制项、键位图、块/引用前缀与观察器锚点扫描**（第 1～4 节，[djot-mode.el](../djot-mode.el#L1-L895)，895 行）
+  - **分节范围**：`Customization and faces`（`L36–231`）· `Keymaps`（`L232–308`）· `Shared block and prefix helpers`（`L309–555`）· `Observer scan and anchor tracking`（`L556–895`）。
+  - **重点核查**：`defcustom` 类型与默认值、`djot-mode-map` 按键冲突、`text-mode` 继承及与 README 键表一致性（4 个 `:filter` 谓词本身的开销与分派联查 `RA.8`）、`djot--block-body-beg` 与多层 `>` 引用前缀剥离/映射（`djot--strip-code-body`）、`djot--wrap-anchor-observers` 的块/行内 FIFO 队列配对不变量（嵌套容器、转义、图片 `alt`、紧列表省略属性、未发布脚注与 `#fn`/`#fnref` 锚点）。
+- [ ] **RA.2　Font Lock、代码块语言着色与行内标记隐藏**（第 5～8 节，[djot-mode.el](../djot-mode.el#L896-L1762)，867 行）
+  - **分节范围**：`Parser-driven Font Lock`（`L896–1055`）· `Code block language fontification`（`L1056–1292`）· `Inline markup hiding`（`L1293–1588`）· `Font Lock dispatcher and JIT Lock region extension`（`L1589–1762`）；关联增量桥接 [djot-incremental.el](../djot-incremental.el#L1213-L1233)（`djot--edit-provisional-damage`）、[djot-incremental.el](../djot-incremental.el#L2334-L2354)（`djot--edit-take-damage`）与 [djot-incremental.el](../djot-incremental.el#L2413-L2436)（`djot--map-buffer-source-blocks`）。
+  - **重点核查**：任意 `START..LIMIT` 分片进入块中部时的祖先样式恢复顺序、子模式隐藏缓冲池隔离与防递归/语法缓存失效、共享文本间接缓冲区下的 `djot-markup` 显隐互不踩踏、`post-command-hook` 自动展开在非活动窗口与编辑跨 tick 下的收敛，以及超 `4096` 字符损伤区在 `jit-lock-mode` 下的懒重绘不漏刷、不抢走或遗留 `damage`。
+- [ ] **RA.3　章节大纲、原生折叠与标题子树编辑/导航**（第 9～12 节，[djot-mode.el](../djot-mode.el#L1763-L2810)，1,048 行）
+  - **分节范围**：`Section navigation and Outline`（`L1763–1900`）· `Native folding`（`L1901–2295`）· `Heading level changes and subtree reordering`（`L2296–2551`）· `Heading motion, goto and subtree selection`（`L2552–2810`）；关联标题索引桥接 [djot-incremental.el](../djot-incremental.el#L2501-L2521)（`djot--headings`）。
+  - **重点核查**：Imenu 标记清理与缩窄可见性、`outline-minor-mode` 与原生 `djot-fold` overlay 混用、`TAB` / `S-TAB` 状态机与 `isearch` 自动展开、标题升降级与子树交换时的空行粘连保护及未闭合围栏吞并检测。
+- [ ] **RA.4　链接解析、Xref 后端、Eldoc、CAPF 补全与引用完整性检查**（第 13～16 节，[djot-mode.el](../djot-mode.el#L2811-L4086)，1,276 行）
+  - **分节范围**：`Link resolution and navigation`（`L2811–3187`）· `Xref backend`（`L3188–3585`）· `Eldoc and CAPF completion`（`L3586–3880`）· `Reference integrity lint`（`L3881–4086`）；关联私有缓存桥接 `:def-gen`、[djot-incremental.el](../djot-incremental.el#L201-L217)（`djot--edit-locate`）与 [djot-incremental.el](../djot-incremental.el#L249-L258)（`djot--edit-expand-offsets`）。
+  - **重点核查**：`djot--defs-snapshot` 缓存失效与零扫描偏移重定位条件（尤其核查单独增删改块/行内显式 `{#id}` 时是否会误走 `:def-gen` 未变的 `djot--relocate-defs` 快路径）、阴影局部脚注定义裁剪、百分比编码路径与跨文件 `#fragment` 定位、`xref` 字符串属性携带的精确目标防串味、Eldoc/CAPF 在代码块与注释内的静默边界、`djot-lint` 报告缓冲区的源缓冲生命周期检查。
+- [ ] **RA.5　行内标记切换、链接/脚注命令与结构块模板**（第 17～19 节，[djot-mode.el](../djot-mode.el#L4087-L4851)，765 行）
+  - **分节范围**：`Inline markup and link commands`（`L4087–4395`）· `Footnote commands`（`L4396–4612`）· `Structure templates`（`L4613–4851`）。
+  - **重点核查**：行内代码反引号防撞包裹与剥离、`C-c C-l` 选区/光标处原地改链与尾部属性保留、数字脚注按引用序重排时的同行容器缩进空白补偿、结构块模板包裹多行/半行选区时的围栏长度防撞与单步 `undo`。
+- [ ] **RA.6　结构感知折行、列表编辑与智能续行缩进**（第 20～23 节，[djot-mode.el](../djot-mode.el#L4852-L5718)，867 行）
+  - **分节范围**：`Paragraph filling`（`L4852–5084`）· `List structure and indentation commands`（`L5085–5294`）· `List markers, checkboxes, renumbering and item motion`（`L5295–5573`）· `Smart line indentation`（`L5574–5718`）。
+  - **重点核查**：`M-q` 在嵌套引用/列表/定义项中的续行前缀保持与 `\` 硬换行/CJK 宽度处理、紧邻列表项缩进时自动补空行语义、同行嵌套列表移动禁令与有序列表重编号（数字/字母/罗马数字边界）、`djot--indent-line` 在空行与代码块内的退出契约。
+- [ ] **RA.7　管道表格编辑与专用代码块编辑（`djot-src-edit-mode`）**（第 24～25 节，[djot-mode.el](../djot-mode.el#L5719-L6606)，888 行）
+  - **分节范围**：`Pipe table editing`（`L5719–6241`）· `Dedicated code block editing`（`L6242–6606`）。
+  - **重点核查**：单元格内转义 `\|` 与行内代码反引号中的管道符跳过、宽字符列宽对齐、表头/分隔行删移保护与题注保留、`djot--table-context-memo` 失效边界；`C-c '` 编辑会话的源块变动/缩窄检测、容器前缀回写、围栏碰撞自动加长及多会话缓冲销毁清理。
+- [ ] **RA.8　本地图片内联预览、上下文分派与模式生命周期**（第 26～28 节，[djot-mode.el](../djot-mode.el#L6607-L7377)，771 行）
+  - **分节范围**：`Inline image previews`（`L6607–7083`）· `Context-sensitive dispatch`（`L7084–7259`）· `Mode lifecycle and major mode entry`（`L7260–7377`）；关联私有缓存桥接 `:refs`（`'stale-links`）与 `djot--edit-provisional-damage`。
+  - **重点核查**：远程 URL 与越界路径阻断、远端 `[id]: img.png` 定义变更时引用图片预览的失效与刷新范围、空闲定时器回调在缓冲已关闭/切换主模式/克隆间接缓冲时的防御、窗口宽度缩放与强制重载、`RA.1` 键位表 4 个 `:filter` 谓词开销及 `M-RET` / `M-方向键` / `TAB` / `C-c C-c` 上下文优先级一致性，以及 `djot--detach-cloned-locals` / `djot--mode-cleanup` 对全文件 19 个 `defvar-local` 状态（含未置空的 `djot--font-lock-tick`、`djot--inline-images-active`、`djot--lint-source` 等在 `clone-indirect-buffer` 下的自洽性）、钩子、overlay 与 invisibility-spec 的总账核销。
 
 ## R1 文档、源码引用与公开说明总整理
 
