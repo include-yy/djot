@@ -6733,4 +6733,94 @@
           (advice-remove 'djot--table-rows on-rows)
           (advice-remove 'djot--ordered-list-info on-ord))))))
 
+(ert-deftest djot-mode-test-ra1-prefix-anchor-and-target-boundaries ()
+  "Verify Djot quote markers, escaped word anchors, and local target edges."
+  ;; 1. Djot `>' requires following hspace/EOL; lazy `>text' stays literal,
+  ;; missing quote prefixes synthesize cleanly, and tabs survive cont-prefix.
+  (with-temp-buffer
+    (insert "> > - item 1\n> > - item 2\n> >literal\n")
+    (djot-mode)
+    (buffer-enable-undo)
+    (undo-boundary)
+    (goto-char (point-min))
+    (search-forward "item 2")
+    (djot-indent-item)
+    (should (equal (buffer-string)
+                   "> > - item 1\n> >\n> >   - item 2\n>   >literal\n"))
+    (should (string-search "&gt;literal" (djot-render-html (buffer-string))))
+    (undo-boundary)
+    (undo 1)
+    (should (equal (buffer-string)
+                   "> > - item 1\n> > - item 2\n> >literal\n")))
+  (with-temp-buffer
+    (insert "> > hello\n> >literal\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (forward-line 1)
+    (should (equal (djot--quote-cont-prefix (point) 2) "> > "))
+    (djot--indent-line)
+    (should (equal (buffer-string) "> > hello\n> > >literal\n")))
+  (should (equal (djot--block-cont-prefix "> - [^a\tb>c]:\t")
+                 ">      \t     \t"))
+  ;; 2. Quoted `}' / comment `"' before `#id' and escaped-word `{#id}' offsets.
+  (with-temp-buffer
+    (insert "{data-x=\"}\" #qid}\n::: note\nBody\n:::\n\n"
+            "word1\\*word2{#w1} [link](https://example.org)\\*{#w2} "
+            "[s]{k=\"a\\\"}\" #sqid} [c]{% a \" quote % #cid}\n\n"
+            "[g1](#qid) [g2](#w1) [g3](#w2) [g4](#sqid) [g5](#cid)\n")
+    (djot-mode)
+    (should-not (djot--lint-collect))
+    (dolist (id '("#qid" "#w1" "#w2" "#sqid" "#cid"))
+      (should (member id (djot--link-url-candidates))))
+    (dolist (spec '(("[g1](#qid)" . "::: note")
+                    ("[g2](#w1)" . "\\*word2{#w1}")
+                    ("[g3](#w2)" . "\\*{#w2}")
+                    ("[g4](#sqid)" . "[s]{k=\"a\\\"}\" #sqid}")
+                    ("[g5](#cid)" . "[c]{% a \" quote % #cid}")))
+      (goto-char (point-min))
+      (search-forward (car spec))
+      (goto-char (1+ (match-beginning 0)))
+      (djot-follow-link)
+      (should (looking-at-p (regexp-quote (cdr spec))))))
+  ;; 3. Indirect buffer visited-file base dir & `match-data' preservation.
+  (let* ((root (make-temp-file "djot-ra1-" t))
+         (sub (expand-file-name "sub" root))
+         (other-dir (expand-file-name "other" root))
+         (main-file (expand-file-name "main.dj" sub))
+         (peer-file (expand-file-name "peer.dj" sub))
+         base ind)
+    (unwind-protect
+        (progn
+          (make-directory sub t)
+          (make-directory other-dir t)
+          (with-temp-file peer-file (insert "# Peer\n"))
+          (with-temp-file main-file (insert "[go](peer.dj#Peer)\n"))
+          (setq base (find-file-noselect main-file))
+          (with-current-buffer base
+            (djot-mode)
+            (setq ind (clone-indirect-buffer " *djot-ra1-ind*" nil)))
+          (with-current-buffer ind
+            (setq-local default-directory (file-name-as-directory other-dir))
+            (let ((sample "tok-99"))
+              (should (string-match "\\([a-z]+\\)-\\([0-9]+\\)" sample))
+              (let ((saved (match-data)))
+                (should (not (djot--buffer-has-explicit-id-p)))
+                (should (equal (djot--decode-link "a%20b") "a b"))
+                (pcase-let ((`(,file ,path ,frag)
+                             (djot--parse-local-target "peer.dj#Peer")))
+                  (should (equal (expand-file-name file)
+                                 (expand-file-name peer-file)))
+                  (should (equal path "peer.dj"))
+                  (should (equal frag "Peer")))
+                (should (equal (match-data) saved)))
+              (goto-char (point-min))
+              (let ((defs (xref-backend-definitions
+                           'djot (xref-backend-identifier-at-point 'djot))))
+                (should (= (length defs) 1))))))
+      (when (buffer-live-p ind) (kill-buffer ind))
+      (when (buffer-live-p base) (kill-buffer base))
+      (let ((peer-buf (find-buffer-visiting peer-file)))
+        (when (buffer-live-p peer-buf) (kill-buffer peer-buf)))
+      (ignore-errors (delete-directory root t)))))
+
 ;;; djot-mode-tests.el ends here

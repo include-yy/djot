@@ -66,7 +66,7 @@ size when not displayed).  When a positive integer, scale wider images
 down to at most that many pixels without enlarging smaller ones.  When
 `original', display images at their natural size."
   :type '(choice (const :tag "Fit window width" nil)
-                 (integer :tag "Max pixels")
+                 (natnum :tag "Max pixels")
                  (const :tag "Original size" original))
   :group 'djot)
 
@@ -79,7 +79,7 @@ down to at most that many pixels without enlarging smaller ones.  When
   "Maximum body size in characters for language-specific code fontification.
 Fenced code blocks larger than this fall back to `djot-code'.
 Set to nil for no limit."
-  :type '(choice (integer :tag "Max characters")
+  :type '(choice (natnum :tag "Max characters")
                  (const :tag "Unlimited" nil))
   :group 'djot)
 
@@ -398,6 +398,16 @@ quoted values) and leading horizontal whitespace on the opener line."
             (skip-chars-forward " \t" limit))
           (point))))))
 
+(defsubst djot--quote-marker-at-p (pos)
+  "Return non-nil if POS is at a Djot `>' quote marker."
+  (and (eq (char-after pos) ?>)
+       (let ((next (char-after (1+ pos))))
+         (or (null next)
+             (djot--hspace-p next)
+             (eq next ?\n)
+             (and (eq next ?\r)
+                  (memq (char-after (+ pos 2)) '(?\n nil)))))))
+
 (defun djot--quote-prefix-info (pos)
   "Return (QDEPTH . AFTER-Q) for leading `>' markers on POS's line before POS."
   (save-excursion
@@ -409,7 +419,7 @@ quoted values) and leading horizontal whitespace on the opener line."
       (while (< p pos)
         (while (and (< p pos) (djot--hspace-p (char-after p)))
           (setq p (1+ p)))
-        (if (and (< p pos) (eq (char-after p) ?>))
+        (if (and (< p pos) (djot--quote-marker-at-p p))
             (progn
               (setq qdepth (1+ qdepth) p (1+ p))
               (when (and (< p pos) (djot--hspace-p (char-after p)))
@@ -434,7 +444,7 @@ markers are present.  When PARTIAL is non-nil, return (FINAL-POS . SKIPPED)."
       (let ((start p))
         (while (and (< p lim) (djot--hspace-p (char-after p)))
           (setq p (1+ p)))
-        (if (and (< p lim) (eq (char-after p) ?>))
+        (if (and (< p lim) (djot--quote-marker-at-p p))
             (progn
               (setq p (1+ p) n (1+ n))
               (when (and (< p lim) (djot--hspace-p (char-after p)))
@@ -462,11 +472,12 @@ do not synthesize missing markers."
       (goto-char bol)
       (let ((eol (line-end-position))
             (parts nil)
-            (rem qdepth))
-        (while (and (> rem 0) (< (point) eol))
+            (rem qdepth)
+            (done nil))
+        (while (and (not done) (> rem 0) (< (point) eol))
           (let ((p (point)))
             (skip-chars-forward " \t" eol)
-            (if (and (< (point) eol) (eq (char-after) ?>))
+            (if (and (< (point) eol) (djot--quote-marker-at-p (point)))
                 (progn
                   (forward-char 1)
                   (push (buffer-substring-no-properties p (point)) parts)
@@ -479,7 +490,7 @@ do not synthesize missing markers."
                     (forward-char 1))
                    ((not blank-p)
                     (push " " parts))))
-              (setq rem 0))))
+              (setq done t))))
         (unless blank-p
           (while (> rem 0)
             (push "> " parts)
@@ -504,9 +515,17 @@ including those inside lists.  A > in a footnote name is literal."
     (while (< i len)
       (if-let* ((_ (eq (aref raw i) ?\[))
                 (note (djot--footnote-def-match raw i)))
-          (setq i (cdr note))
-        (when (memq (aref raw i) '(?\t ?>))
-          (aset prefix i (aref raw i)))
+          (let ((stop (cdr note)))
+            (while (< i stop)
+              (when (eq (aref raw i) ?\t)
+                (aset prefix i ?\t))
+              (setq i (1+ i))))
+        (let ((ch (aref raw i)))
+          (when (or (eq ch ?\t)
+                    (and (eq ch ?>)
+                         (or (= (1+ i) len)
+                             (djot--hspace-p (aref raw (1+ i))))))
+            (aset prefix i ch)))
         (setq i (1+ i))))
     prefix))
 
@@ -557,8 +576,10 @@ trailing newline if BODY-END follows one, and return TEXT."
 
 (defun djot--decode-link (text)
   "Decode percent escapes in local path or fragment TEXT as UTF-8."
-  (decode-coding-string (url-unhex-string (encode-coding-string text 'utf-8))
-                        'utf-8))
+  (save-match-data
+    (decode-coding-string
+     (url-unhex-string (encode-coding-string text 'utf-8))
+     'utf-8)))
 
 (defun djot--edit-parser (beg end &optional observer)
   "Build a parser for BEG..END with optional `djot--observer' OBSERVER."
@@ -631,15 +652,21 @@ Each parser table has its own map from normalized names to positions."
        tight-stack))
     (_ tight-stack)))
 
+(defconst djot--explicit-id-hint-re
+  (concat "{\\(?:[^}%\"]\\|%[^%}]*%"
+          "\\|\"\\(?:[^\"\\]\\|\\\\\\(?:.\\|\n\\)\\)*\"\\)*#"
+          "\\|#fn\\(?:ref\\)?[0-9]+")
+  "Regexp matching buffers that may carry `{...#id}' or `#fn' anchors.")
+
 (defun djot--buffer-has-explicit-id-p ()
   "Return non-nil if widened buffer may carry `{...#id}' or `#fn' anchors."
   (save-excursion
-    (save-restriction
-      (widen)
-      (goto-char (point-min))
-      (let ((case-fold-search nil))
-        (not (null (re-search-forward
-                    "{[^}]*#\\|#fn\\(?:ref\\)?[0-9]+" nil t)))))))
+    (save-match-data
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (let ((case-fold-search nil))
+          (not (null (re-search-forward djot--explicit-id-hint-re nil t))))))))
 
 (defun djot--wrap-anchor-observers
     (anchors on-block on-inline on-event unused-notes)
@@ -651,7 +678,7 @@ Record published non-heading explicit `{#id}' positions into the
         (fnref-pos (make-hash-table :test #'equal))
         table-beg table-end
         blk-head blk-tail inl-head inl-tail
-        last-text (last-end -1) last-type frames tight-stack)
+        last-text (last-end -1) frames tight-stack)
     (cl-labels
         ((q-push (kind pos block-p)
            (let ((cell (list (cons kind pos))))
@@ -687,10 +714,9 @@ Record published non-heading explicit `{#id}' positions into the
        (lambda (type text smap beg end from to)
          (when publishing
            (unless (eq text last-text)
-             (setq last-text text last-end -1 last-type nil frames nil))
+             (setq last-text text last-end -1 frames nil))
            (while (and frames (>= beg (cadar frames)))
-             (setq last-end (cddr (pop frames))
-                   last-type 'frame-end))
+             (setq last-end (cddr (pop frames))))
            (let ((min-pos (if frames (caar frames) 0)))
              (cond
               ((memq type '(strong emphasis mark insert delete superscript
@@ -706,13 +732,10 @@ Record published non-heading explicit `{#id}' positions into the
                                   (eq (aref text beg) ?<))))
                    (progn
                      (push (cons from (cons to end)) frames)
-                     (setq last-end -1 last-type nil))
-                 (setq last-end end last-type type)))
+                     (setq last-end -1))
+                 (setq last-end end)))
               ((eq type 'attributes)
-               (let ((floor (if (and (>= last-end min-pos)
-                                     (not (eq last-type 'escape)))
-                                last-end
-                              min-pos)))
+               (let ((floor (max last-end min-pos)))
                  (when (> beg floor)
                    (let ((w beg))
                      (while (and (> w floor)
@@ -723,11 +746,11 @@ Record published non-heading explicit `{#id}' positions into the
                        (q-push 'span
                                (and smap (1+ (djot--slice-map-pos smap w)))
                                nil)))))
-               (setq last-end end last-type 'attributes))
+               (setq last-end end))
               ((eq type 'escape)
-               (setq last-end end last-type 'escape))
+               (setq last-end beg))
               ((not (memq type '(table-cell term)))
-               (setq last-end end last-type type)))))
+               (setq last-end end)))))
          (when on-inline
            (funcall on-inline type text smap beg end from to)))
        (lambda (ev ctx)
@@ -853,45 +876,48 @@ primary observer)."
           ctx)))))
 
 (defun djot--parse-local-target
-    (target &optional allow-file-url strip-query fallback-dir)
+    (target &optional allow-file-url strip-query)
   "Resolve local TARGET into `(FILE PATH FRAGMENT)' or nil.
 Return nil for non-local URI schemes or empty paths.  When ALLOW-FILE-URL
 is non-nil, accept `file://' URLs.  When STRIP-QUERY is non-nil, strip a
-`?query' suffix before decoding.  When FALLBACK-DIR is non-nil, resolve
-relative paths against the buffer's directory or `default-directory'."
+`?query' suffix before decoding.  Resolve relative paths against the
+visited file's directory (including indirect buffers) or `default-directory'."
   (when (and (stringp target) (not (string-empty-p target)))
-    (let* ((case-fold-search t)
-           (trimmed (if allow-file-url (string-trim target) target))
-           (raw
-            (cond
-             ((and allow-file-url (string-prefix-p "file://" trimmed t))
-              (let ((rest (substring trimmed 7)))
-                (when (string-prefix-p "localhost/" rest t)
-                  (setq rest (substring rest 9)))
-                ;; A remote authority is not a relative file name.
-                (cond
-                 ((string-match-p "\\`/[a-z]:/" rest) (substring rest 1))
-                 ((or (string-prefix-p "/" rest)
-                      (string-match-p "\\`[a-z]:[/\\\\]" rest))
-                  rest))))
-             ((file-name-absolute-p trimmed) trimmed)
-             ((string-match-p "\\`[a-z][a-z0-9+.-]*:" trimmed) nil)
-             (t trimmed))))
-      (when (and raw (not (string-empty-p raw)))
-        (let* ((hcut (string-search "#" raw))
-               (qcut (and strip-query (string-search "?" raw)))
-               (cut (if (and hcut qcut) (min hcut qcut) (or hcut qcut)))
-               (path (djot--decode-link (substring raw 0 cut)))
-               (fragment (and hcut
-                              (djot--decode-link (substring raw (1+ hcut)))))
-               (base (when fallback-dir
-                       (or (and buffer-file-name
-                                (file-name-directory buffer-file-name))
-                           default-directory)))
-               (file (and (not (string-empty-p path))
-                          (expand-file-name path base))))
-          (when file
-            (list file path fragment)))))))
+    (save-match-data
+      (let* ((case-fold-search t)
+             (trimmed (if allow-file-url (string-trim target) target))
+             (raw
+              (cond
+               ((and allow-file-url (string-prefix-p "file://" trimmed t))
+                (let ((rest (substring trimmed 7)))
+                  (when (string-prefix-p "localhost/" rest t)
+                    (setq rest (substring rest 9)))
+                  ;; A remote authority is not a relative file name.
+                  (cond
+                   ((string-match-p "\\`/[a-z]:[/\\\\]" rest)
+                    (substring rest 1))
+                   ((or (string-prefix-p "/" rest)
+                        (string-match-p "\\`[a-z]:[/\\\\]" rest))
+                    rest))))
+               ((file-name-absolute-p trimmed) trimmed)
+               ((string-match-p "\\`[a-z][a-z0-9+.-]*:" trimmed) nil)
+               (t trimmed))))
+        (when (and raw (not (string-empty-p raw)))
+          (let* ((hcut (string-search "#" raw))
+                 (qcut (and strip-query (string-search "?" raw)))
+                 (cut (if (and hcut qcut) (min hcut qcut) (or hcut qcut)))
+                 (path (djot--decode-link (substring raw 0 cut)))
+                 (fragment (and hcut
+                                (djot--decode-link (substring raw (1+ hcut)))))
+                 (visited (or buffer-file-name
+                              (and (buffer-base-buffer)
+                                   (buffer-file-name (buffer-base-buffer)))))
+                 (base (or (and visited (file-name-directory visited))
+                           default-directory))
+                 (file (and (not (string-empty-p path))
+                            (expand-file-name path base))))
+            (when file
+              (list file path fragment))))))))
 
 ;;;; Parser-driven Font Lock
 
@@ -6802,7 +6828,7 @@ LINKS-CELL and DOC-CELL lazily cache Pass 1 links and block `:src' targets."
 Skip remote URLs, network shares, TRAMP and inaccessible files."
   ;; Expansion can normalize a double slash or inherit a UNC directory.
   (let ((share "\\`[/\\\\][/\\\\]"))
-    (when-let* ((parsed (djot--parse-local-target target t t t))
+    (when-let* ((parsed (djot--parse-local-target target t t))
                 (file (car parsed))
                 (_ (not (or (string-match-p share (cadr parsed))
                             (string-match-p share file)
