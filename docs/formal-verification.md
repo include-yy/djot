@@ -2,7 +2,7 @@
 
 基线为 `b2acc6e7fd42390426176f684f60a2f636165b32`，FV0 至 FV2 在 `codex/quality-audit-5-neon` 完成。
 FV3 至 FV6 在 `codex/quality-audit-5-carbon` 以 `270f758` 为起点继续，FV7 和 FV8 由 Neon 完成。
-[第三轮归档](roadmap3.md#形式化验证进度)记录各阶段的验收结果。当前进度和下一项见[第五轮开发清单](roadmap5.md)。
+[第三轮归档](roadmap3.md#形式化验证进度)记录各阶段的验收结果。当前进度和下一项见[第六轮开发清单](roadmap6.md)。
 [第五轮质量专项](roadmap-special-gpt-5.md)记录父分支 K6～K11 的编辑器修复与基础模块维护边界。
 
 ## 阶段进度

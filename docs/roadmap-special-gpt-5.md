@@ -5,7 +5,7 @@
 分支 `codex/quality-audit-5`，基于 `master` 与 `origin/master` 共同的
 `1a20c9f7aabd022701ff1450013d83d16aa6cd6d`。**Neon 已接受 K7 修订，第五轮专项通过独立复核。**
 本专项聚焦编辑器和增量解析的审查与修复。后续的 [E1](roadmap3.md#e1-渲染器扩展与事件消费) 已在 `991d67b` 完成。
-当前进度与下一项见[第五轮开发清单](roadmap5.md)。
+当前进度与下一项见[第六轮开发清单](roadmap6.md)。
 
 ## 为什么做这一轮
 

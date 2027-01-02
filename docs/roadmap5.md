@@ -1,11 +1,12 @@
-# djot.el 第五轮开发清单（Roadmap 5）
+# djot.el 第五轮开发清单（Roadmap 5 · 已归档）
 
-**下一项：[R1 文档、源码引用与公开说明总整理](#r1-文档源码引用与公开说明总整理)。**
-本轮从 `99733cd` 开始，目标是面向 `1.0` 发布做最后的全面整理、静态体检与全量验收，不再新增大功能模块。
+> [!NOTE]
+> 2027-01-02 以 [RA.8](#ra-主模式分区走查与专项复核)（`66678c2`）收尾归档。
+> 当前进度和下一项见[第六轮开发清单](roadmap6.md)。原计划中的 R1～R4 顺延为第六轮的 R2～R5，先在第六轮 [R0 代码拆分](roadmap6.md#r0-代码拆分)处理模块拆分，R1 暂定待定。
+
+本轮从 `99733cd` 推进至 `66678c2`，已完成 [R0 核心四模块代码最后整理](#r0-核心四模块代码最后整理)（R0.1～R0.4）、[RA 主模式分区走查与专项复核](#ra-主模式分区走查与专项复核)（RA.1～RA.8）与[附带改进](#附带改进)（离线 CI 并行化）。
 
 [第四轮](roadmap4.md)已于 2027-01-01 归档（完成 E1.5 全局渲染配置、E2 `djot-mode` 体验打磨、E3 `djot-render-html` 统一入口与 E4 4 元组公开事件规格，离线公式 `math2ml` 决定作为独立包移入候选）。
-
-本页维护当前进度。每次推进一项，验收后勾选并记录日期、验证结果和未验证范围，更新“下一项”。
 
 ## R0 核心四模块代码最后整理
 
@@ -133,49 +134,9 @@
   - **验证**：`python -B test/ci.py --full` 全部通过（58.9s，12 并发：严格编译、`checkdoc` 含动词检查、80 列、LF、双轨 ERT `.el`/`.elc` 各 616/616、10 项扩展 `djot-fv-*-check-full` 形式化检查、Font Lock 5520 步编辑回放、14503 篇语料/40366 块源码路径、4000 次编辑回放、3308 条本地文档链接 0 错误、打包安装、52 项文档单测 [跳过 3 项] 与 39 项语料 Python 单测）；`python -B test/corpus/compare_rev.py HEAD` 确认 11573 份语料（4124 S1 + 7449 对抗）事件与 HTML 100% 等价；清理 59 份 `.elc` 后独立 `.el` 下 `djot-mode-tests` 157/157 通过；`python -B test/check_docs.py` 与 `git diff --check` 零错误。
   - **未验证范围**：`Emacs 30.1`（传统 GC）、Lean 4.22.0 / 78 项 FV8 变异及远程 GitHub Actions CI 留待 `R3`。
 
-## R1 文档、源码引用与公开说明总整理
-
-- [ ] **核对并同步全仓公开文档、源码行号引用与测试计数**
-
-- 补写 R0.4 新增的用户可见行为：非标题显式 `{#id}` 与 `#fn`/`#fnref` 锚点接入 `C-c C-o`、`xref`、Eldoc、`[#` 补全与 `C-c C-l` 候选，`C-c C-l` 原地改写或剥离既有链接。
-- 通查 [README.md](../README.md)、[CHANGELOG.md](../CHANGELOG.md)、[docs/events.md](events.md)、[docs/architecture.md](architecture.md)、[docs/reading-djot.md](reading-djot.md)、[docs/formal-verification.md](formal-verification.md)、[test/README.md](../test/README.md)、[bench/README.md](../bench/README.md) 与 [docs/history/README.md](history/README.md)。
-- 核对公开函数签名、定制项、键绑定、事件形状示例与当前源码一致，刷新 [docs/reading-djot.md](reading-djot.md) 中已偏移的 `../djot.el#L...` 源码行号并人工核对对应符号。
-- 核对 `python -B spec/snapshot.py`、`python -B spec/links.py`、`python -B test/check_docs.py` 与 `python -B test/test_inventory.py` 零错误。
-
-## R2 元数据、打包与静态体检
-
-- [ ] **核对全包元信息、自动加载、静态规则与打包安装**
-
-- 统一核对四个核心模块的版权/SPDX 许可年份、包头字段（`Version`、`Package-Requires`、`Keywords`、`URL`）与 `Commentary` 一致性。
-- 逐项复核公开符号的 `;;;###autoload`、`defcustom` 类型与分组、核心 `checkdoc`（含 `checkdoc-verb-check-experimental-flag t`）零警告、全仓 80 列、严格字节编译零警告，以及 `djot-parser-create` / `djot-parse` 非字符串入参的边界错误信号一致性。
-- 核对 [test/djot-package.el](../test/djot-package.el) 源码与 tar 包安装及按需加载检查，确认符合 `package.el` / MELPA 常规要求；评估在 `test/`、`bench/` 子目录放置 `.nosearch`（同步更新清单校验）以阻止 `package-vc` 递归编译测试与基准子目录。
-
-## R3 全量验收、传统 GC 基线与形式化终检
-
-- [ ] **完成离线扩展验收、传统 GC 复测、Lean/FV8 复核与远程 CI 核对**
-
-- 运行 `python -B test/ci.py --full`（含扩展形式化校验），确保全部检查通过。
-- 在传统 GC（Emacs 30.1）上复测 `bench-scaling.el` 与 `bench-research.el`（验证 `memory-use-counts` 探针有效、计时窗口 0 GC），记录收尾基线数据。
-- 使用本地 Lean 4.22.0 复跑全部证明文件（`-DwarningAsError=true`）、向量一致性校验（`DJOT_FV8_TEST_LEAN=1`）与全量 78 项 FV8 变异复核（确认 0 Survived）。
-- 确认远程 GitHub Actions CI（Emacs 30.1 / 30.2 / 31.1）全绿。
-
-## R4 工作区清理与发布收尾
-
-- [ ] **收尾版本元数据与发布说明**
-
-- 核对工作区与分支整洁度（按约定保留 `codex/event-vector` 实验分支及关联工作区，清理不再需要的临时文件与残留配置）。
-- 敲定目标版本号（如 `1.0.0`），整理 [CHANGELOG.md](../CHANGELOG.md) 正式发布节与升级注意事项（明确记录 4 元组 `start`、3 元组 `footnote-ref`、统一 `djot-render-html` 等破坏性变更），按维护者确认执行打标与推送。
-- 发布说明同时汇总 R0 的用户可见修复：间接缓冲区导出、预览刷新保留 `*djot-html*` 局部状态、文件命令对非字符串参数与缺失输入的报错、`C-c C-l` 编辑既有链接、显式锚点跳转与补全、带前置属性块的折叠与脚注命令。另补回旧版升级提示：HTML 函数需 `(require 'djot-html)`，`djot-mode` 只为 `C-c C-v` / `C-c C-e` 声明 `autoload`。
-
 ## 附带改进
 
 - [x] **离线 CI 并行化**（2027-01-01 本地验收）：`test/ci.py` 先严格编译，再以 `--jobs`（默认 CPU 逻辑核数）并行运行其余互不依赖的检查，日志按固定顺序记录输出与各项耗时；`--jobs 1` 保留串行行为。本机 12 逻辑核下 `--full` 从串行 193s 降至 49～60s，不带 `--full` 约 53s；串行与并行均全部通过，28 项检查一致，双轨 ERT 各 587/587。当前关键路径为 ERT `.el`（约 45～55s）与 Python 单测（约 37～43s，主要是 `test_fv_mutations`）。远程 GitHub Actions 的提速效果未验证。
-
-## 候选方向（不纳入本仓库核心）
-
-- **轻量 `flymake` 诊断桥接（可选）**：复用无外部 I/O 的 `djot--lint-collect` 产出 `(BEG END MESSAGE)`，评估在主模式或独立扩展中提供可选 `flymake-diagnostic-functions` 后端（默认不自动开启 `flymake-mode`）。
-- **无上下文离线公式（`math2ml`）**：拟作为独立纯 Elisp 包开发，通过 `djot-html-options` 的 `:math-handler` 接入，不进入 `djot.el` 本仓库（原设计记录见[第四轮归档](roadmap4.md#候选方向)）。
-- **博客与批量发布**、[实时排版预览](roadmap-pesudo.md)、内置 TOC / 模板引擎 / 文内元数据等继续保持暂缓或不内置，理由见[第四轮归档](roadmap4.md#候选方向)。
 
 ## 查阅记录
 

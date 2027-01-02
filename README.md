@@ -7,7 +7,7 @@
 - **快速入口**：[安装](#安装) · [快速上手](#快速上手) · [公开接口](#公开接口) · [使用 djot-mode](#使用-djot-mode-编辑文档) · [公开事件规格](docs/events.md)
 - **规范与兼容**：[规范快照](spec/README.md) · [补漏规范](spec/clarifications.md) · [章节与测试对应表](spec/conformance.md)
 - **架构与历史**：[djot.el 源码阅读指南](docs/reading-djot.md) · [维护者架构指南](docs/architecture.md) · [演进历史与性能研究](docs/history/README.md)
-- **变更与测试**：[更新日志](CHANGELOG.md) · [开发清单](docs/roadmap5.md) · [测试总览](test/README.md)
+- **变更与测试**：[更新日志](CHANGELOG.md) · [开发清单](docs/roadmap6.md) · [测试总览](test/README.md)
 
 ## 特性概览
 
@@ -549,7 +549,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 
 ## 后续计划
 
-当前进度见[开发清单](docs/roadmap5.md)，历轮归档与质量专项见[历史索引](docs/history/README.md)。
+当前进度见[开发清单](docs/roadmap6.md)，历轮归档与质量专项见[历史索引](docs/history/README.md)。
 [实时排版预览](docs/roadmap-pesudo.md)已暂缓，现有的 `C-c C-v`、`C-c C-e` 与本地图片内联预览照常可用。
 
 ## 许可

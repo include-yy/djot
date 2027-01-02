@@ -58,4 +58,4 @@
 - [公开接口](README.md#公开接口)会原样透传原始 HTML；嵌入不可信内容前请自行做安全清洗。
 - 在容器内部交接 Pull 游标可能产出未配对的闭合标签或独立段落中的脚注回链。
 - Pull 游标初始化仍需扫描全文；极端深层容器与多链全命中嵌套引用仍存在[超线性边界](docs/complexity.md)。
-- [实时排版预览](docs/roadmap-pesudo.md)已暂缓。`C-c C-v` 按需显示 HTML 片段源码，本地图片内联预览不受影响。后续工作见[第五轮开发清单](docs/roadmap5.md)。
+- [实时排版预览](docs/roadmap-pesudo.md)已暂缓。`C-c C-v` 按需显示 HTML 片段源码，本地图片内联预览不受影响。后续工作见[第六轮开发清单](docs/roadmap6.md)。

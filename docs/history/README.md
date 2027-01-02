@@ -13,8 +13,9 @@
 `git log --reverse --first-parent --oneline ee35472..HEAD` 补查。
 从[第二轮开发清单](../roadmap2.md)查 B6、HTML 模块拆分、主模式和整页导出，
 从[第三轮开发清单](../roadmap3.md)查规范补漏、主模式、形式化验证和 E1 验收，
-从[第四轮开发清单](../roadmap4.md)查 E1.5～E4 的渲染配置、主模式打磨与公开事件统一。
-当前进度与下一项见[第五轮开发清单](../roadmap5.md)。
+从[第四轮开发清单](../roadmap4.md)查 E1.5～E4 的渲染配置、主模式打磨与公开事件统一，
+从[第五轮开发清单](../roadmap5.md)查核心四模块整理（R0）、`djot-mode` 全区走查加固（RA.1～RA.8）与离线 CI 并行化。
+当前进度与下一项见[第六轮开发清单](../roadmap6.md)。
 现行实现与限制见[维护者架构指南](../architecture.md)和[复杂度说明](../complexity.md)。
 
 ## 目录结构
