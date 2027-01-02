@@ -35,7 +35,7 @@
 | `djot.el` | 两遍解析、行内显式栈、观察者、事件顺序和 Pull 中途交接 | 以 `6a43210` 为复核基线，FV2 的 `d01fa4a` 修复了[方括号退栈](formal-verification.md#为什么退栈要先检查头槽)。渲染回调放在消费端。已知的深层容器和多字节目标开销见[复杂度说明](complexity.md) |
 | `djot-incremental.el` | 两套位置索引、延迟偏移、局部提交与回退、只读快照 | 顶层块与事件分片没有一一对应关系，不能向消费者暴露可变索引或取走 Font Lock 的重绘范围 |
 | `djot-html.el` | 默认片段、整页导出及两种事件来源的既有行为 | 扩展回调放在渲染端。解析器保持独立，回调不得污染事件或写错缓冲区 |
-| `djot-mode.el` | 既有编辑命令、键位、缓存与清理约定 | 保留按需查看 HTML 及本地图片内联显示。按缓冲区管理状态和清理资源，不为[暂缓的排版预览](roadmap-pesudo.md)引入后台任务 |
+| `djot-mode.el` | 既有编辑命令、键位、缓存与清理约定（含 5 个内部子模块 `djot-mode-{base,outline,nav,edit,blocks}.el`） | 保留按需查看 HTML 及本地图片内联显示。按缓冲区管理状态和清理资源，不为[暂缓的排版预览](roadmap-pesudo.md)引入后台任务 |
 
 ## 一份输入的三条读取路径
 
@@ -63,7 +63,7 @@ Pass 1 结束后引用表不再变化，Pass 2 只按消费方式展开正文。
 - `djot-parser-next`（或直接 `(funcall parser)`）每次返回一个事件或 EOF 的 `nil`。
   空队列由 `djot--parser-refill` 补充。正文阶段跳过不发事件的定义与孤立题注，
   读到首个产生事件的顶层块为止。脚注阶段按项补充。
-- [djot-render-html](../djot-html.el#L986) 统一接受 Djot 字符串、事件列表或
+- [djot-render-html](../djot-html.el#L1011) 统一接受 Djot 字符串、事件列表或
   Pull 游标（字符串路径为其创建新解析器），与 `djot-export-html` 共用
   `djot--render-html-string`。
   各 HTML 入口均可复用 `djot-html-options` 或传入单次[渲染回调](../README.md#自定义-html-输出)。
@@ -168,7 +168,7 @@ Pass 1 关闭容器时回写开头 IR 的 `end` 与 `end-idx`。列表紧密度�
   这样跨行代码中的空格、制表符和定界符位置都能保留。
 - **多行块属性**　`djot--attr-src` 在原串上维护行末与下一行的绝对偏移。续行从容器前缀后的
   `col` 开始，显式连接的引号值可保留前导空白。失败时不推进主游标。
-  第一次需要续行时，[`djot--attr-context`](../djot.el#L1330) 把实际匹配的容器转成两项信息。
+  第一次需要续行时，[`djot--attr-context`](../djot.el#L1333) 把实际匹配的容器转成两项信息。
   物理前缀依次记录引用标记和缩进，连续的列表项与脚注缩进可以相加。`list` 与 `div` 自身不消费字符。
   另一项是最近的引用或脚注定义以内，所有 `div` 中最小的围栏宽度。列表项不会遮住外层 `div`。
   试读只需知道围栏能否关闭任一容器。主扫描仍用 `djot--cstack-matching-div` 选出具体帧。
@@ -181,13 +181,13 @@ Pass 1 关闭容器时回写开头 IR 的 `end` 与 `end-idx`。列表紧密度�
   会把硬换行的反斜杠和新空格误读成不换行空格，导致两侧文字粘连。
   `djot--label-piece` 对两种换行都返回 LF，`djot--slugify` 和 `djot--normalize-ref`
   分别把它折叠为 ID 分隔符和引用名空格，见 [HEADING-01](../spec/clarifications.md#heading-01-标题换行在自动-id-和纯文本引用名中按空格处理)。
-  [Pass 1](../djot.el#L2550) 先去除原文中的脚注标签，再由 `djot--normalize-ref` 折叠换行。
+  [Pass 1](../djot.el#L2551) 先去除原文中的脚注标签，再由 `djot--normalize-ref` 折叠换行。
   含标记的标题另有纯文本引用名，在所有标题的原文登记之后补入，两次都由 `djot--register-heading-link` 只填空缺。
   因此 `[H][]` 在 `# *H*` 前后都指向 `#H`，见 [HEADING-05](../spec/clarifications.md#heading-05-标题的隐式引用不分前后)。
 - **表格与题注**　Pass 1 在行首找到竖线后，用 `djot--table-row-p` 检查末尾竖线。
-  [末端检查](../djot.el#L923)搜索反斜杠、反引号与 LF，避免从文档原串的一行搜入后续行。
+  [末端检查](../djot.el#L926)搜索反斜杠、反引号与 LF，避免从文档原串的一行搜入后续行。
   Pass 2 的 `djot--table-row` 先识别对齐分隔行，数据行交给
-  [djot--split-table-cells](../djot.el#L1002) 在拆格的同一遍扫描中确认末尾竖线可见。
+  [djot--split-table-cells](../djot.el#L1005) 在拆格的同一遍扫描中确认末尾竖线可见。
   末尾竖线被转义或落在未闭合的代码跨度内时返回 `nil`。普通路径与 `with-maps` 路径
   都用 `djot--trim-content-end` 按反斜杠奇偶性保留尾部转义空格。转义竖线自身非空白，
   只需在原行上裁掉首段开头和末段结尾的空白，再拼接文字并按需建立映射。单遍指数据行拆格，仍须区分
@@ -211,9 +211,9 @@ Pass 1 关闭容器时回写开头 IR 的 `end` 与 `end-idx`。列表紧密度�
 
 - `djot--pass1-close-frame` 关闭脚注时将正文 IR 向量写入所属作用域的 `direct` 表，
   同表内后写覆盖前写。父级 IR 只保留 `footnote-def` 定位节点。
-- 首次开启子定义时，[djot--pass1-register-note-table](../djot.el#L1991) 为所属脚注创建
+- 首次开启子定义时，[djot--pass1-register-note-table](../djot.el#L1996) 为所属脚注创建
   `direct` 表，压入文档作用域的 `nested` 列表。每张表只有所属作用域负责写入。
-  所有容器关闭后，[djot--pass1-merge-notes](../djot.el#L1811) 恢复作用域开启顺序，
+  所有容器关闭后，[djot--pass1-merge-notes](../djot.el#L1816) 恢复作用域开启顺序，
   每张表只遍历一次，只补顶层缺失的键。未包含子定义的脚注无需登记表。
   因此同名嵌套定义以先开始的作用域为准，父作用域先于后代，顶层直接定义始终优先。
 - 脚注内部的 `link-def`（含未引用与嵌套脚注）按文档顺序直接写入根作用域 `links` 表并触发 `on-def`
@@ -306,12 +306,12 @@ Pass 1 关闭容器时回写开头 IR 的 `end` 与 `end-idx`。列表紧密度�
   为开头预留的那个节点。补写时只替换这个节点的 `car`，不改变其他事件。
   纯文字标签可立即解析。对延迟解析的标签，若引用表为空且无需给图片保留引用名，
   跳过文字拼接。浅层用 `djot--label-content` 直接读取，只有一层待解析祖先时，外层至多再读一次。
-- [djot--finish-reference](../djot.el#L3490) 在需要取名且已有至少两层待解析祖先时，
+- [djot--finish-reference](../djot.el#L3500) 在需要取名且已有至少两层待解析祖先时，
   把开闭事件单元记入 `djot--label-span`，后续待解析标签也加入同一组，按闭合次序逆序收集。
   开头暂存种类和属性，允许继续附加属性。最外层关闭时，`djot--label-text` 沿逆序
   事件链走一次，记录相对规范化文字末尾的距离。空白只在两段非空文字之间写入一个空格，
   子标签边界的分隔空格由父标签使用。原始事件文字不变，图片 alt 继续从原事件读取。
-- [djot--resolve-labels](../djot.el#L3452) 复用与上一次相同的非空区间查找结果。
+- [djot--resolve-labels](../djot.el#L3462) 复用与上一次相同的非空区间查找结果。
   引用表非空且累计取键长度超过规范化文字长度与键数之和时，才建立本组的键长索引。
   覆盖整串的键直接复用规范化文字。每个引用单独合并属性，查找结果不跨组保留。
   相同长度的候选仍需精确匹配，
@@ -431,16 +431,16 @@ flowchart LR
 ```
 
 主模式内部按无环分层进一步拆分为 6 个文件，详细拓扑见[模块分层与依赖图](#模块分层与依赖图)。
-直接从源码加载时，`(require 'djot)` 只加载解析器。[增量缓存](../djot-incremental.el#L19)
+直接从源码加载时，`(require 'djot)` 只加载解析器。[增量缓存](../djot-incremental.el#L22)
 和 [HTML 渲染器](../djot-html.el#L23)各自加载解析器。[主模式](../djot-mode.el#L26)加载增量缓存与内部子模块，
 核心解析器直接提供[标题 ID 提取](../djot.el#L2532)与[引用名规范化](../djot.el#L237)。
 HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条线都要留意这些结构的变更。
 
 - **编辑命令调用 HTML**　进入主模式时[启用增量缓存](../djot-mode.el#L2398)。
   [两个自动加载声明](../djot-mode.el#L2404-L2407)让 `C-c C-v` 和 `C-c C-e` 首次调用时再加载渲染器。
-- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1198-L1209)与[缓冲区导出](../djot-html.el#L1368-L1371)
-  仅在[启用缓存且未缩窄](../djot-html.el#L1118-L1120)时读取
-  [`djot-buffer-events`](../djot-incremental.el#L2164) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
+- **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1212-L1223)与[缓冲区导出](../djot-html.el#L1395-L1398)
+  仅在[启用缓存且未缩窄](../djot-html.el#L1142-L1144)时读取
+  [`djot-buffer-events`](../djot-incremental.el#L2359) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
   选区独立解析，字符串与文件入口无需编辑模块。渲染器不读取增量索引，也不消费 Font Lock 重绘范围。
 
 安装包由 `package.el` 根据各模块的 `;;;###autoload` 生成入口与文件关联。
@@ -470,7 +470,7 @@ HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条�
 撤回实验时直接使用主模式的匹配函数。个人配置里的私有调用失效时，单点操作可退回公开路径，
 章节跳转可交给 Imenu。公开路径不提供全文枚举或跨编辑跟踪。
 
-[章节读取](../djot-incremental.el#L2288)由 `djot--headings` 返回按源码顺序排列的
+[章节读取](../djot-incremental.el#L2503)由 `djot--headings` 返回按源码顺序排列的
 `(级别 绝对位置 标题源码)`（传 `t` 时附排他块末位置）。这与 `djot--emit-heading-ir` 只为顶层标题开启章节的规则一致。
 引用、列表、div、脚注内部的标题可以通过源码路径访问，不参与文档章节分组。
 启用增量缓存且未缩窄时，首次刷新后由 `djot--edit-headings` 扫描顶层块、只对标题还原延迟偏移并缓存于
@@ -497,7 +497,7 @@ HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条�
 链接的结尾含目标和附属属性。顶层块的完整范围由原有索引提供，保留附属属性行和末尾换行，
 其标记边界单独保存。返回时才加上当前块起点，并为调用者新建列表和标记区间。
 
-1. 一般路径由 `djot--source-index` 调用 [djot--source-collect](../djot-incremental.el#L1219)。
+1. 一般路径由 `djot--source-index` 调用 [djot--source-collect](../djot-incremental.el#L1272)。
    它用 `djot--make-observer` 创建观察者（`on-block` 与 `on-inline`），再由
    `djot--source-emit` 对当前块切片调用 `djot--make-parser` 与 `djot--emit-ir-range`。
    块级范围直接来自 Pass 1 块 IR 的原生字符偏移；行内逻辑偏移通过 `djot--slice-map-create`、
@@ -631,7 +631,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 对后接空行或文件尾的单行顶层标题，`djot--edit-range` 可以登记 `heading` 可编辑范围，
 从标题行首开始，不含前置属性。
-[djot--edit-heading-match-line](../djot-incremental.el#L1119) 检查缩进、级数与单行边界。
+[djot--edit-heading-match-line](../djot-incremental.el#L1153) 检查缩进、级数与单行边界。
 只有紧邻 LF 的 CR 属于行尾，文件末尾单独的 CR 留在标题文本中。
 `djot--edit-reparse-heading` 保留原有 `(end section)` 前缀，仍需核对脚注首次引用顺序。
 `djot--edit-provisional-damage`
@@ -639,9 +639,9 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 
 - **自动 ID**　显式 ID 无需随标题改名。自动 ID 必须来自未加后缀的非空词干，改名时还要确认
   新 ID 可用，旧 ID 没有重名依赖。`a-1` 自身计数为 1 时，生成第二个 `a` 仍可能跳过它。
-  [检查词干计数](../djot-incremental.el#L1465)时，若旧 ID 形如 `a-N` 且 `a` 的计数已推进，
+  [检查词干计数](../djot-incremental.el#L1517)时，若旧 ID 形如 `a-N` 且 `a` 的计数已推进，
   就回退重建。`s-N` 还要看空词干计数。只在整批验证成功后替换 `used-ids` 和事件。
-- **隐式别名**　单段和跨段变更都先由 [djot--edit-track-refs](../djot-incremental.el#L1013)
+- **隐式别名**　单段和跨段变更都先由 [djot--edit-track-refs](../djot-incremental.el#L1043)
   搜索改动文本及左右各一个字符。删去两段间的空行也能拼出 `][`。
   `refs` 从 `nil` 变为 `t` 后，改标题会触发重建。若标题先局部更新，发布时将 `nil` 标为
   `stale-links`，表示旧别名表暂不影响现有事件。此时出现 `][`，单段重读和跨段重分都不能
@@ -728,7 +728,7 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 脚注首次引用顺序须与原事件组一致。
 
 当编辑后的第一次查询直接索取这张表的源码路径，且更新范围从块首开始时，
-[djot--edit-refresh-ranges](../djot-incremental.el#L1934) 把路径请求传给局部读表函数，
+[djot--edit-refresh-ranges](../djot-incremental.el#L2005) 把路径请求传给局部读表函数，
 在私有解析上下文挂载源码观察者。一次展开同时得到事件和源码行，题注排序、坐标转换与
 父序号仍由 `djot--source-collect` 统一处理。重读期间直接返回 `(events . data)` 而不修改缓存，
 整批通过后才把结果存入 `paths`。中断或任何范围失败都不会发布这份路径。
@@ -771,16 +771,16 @@ B 的起止位置和 `shift` 都加 2，C 保持原值。查 C 时向右经过 B
 flowchart BT
     P["djot.el (4735L)"] --> H["djot-html.el (1427L)"]
     P --> INC["djot-incremental.el (2526L)"]
-    INC --> BASE["L0: djot-mode-base.el (1160L)"]
-    BASE --> OUT["L1: djot-mode-outline.el (1361L)"]
-    BASE --> NAV["L2: djot-mode-nav.el (1974L)"]
+    INC --> BASE["L0: djot-mode-base.el (1209L)"]
+    BASE --> OUT["L1: djot-mode-outline.el (1473L)"]
+    BASE --> NAV["L2: djot-mode-nav.el (1993L)"]
     OUT --> NAV
-    BASE --> BLK["L2: djot-mode-blocks.el (2727L)"]
+    BASE --> BLK["L2: djot-mode-blocks.el (2757L)"]
     OUT --> BLK
-    BASE --> EDIT["L3: djot-mode-edit.el (2018L)"]
+    BASE --> EDIT["L3: djot-mode-edit.el (1988L)"]
     OUT --> EDIT
     NAV --> EDIT
-    BASE --> MODE["L4: djot-mode.el (2520L)"]
+    BASE --> MODE["L4: djot-mode.el (2413L)"]
     OUT --> MODE
     NAV --> MODE
     BLK --> MODE
@@ -797,6 +797,27 @@ flowchart BT
 | L2 | [djot-mode-blocks.el](../djot-mode-blocks.el) | 结构感知折行、列表编辑、智能续行缩进、管道表格与 `djot-src-edit-mode`（[块编辑测试](../test/djot-mode-blocks-tests.el)） |
 | L3 | [djot-mode-edit.el](../djot-mode-edit.el) | 行内标记切换、链接改写/插入、脚注命令与结构块模板（[行内与模板测试](../test/djot-mode-edit-tests.el)） |
 | L4 | [djot-mode.el](../djot-mode.el) | 键位图、Font Lock / 标记隐藏、内联图片预览、上下文分派与生命周期清理（[主模式核心测试](../test/djot-mode-tests.el)、[Font Lock 测试](../test/djot-mode-font-lock-tests.el)） |
+
+#### 模块契约与跨模块硬不变量
+
+- **局部状态与生命周期三元组**（修改局部状态或克隆清理时同步核对）：
+
+| 模块 | 允许依赖 | 缓冲局部状态与资源 | 生命周期入口 |
+|---|---|---|---|
+| `base`（L0） | `djot-incremental` | 0 个 `defvar-local`、0 个钩子/overlay/timer/marker（仅全局 `djot-code-block-mode-alist`） | 无（纯无状态原语） |
+| `outline`（L1） | L0 | `djot--outline-index`、`djot--fold-global-state`、`djot--fold-target-memo`；局部钩子 `imenu-after-jump-hook`、`which-func-functions`；`djot-fold` overlay | `djot--outline-{setup,detach-clone,cleanup}` |
+| `nav`（L2） | L0、L1 | `djot--defs-cache`、`djot--lint-report`、`djot--lint-source`、`djot--lint-tick`；局部钩子 `eldoc-documentation-functions`、`completion-at-point-functions`、`xref-backend-functions`、`xref-after-jump-hook` | `djot--nav-{setup,detach-clone,cleanup}` |
+| `blocks`（L2） | L0、L1 | `djot--table-context-memo`、`djot--src-edit-sessions`、`djot--src-edit-session`；专编与克隆钩子（`kill-buffer-hook`、`clone-*-hook`）；`make-overlay` 与编辑区 marker | `djot--blocks-{setup,detach-clone,cleanup}` |
+| `edit`（L3） | L0～L2（仅公开或本层内部跳转） | 0 个 `defvar-local`、0 个钩子/overlay/timer/marker | 无 |
+| `mode`（L4） | L0～L3 | `djot--code-fontify-cache`、`djot--mode-owner`、5 个标记隐藏状态、3 个 Font Lock 同步状态、5 个内联图片状态；Font Lock / 图片 / 克隆 / 清理钩子；`djot-image` overlay、空闲定时器与复用 marker | 总控 `djot--detach-cloned-locals`、`djot--mode-cleanup` |
+
+- **跨模块硬不变量**：
+  1. **单参 `defvar` 跨 `.elc` 边界**：`djot-mode-blocks.el` 与 `djot-mode.el` 各自保留单参 `(defvar treesit-auto-install-grammar)`，不得挪入 `base`（单参 `defvar` 不写入 `.elc` 符号表，跨文件会在 Emacs 30.1/30.2 下退化为词法绑定导致编译与弹窗抑制失效）。
+  2. **`djot--table-parse-line` 缩窄安全**：`djot--table-parse-line` 的 CRLF 检查在 `(save-restriction (widen) ...)` 内进行，不得替换为不加宽的 `djot--logical-eol`（`djot--table-goto-cell` 会在缩窄表格中调用）。
+  3. **`djot--block-body-beg` 缩窄契约**：保留 `djot--block-body-beg` 在缩窄代码块内尊重当前限制的语义，由需要先取全文语法边界的折叠路径（`djot--fold-block-target`、`djot--fold-global-blocks`）在外侧包裹 `save-restriction` + `widen`。
+  4. **未脱离克隆会话保留**：`djot--blocks-detach-clone` 与 `djot--blocks-cleanup` 必须按 `(eq (djot--src-session-source s) (current-buffer))` 区分归属并保留仍指向当前缓冲区的会话及 `kept-ovs`（兼容 Emacs 30.1 `make-indirect-buffer` 延迟脱离）。
+  5. **`djot--mode-cleanup` 析构顺序**：必须保持 `owned` 快照 → `(djot--image-apply-state nil)` → 共享局部状态清空/交接 → `(djot--markup-apply-state nil)` → 调用各子模块 cleanup → 最后 `(djot-incremental-mode -1)`（标记清理期间仍依赖 `djot-source-path-at-point`）。
+  6. **引用前缀部分跳过与克隆交接判定**：L0 `djot--skip-string-quote-prefix` 遇到首个缺失 `>` 即返回当前位置而非 `nil`（保留懒惰续行语义）；`djot--detach-cloned-locals` 必须在清理外部复用 marker **之前**用 `(and (markerp m) (marker-position m))` 计算 `had-pending`。
 
 `djot-mark-block` 和 `djot-narrow-to-block` 调用 `djot-block-at-point`，共用顶层块的半开区间。
 光标在无末尾换行的文末时，命令向前取一个字符查询，底层接口在 `point-max` 仍返回 `nil`。
@@ -942,7 +963,7 @@ flowchart BT
 也不消费编辑缓存的失效范围。
 
 1. [收集引用](../djot-mode-nav.el#L1830)时，先将带 `on-ref` 的观察者传给 `djot--edit-parser`，
-   在行内展开时由[观察宏](../djot.el#L111)分派。
+   在行内展开时由[观察宏](../djot.el#L114)分派。
    它把逻辑文本中的半开范围换成原文的绝对位置，同时临时保存事件所在的列表单元。
    对 `[a *word*][]` 这样的隐式引用，开始事件等到标签闭合才填入，因此不能在看到左括号时判定缺失。
    普通解析不创建检查记录，公开事件格式不变。
@@ -1340,8 +1361,8 @@ flowchart TD
 
 ### 单遍开放容器栈逐行算法
 
-[djot--block-parse](../djot.el#L2573) 在只剩文档根帧时直接处理空行、无缩进新块、
-无缩进段落续行和部分代码行。其余输入进入 [djot--pass1-process-line](../djot.el#L2400)，
+[djot--block-parse](../djot.el#L2574) 在只剩文档根帧时直接处理空行、无缩进新块、
+无缩进段落续行和部分代码行。其余输入进入 [djot--pass1-process-line](../djot.el#L2401)，
 从 `col = line-beg` 开始沿 `djot--bstate-cstack` 匹配。
 活动叶子在续行时只更新自己的末端，关闭时才把最终位置交给当前容器。
 `djot--pass1-unwind-to` 先关闭叶子，再从内到外弹出容器，保留文档根帧。
@@ -1404,7 +1425,7 @@ flowchart TD
 - Pass 1 顺序扫描多字节原文时，尽量只复制叶子文本，避免立即按字符扫描子串。
   表格拆格留在 Pass 2，标题去脚注推迟到 `djot--resolve-pass1-headings`。
   纯 ASCII 输入可在 Pass 2 按需读取连续切片。
-- 对链接定义名、脚注定义名及行内脚注名，[djot--normalize-ref](../djot.el#L234) 在原串上先裁尾再裁首。
+- 对链接定义名、脚注定义名及行内脚注名，[djot--normalize-ref](../djot.el#L237) 在原串上先裁尾再裁首。
   裁后不足 12 个字符的区间直接扫描。达到 12 个字符时先取候选键，按键本身的字节数和字符数分流。
   两者相等时用 `djot--ref-fold-p` 快筛，即使文档其余部分含中文也适用。多字节键在原串上搜索，
   以指定终点的右方括号为界。提前遇到转义括号或没有确定的闭括号时，回到有界循环检查。
@@ -1416,9 +1437,9 @@ flowchart TD
 - URL 的冒号由 `djot--autolink-re` 的第二个捕获组标记。显式引用键与纯文字隐式标签
   在原串区间上规范化，可以复用已有的标签副本。
 - 跨行引号属性、复杂链接目标和格式化隐式引用可能已由多段文字拼成。
-  继续扫描原串前，[`djot--text-chars`](../djot.el#L191) 仅在字节数大于字符数时用 `vconcat`
+  继续扫描原串前，[`djot--text-chars`](../djot.el#L194) 仅在字节数大于字符数时用 `vconcat`
   取得临时字符向量，供折行、裁边和嵌套标签共享。取整串时可复用原文字，取局部时
   `djot--chars-slice` 保持多字节表示，避免把未解码的八位字符退回单字节。
-  [`djot--join-lines`](../djot.el#L204) 对目标去掉 CR 与 LF，对引号值只合并含 LF 的水平空白段。
+  [`djot--join-lines`](../djot.el#L207) 对目标去掉 CR 与 LF，对引号值只合并含 LF 的水平空白段。
   显式续行在此前已处理，普通单行引号值无需向量。
   这些局部改动不能推出全程线性。见[实测与边界](history/quality-audit-4/hotspots.md)和[复杂度说明](complexity.md)。

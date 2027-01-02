@@ -1,6 +1,6 @@
 # djot.el 第六轮开发清单（Roadmap 6）
 
-**下一项：[R2 文档、源码引用与公开说明总整理](#r2-文档源码引用与公开说明总整理)**。
+**下一项：[R3 元数据、打包与静态体检](#r3-元数据打包与静态体检)**。
 本轮从 `66678c2`（2027-01-02）开始，目标是先完成超长主模式及测试代码的模块化拆分，再完成面向架构整理与 `1.0` 发布的文档核对、静态体检与全量验收。
 
 [第五轮](roadmap5.md)已于 2027-01-02 归档（完成 R0 核心四模块整理、RA.1～RA.8 `djot-mode.el` 全区走查加固及全文件局部状态台账核销、离线 CI 并行化）。本轮先执行 **R0 代码拆分**，随后开展 **R1 分模块架构走查与组件整理**，原第五轮的 R1～R4 顺延一个标号为本轮的 **R2～R5**。
@@ -131,13 +131,11 @@
 
 ## R2 文档、源码引用与公开说明总整理
 
-- [ ] **核对并同步全仓公开文档、源码行号引用与测试计数**
+- [x] **核对并同步全仓公开文档、源码行号引用与测试计数**（2027-01-02 完成，基于 `6152d6b`）：
 
-- 补写第五轮 R0.4 与 RA.1～RA.8 新增或调整的用户可见行为：非标题显式 `{#id}` 与 `#fn`/`#fnref` 锚点接入 `C-c C-o`、`xref`、Eldoc、`[#` 补全与 `C-c C-l` 候选，`C-c C-l` 原地改写或剥离既有链接，以及 RA.2/RA.7 留待补齐的 `djot-src-edit-mode` 键表、`djot-table-move-*`、插列方向和代码着色子模式初始化失败缓存说明。
-- 同步 R0 代码拆分后的目录约定、模块职责、源码加载说明与源码链接。
-- 通查 [README.md](../README.md)、[CHANGELOG.md](../CHANGELOG.md)、[docs/events.md](events.md)、[docs/architecture.md](architecture.md)、[docs/reading-djot.md](reading-djot.md)、[docs/formal-verification.md](formal-verification.md)、[test/README.md](../test/README.md)、[bench/README.md](../bench/README.md) 与 [docs/history/README.md](history/README.md)。
-- 核对公开函数签名、定制项、键绑定、事件形状示例与当前源码一致，刷新 [docs/reading-djot.md](reading-djot.md)、[docs/architecture.md](architecture.md) 等文档中已偏移的源码行号并人工核对对应符号。
-- 核对 `python -B spec/snapshot.py`、`python -B spec/links.py`、`python -B test/check_docs.py` 与 `python -B test/test_inventory.py` 零错误。
+  - **公开与导航文档**：更新 [README.md](../README.md) 与 [CHANGELOG.md](../CHANGELOG.md)，同步 9 模块源码布局与 6 份模式测试加载命令，补齐 `C-c C-l` 原地改写/剥离、非标题显式 `{#id}` 与 `#fn<N>`/`#fnref<N>` 锚点接入（`C-c C-o`、`xref`、Eldoc、CAPF、`C-c C-l` 与 `[#name]` 命名空间隔离）、`djot-src-edit-mode` 键表、`djot-structure-template-alist` 定制入口、表格插行/插列方向与独立移动命令、`djot--fontify-buffers` 失败缓存说明，以及当前 `697` 项 ERT / `97` 项 Python 单测计数；同步更新 [test/README.md](../test/README.md)、[bench/README.md](../bench/README.md) 与 [docs/history/README.md](history/README.md)。
+  - **轻量模块契约与技术文档 `#L` 同步**：在 [docs/architecture.md](architecture.md#模块分层与依赖图) 刷新 6 模块行数、补充全 6 层“局部状态/生命周期三元组”契约简表与 R1.5 六项跨模块硬不变量，同步刷新 [docs/architecture.md](architecture.md)（26 处非主模式锚点）、[docs/reading-djot.md](reading-djot.md)（52 处锚点，并修正 `L162` 4 元组 `(nth 3 ev)` 示例并在 Emacs 中实测全部 14 段示例）、[docs/formal-verification.md](formal-verification.md)（30 处）、[docs/complexity.md](complexity.md)（1 处）、[docs/fv-candidates.md](fv-candidates.md)（21 处）与 [docs/fv-mutations.md](fv-mutations.md)（8 处）共 283 处本地 `.el` `#L` 锚点（0 失配）。
+  - **验证**：`python -B spec/snapshot.py`、`python -B spec/links.py`、`python -B test/check_docs.py`（108 份 Markdown 共 3,378 个本地链接，0 错误）、`python -B -m unittest discover -s test -p "test_inventory.py"` 与 `python -B test/ci.py --scope docs`（2.3s，含 35 项文档单测/2 skipped 与 275 文件 LF）全部通过。
 
 ## R3 元数据、打包与静态体检
 

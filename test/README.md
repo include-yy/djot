@@ -55,9 +55,9 @@ Lean 证明和 FV8 变异目录只在其所涉函数或证明改动时重跑。
 无需预置 `scratch/`、本地 `refs/archive/`、博客原文或外部 JS、Rust 实现。
 CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日志与报告默认写入新的 `scratch/ci-*` 目录。
 
-当前规模（随测试增删同步更新）：CI 发现 91 项 Python 单元测试（`test/` 顶层 52 项、`test/corpus/` 39 项），
-默认运行 88 项，另三项按需启用[真实 Lean 对照](../docs/fv-mutations.md#可复现变异工具)。
-源码和严格编译后的字节码各运行 587 项 ERT，含 51 项[形式化验证配套测试](../docs/formal-verification.md)。
+当前规模（随测试增删同步更新）：CI 发现 97 项 Python 单元测试（`test/` 顶层 58 项、`test/corpus/` 39 项），
+默认运行 94 项，另三项按需启用[真实 Lean 对照](../docs/fv-mutations.md#可复现变异工具)。
+源码和严格编译后的字节码各运行 697 项 ERT，含 52 项[形式化验证配套测试](../docs/formal-verification.md)（核心 380、主模式 238、不变量 27、形式化验证 52）。
 另核对 14,500 份冻结语料无新增回退，并检查全仓 Markdown 链接与锚点、测试资产清单、规范快照与索引、临时包安装及 LF 行尾。
 
 | 文件 | 级别 | 输入、入口及预期 |
@@ -95,7 +95,7 @@ CI 在子进程中隔离测试环境，生成的字节码留在源码旁，日�
 | [fv_mutations.py](fv_mutations.py)、[test_fv_mutations.py](test_fv_mutations.py) | 完整可复现 | FV8 可复现变异验证框架与 Python 单测/子进程集成测试。在隔离临时副本中对 FV1～FV7（源码/严格字节码）与 Lean 4 证明执行符号作用域限定变异，采集结构化 ERT 诊断、声明级 Lean 诊断与运行时触达，严格区分七类状态。常规 CI 无需 Lean；真实 Lean 集成可设 `DJOT_FV8_TEST_LEAN=1`。见[变异复核与证据清单](../docs/fv-mutations.md)。 |
 | [fv_elisp_scope.py](fv_elisp_scope.py)、[test_fv_elisp_scope.py](test_fv_elisp_scope.py) | 完整可复现 | FV8 目录所用的 Elisp 词法子集与作用域检查。拒绝跨定义、注释或文档字符串内的伪锚点。 |
 | [test_fv_lean.py](test_fv_lean.py) | 完整可复现 | FV8 的 Lean 声明边界和诊断分类对照，真实子进程检查由 `DJOT_FV8_TEST_LEAN=1` 启用。 |
-| [fv-examples.el](fv-examples.el) | 完整可复现 | 显式加载四个核心模块及此文件，调用 `djot-fv-examples-run`。单独校准标题树、HTML 属性与行内代码往返的前提，不计入 ERT 触达统计。 |
+| [fv-examples.el](fv-examples.el) | 完整可复现 | 显式加载核心三模块、`djot-mode.el` 及此文件，调用 `djot-fv-examples-run`。单独校准标题树、HTML 属性与行内代码往返的前提，不计入 ERT 触达统计。 |
 | [coverage.el](coverage.el) | 完整可复现 | `emacs -Q --batch -l test/coverage.el -f djot-cov-run` 从源码插桩，要求 ERT 无意外失败。见[覆盖口径](corpus/tri_diff.md#源码覆盖率)。 |
 | [differential.cjs](differential.cjs) | 完整可复现 | 由 `djot-spec-differential` 调用 Node.js 生成 HTML 对照，输入由脚本和边界样本构造。常规 CI 排除此项。 |
 

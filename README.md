@@ -14,14 +14,14 @@
 - **拉取式解析核心（`djot.el`）**：只用内置 `cl-lib`、`subr-x` 与 `oclosure`，支持按块按需拉取事件（`djot-parser-next`）或一次性收集只读事件列表（`djot-parse`），严格编译与 `checkdoc` 零警告。
 - **HTML5 渲染与整页导出（`djot-html.el`）**：支持片段渲染、缓冲区与选区预览、文件写出和独立 UTF-8 HTML5 页面导出。可[自定义符号、公式、代码块、原始内容和链接的输出](#自定义-html-输出)。
 - **无标记增量缓存（`djot-incremental.el`）**：不依赖 overlay/marker，基于延迟偏移索引在局部编辑时复用未变动块事件，支持块级查询与嵌套源码路径定位。
-- **编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：共享增量缓存，提供解析器驱动的高亮与围栏代码块语言着色、Imenu / Outline 导航、`C-c C-o` / `xref` 跳转、`djot-lint` 引用检查，以及列表、标题、注释与折行辅助。
+- **编辑主模式（[`djot-mode.el`](#使用-djot-mode-编辑文档)）**：由 `djot-mode.el` 及其内部子模块 `djot-mode-{base,outline,nav,edit,blocks}.el` 组成，共享增量缓存，提供解析器驱动的高亮与围栏代码块语言着色、Imenu / Outline / 原生折叠、`C-c C-o` / `xref` 跳转、Eldoc / CAPF 补全、`djot-lint` 引用检查，以及列表、表格、代码块专编、标题、注释与折行辅助。
 - **Djot 语法与自维护补漏规范**：涵盖通用属性、围栏容器、管道表格与题注、嵌套脚注、数学公式、大括号定界符与智能标点等全部语法；仓库随附固定[上游语法快照](spec/djot/doc/syntax.md)、[djot.js 用例集](spec/djot.js/test/)与 53 条[自维护补漏规范](spec/clarifications.md)（250 个可执行示例）。
 
 各入口的时间与空间复杂度见[复杂度说明](docs/complexity.md)：Pull 游标在初始化阶段会执行一次全文扫描建立块级 IR、引用定义与标题 ID；深层嵌套容器与极密真命中嵌套引用等边界仍可能产生二次开销。
 
 ## 安装
 
-四个模块（`djot.el`、`djot-html.el`、`djot-incremental.el`、`djot-mode.el`）须保持同一提交版本。当前包版本为 `0.2.0`，同一版本内的开发快照请用 Git 提交号区分。由于 `package-vc` 默认会克隆完整仓库历史与文档，且在当前根目录布局下会递归编译 `test/`、`bench/` 等子目录，此处不推荐使用 `package-vc` 安装。
+核心三模块（`djot.el`、`djot-html.el`、`djot-incremental.el`）与主模式六模块（`djot-mode.el` 及内部子模块 `djot-mode-{base,outline,nav,edit,blocks}.el`）须保持同一提交版本。当前包版本为 `0.2.0`，同一版本内的开发快照请用 Git 提交号区分。由于 `package-vc` 默认会克隆完整仓库历史与文档，且在当前根目录布局下会递归编译 `test/`、`bench/` 等子目录，此处不推荐使用 `package-vc` 安装。
 
 > 提示：若 Emacs 开启了原生编译（`native-comp`），首次安装或加载时后台原生编译 `djot.el` 可能需要较长时间，完成前会先以字节码运行。
 
@@ -40,10 +40,12 @@
 | 渲染、导出 HTML，同时获得解析接口 | `(require 'djot-html)` |
 | 编辑文档、用快捷键预览或导出 | `(require 'djot-mode)` |
 
-建议先在仓库根目录字节编译四个模块。
+建议先在仓库根目录字节编译全部九份运行时模块。
 
 ```sh
-emacs -Q --batch -L . -f batch-byte-compile djot.el djot-html.el djot-incremental.el djot-mode.el
+emacs -Q --batch -L . -f batch-byte-compile djot.el djot-html.el djot-incremental.el \
+  djot-mode-base.el djot-mode-outline.el djot-mode-nav.el \
+  djot-mode-edit.el djot-mode-blocks.el djot-mode.el
 ```
 
 不改个人配置即可在仓库根目录快速试用（输出 `<p>Hello <strong>world</strong>!</p>`）：
@@ -54,7 +56,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el --eval '(princ (djot-render
 
 ### 通过 package.el 安装
 
-仓库的[打包脚本](test/release.py)可生成只包含四个核心模块、包元数据与 MIT 许可的干净 tar 包（不含文档、测试与基准；需要 Python 3 与 Emacs）：
+仓库的[打包脚本](test/release.py)可生成只包含九份运行时模块（核心三模块与主模式六模块）、包元数据与 MIT 许可的干净 tar 包（不含文档、测试与基准；需要 Python 3 与 Emacs）：
 
 ```sh
 python3 -B test/release.py
@@ -258,7 +260,7 @@ flowchart LR
 | `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 移动章节子树、同级列表项或表格数据行。 |
 | `C-c <` / `C-c >` | `djot-promote-heading` / `djot-demote-heading` | 标题升降一级，`C-u` 连同子树。 |
 | `C-c <right>` / `C-c <left>` | `djot-indent-item` / `djot-dedent-item` | 缩进或反缩进列表项及其子项。 |
-| `C-c C-,` | `djot-insert-structure-template` | 插入或包裹结构块模板：代码块、div、引用、原始 HTML、注释、表格。 |
+| `C-c C-,` | `djot-insert-structure-template` | 按 `djot-structure-template-alist` 插入或包裹代码块、div、引用、原始 HTML、注释、表格模板。 |
 | `C-c '` | `djot-edit-code-block` | 在对应语言的独立缓冲中编辑代码块或原始块。 |
 | `C-c C-c` | `djot-ctrl-c-ctrl-c` | 上下文操作：对齐表格、脚注跳转、切换复选框或重排有序列表。 |
 
@@ -270,7 +272,7 @@ flowchart LR
 | `C-c C-s m` / `d` / `i` | `djot-toggle-mark` 等 | 包裹或切换 `{=mark=}`、`{-del-}`、`{+ins+}`。 |
 | `C-c C-s ^` / `~` / `s` | `djot-toggle-superscript` 等 | 包裹或切换 `^sup^`、`~sub~`、`[span]{}`。 |
 | `C-c C-s C` | `djot-insert-code-block` | 插入或包裹围栏代码块。 |
-| `C-c C-l` | `djot-insert-link` | 插入、修改或剥离链接，支持引用补全与剪贴板 URL。 |
+| `C-c C-l` | `djot-insert-link` | 插入、原地改写或剥离链接，支持 `#id`/`#fn<N>`/`[ref]` 补全与剪贴板 URL 默认值。 |
 | `C-c C-s f` / `C-c C-x f` | `djot-insert-footnote` / `djot-footnote-action` | 插入自动编号脚注；上下文脚注操作（跳转，`C-u` 重排编号）。 |
 
 **表格**
@@ -278,8 +280,8 @@ flowchart LR
 | 快捷键 | 命令 | 功能 |
 |---|---|---|
 | `C-c C-t a` | `djot-table-align` | 按显示宽度对齐各列与分隔行。 |
-| `C-c C-t r` / `C-c C-t R` | `djot-table-insert-row` / `djot-table-delete-row` | 插入或删除数据行（表格内也可用 `M-S-<down>` / `M-S-<up>`）。 |
-| `C-c C-t c` / `C-c C-t C` | `djot-table-insert-column` / `djot-table-delete-column` | 插入或删除列（表格内也可用 `M-S-<right>` / `M-S-<left>`）。 |
+| `C-c C-t r` / `C-c C-t R` | `djot-table-insert-row` / `djot-table-delete-row` | 在当前行下方插入新行（`C-u` 插到上方）或删除数据行（表格内也可用 `M-S-<down>` / `M-S-<up>`）。 |
+| `C-c C-t c` / `C-c C-t C` | `djot-table-insert-column` / `djot-table-delete-column` | 在当前列右侧插入新列（`C-u` 插到左侧）或删除当前列（表格内 `M-S-<right>` 插到左侧、`M-S-<left>` 删除列）。 |
 | `C-c C-t n` / `C-c C-t p` | `djot-table-next-cell` / `djot-table-previous-cell` | 跳到下一格（末格追加新行）或上一格（表格内也可用 `TAB` / `S-TAB`）。 |
 
 **显示、预览与检查**
@@ -295,7 +297,9 @@ flowchart LR
 常用内置编辑集成：
 - **注释（`M-;`）**：`comment-dwim` 原生使用 Djot 注释语法 `{% ... %}`。
 - **结构感知折行与续行缩进（`M-q` / `TAB`）**：`fill-paragraph` 感知块与容器边界，保护代码块、表格与列表/引用前缀；局部 `indent-line-function` 对齐列表续行与引用续行（含 `>` 前缀与 `RET` 后的新行），连按空行自动退出，代码块、标题与普通段落保持原样。列表项缩进步长可通过 `djot-list-indent-width`（默认 `2`）定制。
-- **独立移动命令**：除上下文分派的 `M-<up>` / `M-<down>` 外，也可直接调用 `djot-move-subtree-up`/`down` 与 `djot-move-item-up`/`down`。
+- **独立移动命令**：除上下文分派的 `M-<up>` / `M-<down>` 与 `M-<left>` / `M-<right>` 外，也可直接调用 `djot-move-subtree-up`/`down`、`djot-move-item-up`/`down`、`djot-table-move-row-up`/`down` 与 `djot-table-move-column-left`/`right`。
+- **行内链接原地改写**：无选区且光标位于既有方括号链接/图片内（或选区正好选中一个方括号链接）时，`C-c C-l` 直接更新其目标地址；输入空字符串则保留标签文字并剥离链接定界符与目标后缀。
+- **专用代码块编辑缓冲（`djot-src-edit-mode`）**：`C-c '` 在独立主模式缓冲中编辑代码块或原始块，提供 `C-c '` / `C-c C-c`（`djot-src-edit-exit`，写回并关闭编辑缓冲）、`C-x C-s`（`djot-src-edit-save`，原地写回并保留编辑缓冲）与 `C-c C-k`（`djot-src-edit-abort`，放弃未保存修改并关闭）。
 - **块边界细节**：在列表项内选中块会选中整个列表；在分隔空行上执行块命令会提示用户错误；缩窄状态下预览与导出仅视可见文本为独立文档。
 
 结构化编辑会在写入前检查操作范围。
@@ -312,8 +316,8 @@ flowchart LR
 - `M-?`（`xref-find-references`）可从链接定义、脚注定义标记、标题或任意引用处反查全文所有引用点（含折叠格式化引用、隐式标题引用与未引用脚注内的引用，自动跳过代码块）。
   从链接处反查会区分参考式引用名、直接目标和标题锚点，支持带括号或跨行的地址和自动邮箱链接。
   `xref` 使用行内链接和图片生效的 `href` 与 `src`。地址与引用名同名时，编辑后再跳转仍按原类型定位。
-- 标题引用与页内锚点（如 `[intro](#Introduction)`）会跳转到目标标题的 `#` 处，必要时自动展开折叠或解除缩窄。
-- `http`/`https`/`mailto` 链接交由 Emacs `browse-url` 打开；本地路径打开对应文件，支持 `notes.dj#Introduction` 跨文件定位到目标标题。
+- 标题引用、块/行内显式 `{#id}` 锚点及生成的脚注锚点 `#fn<N>` / `#fnref<N>`（如 `[intro](#Introduction)`、`{#note}` 或 `[n](#fn1)`）均可通过 `C-c C-o`、`M-.` / `M-?`、`Eldoc`、`[text](#` 补全与 `C-c C-l` 候选解析定位，必要时自动展开折叠或解除缩窄；`[#name]` 样式的链接引用键与 `#id` 文档锚点命名空间严格隔离，互不遮蔽。
+- `http`/`https`/`mailto` 链接交由 Emacs `browse-url` 打开；本地路径打开对应文件，支持 `notes.dj#Introduction`、`notes.dj#id` 与 `notes.dj#fn1` 跨文件定位到目标章节、显式锚点或脚注。
 - `M-,`（`xref-go-back`）可逐级退回位置（不恢复先前的折叠或缩窄；外部浏览器跳转不计入 Emacs 跳转栈）。
 - 缺失定义、未知标题 ID 以及围栏代码中的字面示例不会移动光标。
 - **Eldoc 上下文提示**：启用 Eldoc（Emacs 默认开启 `global-eldoc-mode`）后，光标停留在链接、图片或脚注引用上时会在 echo area 展示目标地址、文内标题摘要或脚注首行摘要，未定义引用给出温和提示；普通正文与代码块静默且不触发全文扫描。
@@ -364,7 +368,7 @@ Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部�
 
 - `djot-fontify-code-blocks`（默认 `t`）：设为 `nil` 时所有代码块统一使用 `djot-code` 面。
 - `djot-fontify-code-block-max-size`（默认 `8192` 字符）：超过该长度的代码块自动回退为单一 `djot-code` 面，避免大块代码拖慢编辑；设为 `nil` 表示不限。
-- `djot-code-block-mode-alist`：语言标签（大小写无关）到 major mode 的映射表，内置 `elisp`/`python`/`sh`/`js`/`json`/`c`/`cpp`/`html`/`css`/`sql`/`diff`/`tex`/`org` 等常见语言；未列入的标签会自动尝试 `<lang>-mode`。解析得到的模式会自动遵循 `major-mode-remap`（`major-mode-remap-alist` / `major-mode-remap-defaults`），自动支持用户配置的 `*-ts-mode`，若 Tree-sitter grammar 缺失或模式初始化失败则安全回退至原经典模式或 `djot-code`。
+- `djot-code-block-mode-alist`：语言标签（大小写无关）到 major mode 的映射表，内置 `elisp`/`python`/`sh`/`js`/`json`/`c`/`cpp`/`html`/`css`/`sql`/`diff`/`tex`/`org` 等常见语言；未列入的标签会自动尝试 `<lang>-mode`。解析得到的模式会自动遵循 `major-mode-remap`（`major-mode-remap-alist` / `major-mode-remap-defaults`），自动支持用户配置的 `*-ts-mode`，若 Tree-sitter grammar 缺失或模式初始化失败则缓存失败结果（`djot--fontify-buffers` 中的 `'failed` 标记）并安全回退至原经典模式或 `djot-code`，避免反复重试或阻塞 `C-c '`；若同一 Emacs 会话内补装了 grammar，可在 `djot--fontify-buffers` 中清除对应记录或重启后重试。
 
 **可选行内标记隐藏与光标自动展开**：默认保持原始标记可见；可按 `C-c C-x C-m`（`djot-toggle-markup-hiding`）在当前缓冲区局部开关，或在配置中设置定制项：
 
@@ -512,7 +516,10 @@ python3 -B test/ci.py
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
-  -l ./djot-mode.el -l ./test/djot-tests.el -l ./test/djot-mode-tests.el \
+  -l ./djot-mode.el -l ./test/djot-tests.el \
+  -l ./test/djot-mode-tests.el -l ./test/djot-mode-font-lock-tests.el \
+  -l ./test/djot-mode-outline-tests.el -l ./test/djot-mode-nav-tests.el \
+  -l ./test/djot-mode-edit-tests.el -l ./test/djot-mode-blocks-tests.el \
   -l ./test/djot-invariants.el -f ert-run-tests-batch-and-exit
 ```
 

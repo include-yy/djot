@@ -54,7 +54,7 @@ emacs -Q --batch -L . -l ./djot.elc -l ./djot-incremental.elc -l ./bench/bench-m
 
 ### 第四轮代表性负载
 
-使用当前检出的四模块布局，计时只加载解析器、HTML 和增量缓存。驱动沿用
+在当前检出中，计时只加载核心三模块（解析器、HTML 和增量缓存）。驱动沿用
 `bench-scaling.el` 的计时与计数工具。以下 Bash 命令先严格编译，再明确加载字节码。
 建议用经典 GC 的 Emacs 30.1 取得分配数据。
 
