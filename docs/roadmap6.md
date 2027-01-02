@@ -1,6 +1,6 @@
 # djot.el 第六轮开发清单（Roadmap 6）
 
-**下一项：[R4 全量验收、传统 GC 基线与形式化终检](#r4-全量验收传统-gc-基线与形式化终检)**。
+**下一项：[R5 工作区清理与发布收尾](#r5-工作区清理与发布收尾)**。
 本轮从 `66678c2`（2027-01-02）开始，目标是先完成超长主模式及测试代码的模块化拆分，再完成面向架构整理与 `1.0` 发布的文档核对、静态体检与全量验收。
 
 [第五轮](roadmap5.md)已于 2027-01-02 归档（完成 R0 核心四模块整理、RA.1～RA.8 `djot-mode.el` 全区走查加固及全文件局部状态台账核销、离线 CI 并行化）。本轮先执行 **R0 代码拆分**，随后开展 **R1 分模块架构走查与组件整理**，原第五轮的 R1～R4 顺延一个标号为本轮的 **R2～R5**。
@@ -148,12 +148,12 @@
 
 ## R4 全量验收、传统 GC 基线与形式化终检
 
-- [ ] **完成离线扩展验收、传统 GC 复测、Lean/FV8 复核与远程 CI 核对**
+- [x] **完成离线扩展验收、传统 GC 复测、Lean/FV8 复核与远程 CI 核对**（2027-01-02 完成，基于 `e45ff45`）：
 
-- 运行 `python -B test/ci.py --full`（含扩展形式化校验），确保全部检查通过。
-- 在传统 GC（Emacs 30.1）上复测 `bench-scaling.el` 与 `bench-research.el`（验证 `memory-use-counts` 探针有效、计时窗口 0 GC），记录收尾基线数据。
-- 使用本地 Lean 4.22.0 复跑全部证明文件（`-DwarningAsError=true`）、向量一致性校验（`DJOT_FV8_TEST_LEAN=1`）与全量 78 项 FV8 变异复核（确认 0 Survived）。
-- 确认远程 GitHub Actions CI（Emacs 30.1 / 30.2 / 31.1）全绿。
+  - **离线扩展验收**：在 `Emacs 30.1`（`45.5s`）与 `Emacs 32.0.50`（`42.9s`）分别通过 `python -B test/ci.py --full`，含严格编译、`.el`/`.elc` 双轨 ERT 各 `698/698`、全部 10 组 `-check-full` 扩展 FV 校验、3,387 个本地链接、打包安装、40,366 块源码路径、5,520 步 Font Lock 回放与 275 文件 LF 检查。
+  - **传统 GC 基线复测**：修复 [bench/bench-research.el](../bench/bench-research.el) 控制标题改用首行 `#` ↔ `##` 触发全文重建（兼容单行顶层标题局部更新，同步 [bench/README.md](../bench/README.md)）；在 `Emacs 30.1` 经典 GC 下独占复测 [bench-scaling.el](../bench/bench-scaling.el) 与 [bench-research.el](../bench/bench-research.el)（合成矩阵与 [syntax.md](../spec/djot/doc/syntax.md) `--table-at 13505`），确认 `allocation counters available` 与 `Timed GCs: 0`，代表性基线数据为 `syntax.md`：`djot-parse` 1.7140 ms / 6,693 cons、`djot-render-html` 2.1210 ms / 9,519 cons、`refresh` 2.5840 ms / 8,016 cons、`table/fused` 0.2040 ms vs `separate` 0.3040 ms；合成宽表 `table/fused` 6.4205 ms vs `separate` 9.8927 ms；`mixed/refresh` 5.0100 ms / 25,798 cons。
+  - **Lean 4.22.0 与 FV8 终检**：本地 Lean 4.22.0 `-DwarningAsError=true` 零警告通过全部 3 份证明文件（[AttrCache.lean](../test/lean/AttrCache.lean)、[Inline.lean](../test/lean/Inline.lean)、[IntervalIndex.lean](../test/lean/IntervalIndex.lean)，仅依赖标准公理）；`DJOT_FV8_TEST_LEAN=1` 运行 `test_fv*.py` 共 `40/40` 通过（0 skipped，确认向量一致）；全量 78 项 FV8 变异（Emacs 30.1 `.elc` 68 项 + Lean 4.22.0 10 项）`75 Killed`、`3 Equivalent`、`0 Survived`（`auditable: true`）。
+  - **远程 GitHub Actions CI**：推送 `e45ff45` 后运行 `#67`（总耗时 `2m 30s`）三组矩阵 `test (30.1)`（`1m 50s`）、`test (30.2)`（`1m 56s`）、`test (31.1)`（`2m 26s`）全部通过。
 
 ## R5 工作区清理与发布收尾
 
