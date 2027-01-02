@@ -21,7 +21,7 @@
 
 ## 安装
 
-核心三模块（`djot.el`、`djot-html.el`、`djot-incremental.el`）与主模式六模块（`djot-mode.el` 及内部子模块 `djot-mode-{base,outline,nav,edit,blocks}.el`）须保持同一提交版本。当前包版本为 `0.2.0`，同一版本内的开发快照请用 Git 提交号区分。由于 `package-vc` 默认会克隆完整仓库历史与文档，且在当前根目录布局下会递归编译 `test/`、`bench/` 等子目录，此处不推荐使用 `package-vc` 安装。
+核心三模块（`djot.el`、`djot-html.el`、`djot-incremental.el`）与主模式六模块（`djot-mode.el` 及内部子模块 `djot-mode-{base,outline,nav,edit,blocks}.el`）须保持同一提交版本。当前包版本为 `0.3.0`，同一版本内的开发快照请用 Git 提交号区分。由于 `package-vc` 默认会克隆完整仓库历史与文档，且在当前根目录布局下会递归编译 `test/`、`bench/` 等子目录，此处不推荐使用 `package-vc` 安装。
 
 > 提示：若 Emacs 开启了原生编译（`native-comp`），首次安装或加载时后台原生编译 `djot.el` 可能需要较长时间，完成前会先以字节码运行。
 
@@ -62,7 +62,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el --eval '(princ (djot-render
 python3 -B test/release.py
 ```
 
-脚本会核对[规范快照](spec/versions.json)并在干净 Emacs 环境中完成[安装验证](test/djot-package.el)，通过后写入 `scratch/release/djot-0.2.0.tar`（可用 `--emacs` 与 `--output` 指定路径）。随后在 Emacs 中运行 `M-x package-install-file` 选择该 tar 包即可，激活后会自动编译并关联 `.dj` / `.djot` 文件。若此前安装过同版本号的旧构建，请先卸载并重启 Emacs，避免新旧代码混载。
+脚本会核对[规范快照](spec/versions.json)并在干净 Emacs 环境中完成[安装验证](test/djot-package.el)，通过后写入 `scratch/release/djot-0.3.0.tar`（可用 `--emacs` 与 `--output` 指定路径）。随后在 Emacs 中运行 `M-x package-install-file` 选择该 tar 包即可，激活后会自动编译并关联 `.dj` / `.djot` 文件。若此前安装过同版本号的旧构建，请先卸载并重启 Emacs，避免新旧代码混载。
 
 ## 快速上手
 

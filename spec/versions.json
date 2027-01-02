@@ -1,5 +1,5 @@
 {
-  "djot.el": "0.2.0",
+  "djot.el": "0.3.0",
   "djot": {
     "repository": "https://github.com/jgm/djot",
     "commit": "d77f8a0cbea6785c42b3e2b03463195b5ca6f7c7",
