@@ -185,10 +185,11 @@ When COLLECT is set, assemble the snapshot for untimed verification."
       (djot-incremental-mode 1)
       (djot--edit-take-damage)
       (goto-char (point-min))
-      (search-forward "Control")
+      ;; Toggle heading level (# <-> ##) so single-line heading reparsing
+      ;; always falls back to a full rebuild.
       ;; One allocation probe, then six insertions and six deletions.
       (dotimes (i 13)
-        (if (zerop (% i 2)) (insert "x") (delete-char -1))
+        (if (zerop (% i 2)) (insert "#") (delete-char -1))
         (let ((old djot--edit-cache))
           (dolist (phase (if (zerop (% i 2)) '(1 2) '(2 1)))
             (if (= phase 1)
