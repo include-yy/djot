@@ -1188,9 +1188,9 @@ Keep an escaped trailing space as in the block parser."
         (and (< (point) beg)
              (or (djot--edit-short-fence-p (point))
                  ;; Exclude starters whose trailing edit can complete a fence,
-                 ;; div, thematic break, block attribute, or link definition.
+                 ;; div, thematic break, block attribute, table or link def.
                  (and (not (memq (char-after)
-                                 '(?` ?~ ?: ?\{ ?\[ ?- ?* ?_)))
+                                 '(?` ?~ ?: ?\{ ?\[ ?- ?* ?_ ?|)))
                       (djot--edit-stable-word-p beg))))))))
 
 (defun djot--edit-table-safe-p (beg end)
