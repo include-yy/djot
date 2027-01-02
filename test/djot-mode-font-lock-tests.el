@@ -108,7 +108,13 @@
       (narrow-to-region 15 28)
       (font-lock-ensure)
       (should (eq (get-text-property 26 'face) 'djot-link-target))
-      (should (eq (get-text-property 27 'face) 'djot-markup)))))
+      (should (eq (get-text-property 27 'face) 'djot-markup))))
+  (with-temp-buffer
+    (insert "[a](http://x/<http://a>){.z}\n")
+    (should (string-match "\\(sentinel\\)" "sentinel!"))
+    (let ((saved (match-data)))
+      (should (= (djot--link-close-delim-pos 3 29) 24))
+      (should (equal (match-data) saved)))))
 
 (ert-deftest djot-mode-test-font-lock-block-comments ()
   "Highlight standalone, container, and attached block comments cleanly."
@@ -156,49 +162,7 @@
     (insert "  ")
     (font-lock-ensure)
     (should (equal (djot-mode-test--face "line 1") '(font-lock-comment-face)))
-    (should (equal (djot-mode-test--face "line 2") '(font-lock-comment-face))))
-  ;; Leading block comment before a table does not break table commands.
-  (with-temp-buffer
-    (insert "{% tbl note %}\n| a | bb |\n|---|---|\n| 1 | 2 |\n")
-    (djot-mode)
-    (goto-char (point-min))
-    (search-forward "| 1 |")
-    (djot-table-align)
-    (should (string-search "| a | bb |" (buffer-string)))
-    (should (string-search "| 1 | 2  |" (buffer-string))))
-  ;; Lint keeps omitted tight-list attributes across comments and ignores
-  ;; orphan attributes from closed nested blocks.
-  (with-temp-buffer
-    (insert "- {.cls}\n  {% note %}\n  item\n")
-    (djot-mode)
-    (let ((probs (djot--lint-collect)))
-      (should (= (length probs) 1))
-      (should (equal (buffer-substring-no-properties
-                      (nth 0 (car probs)) (nth 1 (car probs)))
-                     "{.cls}"))))
-  (with-temp-buffer
-    (insert "- {% note %}\n  item\n")
-    (djot-mode)
-    (should-not (djot--lint-collect)))
-  (with-temp-buffer
-    (insert "- - ```\n    c\n    ```\n    {.orphan}\n  {.real}\n  para\n")
-    (djot-mode)
-    (let ((probs (djot--lint-collect)))
-      (should (= (length probs) 1))
-      (should (equal (buffer-substring-no-properties
-                      (nth 0 (car probs)) (nth 1 (car probs)))
-                     "{.real}"))))
-  ;; Moving a subtree ending in an orphan comment or attribute keeps a blank
-  ;; separator so it never attaches to the following heading.
-  (with-temp-buffer
-    (insert "# A\n\n---\n# B\n\n{.orphan}\n")
-    (djot-mode)
-    (goto-char (point-min))
-    (search-forward "# B")
-    (beginning-of-line)
-    (djot-move-subtree-up)
-    (should (equal (buffer-string) "# B\n\n{.orphan}\n\n# A\n\n---\n"))
-    (should-not (string-search "orphan" (djot-render-html (buffer-string))))))
+    (should (equal (djot-mode-test--face "line 2") '(font-lock-comment-face)))))
 
 (ert-deftest djot-mode-test-preview-and-first-paint ()
   "Share the initial parse in either order and leave other blocks cold."
@@ -1146,16 +1110,7 @@
             (should-not (invisible-p 3))))
       (set-window-buffer window old)
       (when (buffer-live-p clone) (kill-buffer clone))
-      (kill-buffer base)))
-  ;; Lazy blockquote continuation `>literal' keeps `djot-blockquote' on `>'.
-  (with-temp-buffer
-    (insert "> > hello\n> >literal\n")
-    (djot-mode)
-    (font-lock-ensure)
-    (goto-char (point-min))
-    (search-forward ">literal")
-    (let ((faces (get-text-property (match-beginning 0) 'face)))
-      (should (eq faces 'djot-blockquote)))))
+      (kill-buffer base))))
 
 (ert-deftest djot-mode-test-markup-deep-reveal ()
   "Reveal a deep path, repaint it and leave it without growing the Lisp stack."
@@ -1469,8 +1424,8 @@
       (advice-remove 'djot--font-lock-code-block count-code)
       (kill-buffer buf))))
 
-(ert-deftest djot-mode-test-ra2-code-block-and-font-lock-edges ()
-  "Verify RA.2 code-block filtering, prefix/table faces, narrow and peer tick."
+(ert-deftest djot-mode-test-code-block-mode-filtering ()
+  "Reject minor/invalid code-block modes while allowing valid major modes."
   ;; Minor modes and djot-mode derivatives are rejected as code-block modes,
   ;; while `bibtex-mode' and `defalias' major modes remain usable.
   (let ((saved-tm transient-mark-mode)
@@ -1499,6 +1454,30 @@
     (should (eq transient-mark-mode saved-tm))
     (should (eq global-font-lock-mode saved-gfl))
     (should (eq (bound-and-true-p cua-mode) saved-cua)))
+  (dolist (bad '(describe-mode grep-mode eshell-mode which-key-show-major-mode
+                 turn-on-gnus-dired-mode wdired-change-to-wdired-mode
+                 rmail-mode doc-view-mode so-long-mode))
+    (should-not (djot--code-block-mode-usable-p bad)))
+  (dolist (good '(bibtex-mode conf-mode diff-mode common-lisp-mode
+                  shell-script-mode yaml-ts-mode))
+    (should (djot--code-block-mode-usable-p good)))
+  (let ((dmode 'djot-test-lazy-doc-mode))
+    (unwind-protect
+        (progn
+          (autoload dmode "djot-nonexistent-mode-file" nil t)
+          (put dmode 'function-documentation "Major mode for Foo.")
+          (let ((auto-mode-alist (cons (cons "\\.foo\\'" dmode)
+                                       auto-mode-alist)))
+            (should (djot--code-block-mode-usable-p dmode))))
+      (setplist dmode nil)
+      (fmakunbound dmode)))
+  (let ((djot-code-block-mode-alist '(("python" . nil))))
+    (should-not (djot--code-block-modes "python")))
+  (should-not (djot--code-block-mode-usable-p 'fundamental-mode))
+  (should-not (djot--code-block-mode-usable-p 'elisp-byte-code-mode)))
+
+(ert-deftest djot-mode-test-code-block-fontify-init-and-errors ()
+  "Handle read-only modes, quit cleanup, grammar prompts, and errors."
   ;; Read-only major modes still fontify code blocks instead of failing.
   (let ((mode 'djot-test-ro-code-mode))
     (unwind-protect
@@ -1521,6 +1500,81 @@
         (when (buffer-live-p buf) (kill-buffer buf)))
       (remhash mode djot--fontify-buffers)
       (fmakunbound mode)))
+  (let ((qmode 'djot-test-quit-init-mode))
+    (unwind-protect
+        (progn
+          (defalias qmode (lambda () (interactive) (signal 'quit nil)))
+          (let ((before (length (buffer-list))))
+            (should
+             (eq (condition-case nil
+                     (let ((djot-code-block-mode-alist
+                            (list (cons "qmode" qmode))))
+                       (djot--fontify-buffer-for-mode qmode))
+                   (quit 'caught-quit))
+                 'caught-quit))
+            (should (= (length (buffer-list)) before))
+            (should-not (eq (gethash qmode djot--fontify-buffers) 'failed))))
+      (remhash qmode djot--fontify-buffers)
+      (fmakunbound qmode)))
+  (let ((fmode 'djot-test-fake-ts-mode)
+        (amode 'djot-test-fake-ts-alias))
+    (unwind-protect
+        (progn
+          (eval `(define-derived-mode ,fmode prog-mode "FakeTS"
+                   (setq-local font-lock-defaults nil)))
+          (defalias amode fmode)
+          (with-temp-buffer
+            (funcall (symbol-function amode))
+            (should-not (djot--ts-mode-ready-p amode))))
+      (fmakunbound amode)
+      (fmakunbound fmode)))
+  (dlet ((treesit-auto-install-grammar 'ask))
+    (let ((called nil)
+          (prompted nil)
+          (gmode 'djot-test-ts-prompt-mode))
+      (unwind-protect
+          (progn
+            (defalias gmode
+              (lambda ()
+                (interactive)
+                (setq major-mode gmode
+                      called t)
+                (when (eq (symbol-value 'treesit-auto-install-grammar) 'ask)
+                  (setq prompted (y-or-n-p "Install grammar? ")))))
+            (djot--fontify-buffer-for-mode gmode)
+            (should called)
+            (should-not prompted))
+        (let ((buf (gethash gmode djot--fontify-buffers)))
+          (when (buffer-live-p buf) (kill-buffer buf)))
+        (remhash gmode djot--fontify-buffers)
+        (fmakunbound gmode))))
+  ;; Transient fontification error isn't cached.
+  (let ((tmode 'djot-test-flaky-code-mode)
+        (orig (symbol-function 'font-lock-fontify-region))
+        (calls 0))
+    (unwind-protect
+        (progn
+          (eval `(define-derived-mode ,tmode prog-mode "DjotFlaky"
+                   (setq-local font-lock-defaults
+                               '((("HIT" . font-lock-keyword-face)) t))))
+          (cl-letf (((symbol-function 'font-lock-fontify-region)
+                     (lambda (&rest args)
+                       (setq calls (1+ calls))
+                       (if (= calls 1)
+                           (error "Transient")
+                         (apply orig args)))))
+            (with-temp-buffer
+              (djot-mode)
+              (should (eq (djot--code-block-cached-runs tmode "HIT")
+                          'fallback))
+              (should (consp (djot--code-block-cached-runs tmode "HIT"))))))
+      (let ((buf (gethash tmode djot--fontify-buffers)))
+        (when (buffer-live-p buf) (kill-buffer buf)))
+      (remhash tmode djot--fontify-buffers)
+      (fmakunbound tmode))))
+
+(ert-deftest djot-mode-test-code-block-prefixes-and-crlf ()
+  "Strip nested quote prefixes and handle CRLF inside fenced code blocks."
   ;; Code block in blockquote nested inside a list item strips inner `> '.
   (with-temp-buffer
     (insert "- > ```emacs-lisp\n  > (defun foo () 1)\n  > ```\n")
@@ -1534,6 +1588,27 @@
                         (if (listp qface) qface (list qface))))
       (should (memq 'font-lock-keyword-face
                     (if (listp dface) dface (list dface))))))
+  (with-temp-buffer
+    (insert "```c\r\n// cmt\r\nint main() { return 0; }\r\n```\r\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (goto-char (point-min))
+    (search-forward "main")
+    (let ((face (get-text-property (match-beginning 0) 'face)))
+      (should (memq 'font-lock-function-name-face
+                    (if (listp face) face (list face))))))
+  (with-temp-buffer
+    (insert ">   ```unknown\n>   hello\n>   ```\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (goto-char (point-min))
+    (search-forward ">   ```unknown\n>   hello\n> ")
+    (should-not (memq 'djot-code
+                      (let ((f (get-text-property (point) 'face)))
+                        (if (listp f) f (list f)))))))
+
+(ert-deftest djot-mode-test-font-lock-blockquote-and-table-faces ()
+  "Paint blockquote prefixes, multiline captions, and table delim rows."
   ;; Blockquote continuation `>' keeps `djot-markup' ahead of child faces,
   ;; including nested quotes, list-nested quotes, and sub-line matcher chunks.
   (with-temp-buffer
@@ -1566,6 +1641,15 @@
             (setq p e))))
       (setq sub (djot-mode-test--faces)))
     (should (equal full sub)))
+  ;; Lazy blockquote continuation `>literal' keeps `djot-blockquote' on `>'.
+  (with-temp-buffer
+    (insert "> > hello\n> >literal\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (goto-char (point-min))
+    (search-forward ">literal")
+    (let ((faces (get-text-property (match-beginning 0) 'face)))
+      (should (eq faces 'djot-blockquote))))
   ;; Multiline table caption line shaped like `|---|' is not a table separator,
   ;; while list-, footnote-, and list-quote-nested table bodies still paint.
   (with-temp-buffer
@@ -1599,6 +1683,18 @@
     (let ((cface (get-text-property (match-beginning 0) 'face)))
       (should-not (memq 'djot-table-delimiter
                         (if (listp cface) cface (list cface))))))
+  (with-temp-buffer
+    (insert "| a | b |\n|---|---|\n| c | d |\n|---|---|\n| 1 | 2 |\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (goto-char (point-min))
+    (dotimes (_ 2)
+      (search-forward "|---|")
+      (should (eq (get-text-property (match-beginning 0) 'face)
+                  'djot-table-delimiter)))))
+
+(ert-deftest djot-mode-test-font-lock-narrow-and-peer-tick ()
+  "Preserve whole-buffer damage on narrow and share tick with clones."
   ;; Narrowed fontify must not swallow whole-buffer damage before `widen'.
   (let ((buf (generate-new-buffer "Djot narrow damage test")))
     (unwind-protect
@@ -1641,8 +1737,8 @@
       (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base))))
 
-(ert-deftest djot-mode-test-ra2-markup-hiding-and-shared-edges ()
-  "Verify RA.2 rear-nonsticky, narrow restore, Font Lock gating and peers."
+(ert-deftest djot-mode-test-markup-hiding-dormant-and-sticky ()
+  "Keep markup hiding rear-nonsticky and dormant until Font Lock enables."
   ;; Typing right after a concealed closing delimiter does not inherit hidden.
   (let ((buf (generate-new-buffer "Djot rear-nonsticky test")))
     (unwind-protect
@@ -1659,6 +1755,53 @@
           (should-not (get-text-property (1- (point)) 'invisible))
           (should-not (get-text-property (1- (point)) 'djot-conceal)))
       (kill-buffer buf)))
+  ;; Markup hiding stays dormant while `font-lock-mode' is off.
+  (let ((buf (generate-new-buffer "Djot dormant hiding test")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "*hi*\n")
+          (let ((djot-hide-markup t))
+            (djot-mode)
+            (should-not djot--markup-concealed-p)
+            (should-not (memq 'djot-markup buffer-invisibility-spec))
+            (djot-toggle-markup-hiding 1)
+            (should-not djot--markup-concealed-p)
+            (let ((noninteractive nil)) (font-lock-mode 1))
+            (should djot--markup-concealed-p)
+            (should (memq 'djot-markup buffer-invisibility-spec))))
+      (kill-buffer buf)))
+  ;; Dormant `font-lock-ensure' with `font-lock-mode' off.
+  (let ((djot-hide-markup t)
+        (buf (generate-new-buffer "Djot dormant ensure test")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "Hello *world*!\n")
+          (djot-mode)
+          (font-lock-ensure)
+          (should-not djot--markup-concealed-p)
+          (should-not (get-text-property 7 'invisible)))
+      (kill-buffer buf))))
+
+(ert-deftest djot-mode-test-markup-hiding-auto-reveal-off ()
+  "Re-hide revealed delimiters when `djot-hide-markup-auto-reveal' turns off."
+  (let ((buf (generate-new-buffer "Djot auto-reveal off test")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "x *foo* y\n")
+          (djot-mode)
+          (let ((noninteractive nil)) (font-lock-mode 1))
+          (djot-toggle-markup-hiding 1)
+          (font-lock-ensure)
+          (goto-char 4)
+          (djot--markup-reveal-update)
+          (should-not (invisible-p 3))
+          (setq-local djot-hide-markup-auto-reveal nil)
+          (djot--markup-reveal-update)
+          (should (invisible-p 3)))
+      (kill-buffer buf))))
+
+(ert-deftest djot-mode-test-markup-hiding-narrow-and-partial ()
+  "Re-hide across narrowing and preserve auto-reveal custom overrides."
   ;; Narrowed restore still re-hides spans outside the narrowed region.
   (let ((buf (generate-new-buffer "Djot narrow restore test")))
     (unwind-protect
@@ -1681,22 +1824,135 @@
           (should (invisible-p 1))
           (should (invisible-p 13)))
       (kill-buffer buf)))
-  ;; Markup hiding stays dormant while `font-lock-mode' is off.
-  (let ((buf (generate-new-buffer "Djot dormant hiding test")))
+  ;; Narrowed reveal widens, partial match overlap, and `:set' peer guards.
+  (let* ((buf (generate-new-buffer "Djot narrow/partial hide"))
+         (win (selected-window))
+         (old (window-buffer win))
+         (saved-ar (default-value 'djot-hide-markup-auto-reveal))
+         clone)
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (insert "*hello world* {=foo=}\n")
+            (djot-mode)
+            (let ((noninteractive nil)) (font-lock-mode 1))
+            (djot-toggle-markup-hiding 1)
+            (font-lock-ensure)
+            (set-window-buffer win buf)
+            (goto-char 22)
+            (set-window-point win 22)
+            (djot--markup-reveal-update)
+            (narrow-to-region 2 13)
+            (goto-char 5)
+            (set-window-point win 5)
+            (djot--markup-reveal-update)
+            (widen)
+            (djot--markup-reveal-update)
+            (should-not (get-text-property 1 'invisible))
+            (should-not (get-text-property 13 'invisible))
+            ;; Partial overlap on `{=foo=}' with `auto-reveal' off re-hides `{'.
+            (goto-char 17)
+            (set-window-point win 17)
+            (djot--markup-reveal-update)
+            (should-not (get-text-property 15 'invisible))
+            (setq-local djot-hide-markup-auto-reveal nil)
+            (save-excursion
+              (goto-char 16)
+              (djot--font-lock-match 19))
+            (should (eq (get-text-property 15 'invisible) 'djot-markup))
+            (should-not djot--revealed-spans)
+            ;; Selected clone with `auto-reveal' nil isn't clobbered by `:set'.
+            (kill-local-variable 'djot-hide-markup-auto-reveal)
+            (goto-char 5)
+            (set-window-point win 5)
+            (djot--markup-reveal-update)
+            (setq clone (make-indirect-buffer buf "Djot ar clone" t)))
+          (with-current-buffer clone (goto-char 17))
+          (funcall (get 'djot-hide-markup-auto-reveal 'custom-set)
+                   'djot-hide-markup-auto-reveal t)
+          (with-current-buffer buf
+            (should-not (get-text-property 1 'invisible))
+            (should (eq (get-text-property 15 'invisible) 'djot-markup)))
+          ;; Selected clone with `auto-reveal' t on plain text doesn't block
+          ;; base `:set' nil from re-hiding.
+          (set-window-buffer win clone)
+          (with-current-buffer clone
+            (setq-local djot-hide-markup-auto-reveal t)
+            (goto-char 22)
+            (set-window-point win 22))
+          (funcall (get 'djot-hide-markup-auto-reveal 'custom-set)
+                   'djot-hide-markup-auto-reveal nil)
+          (with-current-buffer buf
+            (should (eq (get-text-property 1 'invisible) 'djot-markup))
+            (should-not djot--revealed-spans)))
+      (set-default 'djot-hide-markup-auto-reveal saved-ar)
+      (set-window-buffer win old)
+      (when (buffer-live-p clone) (kill-buffer clone))
+      (kill-buffer buf))))
+
+(ert-deftest djot-mode-test-markup-reveal-fontify-cursor ()
+  "Preserve real cursor reveal across JIT and non-JIT fontification."
+  ;; Selected-window cursor survives Font Lock's internal `save-excursion'.
+  (let* ((buf (generate-new-buffer "Djot fl point test"))
+         (win (selected-window))
+         (old (window-buffer win)))
     (unwind-protect
         (with-current-buffer buf
-          (insert "*hi*\n")
-          (let ((djot-hide-markup t))
-            (djot-mode)
-            (should-not djot--markup-concealed-p)
-            (should-not (memq 'djot-markup buffer-invisibility-spec))
-            (djot-toggle-markup-hiding 1)
-            (should-not djot--markup-concealed-p)
-            (let ((noninteractive nil)) (font-lock-mode 1))
-            (should djot--markup-concealed-p)
-            (should (memq 'djot-markup buffer-invisibility-spec))))
+          (insert "*hello* world *second* end\n")
+          (djot-mode)
+          (let ((noninteractive nil))
+            (font-lock-mode 1)
+            (jit-lock-mode 1))
+          (djot-toggle-markup-hiding 1)
+          (set-window-buffer win buf)
+          (goto-char 25)
+          (set-window-point win 25)
+          (font-lock-ensure)
+          (should (eq (get-text-property 1 'invisible) 'djot-markup))
+          (should (eq (get-text-property 7 'invisible) 'djot-markup))
+          (should (eq (get-text-property 15 'invisible) 'djot-markup))
+          (should-not djot--revealed-spans)
+          (erase-buffer)
+          (insert "plain *hello* world *second* end\n")
+          (goto-char 24)
+          (set-window-point win 24)
+          (font-lock-ensure)
+          (should (eq (get-text-property 7 'invisible) 'djot-markup))
+          (should-not (get-text-property 21 'invisible))
+          (should-not (get-text-property 28 'invisible))
+          (should (equal djot--revealed-spans '((21 . 22) (28 . 29)))))
+      (set-window-buffer win old)
       (kill-buffer buf)))
-  ;; Shared buffers stay in sync for reveal, peer disable, and auto-reveal.
+  ;; Re-entrant `font-lock-fontify-region' keeps saved real cursor.
+  (let* ((buf (generate-new-buffer "Djot reentrant fl cursor"))
+         (win (selected-window))
+         (old (window-buffer win)))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "*first\nsecond*\n\n*other*\n")
+          (djot-mode)
+          (let ((noninteractive nil))
+            (font-lock-mode 1)
+            (jit-lock-mode nil))
+          (djot-toggle-markup-hiding 1)
+          (set-window-buffer win buf)
+          (goto-char 3)
+          (set-window-point win 3)
+          (font-lock-fontify-region (point-min) (point-max))
+          (djot--markup-reveal-update)
+          (goto-char 23)
+          (insert "!")
+          (goto-char 20)
+          (set-window-point win 20)
+          (font-lock-fontify-region 17 (point-max))
+          (font-lock-fontify-region 8 16)
+          (should (eq (get-text-property 1 'invisible) 'djot-markup))
+          (should-not (get-text-property 17 'invisible)))
+      (set-window-buffer win old)
+      (kill-buffer buf))))
+
+(ert-deftest djot-mode-test-markup-reveal-peer-sync ()
+  "Keep shared buffers in sync for reveal, peer disable, and auto-reveal."
   (let* ((base (generate-new-buffer "Djot shared hide base"))
          (win (selected-window))
          (old (window-buffer win))
@@ -1778,40 +2034,9 @@
       (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base))))
 
-(ert-deftest djot-mode-test-ra2-audit-fixes ()
-  "Verify RA.2 audit fixes for Font Lock point, peer handoff and code modes."
-  ;; 1. Selected-window cursor survives Font Lock's internal `save-excursion'.
-  (let* ((buf (generate-new-buffer "Djot fl point test"))
-         (win (selected-window))
-         (old (window-buffer win)))
-    (unwind-protect
-        (with-current-buffer buf
-          (insert "*hello* world *second* end\n")
-          (djot-mode)
-          (let ((noninteractive nil))
-            (font-lock-mode 1)
-            (jit-lock-mode 1))
-          (djot-toggle-markup-hiding 1)
-          (set-window-buffer win buf)
-          (goto-char 25)
-          (set-window-point win 25)
-          (font-lock-ensure)
-          (should (eq (get-text-property 1 'invisible) 'djot-markup))
-          (should (eq (get-text-property 7 'invisible) 'djot-markup))
-          (should (eq (get-text-property 15 'invisible) 'djot-markup))
-          (should-not djot--revealed-spans)
-          (erase-buffer)
-          (insert "plain *hello* world *second* end\n")
-          (goto-char 24)
-          (set-window-point win 24)
-          (font-lock-ensure)
-          (should (eq (get-text-property 7 'invisible) 'djot-markup))
-          (should-not (get-text-property 21 'invisible))
-          (should-not (get-text-property 28 'invisible))
-          (should (equal djot--revealed-spans '((21 . 22) (28 . 29)))))
-      (set-window-buffer win old)
-      (kill-buffer buf)))
-  ;; 2. Peer handoff reveals `keep-spans' cleanly and clears stale hiding.
+(ert-deftest djot-mode-test-markup-reveal-peer-handoff-and-split ()
+  "Preserve reveal on peer handoff, partial point moves, and split windows."
+  ;; Peer handoff reveals `keep-spans' cleanly and clears stale hiding.
   (let* ((base (generate-new-buffer "Djot peer handoff base"))
          (win (selected-window))
          (old (window-buffer win))
@@ -1862,207 +2087,7 @@
       (set-window-buffer win old)
       (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base)))
-  ;; 3. Narrowed reveal widens, partial match overlap, and `:set' peer guards.
-  (let* ((buf (generate-new-buffer "Djot narrow/partial hide"))
-         (win (selected-window))
-         (old (window-buffer win))
-         (saved-ar (default-value 'djot-hide-markup-auto-reveal))
-         clone)
-    (unwind-protect
-        (progn
-          (with-current-buffer buf
-            (insert "*hello world* {=foo=}\n")
-            (djot-mode)
-            (let ((noninteractive nil)) (font-lock-mode 1))
-            (djot-toggle-markup-hiding 1)
-            (font-lock-ensure)
-            (set-window-buffer win buf)
-            (goto-char 22)
-            (set-window-point win 22)
-            (djot--markup-reveal-update)
-            (narrow-to-region 2 13)
-            (goto-char 5)
-            (set-window-point win 5)
-            (djot--markup-reveal-update)
-            (widen)
-            (djot--markup-reveal-update)
-            (should-not (get-text-property 1 'invisible))
-            (should-not (get-text-property 13 'invisible))
-            ;; Partial overlap on `{=foo=}' with `auto-reveal' off re-hides `{'.
-            (goto-char 17)
-            (set-window-point win 17)
-            (djot--markup-reveal-update)
-            (should-not (get-text-property 15 'invisible))
-            (setq-local djot-hide-markup-auto-reveal nil)
-            (save-excursion
-              (goto-char 16)
-              (djot--font-lock-match 19))
-            (should (eq (get-text-property 15 'invisible) 'djot-markup))
-            (should-not djot--revealed-spans)
-            ;; Selected clone with `auto-reveal' nil isn't clobbered by `:set'.
-            (kill-local-variable 'djot-hide-markup-auto-reveal)
-            (goto-char 5)
-            (set-window-point win 5)
-            (djot--markup-reveal-update)
-            (setq clone (make-indirect-buffer buf "Djot ar clone" t)))
-          (with-current-buffer clone (goto-char 17))
-          (funcall (get 'djot-hide-markup-auto-reveal 'custom-set)
-                   'djot-hide-markup-auto-reveal t)
-          (with-current-buffer buf
-            (should-not (get-text-property 1 'invisible))
-            (should (eq (get-text-property 15 'invisible) 'djot-markup)))
-          ;; Selected clone with `auto-reveal' t on plain text doesn't block
-          ;; base `:set' nil from re-hiding.
-          (set-window-buffer win clone)
-          (with-current-buffer clone
-            (setq-local djot-hide-markup-auto-reveal t)
-            (goto-char 22)
-            (set-window-point win 22))
-          (funcall (get 'djot-hide-markup-auto-reveal 'custom-set)
-                   'djot-hide-markup-auto-reveal nil)
-          (with-current-buffer buf
-            (should (eq (get-text-property 1 'invisible) 'djot-markup))
-            (should-not djot--revealed-spans)))
-      (set-default 'djot-hide-markup-auto-reveal saved-ar)
-      (set-window-buffer win old)
-      (when (buffer-live-p clone) (kill-buffer clone))
-      (kill-buffer buf)))
-  ;; 4. Code-block allowlist, `nil' opt-out, quit cleanup, alias ts & CRLF C.
-  (dolist (bad '(describe-mode grep-mode eshell-mode which-key-show-major-mode
-                 turn-on-gnus-dired-mode wdired-change-to-wdired-mode
-                 rmail-mode doc-view-mode so-long-mode))
-    (should-not (djot--code-block-mode-usable-p bad)))
-  (dolist (good '(bibtex-mode conf-mode diff-mode common-lisp-mode
-                  shell-script-mode yaml-ts-mode))
-    (should (djot--code-block-mode-usable-p good)))
-  (let ((dmode 'djot-test-lazy-doc-mode))
-    (unwind-protect
-        (progn
-          (autoload dmode "djot-nonexistent-mode-file" nil t)
-          (put dmode 'function-documentation "Major mode for Foo.")
-          (let ((auto-mode-alist (cons (cons "\\.foo\\'" dmode)
-                                       auto-mode-alist)))
-            (should (djot--code-block-mode-usable-p dmode))))
-      (setplist dmode nil)
-      (fmakunbound dmode)))
-  (let ((djot-code-block-mode-alist '(("python" . nil))))
-    (should-not (djot--code-block-modes "python")))
-  (let ((qmode 'djot-test-quit-init-mode))
-    (unwind-protect
-        (progn
-          (defalias qmode (lambda () (interactive) (signal 'quit nil)))
-          (let ((before (length (buffer-list))))
-            (should
-             (eq (condition-case nil
-                     (let ((djot-code-block-mode-alist
-                            (list (cons "qmode" qmode))))
-                       (djot--fontify-buffer-for-mode qmode))
-                   (quit 'caught-quit))
-                 'caught-quit))
-            (should (= (length (buffer-list)) before))
-            (should-not (eq (gethash qmode djot--fontify-buffers) 'failed))))
-      (remhash qmode djot--fontify-buffers)
-      (fmakunbound qmode)))
-  (let ((fmode 'djot-test-fake-ts-mode)
-        (amode 'djot-test-fake-ts-alias))
-    (unwind-protect
-        (progn
-          (eval `(define-derived-mode ,fmode prog-mode "FakeTS"
-                   (setq-local font-lock-defaults nil)))
-          (defalias amode fmode)
-          (with-temp-buffer
-            (funcall (symbol-function amode))
-            (should-not (djot--ts-mode-ready-p amode))))
-      (fmakunbound amode)
-      (fmakunbound fmode)))
-  (dlet ((treesit-auto-install-grammar 'ask))
-    (let ((called nil)
-          (prompted nil)
-          (gmode 'djot-test-ts-prompt-mode))
-      (unwind-protect
-          (progn
-            (defalias gmode
-              (lambda ()
-                (interactive)
-                (setq major-mode gmode
-                      called t)
-                (when (eq (symbol-value 'treesit-auto-install-grammar) 'ask)
-                  (setq prompted (y-or-n-p "Install grammar? ")))))
-            (djot--fontify-buffer-for-mode gmode)
-            (should called)
-            (should-not prompted))
-        (let ((buf (gethash gmode djot--fontify-buffers)))
-          (when (buffer-live-p buf) (kill-buffer buf)))
-        (remhash gmode djot--fontify-buffers)
-        (fmakunbound gmode))))
-  (with-temp-buffer
-    (insert "```c\r\n// cmt\r\nint main() { return 0; }\r\n```\r\n")
-    (djot-mode)
-    (font-lock-ensure)
-    (goto-char (point-min))
-    (search-forward "main")
-    (let ((face (get-text-property (match-beginning 0) 'face)))
-      (should (memq 'font-lock-function-name-face
-                    (if (listp face) face (list face))))))
-  (with-temp-buffer
-    (insert ">   ```unknown\n>   hello\n>   ```\n")
-    (djot-mode)
-    (font-lock-ensure)
-    (goto-char (point-min))
-    (search-forward ">   ```unknown\n>   hello\n> ")
-    (should-not (memq 'djot-code
-                      (let ((f (get-text-property (point) 'face)))
-                        (if (listp f) f (list f))))))
-  ;; 5. Transient fontification error isn't cached; table & link `match-data'.
-  (let ((tmode 'djot-test-flaky-code-mode)
-        (orig (symbol-function 'font-lock-fontify-region))
-        (calls 0))
-    (unwind-protect
-        (progn
-          (eval `(define-derived-mode ,tmode prog-mode "DjotFlaky"
-                   (setq-local font-lock-defaults
-                               '((("HIT" . font-lock-keyword-face)) t))))
-          (cl-letf (((symbol-function 'font-lock-fontify-region)
-                     (lambda (&rest args)
-                       (setq calls (1+ calls))
-                       (if (= calls 1)
-                           (error "Transient")
-                         (apply orig args)))))
-            (with-temp-buffer
-              (djot-mode)
-              (should (eq (djot--code-block-cached-runs tmode "HIT")
-                          'fallback))
-              (should (consp (djot--code-block-cached-runs tmode "HIT"))))))
-      (let ((buf (gethash tmode djot--fontify-buffers)))
-        (when (buffer-live-p buf) (kill-buffer buf)))
-      (remhash tmode djot--fontify-buffers)
-      (fmakunbound tmode)))
-  (with-temp-buffer
-    (insert "| a | b |\n|---|---|\n| c | d |\n|---|---|\n| 1 | 2 |\n")
-    (djot-mode)
-    (font-lock-ensure)
-    (goto-char (point-min))
-    (dotimes (_ 2)
-      (search-forward "|---|")
-      (should (eq (get-text-property (match-beginning 0) 'face)
-                  'djot-table-delimiter))))
-  (with-temp-buffer
-    (insert "[a](http://x/<http://a>){.z}\n")
-    (should (string-match "\\(sentinel\\)" "sentinel!"))
-    (let ((saved (match-data)))
-      (should (= (djot--link-close-delim-pos 3 29) 24))
-      (should (equal (match-data) saved))))
-  ;; 6. Dormant `font-lock-ensure' with `font-lock-mode' off & partial `pt'.
-  (let ((djot-hide-markup t)
-        (buf (generate-new-buffer "Djot dormant ensure test")))
-    (unwind-protect
-        (with-current-buffer buf
-          (insert "Hello *world*!\n")
-          (djot-mode)
-          (font-lock-ensure)
-          (should-not djot--markup-concealed-p)
-          (should-not (get-text-property 7 'invisible)))
-      (kill-buffer buf)))
+  ;; Partial match when selected clone moved point.
   (let* ((base (generate-new-buffer "Djot partial pt base"))
          (win (selected-window))
          (old (window-buffer win))
@@ -2097,37 +2122,7 @@
       (set-window-buffer win old)
       (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base)))
-  ;; 7. Re-entrant `font-lock-fontify-region' keeps saved real cursor,
-  ;; split-window unhidden `base' preserves visible hiding `clone' cursor,
-  ;; and `fundamental-mode' / `elisp-byte-code-mode' are rejected upfront.
-  (should-not (djot--code-block-mode-usable-p 'fundamental-mode))
-  (should-not (djot--code-block-mode-usable-p 'elisp-byte-code-mode))
-  (let* ((buf (generate-new-buffer "Djot reentrant fl cursor"))
-         (win (selected-window))
-         (old (window-buffer win)))
-    (unwind-protect
-        (with-current-buffer buf
-          (insert "*first\nsecond*\n\n*other*\n")
-          (djot-mode)
-          (let ((noninteractive nil))
-            (font-lock-mode 1)
-            (jit-lock-mode nil))
-          (djot-toggle-markup-hiding 1)
-          (set-window-buffer win buf)
-          (goto-char 3)
-          (set-window-point win 3)
-          (font-lock-fontify-region (point-min) (point-max))
-          (djot--markup-reveal-update)
-          (goto-char 23)
-          (insert "!")
-          (goto-char 20)
-          (set-window-point win 20)
-          (font-lock-fontify-region 17 (point-max))
-          (font-lock-fontify-region 8 16)
-          (should (eq (get-text-property 1 'invisible) 'djot-markup))
-          (should-not (get-text-property 17 'invisible)))
-      (set-window-buffer win old)
-      (kill-buffer buf)))
+  ;; Split-window unhidden `base' preserves visible hiding `clone' cursor.
   (let* ((base (generate-new-buffer "Djot split base"))
          (win (selected-window))
          (old (window-buffer win))

@@ -528,7 +528,18 @@
         (should (equal (djot-buffer-events) (djot-parse (cadr case))))
         (undo-boundary)
         (undo 1)
-        (should (equal (buffer-string) (car case)))))))
+        (should (equal (buffer-string) (car case))))))
+  ;; Moving a subtree ending in an orphan attribute keeps a blank separator
+  ;; so it never attaches to the following heading.
+  (with-temp-buffer
+    (insert "# A\n\n---\n# B\n\n{.orphan}\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "# B")
+    (beginning-of-line)
+    (djot-move-subtree-up)
+    (should (equal (buffer-string) "# B\n\n{.orphan}\n\n# A\n\n---\n"))
+    (should-not (string-search "orphan" (djot-render-html (buffer-string))))))
 
 (ert-deftest djot-mode-test-move-subtree-unclosed ()
   "Reject moves that would put a heading inside an open container."
@@ -941,9 +952,9 @@
             (font-lock-mode -1)))
       (advice-remove 'djot--edit-rebuild on-rebuild))))
 
-(ert-deftest djot-mode-test-ra3-outline-folding-and-subtree-edges ()
-  "Verify RA.3 Imenu, Outline, folding coexistence, and heading edit edges."
-  ;; 1. Imenu: non-numeric `imenu-max-item-length', auto-rescan marker
+(ert-deftest djot-mode-test-imenu-markers-and-scaling ()
+  "Verify Imenu limits, marker cleanup, jump reveal, and O(N) stem scaling."
+  ;; Imenu: non-numeric `imenu-max-item-length', auto-rescan marker
   ;; detachment, indirect buffer owned markers, and fold reveal on jump.
   (with-temp-buffer
     (insert "# Root\n\n## Child\n\nBody.\n\n# Peer\n")
@@ -983,7 +994,54 @@
               (should-not (marker-buffer ind-m))
               (should (eq (marker-buffer base-m) base))))
         (when (buffer-live-p ind) (kill-buffer ind)))))
-  ;; 2. Breadcrumbs at indented heading BOL / leading attrs & Outline narrowing.
+  ;; M3 & M4: Imenu cleanup handles deep trees & colliding stems in O(N).
+  (with-temp-buffer
+    (dotimes (i 250)
+      (insert (make-string (1+ i) ?#) " H" (number-to-string i) "\n\n"))
+    (djot-mode)
+    (imenu--make-index-alist t)
+    (text-mode)
+    (should-not djot--mode-owner)
+    (should-not djot-incremental-mode)
+    (should-not imenu--index-alist))
+  (let ((imenu-max-item-length 60)
+        items)
+    (dotimes (i 200)
+      (let ((s (format "%s%04d" (make-string 56 ?x) i)))
+        (push (cons s 1) items)
+        (push (cons s 2) items)))
+    (setq items (nreverse items))
+    (djot--imenu-siblings items)
+    (let ((seen (make-hash-table :test #'equal)))
+      (dolist (it items)
+        (should (<= (length (car it)) 60))
+        (should-not (gethash (car it) seen))
+        (puthash (car it) t seen))))
+  (let ((imenu-max-item-length 1.0e+INF))
+    (should (equal (djot--imenu-label "alpha" " (2)") "alpha (2)")))
+  ;; L1 & L2: marker detachment on `imenu-use-markers' nil and refresh parity.
+  (with-temp-buffer
+    (insert "# A\n\n## B\n")
+    (djot-mode)
+    (imenu--make-index-alist t)
+    (let ((m (cdr (assoc ".." (cdr (assoc "A" imenu--index-alist))))))
+      (should (marker-buffer m))
+      (let ((imenu-use-markers nil))
+        (imenu--make-index-alist t))
+      (should-not (marker-buffer m))))
+  (with-temp-buffer
+    (insert "# Alpha\n\n# Alpha\n")
+    (djot-mode)
+    (let ((imenu-max-item-length 3)
+          (imenu-use-markers nil))
+      (imenu--make-index-alist t)
+      (let ((expected (copy-tree imenu--index-alist)))
+        (djot--imenu-refresh-if-active)
+        (should (equal imenu--index-alist expected))))))
+
+(ert-deftest djot-mode-test-outline-breadcrumbs-and-motion ()
+  "Verify breadcrumbs, goto candidates, field prompts, and heading motion."
+  ;; Breadcrumbs at indented heading BOL / leading attrs & Outline narrowing.
   (with-temp-buffer
     (insert "~~~\n# fake\n~~~\n\n# Intro\n\n{#s}\n  ## Setup\n\nBody.\n")
     (djot-mode)
@@ -1021,8 +1079,32 @@
       (narrow-to-region (line-beginning-position) (line-end-position))
       (goto-char (point-min))
       (should-not (djot--current-heading-path))))
-  ;; 3. `outline-minor-mode' + `djot-fold' coexistence, CRLF empty openers,
-  ;; and global OVERVIEW/CONTENTS on skipped-level root headings.
+  ;; `djot-goto' duplicate suffix collision.
+  (with-temp-buffer
+    (insert "# Same\n\n# Same (2)\n\n# Same\n")
+    (djot-mode)
+    (should (equal (djot--goto-candidates)
+                   '(("# Same" . 1)
+                     ("# Same (2)" . 9)
+                     ("# Same (3)" . 21)))))
+  ;; L3: `'field' property on leading whitespace & L8 same-level overshoot.
+  (with-temp-buffer
+    (insert (propertize "  " 'field 'prompt 'rear-nonsticky t)
+            "## H2\n\nbody\n")
+    (djot-mode)
+    (outline-minor-mode 1)
+    (goto-char 1)
+    (should (equal (djot--outline-prefixes) [[1 3 5]]))
+    (should (outline-on-heading-p t)))
+  (with-temp-buffer
+    (insert "# A\n\n# B\n")
+    (djot-mode)
+    (goto-char 1)
+    (should-error (djot-forward-heading-same-level 2) :type 'user-error)
+    (should (= (point) 6))))
+
+(ert-deftest djot-mode-test-outline-coexistence-and-clear ()
+  "Verify `outline-minor-mode' coexistence, button sync, and clear edges."
   (with-temp-buffer
     (insert "# Top\n\nIntro.\n\n## Sub\n\nSub body.\n\n# Next\n\nTail.\n")
     (djot-mode)
@@ -1055,265 +1137,7 @@
     (should-not (invisible-p (save-excursion (goto-char 1)
                                              (search-forward "## Sub")
                                              (match-beginning 0)))))
-  (dolist (doc '("#\r\n\r\nBody\r\n"
-                 ">\r\n> second\r\n"
-                 "-\r\n  second\r\n"
-                 ":\r\n  second\r\n"))
-    (with-temp-buffer
-      (insert doc)
-      (djot-mode)
-      (goto-char 1)
-      (should (eq (key-binding (kbd "TAB")) #'djot-cycle))))
-  (with-temp-buffer
-    (insert "## Preface\n\nPre body.\n\n# Chapter\n")
-    (djot-mode)
-    (djot-global-cycle)
-    (should (djot-mode-test--hidden-p "Pre body."))
-    ;; Both headings are roots, so second S-TAB goes straight to SHOW ALL.
-    (djot-global-cycle)
-    (should-not (djot-mode-test--hidden-p "Pre body.")))
-  (with-temp-buffer
-    (insert "# One\n## Sub\n")
-    (djot-mode)
-    (djot-global-cycle)
-    (should (djot-mode-test--hidden-p "## Sub"))
-    (djot-global-cycle)
-    (should-not (djot-mode-test--hidden-p "## Sub"))
-    (should (eq djot--fold-global-state 'all)))
-  (with-temp-buffer
-    (insert "{#code}\n```elisp\n(+ 1 2)\n```\n")
-    (djot-mode)
-    (goto-char 1)
-    (forward-line 1)
-    (save-restriction
-      (narrow-to-region (point) (point-max))
-      (djot-global-cycle)
-      (should (djot-mode-test--hidden-p "(+ 1 2)"))))
-  ;; 4. `djot-goto' collision, CRLF subtree move point clamp, C-RET & M-RET.
-  (with-temp-buffer
-    (insert "# Same\n\n# Same (2)\n\n# Same\n")
-    (djot-mode)
-    (should (equal (djot--goto-candidates)
-                   '(("# Same" . 1)
-                     ("# Same (2)" . 9)
-                     ("# Same (3)" . 21)))))
-  (with-temp-buffer
-    (insert "# A\r\n\r\n# B\n\n# C\n")
-    (djot-mode)
-    (goto-char 1)
-    (end-of-line)
-    (djot-move-subtree-down)
-    (should (equal (buffer-substring-no-properties
-                    (line-beginning-position) (line-end-position))
-                   "# A")))
-  (with-temp-buffer
-    (insert "\n\n# First\n")
-    (djot-mode)
-    (goto-char 1)
-    (djot-insert-heading-respect-content)
-    (should (equal (buffer-string) "# \n\n# First\n")))
-  (with-temp-buffer
-    (insert "   ")
-    (djot-mode)
-    (goto-char 1)
-    (djot-insert-heading-respect-content)
-    (should (string-prefix-p "# " (buffer-string))))
-  (with-temp-buffer
-    (insert "## Part 1\n## Part 2\n\nBody.\n")
-    (djot-mode)
-    (goto-char 1)
-    (djot-meta-return)
-    (insert "Next")
-    (should (equal (buffer-string)
-                   "## Part 1\n## Part 2\n\n## Next\n\nBody.\n")))
-  ;; 5. Demoting from `{.cls}' or with a leading separator insert reveals folds.
-  (with-temp-buffer
-    (insert "{.cls}\n# Title\n\n## Child\n\nBody.\n")
-    (djot-mode)
-    (outline-minor-mode 1)
-    (goto-char 1)
-    (search-forward "# Title")
-    (outline-hide-subtree)
-    (goto-char 3)
-    (call-interactively (key-binding (kbd "M-<right>")))
-    (should-not (invisible-p (save-excursion (goto-char 1)
-                                             (search-forward "## Child")
-                                             (match-beginning 0)))))
-  (with-temp-buffer
-    (insert "### Prev\n## Cur\n\n### Child\n\nBody.\n")
-    (djot-mode)
-    (goto-char 1)
-    (search-forward "## Cur")
-    (djot-cycle)
-    (djot-demote-heading)
-    (should-not (invisible-p (save-excursion (goto-char 1)
-                                             (search-forward "### Child")
-                                             (match-beginning 0))))))
-
-(ert-deftest djot-mode-test-ra3-audit-fixes ()
-  "Verify fixes from the 6-way RA.3 audit in `djot-mode.el'."
-  ;; 1. H1: Subtree move rejects unterminated EOF whitespace after containers.
-  (dolist (doc '("# A\n\n- a\n\n# B\n\n:::\ndiv\n   "
-                 "  # A\n\n- a\n\n# B\n\n- i\n   "
-                 "  # A\n\n- a\n\n# B\n\n- i\n\t"
-                 "  # A\r\n\r\n- a\r\n\r\n# B\r\n\r\n- i\r\n   "
-                 "  # A\n\n- a\n\n# B\n\n: t\n\n  d\n   "
-                 "  # A\n\n- a\n\n# B\n\n[^1]: x\n   "))
-    (with-temp-buffer
-      (insert doc)
-      (djot-mode)
-      (goto-char (1+ (string-search "# B" (buffer-string))))
-      (should-error (djot-move-subtree-up) :type 'user-error)
-      (should (equal (buffer-string) doc))))
-  (dolist (doc '("# A\n\n- a\n\n# B\n\npara\n   "
-                 "# A\n\n- a\n\n# B\n\n- i\n   "))
-    (with-temp-buffer
-      (insert doc)
-      (djot-mode)
-      (goto-char (1+ (string-search "# B" (buffer-string))))
-      (djot-move-subtree-up)
-      (should (= (length (djot--headings)) 2))))
-  ;; 2. H2: Narrowed C-RET / folded M-RET rejects incomplete restrictions,
-  ;; while subtree-exact narrowing works and keeps tight sibling separation.
-  (dolist (spec '(("# A\n\n::: note\nbody\n:::\n" 1 9 1)
-                  ("# A\n\nHello world\n" 1 11 1)
-                  ("Hello world\n\n# A\n" 1 6 1)
-                  ("# A\n\nBody\n" 6 11 6)))
-    (with-temp-buffer
-      (insert (nth 0 spec))
-      (djot-mode)
-      (narrow-to-region (nth 1 spec) (nth 2 spec))
-      (goto-char (nth 3 spec))
-      (should-error (djot-insert-heading-respect-content) :type 'user-error)
-      (widen)
-      (should (equal (buffer-string) (nth 0 spec)))))
-  (with-temp-buffer
-    (insert "# A\n\nBody\n")
-    (djot-mode)
-    (goto-char 1)
-    (djot-cycle)
-    (narrow-to-region 1 5)
-    (goto-char 1)
-    (should-error (djot-meta-return) :type 'user-error)
-    (should (= (length (djot--fold-overlays-in (point-min) (point-max))) 1))
-    (widen)
-    (should (equal (buffer-string) "# A\n\nBody\n")))
-  (with-temp-buffer
-    (insert "# A\n## Sub\n# B\n")
-    (djot-mode)
-    (goto-char 1)
-    (djot-narrow-to-subtree)
-    (djot-insert-heading-respect-content)
-    (insert "New")
-    (widen)
-    (should (equal (buffer-string) "# A\n## Sub\n\n# New\n\n# B\n")))
-  ;; 3. M1: C-RET rejects unclosed blocks & drops indent after list/footnote.
-  (dolist (doc '("# A\n```py\nx = 1\n"
-                 "# A\n::: note\nx\n"
-                 "```py\nx = 1\n"))
-    (with-temp-buffer
-      (insert doc)
-      (djot-mode)
-      (goto-char 1)
-      (should-error (djot-insert-heading-respect-content) :type 'user-error)))
-  (dolist (doc '("  # A\n\n- item\n"
-                 "  # A\n\n1. ord\n"
-                 "  # A\n\n[^1]: note\n"))
-    (with-temp-buffer
-      (insert doc)
-      (djot-mode)
-      (goto-char 1)
-      (djot-insert-heading-respect-content)
-      (insert "B")
-      (should (equal (mapcar #'caddr (djot--headings)) '("A" "B")))))
-  (with-temp-buffer
-    (insert "  # A\n\n- item\n\n  ## Sub\n")
-    (djot-mode)
-    (goto-char 1)
-    (djot-cycle)
-    (djot-meta-return)
-    (insert "B")
-    (should (equal (mapcar #'caddr (djot--headings)) '("A" "B"))))
-  (with-temp-buffer
-    (insert "  # A\n\n> quote\n")
-    (djot-mode)
-    (goto-char 1)
-    (djot-insert-heading-respect-content)
-    (insert "B")
-    (should (equal (buffer-string) "  # A\n\n> quote\n\n  # B\n")))
-  ;; 4. M2: Promoting/demoting last child reveals enclosing parent fold.
-  (dolist (doc '("# P\n\n## A\n" "# P\n## A\n" "#\n##\n"))
-    (dolist (mode '(djot outline))
-      (dolist (cmd '(djot-promote-heading djot-demote-heading))
-        (with-temp-buffer
-          (insert doc)
-          (djot-mode)
-          (when (eq mode 'outline) (outline-minor-mode 1))
-          (goto-char 1)
-          (if (eq mode 'outline) (outline-hide-subtree) (djot-cycle))
-          (goto-char (1+ (string-search "##" doc)))
-          (funcall cmd)
-          (should-not (invisible-p (point)))))))
-  ;; 5. M3 & M4: Imenu cleanup handles deep trees & colliding stems in O(N).
-  (with-temp-buffer
-    (dotimes (i 250)
-      (insert (make-string (1+ i) ?#) " H" (number-to-string i) "\n\n"))
-    (djot-mode)
-    (imenu--make-index-alist t)
-    (text-mode)
-    (should-not djot--mode-owner)
-    (should-not djot-incremental-mode)
-    (should-not imenu--index-alist))
-  (let ((imenu-max-item-length 60)
-        items)
-    (dotimes (i 200)
-      (let ((s (format "%s%04d" (make-string 56 ?x) i)))
-        (push (cons s 1) items)
-        (push (cons s 2) items)))
-    (setq items (nreverse items))
-    (djot--imenu-siblings items)
-    (let ((seen (make-hash-table :test #'equal)))
-      (dolist (it items)
-        (should (<= (length (car it)) 60))
-        (should-not (gethash (car it) seen))
-        (puthash (car it) t seen))))
-  (let ((imenu-max-item-length 1.0e+INF))
-    (should (equal (djot--imenu-label "alpha" " (2)") "alpha (2)")))
-  ;; 6. M5 & M6: C-RET / M-RET fold preservation & CRLF line endings.
-  (dolist (doc '("# A\nBody\n" "# A\n\nBody\n\n# B\n"))
-    (dolist (mode '(djot outline))
-      (with-temp-buffer
-        (insert doc)
-        (djot-mode)
-        (when (eq mode 'outline) (outline-minor-mode 1))
-        (goto-char 1)
-        (if (eq mode 'outline) (outline-hide-subtree) (djot-cycle))
-        (djot-insert-heading-respect-content)
-        (insert "New")
-        (should-not (invisible-p (point)))
-        (should (invisible-p (1+ (string-search "Body" (buffer-string)))))
-        (should-not djot--fold-global-state))))
-  (with-temp-buffer
-    (insert "# A\n\n# B\n")
-    (djot-mode)
-    (goto-char 1)
-    (djot-global-cycle)
-    (djot-insert-heading-respect-content)
-    (should-not (djot--fold-overlays-in (point-min) (point-max)))
-    (should-not djot--fold-global-state))
-  (dolist (spec '(("# A\r\n\r\nBody\r\n\r\n# B\r\n" cret)
-                  ("# A\r\n```\r\nx\r\n```\r\n# B\r\n" cret)
-                  ("intro\r\n\r\n# A\r\n" cret)
-                  ("# A\r\n\r\nBody\r\n" mret)))
-    (with-temp-buffer
-      (insert (car spec))
-      (djot-mode)
-      (goto-char 1)
-      (if (eq (cadr spec) 'cret)
-          (djot-insert-heading-respect-content)
-        (djot-meta-return))
-      (should-not (string-match-p "\\(?:\\`\\|[^\r]\\)\n" (buffer-string)))))
-  ;; 7. M7, M8, L4: Outline button sync, single clear call, overlap & match.
+  ;; M7, M8, L4: Outline button sync, single clear call, overlap & match.
   (with-temp-buffer
     (dlet ((outline-minor-mode-use-buttons t))
       (insert "# H1\n\nbody1\n\n## H2\n\nbody2\n")
@@ -1375,41 +1199,51 @@
         (let ((saved (match-data)))
           (djot--outline-clear 14 16)
           (should (equal (match-data) saved)))
-        (should-not (djot--outline-overlays-in (point-min) (point-max))))))
-  ;; 8. M9, L1-L8: Container narrowing global fold, Imenu, field, inner cycle,
-  ;; mid-CRLF narrow trim, text-read-only move, same-level overshoot, L9 edit.
+        (should-not (djot--outline-overlays-in (point-min) (point-max)))))))
+
+(ert-deftest djot-mode-test-folding-global-and-narrow-edges ()
+  "Verify global fold cycling, CRLF openers, inner cycle, and narrowing."
+  (dolist (doc '("#\r\n\r\nBody\r\n"
+                 ">\r\n> second\r\n"
+                 "-\r\n  second\r\n"
+                 ":\r\n  second\r\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char 1)
+      (should (eq (key-binding (kbd "TAB")) #'djot-cycle))))
+  (with-temp-buffer
+    (insert "## Preface\n\nPre body.\n\n# Chapter\n")
+    (djot-mode)
+    (djot-global-cycle)
+    (should (djot-mode-test--hidden-p "Pre body."))
+    ;; Both headings are roots, so second S-TAB goes straight to SHOW ALL.
+    (djot-global-cycle)
+    (should-not (djot-mode-test--hidden-p "Pre body.")))
+  (with-temp-buffer
+    (insert "# One\n## Sub\n")
+    (djot-mode)
+    (djot-global-cycle)
+    (should (djot-mode-test--hidden-p "## Sub"))
+    (djot-global-cycle)
+    (should-not (djot-mode-test--hidden-p "## Sub"))
+    (should (eq djot--fold-global-state 'all)))
+  (with-temp-buffer
+    (insert "{#code}\n```elisp\n(+ 1 2)\n```\n")
+    (djot-mode)
+    (goto-char 1)
+    (forward-line 1)
+    (save-restriction
+      (narrow-to-region (point) (point-max))
+      (djot-global-cycle)
+      (should (djot-mode-test--hidden-p "(+ 1 2)"))))
+  ;; M9, L5, L6: container narrowing global fold, inner cycle, mid-CRLF trim.
   (with-temp-buffer
     (insert "::: outer\n\n```py\nx\ny\n```\n\n> q1\n> q2\n\n:::\n")
     (djot-mode)
     (narrow-to-region 12 37)
     (djot-global-cycle)
     (should (= (length (djot--fold-overlays-in (point-min) (point-max))) 2)))
-  (with-temp-buffer
-    (insert "# A\n\n## B\n")
-    (djot-mode)
-    (imenu--make-index-alist t)
-    (let ((m (cdr (assoc ".." (cdr (assoc "A" imenu--index-alist))))))
-      (should (marker-buffer m))
-      (let ((imenu-use-markers nil))
-        (imenu--make-index-alist t))
-      (should-not (marker-buffer m))))
-  (with-temp-buffer
-    (insert "# Alpha\n\n# Alpha\n")
-    (djot-mode)
-    (let ((imenu-max-item-length 3)
-          (imenu-use-markers nil))
-      (imenu--make-index-alist t)
-      (let ((expected (copy-tree imenu--index-alist)))
-        (djot--imenu-refresh-if-active)
-        (should (equal imenu--index-alist expected)))))
-  (with-temp-buffer
-    (insert (propertize "  " 'field 'prompt 'rear-nonsticky t)
-            "## H2\n\nbody\n")
-    (djot-mode)
-    (outline-minor-mode 1)
-    (goto-char 1)
-    (should (equal (djot--outline-prefixes) [[1 3 5]]))
-    (should (outline-on-heading-p t)))
   (with-temp-buffer
     (insert "# A\n\n```py\nx\n```\n\nEnd\n")
     (djot-mode)
@@ -1427,7 +1261,117 @@
     (goto-char 1)
     (djot-cycle)
     (let ((ov (car (djot--fold-overlays-in (point-min) (point-max)))))
-      (should (= (overlay-end ov) 11))))
+      (should (= (overlay-end ov) 11)))))
+
+(ert-deftest djot-mode-test-fold-crlf-empty-openers ()
+  "Bind TAB to `djot-cycle' on CRLF empty heading, quote, and list openers."
+  (dolist (txt '("#\r\n\r\nBody\r\n" ">\r\n> Body\r\n" "-\r\n\r\n  Body\r\n"))
+    (with-temp-buffer
+      (djot-mode)
+      (insert txt)
+      (goto-char 1)
+      (should (eq (key-binding (kbd "TAB")) #'djot-cycle)))))
+
+(ert-deftest djot-mode-test-folding-attributed-blocks ()
+  "Fold attributed quotes and keep div openers visible after multiline attrs."
+  (with-temp-buffer
+    (insert "{.callout}\n> quote one\n> quote two\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "> quote one")
+    (goto-char (match-beginning 0))
+    (let ((inhibit-message t)
+          (first-eol (line-end-position)))
+      (djot-cycle)
+      (let ((ovs (djot--fold-overlays-in (point-min) (point-max) 'block)))
+        (should (= (length ovs) 1))
+        (should (= (overlay-start (car ovs)) first-eol)))))
+  ;; Heading-less `S-TAB' keeps opener visible after multiline block attrs.
+  (with-temp-buffer
+    (insert "{k=\"a\n b\"}\n::: note\nBody line\n:::\n")
+    (djot-mode)
+    (let ((inhibit-message t)
+          (opener-eol (save-excursion
+                        (goto-char (point-min))
+                        (search-forward "::: note")
+                        (line-end-position))))
+      (djot-global-cycle)
+      (let ((ovs (djot--fold-overlays-in (point-min) (point-max) 'block)))
+        (should (= (length ovs) 1))
+        (should (= (overlay-start (car ovs)) opener-eol))))))
+
+(ert-deftest djot-mode-test-heading-level-fold-reveal ()
+  "Reveal native and outline folds when promoting or demoting headings."
+  ;; Demoting from `{.cls}' or with a leading separator insert reveals folds.
+  (with-temp-buffer
+    (insert "{.cls}\n# Title\n\n## Child\n\nBody.\n")
+    (djot-mode)
+    (outline-minor-mode 1)
+    (goto-char 1)
+    (search-forward "# Title")
+    (outline-hide-subtree)
+    (goto-char 3)
+    (call-interactively (key-binding (kbd "M-<right>")))
+    (should-not (invisible-p (save-excursion (goto-char 1)
+                                             (search-forward "## Child")
+                                             (match-beginning 0)))))
+  (with-temp-buffer
+    (insert "### Prev\n## Cur\n\n### Child\n\nBody.\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "## Cur")
+    (djot-cycle)
+    (djot-demote-heading)
+    (should-not (invisible-p (save-excursion (goto-char 1)
+                                             (search-forward "### Child")
+                                             (match-beginning 0)))))
+  ;; M2: Promoting/demoting last child reveals enclosing parent fold.
+  (dolist (doc '("# P\n\n## A\n" "# P\n## A\n" "#\n##\n"))
+    (dolist (mode '(djot outline))
+      (dolist (cmd '(djot-promote-heading djot-demote-heading))
+        (with-temp-buffer
+          (insert doc)
+          (djot-mode)
+          (when (eq mode 'outline) (outline-minor-mode 1))
+          (goto-char 1)
+          (if (eq mode 'outline) (outline-hide-subtree) (djot-cycle))
+          (goto-char (1+ (string-search "##" doc)))
+          (funcall cmd)
+          (should-not (invisible-p (point))))))))
+
+(ert-deftest djot-mode-test-move-subtree-eof-and-guards ()
+  "Clamp CRLF point and reject unsafe EOF whitespace or read-only moves."
+  (with-temp-buffer
+    (insert "# A\r\n\r\n# B\n\n# C\n")
+    (djot-mode)
+    (goto-char 1)
+    (end-of-line)
+    (djot-move-subtree-down)
+    (should (equal (buffer-substring-no-properties
+                    (line-beginning-position) (line-end-position))
+                   "# A")))
+  ;; H1: Subtree move rejects unterminated EOF whitespace after containers.
+  (dolist (doc '("# A\n\n- a\n\n# B\n\n:::\ndiv\n   "
+                 "  # A\n\n- a\n\n# B\n\n- i\n   "
+                 "  # A\n\n- a\n\n# B\n\n- i\n\t"
+                 "  # A\r\n\r\n- a\r\n\r\n# B\r\n\r\n- i\r\n   "
+                 "  # A\n\n- a\n\n# B\n\n: t\n\n  d\n   "
+                 "  # A\n\n- a\n\n# B\n\n[^1]: x\n   "))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char (1+ (string-search "# B" (buffer-string))))
+      (should-error (djot-move-subtree-up) :type 'user-error)
+      (should (equal (buffer-string) doc))))
+  (dolist (doc '("# A\n\n- a\n\n# B\n\npara\n   "
+                 "# A\n\n- a\n\n# B\n\n- i\n   "))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char (1+ (string-search "# B" (buffer-string))))
+      (djot-move-subtree-up)
+      (should (= (length (djot--headings)) 2))))
+  ;; L7: `text-read-only' failure preserves fold overlays & global state.
   (with-temp-buffer
     (insert "# A\n\nbodyA\n\n# B\n\nbodyB\n")
     (djot-mode)
@@ -1436,38 +1380,133 @@
     (put-text-property 6 10 'read-only t)
     (should-error (djot-move-subtree-down) :type 'text-read-only)
     (should (= (length (djot--fold-overlays-in (point-min) (point-max))) 2))
-    (should (eq djot--fold-global-state 'overview)))
+    (should (eq djot--fold-global-state 'overview))))
+
+(ert-deftest djot-mode-test-insert-heading-edges ()
+  "Handle leading whitespace, folds, narrowing, containers, and CRLF inserts."
+  ;; Leading blank lines, whitespace-only buffer, multiline heading M-RET.
+  (with-temp-buffer
+    (insert "\n\n# First\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-insert-heading-respect-content)
+    (should (equal (buffer-string) "# \n\n# First\n")))
+  (with-temp-buffer
+    (insert "   ")
+    (djot-mode)
+    (goto-char 1)
+    (djot-insert-heading-respect-content)
+    (should (string-prefix-p "# " (buffer-string))))
+  (with-temp-buffer
+    (insert "## Part 1\n## Part 2\n\nBody.\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-meta-return)
+    (insert "Next")
+    (should (equal (buffer-string)
+                   "## Part 1\n## Part 2\n\n## Next\n\nBody.\n")))
+  ;; H2: Narrowed C-RET / folded M-RET rejects incomplete restrictions,
+  ;; while subtree-exact narrowing works and keeps tight sibling separation.
+  (dolist (spec '(("# A\n\n::: note\nbody\n:::\n" 1 9 1)
+                  ("# A\n\nHello world\n" 1 11 1)
+                  ("Hello world\n\n# A\n" 1 6 1)
+                  ("# A\n\nBody\n" 6 11 6)))
+    (with-temp-buffer
+      (insert (nth 0 spec))
+      (djot-mode)
+      (narrow-to-region (nth 1 spec) (nth 2 spec))
+      (goto-char (nth 3 spec))
+      (should-error (djot-insert-heading-respect-content) :type 'user-error)
+      (widen)
+      (should (equal (buffer-string) (nth 0 spec)))))
+  (with-temp-buffer
+    (insert "# A\n\nBody\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-cycle)
+    (narrow-to-region 1 5)
+    (goto-char 1)
+    (should-error (djot-meta-return) :type 'user-error)
+    (should (= (length (djot--fold-overlays-in (point-min) (point-max))) 1))
+    (widen)
+    (should (equal (buffer-string) "# A\n\nBody\n")))
+  (with-temp-buffer
+    (insert "# A\n## Sub\n# B\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-narrow-to-subtree)
+    (djot-insert-heading-respect-content)
+    (insert "New")
+    (widen)
+    (should (equal (buffer-string) "# A\n## Sub\n\n# New\n\n# B\n")))
+  ;; M1: C-RET rejects unclosed blocks & drops indent after list/footnote.
+  (dolist (doc '("# A\n```py\nx = 1\n"
+                 "# A\n::: note\nx\n"
+                 "```py\nx = 1\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char 1)
+      (should-error (djot-insert-heading-respect-content) :type 'user-error)))
+  (dolist (doc '("  # A\n\n- item\n"
+                 "  # A\n\n1. ord\n"
+                 "  # A\n\n[^1]: note\n"))
+    (with-temp-buffer
+      (insert doc)
+      (djot-mode)
+      (goto-char 1)
+      (djot-insert-heading-respect-content)
+      (insert "B")
+      (should (equal (mapcar #'caddr (djot--headings)) '("A" "B")))))
+  (with-temp-buffer
+    (insert "  # A\n\n- item\n\n  ## Sub\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-cycle)
+    (djot-meta-return)
+    (insert "B")
+    (should (equal (mapcar #'caddr (djot--headings)) '("A" "B"))))
+  (with-temp-buffer
+    (insert "  # A\n\n> quote\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-insert-heading-respect-content)
+    (insert "B")
+    (should (equal (buffer-string) "  # A\n\n> quote\n\n  # B\n")))
+  ;; M5 & M6: C-RET / M-RET fold preservation & CRLF line endings.
+  (dolist (doc '("# A\nBody\n" "# A\n\nBody\n\n# B\n"))
+    (dolist (mode '(djot outline))
+      (with-temp-buffer
+        (insert doc)
+        (djot-mode)
+        (when (eq mode 'outline) (outline-minor-mode 1))
+        (goto-char 1)
+        (if (eq mode 'outline) (outline-hide-subtree) (djot-cycle))
+        (djot-insert-heading-respect-content)
+        (insert "New")
+        (should-not (invisible-p (point)))
+        (should (invisible-p (1+ (string-search "Body" (buffer-string)))))
+        (should-not djot--fold-global-state))))
   (with-temp-buffer
     (insert "# A\n\n# B\n")
     (djot-mode)
     (goto-char 1)
-    (should-error (djot-forward-heading-same-level 2) :type 'user-error)
-    (should (= (point) 6)))
-  (with-temp-buffer
-    (insert "```elisp\n(+ 1 2)\n```\n")
-    (djot-mode)
-    (goto-char 1)
-    (djot-cycle)
-    (djot-edit-code-block)
-    (insert ";; a\n")
-    (djot-src-edit-exit)
-    (should-not (invisible-p (point))))
-  (with-temp-buffer
-    (insert "# H\n\n```elisp\n(+ 1 2)\n```\n")
-    (djot-mode)
-    (outline-minor-mode 1)
-    (goto-char 1)
-    (search-forward "```elisp")
-    (djot-edit-code-block)
-    (let ((edit-buf (current-buffer))
-          (src (djot--src-session-source djot--src-edit-session)))
-      (with-current-buffer src
-        (goto-char 1)
-        (outline-hide-subtree))
-      (with-current-buffer edit-buf
-        (djot-src-edit-exit))
-      (with-current-buffer src
-        (should-not (invisible-p (point)))))))
+    (djot-global-cycle)
+    (djot-insert-heading-respect-content)
+    (should-not (djot--fold-overlays-in (point-min) (point-max)))
+    (should-not djot--fold-global-state))
+  (dolist (spec '(("# A\r\n\r\nBody\r\n\r\n# B\r\n" cret)
+                  ("# A\r\n```\r\nx\r\n```\r\n# B\r\n" cret)
+                  ("intro\r\n\r\n# A\r\n" cret)
+                  ("# A\r\n\r\nBody\r\n" mret)))
+    (with-temp-buffer
+      (insert (car spec))
+      (djot-mode)
+      (goto-char 1)
+      (if (eq (cadr spec) 'cret)
+          (djot-insert-heading-respect-content)
+        (djot-meta-return))
+      (should-not (string-match-p "\\(?:\\`\\|[^\r]\\)\n" (buffer-string))))))
 
 (ert-deftest djot-mode-test-r1-outline-p0-fixes ()
   "Verify R1.5a P0 fixes for `djot-mode-outline'."

@@ -358,86 +358,104 @@
       (should-error (djot-ctrl-c-ctrl-c) :type 'user-error)
       (should-error (djot-meta-return) :type 'user-error))))
 
-(ert-deftest djot-mode-test-inline-images-basic-and-fallback ()
-  "Display local inline images, skip pseudo-images, and degrade without GUI."
-  (let* ((dir (make-temp-file "djot-img-test-" t))
-         (f-two (expand-file-name "2.png" dir))
-         (f-ref (expand-file-name "ref.png" dir))
-         (f-zh (expand-file-name "图 片.png" dir)))
+(defun djot-mt--call-with-image-dir (files mock fn)
+  "Create a temp dir with FILES, optionally MOCK GUI images, and call FN."
+  (let ((dir (make-temp-file "djot-img-" t)))
     (unwind-protect
-        (progn
-          (dolist (f (list f-two f-ref f-zh))
-            (with-temp-file f (insert "png")))
-          (with-temp-buffer
-            (setq default-directory (file-name-as-directory dir))
-            (insert
-             "![](./2.png)\n\n"
-             "![pic](./2.png?v=1#top) and "
-             "![zh](./%E5%9B%BE%20%E7%89%87.png)\n\n"
-             "![logo][ref] and ![*ref*][]\n\n"
-             "> ![bq](\n> ./2.png)\n\n"
-             "[![in-link](./2.png)](https://example.org)\n\n"
-             "Skip `![](./2.png)` and {% ![](./2.png) %}.\n\n"
-             "![remote](https://example.org/a.png) "
-             "![missing](./no-such.png)\n\n"
-             "``` text\n![](./2.png)\n```\n\n"
-             "``` =html\n![](./2.png)\n```\n\n"
-             "[ref]: ./ref.png\n")
-            (djot-mode)
-            ;; Verify unified C-c C-x prefix bindings.
-            (should (eq (key-binding (kbd "C-c C-x C-v"))
-                        #'djot-toggle-inline-images))
-            (should (eq (key-binding (kbd "C-c C-x C-m"))
-                        #'djot-toggle-markup-hiding))
-            (should (eq (key-binding (kbd "C-c C-x f"))
-                        #'djot-footnote-action))
-            ;; Non-graphic fallback degrades cleanly without overlays.
-            (cl-letf (((symbol-function 'display-graphic-p)
-                       (lambda (&rest _) nil)))
-              (djot-toggle-inline-images)
-              (should-not djot--inline-images-active)
-              (should (null (djot--image-overlays-in (point-min)
-                                                     (point-max)))))
-            ;; Graphic display with mocked create-image.
-            (let ((calls nil)
-                  (djot-inline-image-max-width 480))
+        (let ((default-directory (file-name-as-directory dir)))
+          (dolist (name files)
+            (with-temp-file (expand-file-name name dir)
+              (insert "png")))
+          (if mock
               (cl-letf (((symbol-function 'display-graphic-p)
                          (lambda (&rest _) t))
                         ((symbol-function 'create-image)
                          (lambda (file &optional _type _data-p &rest props)
-                           (push (cons file props) calls)
                            (append (list 'image :file file) props))))
-                (djot-toggle-inline-images)
-                (should djot--inline-images-active)
-                (let ((ovs (djot--image-overlays-in (point-min) (point-max))))
-                  (should (= (length ovs) 7))
-                  (should (= (length calls) 7))
-                  (dolist (ov ovs)
-                    (let ((disp (overlay-get ov 'display)))
-                      (should (eq (car disp) 'image))
-                      (should (= (plist-get (cdr disp) :max-width) 480))))
-                  ;; Verify empty-label and percent-encoded paths resolved.
-                  (let ((files (mapcar (lambda (ov)
-                                         (overlay-get ov 'djot-image-file))
-                                       ovs)))
-                    (should (member f-two files))
-                    (should (member f-ref files))
-                    (should (member f-zh files))))
-                ;; Positive prefix forces reload with updated width setting.
-                (setq calls nil
-                      djot-inline-image-max-width 'original)
-                (djot-toggle-inline-images '(4))
-                (should (= (length calls) 7))
-                (dolist (call calls)
-                  (should-not (plist-member (cdr call) :max-width)))
-                ;; Toggling off removes all overlays and local hook.
-                (djot-toggle-inline-images)
-                (should-not djot--inline-images-active)
-                (should (null (djot--image-overlays-in (point-min)
-                                                       (point-max))))
-                (should-not (memq #'djot--image-after-change
-                                  after-change-functions))))))
+                (funcall fn))
+            (funcall fn)))
       (delete-directory dir t))))
+
+(defmacro djot-mt--with-image-dir (files mock &rest body)
+  "Run BODY with `default-directory' set to a temp dir containing FILES.
+When MOCK is non-nil, also stub `display-graphic-p' and `create-image'."
+  (declare (indent 2) (debug (form form body)))
+  `(djot-mt--call-with-image-dir ,files ,mock (lambda () ,@body)))
+
+(ert-deftest djot-mode-test-inline-images-basic-and-fallback ()
+  "Display local inline images, skip pseudo-images, and degrade without GUI."
+  (djot-mt--with-image-dir '("2.png" "ref.png" "图 片.png") nil
+    (let ((f-two (expand-file-name "2.png"))
+          (f-ref (expand-file-name "ref.png"))
+          (f-zh (expand-file-name "图 片.png")))
+      (with-temp-buffer
+        (insert
+         "![](./2.png)\n\n"
+         "![pic](./2.png?v=1#top) and "
+         "![zh](./%E5%9B%BE%20%E7%89%87.png)\n\n"
+         "![logo][ref] and ![*ref*][]\n\n"
+         "> ![bq](\n> ./2.png)\n\n"
+         "[![in-link](./2.png)](https://example.org)\n\n"
+         "Skip `![](./2.png)` and {% ![](./2.png) %}.\n\n"
+         "![remote](https://example.org/a.png) "
+         "![missing](./no-such.png)\n\n"
+         "``` text\n![](./2.png)\n```\n\n"
+         "``` =html\n![](./2.png)\n```\n\n"
+         "[ref]: ./ref.png\n")
+        (djot-mode)
+        ;; Verify unified C-c C-x prefix bindings.
+        (should (eq (key-binding (kbd "C-c C-x C-v"))
+                    #'djot-toggle-inline-images))
+        (should (eq (key-binding (kbd "C-c C-x C-m"))
+                    #'djot-toggle-markup-hiding))
+        (should (eq (key-binding (kbd "C-c C-x f"))
+                    #'djot-footnote-action))
+        ;; Non-graphic fallback degrades cleanly without overlays.
+        (cl-letf (((symbol-function 'display-graphic-p)
+                   (lambda (&rest _) nil)))
+          (djot-toggle-inline-images)
+          (should-not djot--inline-images-active)
+          (should (null (djot--image-overlays-in (point-min)
+                                                 (point-max)))))
+        ;; Graphic display with mocked create-image.
+        (let ((calls nil)
+              (djot-inline-image-max-width 480))
+          (cl-letf (((symbol-function 'display-graphic-p)
+                     (lambda (&rest _) t))
+                    ((symbol-function 'create-image)
+                     (lambda (file &optional _type _data-p &rest props)
+                       (push (cons file props) calls)
+                       (append (list 'image :file file) props))))
+            (djot-toggle-inline-images)
+            (should djot--inline-images-active)
+            (let ((ovs (djot--image-overlays-in (point-min) (point-max))))
+              (should (= (length ovs) 7))
+              (should (= (length calls) 7))
+              (dolist (ov ovs)
+                (let ((disp (overlay-get ov 'display)))
+                  (should (eq (car disp) 'image))
+                  (should (= (plist-get (cdr disp) :max-width) 480))))
+              ;; Verify empty-label and percent-encoded paths resolved.
+              (let ((files (mapcar (lambda (ov)
+                                     (overlay-get ov 'djot-image-file))
+                                   ovs)))
+                (should (member f-two files))
+                (should (member f-ref files))
+                (should (member f-zh files))))
+            ;; Positive prefix forces reload with updated width setting.
+            (setq calls nil
+                  djot-inline-image-max-width 'original)
+            (djot-toggle-inline-images '(4))
+            (should (= (length calls) 7))
+            (dolist (call calls)
+              (should-not (plist-member (cdr call) :max-width)))
+            ;; Toggling off removes all overlays and local hook.
+            (djot-toggle-inline-images)
+            (should-not djot--inline-images-active)
+            (should (null (djot--image-overlays-in (point-min)
+                                                   (point-max))))
+            (should-not (memq #'djot--image-after-change
+                              after-change-functions))))))))
 
 (ert-deftest djot-mode-test-inline-images-local-only ()
   "Reject network targets before testing for a local file."
@@ -512,110 +530,100 @@
 
 (ert-deftest djot-mode-test-inline-images-lifecycle ()
   "Verify read-only, narrowing, incremental refresh, and mode cleanup."
-  (let* ((dir (make-temp-file "djot-img-life-" t))
-         (f-one (expand-file-name "one.png" dir))
-         (f-two (expand-file-name "two.png" dir))
-         (f-ref (expand-file-name "ref.png" dir)))
-    (unwind-protect
-        (progn
-          (dolist (f (list f-one f-two f-ref))
-            (with-temp-file f (insert "png")))
-          (let ((created 0))
-            (cl-letf (((symbol-function 'display-graphic-p)
-                       (lambda (&rest _) t))
-                      ((symbol-function 'create-image)
-                       (lambda (file &optional _type _data-p &rest props)
-                         (setq created (1+ created))
-                         (append (list 'image :file file) props))))
-              ;; Startup option enables inline images automatically.
-              (let ((djot-startup-with-inline-images t))
-                (with-temp-buffer
-                  (setq default-directory (file-name-as-directory dir))
-                  (insert "![](./one.png)\n")
-                  (djot-mode)
-                  (should djot--inline-images-active)
-                  (should (= (length (djot--image-overlays-in
-                                      (point-min) (point-max)))
-                             1))))
-              (with-temp-buffer
-                (setq default-directory (file-name-as-directory dir)
-                      created 0)
-                (insert "# One\n\nIntro text.\n\n![a][r]\n\n"
-                        "# Two\n\n![](./two.png)\n\n"
-                        "[r]: ./ref.png\n")
-                (djot-mode)
-                ;; Narrow to section One in read-only mode.
-                (goto-char 1)
-                (search-forward "# Two")
-                (let ((sec2 (match-beginning 0)))
-                  (narrow-to-region 1 sec2)
-                  (setq buffer-read-only t)
-                  (djot-toggle-inline-images)
-                  (should (= (length (djot--image-overlays-in
-                                      (point-min) (point-max)))
-                             1))
-                  (save-restriction
-                    (widen)
-                    (should (= (length (djot--image-overlays-in
-                                        (point-min) (point-max)))
-                               1)))
-                  ;; Toggle off while still read-only clears overlays.
-                  (djot-toggle-inline-images)
-                  (should (null (djot--image-overlays-in
-                                 (point-min) (point-max))))
-                  (setq buffer-read-only nil)
-                  (widen))
-                ;; Full buffer display + edit reuse & invalidation.
-                (setq created 0)
-                (djot-toggle-inline-images)
-                (should (= created 2))
-                ;; Unrelated prose edit reuses unchanged overlays.
-                (goto-char 1)
-                (search-forward "Intro")
-                (insert " more")
-                (timer-event-handler djot--image-refresh-timer)
-                (should (= created 2))
-                (should (= (length (djot--image-overlays-in
-                                    (point-min) (point-max)))
-                           2))
-                ;; Wrapping image in a code fence removes its overlay.
-                (goto-char 1)
-                (search-forward "![](./two.png)")
-                (beginning-of-line)
-                (insert "```\n")
-                (end-of-line)
-                (insert "\n```")
-                (timer-event-handler djot--image-refresh-timer)
-                (should (= (length (djot--image-overlays-in
-                                    (point-min) (point-max)))
-                           1))
-                ;; Changing link definition invalidates reference image.
-                (goto-char 1)
-                (search-forward "./ref.png")
-                (replace-match "./missing.png" t t)
-                (timer-event-handler djot--image-refresh-timer)
-                (should (null (djot--image-overlays-in
-                               (point-min) (point-max))))
-                ;; Restore definition and verify major-mode cleanup.
-                (goto-char 1)
-                (search-forward "./missing.png")
-                (replace-match "./ref.png" t t)
-                (timer-event-handler djot--image-refresh-timer)
-                (should (= (length (djot--image-overlays-in
-                                    (point-min) (point-max)))
-                           1))
-                (text-mode)
-                (should-not djot--inline-images-active)
-                (should-not djot--image-refresh-timer)
-                (should-not (memq #'djot--image-after-change
-                                  after-change-functions))
-                (should (null (djot--image-overlays-in
-                               (point-min) (point-max))))))))
-      (delete-directory dir t))))
+  (djot-mt--with-image-dir '("one.png" "two.png" "ref.png") nil
+    (let ((created 0))
+      (cl-letf (((symbol-function 'display-graphic-p)
+                 (lambda (&rest _) t))
+                ((symbol-function 'create-image)
+                 (lambda (file &optional _type _data-p &rest props)
+                   (setq created (1+ created))
+                   (append (list 'image :file file) props))))
+        ;; Startup option enables inline images automatically.
+        (let ((djot-startup-with-inline-images t))
+          (with-temp-buffer
+            (insert "![](./one.png)\n")
+            (djot-mode)
+            (should djot--inline-images-active)
+            (should (= (length (djot--image-overlays-in
+                                (point-min) (point-max)))
+                       1))))
+        (with-temp-buffer
+          (setq created 0)
+          (insert "# One\n\nIntro text.\n\n![a][r]\n\n"
+                  "# Two\n\n![](./two.png)\n\n"
+                  "[r]: ./ref.png\n")
+          (djot-mode)
+          ;; Narrow to section One in read-only mode.
+          (goto-char 1)
+          (search-forward "# Two")
+          (let ((sec2 (match-beginning 0)))
+            (narrow-to-region 1 sec2)
+            (setq buffer-read-only t)
+            (djot-toggle-inline-images)
+            (should (= (length (djot--image-overlays-in
+                                (point-min) (point-max)))
+                       1))
+            (save-restriction
+              (widen)
+              (should (= (length (djot--image-overlays-in
+                                  (point-min) (point-max)))
+                         1)))
+            ;; Toggle off while still read-only clears overlays.
+            (djot-toggle-inline-images)
+            (should (null (djot--image-overlays-in
+                           (point-min) (point-max))))
+            (setq buffer-read-only nil)
+            (widen))
+          ;; Full buffer display + edit reuse & invalidation.
+          (setq created 0)
+          (djot-toggle-inline-images)
+          (should (= created 2))
+          ;; Unrelated prose edit reuses unchanged overlays.
+          (goto-char 1)
+          (search-forward "Intro")
+          (insert " more")
+          (timer-event-handler djot--image-refresh-timer)
+          (should (= created 2))
+          (should (= (length (djot--image-overlays-in
+                              (point-min) (point-max)))
+                     2))
+          ;; Wrapping image in a code fence removes its overlay.
+          (goto-char 1)
+          (search-forward "![](./two.png)")
+          (beginning-of-line)
+          (insert "```\n")
+          (end-of-line)
+          (insert "\n```")
+          (timer-event-handler djot--image-refresh-timer)
+          (should (= (length (djot--image-overlays-in
+                              (point-min) (point-max)))
+                     1))
+          ;; Changing link definition invalidates reference image.
+          (goto-char 1)
+          (search-forward "./ref.png")
+          (replace-match "./missing.png" t t)
+          (timer-event-handler djot--image-refresh-timer)
+          (should (null (djot--image-overlays-in
+                         (point-min) (point-max))))
+          ;; Restore definition and verify major-mode cleanup.
+          (goto-char 1)
+          (search-forward "./missing.png")
+          (replace-match "./ref.png" t t)
+          (timer-event-handler djot--image-refresh-timer)
+          (should (= (length (djot--image-overlays-in
+                              (point-min) (point-max)))
+                     1))
+          (text-mode)
+          (should-not djot--inline-images-active)
+          (should-not djot--image-refresh-timer)
+          (should-not (memq #'djot--image-after-change
+                            after-change-functions))
+          (should (null (djot--image-overlays-in
+                         (point-min) (point-max)))))))))
 
-(ert-deftest djot-mode-test-interactive-usability-guards ()
-  "Verify definition/folded M-RET, table guards, ordered move and inline span."
-  ;; 1. Multi-line definition item M-RET keeps its body attached to the term.
+(ert-deftest djot-mode-test-dispatch-meta-return-guards ()
+  "Keep definition bodies intact and insert after folded subtrees on M-RET."
+  ;; Multi-line definition item M-RET keeps its body attached to the term.
   (with-temp-buffer
     (insert ": Term 1\n\n  Body 1.\n\n: Term 2\n\n  Body 2.\n")
     (djot-mode)
@@ -656,7 +664,7 @@
     ;; Body is outside narrowing, so only ": Term 1\n" is visible here.
     (djot-meta-return)
     (should (equal (buffer-string) ": Term 1\n: \n")))
-  ;; 2. M-RET on a folded section heading inserts after the full subtree.
+  ;; M-RET on a folded section heading inserts after the full subtree.
   (with-temp-buffer
     (insert "## One\n\nBody one.\n\n### Child\n\nChild body.\n\n## Two\n")
     (djot-mode)
@@ -667,26 +675,10 @@
     (insert "Inserted")
     (should (equal (buffer-string)
                    (concat "## One\n\nBody one.\n\n### Child\n\n"
-                           "Child body.\n\n## Inserted\n\n## Two\n"))))
-  ;; 3. Table delete/insert row guards protect separator and header rows.
-  (with-temp-buffer
-    (insert "| H1 | H2 |\n|---|:---:|\n| a | b |\n| c | d |\n")
-    (djot-mode)
-    (goto-char 1)
-    (search-forward "H1")
-    (should-error (djot-table-delete-row) :type 'user-error)
-    (djot-table-insert-row)
-    (should (equal (buffer-string)
-                   (concat "| H1 | H2 |\n"
-                           "|----|:--:|\n"
-                           "|    |    |\n"
-                           "| a  | b  |\n"
-                           "| c  | d  |\n")))
-    (goto-char 1)
-    (search-forward ":--:")
-    (should-error (djot-table-delete-row) :type 'user-error)
-    (should-error (djot-table-insert-row t) :type 'user-error))
-  ;; 4. Ordered list moves renumber sequentially and C-c C-c forwards prefix.
+                           "Child body.\n\n## Inserted\n\n## Two\n")))))
+
+(ert-deftest djot-mode-test-dispatch-ordered-list-moves ()
+  "Renumber ordered lists on move and forward prefix on `C-c C-c'."
   (with-temp-buffer
     (insert "9. nine\n10. ten\n11. eleven\n")
     (djot-mode)
@@ -713,28 +705,10 @@
     (goto-char 1)
     (search-forward "beta")
     (djot-move-up)
-    (should (equal (buffer-string) "a) beta\nb) alpha\n")))
-  ;; 5. Inline markup toggle rejects regions spanning blank lines.
-  (with-temp-buffer
-    (insert "Para one\n\nPara two\n")
-    (djot-mode)
-    (let ((transient-mark-mode t))
-      (push-mark 1 t t)
-      (goto-char (point-max))
-      (should-error (djot-toggle-strong) :type 'user-error)
-      (should-error (djot-toggle-code) :type 'user-error)
-      (should (use-region-p))
-      (should (equal (buffer-string) "Para one\n\nPara two\n"))
-      ;; Trailing newline without interior blank line stays outside non-code.
-      (erase-buffer)
-      (insert "hello\n")
-      (push-mark 1 t t)
-      (goto-char (point-max))
-      (djot-toggle-strong)
-      (should (equal (buffer-string) "*hello*\n")))))
+    (should (equal (buffer-string) "a) beta\nb) alpha\n"))))
 
-(ert-deftest djot-mode-test-provisional-damage-and-lazy-images ()
-  "Keep attributed/table/word1 edits local and skip off-screen image blocks."
+(ert-deftest djot-mode-test-provisional-damage-block-edges ()
+  "Keep attributed, word-1, and table cell edits local while failing breaks."
   (with-temp-buffer
     (insert "{.lead}\nAttributed first\nsecondLine\n\n"
             "| A | B |\n|---|---|\n| 1 | 2 |\n\n"
@@ -765,8 +739,10 @@
     (goto-char (point-max))
     (backward-char 1)
     (insert "_")
-    (should-not (djot--edit-provisional-damage (1- (point)) (point))))
-  ;; Inline images keep off-screen non-image blocks lazy and avoid full scans.
+    (should-not (djot--edit-provisional-damage (1- (point)) (point)))))
+
+(ert-deftest djot-mode-test-inline-images-lazy-blocks ()
+  "Keep off-screen non-image blocks lazy and avoid full document scans."
   (let ((scans 0)
         (sindexes 0))
     (let ((on-scan (lambda (&rest _) (setq scans (1+ scans))))
@@ -819,17 +795,14 @@
         (advice-remove 'djot--scan-document on-scan)
         (advice-remove 'djot--source-index on-sidx)))))
 
-(ert-deftest djot-mode-test-hmeta-indirect-sync-and-fast-filters ()
-  "Verify cached heading metadata, indirect cache sync, and fast filters."
+(ert-deftest djot-mode-test-hmeta-and-indirect-sync ()
+  "Verify cached heading metadata, Imenu detach, and indirect cache sync."
   (let ((rebuilds 0)
-        (bparses 0)
-        (sindexes 0))
+        (bparses 0))
     (let ((on-reb (lambda (&rest _) (setq rebuilds (1+ rebuilds))))
-          (on-blk (lambda (&rest _) (setq bparses (1+ bparses))))
-          (on-sid (lambda (&rest _) (setq sindexes (1+ sindexes)))))
+          (on-blk (lambda (&rest _) (setq bparses (1+ bparses)))))
       (advice-add 'djot--edit-rebuild :before on-reb)
       (advice-add 'djot--block-parse :before on-blk)
-      (advice-add 'djot--source-index :before on-sid)
       (unwind-protect
           (let ((base (generate-new-buffer " *djot-sync-base*"))
                 ind)
@@ -858,7 +831,7 @@
                     (djot-block-at-point))
                   ;; Local prose edit in base: 0 heading reparses for
                   ;; breadcrumbs, and 0 rebuilds when indirect buffer syncs.
-                  (setq rebuilds 0 bparses 0 sindexes 0)
+                  (setq rebuilds 0 bparses 0)
                   (with-current-buffer base
                     (goto-char (point-max))
                     (search-backward "here")
@@ -880,38 +853,45 @@
                     (should (equal (djot-buffer-events)
                                    (djot-parse (buffer-string))))
                     (should (eq (djot--cache-owner djot--edit-cache) base)))
-                  (should (= rebuilds 0))
-                  ;; Fast filters: `Dr. Smith' TAB, prose indent, and bullet
-                  ;; list ordered-check build 0 extra source-index trees.
-                  (with-current-buffer base
-                    (when-let* ((p (djot--cache-paths djot--edit-cache)))
-                      (clrhash p))
-                    (goto-char 1)
-                    (search-forward "Dr. Smith")
-                    (setq sindexes 0)
-                    (should-not (djot--tab-key-filter nil))
-                    (should (eq (djot--indent-line) 'noindent))
-                    (should (= sindexes 0))
-                    (search-forward "- bullet 7")
-                    (setq sindexes 0)
-                    (should-not (djot--ordered-list-info))
-                    (should (= sindexes 1))
-                    ;; Roman numeral second item `ii. two' renumbers in roman.
-                    (search-forward "ii. two")
-                    (should (djot--ordered-list-info))
-                    (djot-ctrl-c-ctrl-c)
-                    (should (string-search "i. one\nii. two\n"
-                                           (buffer-string)))))
+                  (should (= rebuilds 0)))
               (when (buffer-live-p ind) (kill-buffer ind))
               (when (buffer-live-p base) (kill-buffer base))))
         (advice-remove 'djot--edit-rebuild on-reb)
-        (advice-remove 'djot--block-parse on-blk)
+        (advice-remove 'djot--block-parse on-blk)))))
+
+(ert-deftest djot-mode-test-fast-filters-no-extra-sindex ()
+  "Avoid extra `djot--source-index' calls on prose and bullet fast filters."
+  (let ((sindexes 0))
+    (let ((on-sid (lambda (&rest _) (setq sindexes (1+ sindexes)))))
+      (advice-add 'djot--source-index :before on-sid)
+      (unwind-protect
+          (with-temp-buffer
+            (insert "## Sec 0\n\nDr. Smith prose 0.\n\n"
+                    "- bullet 7\n\ni. one\nii. two\n")
+            (djot-mode)
+            (djot-block-at-point)
+            (when-let* ((p (djot-mt--paths)))
+              (clrhash p))
+            (goto-char 1)
+            (search-forward "Dr. Smith")
+            (setq sindexes 0)
+            (should-not (djot--tab-key-filter nil))
+            (should (eq (djot--indent-line) 'noindent))
+            (should (= sindexes 0))
+            (search-forward "- bullet 7")
+            (setq sindexes 0)
+            (should-not (djot--ordered-list-info))
+            (should (= sindexes 1))
+            ;; Roman numeral second item `ii. two' renumbers in roman.
+            (search-forward "ii. two")
+            (should (djot--ordered-list-info))
+            (djot-ctrl-c-ctrl-c)
+            (should (string-search "i. one\nii. two\n" (buffer-string))))
         (advice-remove 'djot--source-index on-sid)))))
 
-(ert-deftest djot-mode-test-ra1-prefix-anchor-and-target-boundaries ()
-  "Verify Djot quote markers, escaped word anchors, and local target edges."
-  ;; 1. Djot `>' requires following hspace/EOL; lazy `>text' stays literal,
-  ;; missing quote prefixes synthesize cleanly, and tabs survive cont-prefix.
+(ert-deftest djot-mode-test-base-quote-and-cont-prefixes ()
+  "Verify Djot quote markers, continuation prefixes, and code-body clamps."
+  ;; Djot `>' requires following hspace/EOL; lazy `>text' stays literal.
   (with-temp-buffer
     (insert "> > - item 1\n> > - item 2\n> >literal\n")
     (djot-mode)
@@ -936,7 +916,45 @@
     (should (equal (buffer-string) "> > hello\n> > >literal\n")))
   (should (equal (djot--block-cont-prefix "> - [^a\tb>c]:\t")
                  ">      \t     \t"))
-  ;; 2. Quoted `}' / comment `"' before `#id' and escaped-word `{#id}' offsets.
+  ;; Quote prefix edges (`blank-p' trim, bare `>\r' at EOF, tab-only `>\t').
+  (with-temp-buffer
+    (insert "> lazy\n>\t   \n>\r")
+    (should (equal (djot--quote-blank-prefix 1 2) ">"))
+    (goto-char (point-min))
+    (forward-line 1)
+    (should (= (djot--skip-quote-prefix (point) (line-end-position) 1)
+               (line-end-position)))
+    (forward-line 1)
+    (should-not (djot--quote-marker-at-p (point))))
+  ;; Container prefix boundaries, bare CR, and narrowed code-body clamp.
+  (should (equal (djot--block-cont-prefix ">> ") "   "))
+  (should (equal (djot--block-cont-prefix "foo> ") "     "))
+  (should (equal (djot--block-cont-prefix "foo > ") "      "))
+  (should (equal (djot--block-cont-prefix "- > ") "  > "))
+  (should (equal (djot--block-cont-prefix "- [x] > ") "      > "))
+  (should (equal (djot--block-cont-prefix "10. > ") "    > "))
+  (should (equal (djot--block-cont-prefix "[^a>b]: > ") "        > "))
+  (with-temp-buffer
+    (insert ">foo")
+    (should (equal (djot--quote-prefix-info 2) '(0 . 1))))
+  (with-temp-buffer
+    (insert "abc\r")
+    (should (equal (djot--line-ending-at 1) "\n")))
+  (with-temp-buffer
+    (insert "ab\ncd")
+    (narrow-to-region 1 5)
+    (should (equal (djot--strip-code-body 1 7 0 0 nil) "ab\nc"))
+    (should (equal (car (djot--strip-code-body 1 7 0 0 t)) "ab\nc"))))
+
+(ert-deftest djot-mode-test-base-explicit-id-and-quoted-anchors ()
+  "Run O(N) ID checks across unclosed braces, `id=', and escaped anchors."
+  (dolist (text (list (concat (make-string 40000 ?{) (make-string 120000 ?a))
+                      (concat (apply #'concat (make-list 15000 "{\""))
+                              (make-string 100000 ?a))
+                      "{data-id=foo valid=\"bar\"}"))
+    (with-temp-buffer
+      (insert text)
+      (should-not (djot--buffer-has-explicit-id-p))))
   (with-temp-buffer
     (insert "{data-x=\"}\" #qid}\n::: note\nBody\n:::\n\n"
             "word1\\*word2{#w1} [link](https://example.org)\\*{#w2} "
@@ -956,7 +974,65 @@
       (goto-char (1+ (match-beginning 0)))
       (djot-follow-link)
       (should (looking-at-p (regexp-quote (cdr spec))))))
-  ;; 3. Indirect buffer visited-file base dir & `match-data' preservation.
+  (with-temp-buffer
+    (insert "{id=b1}\n::: note\nBody\n:::\n\n"
+            "[span]{.c id=\"s1\"} a\\*{#esc1} text[^n]\n\n"
+            "[^n]: Footnote body.\n\n"
+            "[jb](#b1) [js](#s1) [je](#esc1) [jf](#%66n1)\n")
+    (djot-mode)
+    (should (djot--buffer-has-explicit-id-p))
+    (dolist (spec '(("[jb](#b1)" . "::: note")
+                    ("[js](#s1)" . "[span]{.c id=\"s1\"}")
+                    ("[je](#esc1)" . "*{#esc1}")
+                    ("[jf](#%66n1)" . "[^n]: Footnote body.")))
+      (goto-char (point-min))
+      (search-forward (car spec))
+      (goto-char (1+ (match-beginning 0)))
+      (djot-follow-link)
+      (should (looking-at-p (regexp-quote (cdr spec)))))))
+
+(ert-deftest djot-mode-test-base-scan-and-footnote-id-collisions ()
+  "Drop self-colliding `footnote-ref' IDs and honor unused-note scan stops."
+  (with-temp-buffer
+    (insert "[^a]{#fn1}\n\n[^a]: hi\n\n[x](#fn1)\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "[x]")
+    (goto-char (1+ (match-beginning 0)))
+    (djot-follow-link)
+    (should (looking-at-p (regexp-quote "[^a]: hi"))))
+  (with-temp-buffer
+    (insert "[^a] [^a]{#fnref1}\n\n[^a]: hi\n\n[x](#fnref1)\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "[x]")
+    (goto-char (1+ (match-beginning 0)))
+    (djot-follow-link)
+    (should (= (point) 1)))
+  (with-temp-buffer
+    (insert "[^a] [^b]{#fn1}\n\n[^a]: one\n\n[^b]: two\n\n[x](#fn1)\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "[x]")
+    (goto-char (1+ (match-beginning 0)))
+    (djot-follow-link)
+    (should (looking-at-p (regexp-quote "[^b]{#fn1}"))))
+  (with-temp-buffer
+    (insert "body\n\n[^u]:\n  # Ghost\n\n  {#ghost-p}\n  hi\n")
+    (let ((locs (make-hash-table :test #'eq))
+          (called-unused nil))
+      (djot--scan-document
+       :anchors locs :force-anchors t
+       :on-def (lambda (tb k s o) (djot--navigation-record locs tb k s o))
+       :unused-notes t)
+      (should-not (djot--navigation-lookup locs 'heading "Ghost"))
+      (djot--scan-document
+       :stop-fn (lambda () t)
+       :unused-notes (lambda () (setq called-unused t) t))
+      (should-not called-unused))))
+
+(ert-deftest djot-mode-test-base-local-target-and-match-data ()
+  "Resolve indirect visited dir, reject bad targets, preserve match."
   (let* ((root (make-temp-file "djot-ra1-" t))
          (sub (expand-file-name "sub" root))
          (other-dir (expand-file-name "other" root))
@@ -995,86 +1071,18 @@
       (when (buffer-live-p base) (kill-buffer base))
       (let ((peer-buf (find-buffer-visiting peer-file)))
         (when (buffer-live-p peer-buf) (kill-buffer peer-buf)))
-      (ignore-errors (delete-directory root t)))))
-
-(ert-deftest djot-mode-test-ra1-cross-review-edges ()
-  "Verify RA.1 O(N) ID scan, `id=', cross-file `#fn', attrs, quotes and keys."
-  ;; 1. Linear-time O(N) scan on dense unclosed `{' runs, `id=' vs `data-id=',
-  ;; and percent-encoded `#%66n1' / escaped `a\*{#id}' offsets.
-  (dolist (text (list (concat (make-string 40000 ?{) (make-string 120000 ?a))
-                      (concat (apply #'concat (make-list 15000 "{\""))
-                              (make-string 100000 ?a))
-                      "{data-id=foo valid=\"bar\"}"))
-    (with-temp-buffer
-      (insert text)
-      (should-not (djot--buffer-has-explicit-id-p))))
-  (with-temp-buffer
-    (insert "{id=b1}\n::: note\nBody\n:::\n\n"
-            "[span]{.c id=\"s1\"} a\\*{#esc1} text[^n]\n\n"
-            "[^n]: Footnote body.\n\n"
-            "[jb](#b1) [js](#s1) [je](#esc1) [jf](#%66n1)\n")
-    (djot-mode)
-    (should (djot--buffer-has-explicit-id-p))
-    (dolist (spec '(("[jb](#b1)" . "::: note")
-                    ("[js](#s1)" . "[span]{.c id=\"s1\"}")
-                    ("[je](#esc1)" . "*{#esc1}")
-                    ("[jf](#%66n1)" . "[^n]: Footnote body.")))
-      (goto-char (point-min))
-      (search-forward (car spec))
-      (goto-char (1+ (match-beginning 0)))
-      (djot-follow-link)
-      (should (looking-at-p (regexp-quote (cdr spec))))))
-  ;; 2. Cross-file `peer.dj#fn1' (without explicit IDs in peer.dj) and
-  ;; empty-fragment `peer.dj#' + `file:///C%3A/...' target parsing.
-  (let* ((root (make-temp-file "djot-ra1-fn-" t))
-         (main-file (expand-file-name "main.dj" root))
-         (peer-file (expand-file-name "peer.dj" root))
-         main-buf peer-buf)
-    (unwind-protect
-        (progn
-          (with-temp-file peer-file
-            (insert "# Peer\n\nRef[^alpha] here.\n\n[^alpha]: Target note.\n"))
-          (with-temp-file main-file
-            (insert "[n](peer.dj#fn1) [r](peer.dj#fnref1) [e](peer.dj#)\n"))
-          (setq main-buf (find-file-noselect main-file))
-          (with-current-buffer main-buf
-            (djot-mode)
-            (pcase-let ((`(,_f ,path ,frag)
-                         (djot--parse-local-target "peer.dj#")))
-              (should (equal path "peer.dj"))
-              (should-not frag))
-            (pcase-let ((`(,_f ,path ,frag)
-                         (djot--parse-local-target
-                          "file:///C%3A/dir/doc.dj#" t)))
-              (should (equal path "C:/dir/doc.dj"))
-              (should-not frag))
-            ;; Unvisited peer.dj resolves via xref temp buffer too.
-            (goto-char (point-min))
-            (let ((defs (xref-backend-definitions
-                         'djot (xref-backend-identifier-at-point 'djot))))
-              (should (= (length defs) 1)))
-            ;; Visited peer.dj resolves `#fn1', `#fnref1', and `peer.dj#'.
-            (djot-follow-link)
-            (setq peer-buf (current-buffer))
-            (should (looking-at-p (regexp-quote "[^alpha]: Target note."))))
-          (with-current-buffer main-buf
-            (goto-char (point-min))
-            (search-forward "[r]")
-            (goto-char (1+ (match-beginning 0)))
-            (djot-follow-link)
-            (should (looking-at-p (regexp-quote "[^alpha] here."))))
-          (with-current-buffer main-buf
-            (goto-char (point-min))
-            (search-forward "[e]")
-            (goto-char (1+ (match-beginning 0)))
-            (djot-follow-link)
-            (should (eq (current-buffer) peer-buf))))
-      (when (buffer-live-p main-buf) (kill-buffer main-buf))
-      (when (buffer-live-p peer-buf) (kill-buffer peer-buf))
       (ignore-errors (delete-directory root t))))
-  ;; 3. `djot--block-body-beg' keeps inline leading comments and narrowed
-  ;; tables inside outer code blocks; `djot--explicit-anchor-at-point'
-  ;; distinguishes inline first-word `{#id}', quoted multiline attrs & narrow.
+  ;; Reject NUL, UNC shares, and malformed drive `file:' targets.
+  (dolist (bad '("foo%00bar.dj" "file:///%00" "file:///C:/foo%00bar.dj"
+                 "//server/share/x.dj" "\\\\server\\share\\x.dj"
+                 "file:////server/share/x.dj" "file:///%2Fserver/share/x.dj"
+                 "file:///%5Cserver/share/x.dj"
+                 "file:///\\\\server\\share\\x.dj"
+                 "file:///C:" "file:///c:foo.dj"))
+    (should-not (djot--parse-local-target bad t t))))
+
+(ert-deftest djot-mode-test-base-block-body-beg-and-quoted-attrs ()
+  "Preserve leading comments, narrowed tables, container attrs, and anchors."
   (with-temp-buffer
     (insert "{#p1}\n{% inline %} hello\n\n"
             "foo{#w1} bar\n\n"
@@ -1112,18 +1120,45 @@
         (search-forward "| x |")
         (let ((tbl (car (djot-source-path-at-point))))
           (should (= (length (djot--table-rows tbl)) 2))))))
-  ;; 4. Quote prefix edges (`blank-p' trim, bare `>\r' at EOF, tab-only `>\t').
+  ;; Multiline block attrs inside blockquotes and `- > ' containers.
+  (dolist (doc '("> {#a\n>   .cls}\n> para\n"
+                 "> {#a\n>   data-x=\"1\n>   2\"}\n> para\n"
+                 "> {#a % c\n>   d %}\n> para\n"
+                 "> {#a}\n> {data-x=\"1\n>   2\"}\n> para\n"
+                 "- > {#a\n  >   .cls}\n  > para\n"))
+    (with-temp-buffer
+      (djot-mode)
+      (insert doc)
+      (goto-char (point-min))
+      (search-forward "para")
+      (goto-char (match-beginning 0))
+      (should (equal (djot--explicit-anchor-at-point
+                      (djot-source-path-at-point) (point))
+                     "#a"))
+      (should (equal (xref-backend-identifier-at-point 'djot) "#a"))))
+  ;; Synthetic quoted footnote-definition and div table body starts.
   (with-temp-buffer
-    (insert "> lazy\n>\t   \n>\r")
-    (should (equal (djot--quote-blank-prefix 1 2) ">"))
-    (goto-char (point-min))
-    (forward-line 1)
-    (should (= (djot--skip-quote-prefix (point) (line-end-position) 1)
-               (line-end-position)))
-    (forward-line 1)
-    (should-not (djot--quote-marker-at-p (point))))
-  ;; 5. `C-u TAB' global cycle filter, case-insensitive mode alist, empty
-  ;; template guard, positive-int/template widgets, auto-reveal off & M-arrows.
+    (insert "> {.cls}\n> [^n]: body\n\n::: box\n{#t1}\n| a |\n|---|\n:::\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "{.cls}")
+    (let ((node (list :type 'footnote-definition
+                      :beg (match-beginning 0)
+                      :end (save-excursion (search-forward "body") (point)))))
+      (should (= (djot--block-body-beg node)
+                 (save-excursion (search-forward "[^n]:")
+                                 (match-beginning 0)))))
+    (goto-char 1)
+    (search-forward "{#t1}")
+    (let ((node (list :type 'table
+                      :beg (match-beginning 0)
+                      :end (save-excursion (search-forward "|---|") (point)))))
+      (should (= (djot--block-body-beg node)
+                 (save-excursion (search-forward "| a |")
+                                 (match-beginning 0)))))))
+
+(ert-deftest djot-mode-test-custom-widgets-and-code-mode-alist ()
+  "Verify defcustom widget types and case-insensitive code-block mode lookup."
   (require 'wid-edit)
   (let ((w-ind (widget-convert (get 'djot-list-indent-width 'custom-type)))
         (w-img (widget-convert (get 'djot-inline-image-max-width 'custom-type)))
@@ -1136,11 +1171,10 @@
     (should (widget-apply w-tpl :match djot-structure-template-alist))
     (should-not (widget-apply w-tpl :match '((?x "bogus" "Bad")))))
   (let ((djot-code-block-mode-alist '(("ELISP" . emacs-lisp-mode))))
-    (should (equal (djot--code-block-modes "elisp") '(emacs-lisp-mode))))
-  (with-temp-buffer
-    (djot-mode)
-    (let ((djot-structure-template-alist nil))
-      (should-error (djot-insert-structure-template) :type 'user-error)))
+    (should (equal (djot--code-block-modes "elisp") '(emacs-lisp-mode)))))
+
+(ert-deftest djot-mode-test-dispatch-key-filters ()
+  "Verify `TAB', `S-TAB', `M-<left/right>', `C-c C-c', and RO guards."
   (with-temp-buffer
     (insert "# H\n\nPara\n\n| a |\n|---|\n\n- item\n  cont\n")
     (djot-mode)
@@ -1158,139 +1192,6 @@
     (save-restriction
       (narrow-to-region (line-beginning-position) (line-end-position))
       (should-not (djot--meta-lr-key-filter #'djot-promote-or-dedent))))
-  (let ((buf (generate-new-buffer "Djot auto-reveal off test")))
-    (unwind-protect
-        (with-current-buffer buf
-          (insert "x *foo* y\n")
-          (djot-mode)
-          (let ((noninteractive nil)) (font-lock-mode 1))
-          (djot-toggle-markup-hiding 1)
-          (font-lock-ensure)
-          (goto-char 4)
-          (djot--markup-reveal-update)
-          (should-not (invisible-p 3))
-          (setq-local djot-hide-markup-auto-reveal nil)
-          (djot--markup-reveal-update)
-          (should (invisible-p 3)))
-      (kill-buffer buf))))
-
-(ert-deftest djot-mode-test-ra1-audit-fixes ()
-  "Verify RA.1 audit fixes for attrs, `#fn', targets, quotes and keys."
-  ;; 1. Multiline block attrs inside blockquotes and `- > ' containers.
-  (dolist (doc '("> {#a\n>   .cls}\n> para\n"
-                 "> {#a\n>   data-x=\"1\n>   2\"}\n> para\n"
-                 "> {#a % c\n>   d %}\n> para\n"
-                 "> {#a}\n> {data-x=\"1\n>   2\"}\n> para\n"
-                 "- > {#a\n  >   .cls}\n  > para\n"))
-    (with-temp-buffer
-      (djot-mode)
-      (insert doc)
-      (goto-char (point-min))
-      (search-forward "para")
-      (goto-char (match-beginning 0))
-      (should (equal (djot--explicit-anchor-at-point
-                      (djot-source-path-at-point) (point))
-                     "#a"))
-      (should (equal (xref-backend-identifier-at-point 'djot) "#a"))))
-  ;; 2. Percent-encoded and line-wrapped `#fn<N>' / `#fnref<N>' targets.
-  (dolist (inc '(t nil))
-    (dolist (frag '("#fn%31" "#f%6e1" "#fnref%31" "#fn\n1"))
-      (with-temp-buffer
-        (insert (format "[x](%s)\n\n[^a]\n\n[^a]: hi\n" frag))
-        (djot-mode)
-        (unless inc (djot-incremental-mode -1))
-        (goto-char 2)
-        (let ((pos (djot--link-at-point))
-              (info (djot--eldoc-at-point)))
-          (should (integerp pos))
-          (should (eql (or (plist-get info :pos)
-                           (plist-get info :anchor-pos))
-                       pos))
-          (djot-follow-link)
-          (should (= (point) pos)))))
-    (with-temp-buffer
-      (insert "[x][r]\n\n[r]: #fn\n 1\n\n[^a]\n\n[^a]: hi\n")
-      (djot-mode)
-      (unless inc (djot-incremental-mode -1))
-      (goto-char 2)
-      (let ((pos (djot--link-at-point))
-            (info (djot--eldoc-at-point)))
-        (should (integerp pos))
-        (should (eql (plist-get info :pos) pos))
-        (should (integerp (plist-get info :anchor-pos)))
-        (should (> (plist-get info :anchor-pos) pos)))))
-  ;; 3. Self-colliding `footnote-ref' IDs (`{#fn1}' / `{#fnref1}') are dropped.
-  (with-temp-buffer
-    (insert "[^a]{#fn1}\n\n[^a]: hi\n\n[x](#fn1)\n")
-    (djot-mode)
-    (goto-char (point-min))
-    (search-forward "[x]")
-    (goto-char (1+ (match-beginning 0)))
-    (djot-follow-link)
-    (should (looking-at-p (regexp-quote "[^a]: hi"))))
-  (with-temp-buffer
-    (insert "[^a] [^a]{#fnref1}\n\n[^a]: hi\n\n[x](#fnref1)\n")
-    (djot-mode)
-    (goto-char (point-min))
-    (search-forward "[x]")
-    (goto-char (1+ (match-beginning 0)))
-    (djot-follow-link)
-    (should (= (point) 1)))
-  (with-temp-buffer
-    (insert "[^a] [^b]{#fn1}\n\n[^a]: one\n\n[^b]: two\n\n[x](#fn1)\n")
-    (djot-mode)
-    (goto-char (point-min))
-    (search-forward "[x]")
-    (goto-char (1+ (match-beginning 0)))
-    (djot-follow-link)
-    (should (looking-at-p (regexp-quote "[^b]{#fn1}"))))
-  ;; 4. Reject NUL, UNC shares, and malformed drive `file:' targets.
-  (dolist (bad '("foo%00bar.dj" "file:///%00" "file:///C:/foo%00bar.dj"
-                 "//server/share/x.dj" "\\\\server\\share\\x.dj"
-                 "file:////server/share/x.dj" "file:///%2Fserver/share/x.dj"
-                 "file:///%5Cserver/share/x.dj"
-                 "file:///\\\\server\\share\\x.dj"
-                 "file:///C:" "file:///c:foo.dj"))
-    (should-not (djot--parse-local-target bad t t)))
-  ;; 5. Container prefix boundaries, bare CR, clamped code-body, scan guards.
-  (should (equal (djot--block-cont-prefix ">> ") "   "))
-  (should (equal (djot--block-cont-prefix "foo> ") "     "))
-  (should (equal (djot--block-cont-prefix "foo > ") "      "))
-  (should (equal (djot--block-cont-prefix "- > ") "  > "))
-  (should (equal (djot--block-cont-prefix "- [x] > ") "      > "))
-  (should (equal (djot--block-cont-prefix "10. > ") "    > "))
-  (should (equal (djot--block-cont-prefix "[^a>b]: > ") "        > "))
-  (with-temp-buffer
-    (insert ">foo")
-    (should (equal (djot--quote-prefix-info 2) '(0 . 1))))
-  (with-temp-buffer
-    (insert "abc\r")
-    (should (equal (djot--line-ending-at 1) "\n")))
-  (with-temp-buffer
-    (insert "ab\ncd")
-    (narrow-to-region 1 5)
-    (should (equal (djot--strip-code-body 1 7 0 0 nil) "ab\nc"))
-    (should (equal (car (djot--strip-code-body 1 7 0 0 t)) "ab\nc")))
-  (with-temp-buffer
-    (insert "body\n\n[^u]:\n  # Ghost\n\n  {#ghost-p}\n  hi\n")
-    (let ((locs (make-hash-table :test #'eq))
-          (called-unused nil))
-      (djot--scan-document
-       :anchors locs :force-anchors t
-       :on-def (lambda (tb k s o) (djot--navigation-record locs tb k s o))
-       :unused-notes t)
-      (should-not (djot--navigation-lookup locs 'heading "Ghost"))
-      (djot--scan-document
-       :stop-fn (lambda () t)
-       :unused-notes (lambda () (setq called-unused t) t))
-      (should-not called-unused)))
-  ;; 6. CRLF empty fold openers and `M-<left>'/`M-<right>' on heading attrs.
-  (dolist (txt '("#\r\n\r\nBody\r\n" ">\r\n> Body\r\n" "-\r\n\r\n  Body\r\n"))
-    (with-temp-buffer
-      (djot-mode)
-      (insert txt)
-      (goto-char 1)
-      (should (eq (key-binding (kbd "TAB")) #'djot-cycle))))
   (with-temp-buffer
     (djot-mode)
     (insert "{.cls}\n# Title\n")
@@ -1299,324 +1200,51 @@
     (should (equal (buffer-string) "{.cls}\n## Title\n"))
     (goto-char 3)
     (call-interactively (key-binding (kbd "M-<left>")))
-    (should (equal (buffer-string) "{.cls}\n# Title\n"))))
+    (should (equal (buffer-string) "{.cls}\n# Title\n")))
+  ;; Folded container table prioritizes folding on TAB/S-TAB; C-c C-c ref.
+  (with-temp-buffer
+    (insert "> | see[^1] | b |\n> |---|---|\n> | 1 | 2 |\n\n[^1]: note\n")
+    (djot-mode)
+    (let ((inhibit-message t)) (djot-global-cycle))
+    (goto-char 5)
+    (should (eq (djot--tab-key-filter nil) #'djot-cycle))
+    (should (eq (djot--backtab-key-filter nil) #'djot-global-cycle))
+    (djot-cycle)
+    (should (eq (djot--tab-key-filter nil) #'djot-table-next-cell))
+    (should (eq (djot--backtab-key-filter nil) #'djot-table-previous-cell))
+    (search-forward "[^1]")
+    (goto-char (match-beginning 0))
+    (setq buffer-read-only t)
+    (djot-ctrl-c-ctrl-c)
+    (should (looking-at-p "\\[\\^1\\]: note")))
+  ;; `# comment' inside code block does not call `djot--fold-visible-headings'.
+  (let ((vis 0))
+    (let ((on-vis (lambda (&rest _) (setq vis (1+ vis)))))
+      (advice-add 'djot--fold-visible-headings :before on-vis)
+      (unwind-protect
+          (with-temp-buffer
+            (insert "```py\n# comment\n```\n")
+            (djot-mode)
+            (goto-char 7)
+            (setq vis 0)
+            (should-not (djot--tab-key-filter nil))
+            (should (= vis 0)))
+        (advice-remove 'djot--fold-visible-headings on-vis))))
+  ;; Narrowed `djot--list-item-owns-line-p' & read-only dispatch guard.
+  (with-temp-buffer
+    (insert "[^1]: - a\n\nPlain.\n")
+    (djot-mode)
+    (narrow-to-region 7 (point-max))
+    (goto-char 9)
+    (should-not (djot--meta-lr-key-filter #'djot-indent-item))
+    (widen)
+    (goto-char (point-max))
+    (search-backward "Plain")
+    (setq buffer-read-only t)
+    (should-error (djot-move-up) :type 'buffer-read-only)))
 
-(ert-deftest djot-mode-test-ra8-images-dispatch-and-lifecycle ()
-  "Verify RA.8 image previews, dispatch filters, comments and lifecycle."
-  ;; 1. TRAMP rejection before expand-file-name; replay, table pipe, empty ref.
-  (let* ((remote-ops nil)
-         (handler (lambda (op &rest _args)
-                    (push op remote-ops)
-                    (when (eq op 'file-remote-p) "/ssh:evil.example.com:")))
-         (file-name-handler-alist
-          (cons (cons "\\`/ssh:" handler) file-name-handler-alist)))
-    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t)))
-      (with-temp-buffer
-        (dolist (bad '("/ssh:evil.example.com:~/a.png"
-                       "file:///ssh:evil.example.com:~/a.png"
-                       "%2fssh:evil.example.com:~/a.png"))
-          (should-not (djot--image-resolve-file bad)))
-        (let ((default-directory "/ssh:evil.example.com:/dir/"))
-          (should-not (djot--image-resolve-file "a.png"))
-          (should-not (djot--image-resolve-file "/nonexistent-local-ra8.png")))
-        (should-not (memq 'expand-file-name remote-ops))
-        (should-not (memq 'file-regular-p remote-ops))
-        (should-not (memq 'file-readable-p remote-ops)))))
-  (let ((dir (make-temp-file "djot-ra8-img-" t)))
-    (unwind-protect
-        (let ((fa (expand-file-name "a.png" dir))
-              (fb (expand-file-name "b.png" dir))
-              (fp (expand-file-name "pic.png" dir)))
-          (dolist (f (list fa fb fp))
-            (with-temp-file f (insert "png")))
-          (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
-                    ((symbol-function 'create-image)
-                     (lambda (file &optional _type _data-p &rest props)
-                       (append (list 'image :file file) props))))
-            ;; Replay bug (single/multi-line & ref), table `\|', `[ ]: a.png'.
-            (dolist (inc '(t nil))
-              (with-temp-buffer
-                (setq default-directory (file-name-as-directory dir))
-                (insert "{% ![a](a.png {% ( %} ){src=\"b.png\"} c)\n\n"
-                        "{%\n![a](a.png {% ( %} ){src=\"b.png\"} c)\n\n"
-                        "{% ![a][{% [ %} ]{src=\"b.png\"} k]\n\n"
-                        "| ![alt][a\\|b] | ![c](a[^x\\|y].png) |\n|---|---|\n\n"
-                        "[a|b]: pic.png\n\n"
-                        "[ ]: a.png\n\n![alt][ ]\n")
-                (djot-mode)
-                (unless inc (djot-incremental-mode -1))
-                (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-                (let* ((ovs (sort (djot--image-overlays-in
-                                   (point-min) (point-max))
-                                  (lambda (x y)
-                                    (< (overlay-start x) (overlay-start y)))))
-                       (files (mapcar (lambda (o)
-                                        (file-name-nondirectory
-                                         (overlay-get o 'djot-image-file)))
-                                      ovs)))
-                  (should (equal files '("pic.png"))))
-                (let* ((rows (djot--image-collect-rows
-                              (point-min) (point-max)))
-                       (lc (cons nil nil))
-                       (dc (cons nil nil))
-                       (targets (mapcar
-                                 (lambda (r)
-                                   (djot--image-extract-target
-                                    (nth 0 r) (nth 1 r) (nth 2 r)
-                                    lc dc (nth 3 r)))
-                                 rows)))
-                  (should (equal (nth 3 targets) "pic.png"))
-                  (should (equal (nth 4 targets) "a[^x|y].png"))
-                  (should-not (equal (nth 0 targets) "b.png"))
-                  (should-not (equal (nth 1 targets) "b.png"))
-                  (should-not (equal (nth 2 targets) "b.png")))))
-            ;; Shadowed footnote definitions hide images under both modes.
-            (dolist (inc '(t nil))
-              (with-temp-buffer
-                (setq default-directory (file-name-as-directory dir))
-                (insert "See[^1].\n\n[^1]: ![a](a.png)\n\n"
-                        "[^1]: ![b](b.png)\n\n"
-                        "And[^2].\n\n[^2]: ![x][r1]\n\n[^2]: ![y][r2]\n\n"
-                        "[r1]: a.png\n[r2]: b.png\n")
-                (djot-mode)
-                (unless inc (djot-incremental-mode -1))
-                (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-                (let* ((ovs (sort (djot--image-overlays-in
-                                   (point-min) (point-max))
-                                  (lambda (x y)
-                                    (< (overlay-start x) (overlay-start y)))))
-                       (files (mapcar (lambda (o)
-                                        (file-name-nondirectory
-                                         (overlay-get o 'djot-image-file)))
-                                      ovs)))
-                  (should (equal files '("b.png" "b.png"))))))
-            ;; Non-incremental lifecycle + match-data preservation.
-            (with-temp-buffer
-              (setq default-directory (file-name-as-directory dir))
-              (insert "![alt](a.png)\n")
-              (djot-mode)
-              (djot-incremental-mode -1)
-              (should (string-match "\\(SENT\\)" "xSENTy"))
-              (let ((md (match-data))
-                    (inhibit-message t))
-                (djot-toggle-inline-images 1)
-                (should (equal (match-data) md))
-                (should (= (length (djot--image-overlays-in
-                                    (point-min) (point-max)))
-                           1))
-                (goto-char 8)
-                (delete-char 5)
-                (insert "b.png")
-                (should (string-match "\\(KEEP\\)" "aKEEPb"))
-                (let ((md2 (match-data)))
-                  (timer-event-handler djot--image-refresh-timer)
-                  (should (equal (match-data) md2)))
-                (let ((ov (car (djot--image-overlays-in
-                                (point-min) (point-max)))))
-                  (should (equal (file-name-nondirectory
-                                  (overlay-get ov 'djot-image-file))
-                                 "b.png")))
-                (djot-toggle-inline-images 0)
-                (should-not (djot--image-overlays-in
-                             (point-min) (point-max)))))
-            ;; Narrowing: leading blanks, outer alt crossing, cross-boundary.
-            (with-temp-buffer
-              (setq default-directory (file-name-as-directory dir))
-              (insert "\n\n![![inner](b.png)](a.png)\n")
-              (djot-mode)
-              (narrow-to-region 1 2)
-              (should-not (djot--image-collect-rows (point-min) (point-max)))
-              (narrow-to-region 5 22)
-              (should-not (djot--image-collect-rows (point-min) (point-max))))
-            (with-temp-buffer
-              (setq default-directory (file-name-as-directory dir))
-              (insert "Before ![alt](a.png) after.\n\n[r]: ./a.png\n\n"
-                      "![ref][r]\n")
-              (djot-mode)
-              (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-              (narrow-to-region 1 16)
-              (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-              (widen)
-              (should (= (length (djot--image-overlays-in
-                                  (point-min) (point-max)))
-                         2))
-              ;; Narrowed link-def edit updates out-of-restriction ref image.
-              (goto-char 1)
-              (search-forward "./a.png")
-              (narrow-to-region (line-beginning-position) (line-end-position))
-              (replace-match "./b.png" t t)
-              (timer-event-handler djot--image-refresh-timer)
-              (widen)
-              (goto-char (point-max))
-              (search-backward "![ref]")
-              (let ((ov (car (djot--image-overlays-in
-                              (point) (point-max)))))
-                (should (equal (file-name-nondirectory
-                                (overlay-get ov 'djot-image-file))
-                               "b.png"))))
-            ;; Paragraph -> table activates orphan caption `^ ![pic](...)'.
-            (with-temp-buffer
-              (setq default-directory (file-name-as-directory dir))
-              (insert "| a | b\n\n^ ![pic](./a.png)\n")
-              (djot-mode)
-              (djot--edit-take-damage)
-              (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-              (should-not (djot--image-overlays-in (point-min) (point-max)))
-              (goto-char 8)
-              (insert "|")
-              (should-not (djot--edit-provisional-damage 8 9))
-              (timer-event-handler djot--image-refresh-timer)
-              (should (= (length (djot--image-overlays-in
-                                  (point-min) (point-max)))
-                         1)))
-            ;; Quit/error rollback preserves old overlay & pending state.
-            (with-temp-buffer
-              (setq default-directory (file-name-as-directory dir))
-              (insert "![1](a.png) ![2](b.png)\n")
-              (djot-mode)
-              (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-              (let ((orig-ov (car (djot--image-overlays-in 1 12)))
-                    (n 0))
-                (cl-letf (((symbol-function 'create-image)
-                           (lambda (file &optional _type _data-p &rest props)
-                             (setq n (1+ n))
-                             (when (= n 2) (signal 'quit nil))
-                             (append (list 'image :file file) props))))
-                  (goto-char 1)
-                  (search-forward "a.png")
-                  (replace-match "b.png" t t)
-                  (search-forward "b.png")
-                  (replace-match "a.png" t t)
-                  (should (eq (condition-case nil
-                                  (djot--image-run-pending (current-buffer))
-                                (quit 'quitted))
-                              'quitted))
-                  (should (or djot--image-pending-full
-                              djot--image-pending-beg))
-                  (let ((post-ovs (djot--image-overlays-in
-                                   (point-min) (point-max))))
-                    (should (= (length post-ovs) 2))
-                    (should (memq orig-ov post-ovs))))))
-            ;; Multi-frame GUI+TTY safety: ignore TTY cols, keep GUI refresh.
-            (with-temp-buffer
-              (setq default-directory (file-name-as-directory dir))
-              (insert "![1](a.png)\n")
-              (djot-mode)
-              (let ((djot-inline-image-max-width nil)
-                    (tty-win 'tty-w)
-                    (gui-win 'gui-w))
-                (cl-letf (((symbol-function 'get-buffer-window-list)
-                           (lambda (&rest _) (list tty-win)))
-                          ((symbol-function 'window-frame)
-                           (lambda (w) (if (eq w gui-win) 'gui-f 'tty-f)))
-                          ((symbol-function 'display-graphic-p)
-                           (lambda (&optional f) (eq f 'gui-f)))
-                          ((symbol-function 'window-body-width)
-                           (lambda (w &optional _px)
-                             (if (eq w gui-win) 640 80))))
-                  (should-not (djot--image-max-width))
-                  (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-                  (should-not djot--inline-images-active))
-                (cl-letf (((symbol-function 'get-buffer-window-list)
-                           (lambda (&rest _) (list tty-win gui-win)))
-                          ((symbol-function 'window-frame)
-                           (lambda (w) (if (eq w gui-win) 'gui-f 'tty-f)))
-                          ((symbol-function 'display-graphic-p)
-                           (lambda (&optional f) (eq f 'gui-f)))
-                          ((symbol-function 'window-body-width)
-                           (lambda (w &optional _px)
-                             (if (eq w gui-win) 640 80))))
-                  (should (= (djot--image-max-width) 608))
-                  (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-                  (goto-char 1)
-                  (insert " ")
-                  (timer-event-handler djot--image-refresh-timer)
-                  (should (= (length (djot--image-overlays-in
-                                      (point-min) (point-max)))
-                             1)))))
-            ;; Cross-peer indirect buffer edits notify image-active sibling.
-            (let ((base (generate-new-buffer "Djot ra8 peer img base"))
-                  clone1 clone2)
-              (unwind-protect
-                  (progn
-                    (with-current-buffer base
-                      (setq default-directory (file-name-as-directory dir))
-                      (insert "![ref][r]\n\n[r]: ./a.png\n")
-                      (djot-mode)
-                      (let ((inhibit-message t)) (djot-toggle-inline-images 1))
-                      (setq clone2
-                            (clone-indirect-buffer "Djot ra8 peer img c2" nil))
-                      (setq clone1
-                            (make-indirect-buffer
-                             base "Djot ra8 peer img edit" nil))
-                      (with-current-buffer clone1
-                        (djot-mode)
-                        (goto-char 1)
-                        (search-forward "./a.png")
-                        (replace-match "./b.png" t t)))
-                    (dolist (b (list base clone2))
-                      (with-current-buffer b
-                        (should (timerp djot--image-refresh-timer))
-                        (timer-event-handler djot--image-refresh-timer)
-                        (let ((ov (car (djot--image-overlays-in 1 12))))
-                          (should (equal (file-name-nondirectory
-                                          (overlay-get ov 'djot-image-file))
-                                         "b.png")))))
-                    ;; Edits in base also refresh image-active clone2.
-                    (with-current-buffer base
-                      (goto-char 1)
-                      (search-forward "./b.png")
-                      (replace-match "./a.png" t t))
-                    (with-current-buffer clone2
-                      (should (timerp djot--image-refresh-timer))
-                      (timer-event-handler djot--image-refresh-timer)
-                      (let ((ov (car (djot--image-overlays-in 1 12))))
-                        (should (equal (file-name-nondirectory
-                                        (overlay-get ov 'djot-image-file))
-                                       "a.png"))))
-                    (with-current-buffer clone2 (text-mode))
-                    (with-current-buffer base (text-mode))
-                    (should-not (memq base djot--inline-image-buffers))
-                    (should-not (memq clone2 djot--inline-image-buffers)))
-                (when (buffer-live-p clone2) (kill-buffer clone2))
-                (when (buffer-live-p clone1) (kill-buffer clone1))
-                (when (buffer-live-p base) (kill-buffer base))))
-            ;; Visual layers: folding, markup hiding, and src-edit interaction.
-            (with-temp-buffer
-              (setq default-directory (file-name-as-directory dir))
-              (insert "# Sec\n\n![ok](a.png) ![miss](no.png)\n\n"
-                      "[![wrap](a.png)](https://example.org)\n\n"
-                      "```md\n![lit](a.png)\n```\n\n![tail](b.png)\n")
-              (djot-mode)
-              (let ((noninteractive nil))
-                (font-lock-mode 1)
-                (jit-lock-mode 1))
-              (let ((inhibit-message t))
-                (djot-toggle-markup-hiding 1)
-                (djot-toggle-inline-images 1))
-              (goto-char 1)
-              (djot-cycle)
-              (let ((fold-ov (car (djot--fold-overlays-in
-                                   (point-min) (point-max)))))
-                (should fold-ov)
-                ;; Images exist for ok, wrap, tail; never inside code block.
-                (should (= (length (djot--image-overlays-in
-                                    (point-min) (point-max)))
-                           3))
-                ;; src-edit write-back refreshes downstream image cleanly.
-                (djot-cycle)
-                (search-forward "![lit]")
-                (djot-edit-code-block)
-                (insert "![lit2](b.png)\n")
-                (let ((inhibit-message t)) (djot-src-edit-exit))
-                (when (timerp djot--image-refresh-timer)
-                  (timer-event-handler djot--image-refresh-timer))
-                (should (= (length (djot--image-overlays-in
-                                    (point-min) (point-max)))
-                           3))))))
-      (delete-directory dir t)))
-  ;; 2. Context-sensitive dispatch & key filter fixes.
-  ;; M-RET gap after unfolded heading, indent clamp, CRLF, RO rollback, O(1).
+(ert-deftest djot-mode-test-dispatch-meta-return-edges ()
+  "Handle heading gaps, CRLF/narrowing, read-only fold guards, and O(1) cost."
   (with-temp-buffer
     (insert "# H1\n## H2\n")
     (djot-mode)
@@ -1660,7 +1288,7 @@
     (should (= (point) 12))
     (should djot--fold-global-state)
     (should (djot--fold-overlays-in (point-min) (point-max))))
-  ;; Non-incremental M-RET calls djot--heading-block-beg at most once.
+  ;; Non-incremental M-RET calls `djot--heading-block-beg' at most once.
   (let ((calls 0))
     (let ((on-beg (lambda (&rest _) (setq calls (1+ calls)))))
       (advice-add 'djot--heading-block-beg :before on-beg)
@@ -1675,50 +1303,323 @@
             (setq calls 0)
             (djot-meta-return)
             (should (<= calls 1)))
-        (advice-remove 'djot--heading-block-beg on-beg))))
-  ;; Folded container table prioritizes folding on TAB/S-TAB; C-c C-c ref.
-  (with-temp-buffer
-    (insert "> | see[^1] | b |\n> |---|---|\n> | 1 | 2 |\n\n[^1]: note\n")
-    (djot-mode)
-    (let ((inhibit-message t)) (djot-global-cycle))
-    (goto-char 5)
-    (should (eq (djot--tab-key-filter nil) #'djot-cycle))
-    (should (eq (djot--backtab-key-filter nil) #'djot-global-cycle))
-    (djot-cycle)
-    (should (eq (djot--tab-key-filter nil) #'djot-table-next-cell))
-    (should (eq (djot--backtab-key-filter nil) #'djot-table-previous-cell))
-    (search-forward "[^1]")
-    (goto-char (match-beginning 0))
-    (setq buffer-read-only t)
-    (djot-ctrl-c-ctrl-c)
-    (should (looking-at-p "\\[\\^1\\]: note")))
-  ;; `# comment' inside code block does not call `djot--fold-visible-headings'.
-  (let ((vis 0))
-    (let ((on-vis (lambda (&rest _) (setq vis (1+ vis)))))
-      (advice-add 'djot--fold-visible-headings :before on-vis)
+        (advice-remove 'djot--heading-block-beg on-beg)))))
+
+(ert-deftest djot-mode-test-inline-images-tramp-rejection ()
+  "Reject TRAMP paths before filesystem expansion or regular-file probes."
+  (let* ((remote-ops nil)
+         (handler (lambda (op &rest _args)
+                    (push op remote-ops)
+                    (when (eq op 'file-remote-p) "/ssh:evil.example.com:")))
+         (file-name-handler-alist
+          (cons (cons "\\`/ssh:" handler) file-name-handler-alist)))
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t)))
+      (with-temp-buffer
+        (dolist (bad '("/ssh:evil.example.com:~/a.png"
+                       "file:///ssh:evil.example.com:~/a.png"
+                       "%2fssh:evil.example.com:~/a.png"))
+          (should-not (djot--image-resolve-file bad)))
+        (let ((default-directory "/ssh:evil.example.com:/dir/"))
+          (should-not (djot--image-resolve-file "a.png"))
+          (should-not (djot--image-resolve-file "/nonexistent-local-ra8.png")))
+        (should-not (memq 'expand-file-name remote-ops))
+        (should-not (memq 'file-regular-p remote-ops))
+        (should-not (memq 'file-readable-p remote-ops))))))
+
+(ert-deftest djot-mode-test-inline-images-replay-and-shadowed-notes ()
+  "Protect inline images against replay errors, table pipes, and shadowed def."
+  (djot-mt--with-image-dir '("a.png" "b.png" "pic.png") t
+    ;; Replay bug (single/multi-line & ref), table `\|', `[ ]: a.png'.
+    (dolist (inc '(t nil))
+      (with-temp-buffer
+        (insert "{% ![a](a.png {% ( %} ){src=\"b.png\"} c)\n\n"
+                "{%\n![a](a.png {% ( %} ){src=\"b.png\"} c)\n\n"
+                "{% ![a][{% [ %} ]{src=\"b.png\"} k]\n\n"
+                "| ![alt][a\\|b] | ![c](a[^x\\|y].png) |\n|---|---|\n\n"
+                "[a|b]: pic.png\n\n"
+                "[ ]: a.png\n\n![alt][ ]\n")
+        (djot-mode)
+        (unless inc (djot-incremental-mode -1))
+        (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+        (let* ((ovs (sort (djot--image-overlays-in
+                           (point-min) (point-max))
+                          (lambda (x y)
+                            (< (overlay-start x) (overlay-start y)))))
+               (files (mapcar (lambda (o)
+                                (file-name-nondirectory
+                                 (overlay-get o 'djot-image-file)))
+                              ovs)))
+          (should (equal files '("pic.png"))))
+        (let* ((rows (djot--image-collect-rows
+                      (point-min) (point-max)))
+               (lc (cons nil nil))
+               (dc (cons nil nil))
+               (targets (mapcar
+                         (lambda (r)
+                           (djot--image-extract-target
+                            (nth 0 r) (nth 1 r) (nth 2 r)
+                            lc dc (nth 3 r)))
+                         rows)))
+          (should (equal (nth 3 targets) "pic.png"))
+          (should (equal (nth 4 targets) "a[^x|y].png"))
+          (should-not (equal (nth 0 targets) "b.png"))
+          (should-not (equal (nth 1 targets) "b.png"))
+          (should-not (equal (nth 2 targets) "b.png")))))
+    ;; Shadowed footnote definitions hide images under both modes.
+    (dolist (inc '(t nil))
+      (with-temp-buffer
+        (insert "See[^1].\n\n[^1]: ![a](a.png)\n\n"
+                "[^1]: ![b](b.png)\n\n"
+                "And[^2].\n\n[^2]: ![x][r1]\n\n[^2]: ![y][r2]\n\n"
+                "[r1]: a.png\n[r2]: b.png\n")
+        (djot-mode)
+        (unless inc (djot-incremental-mode -1))
+        (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+        (let* ((ovs (sort (djot--image-overlays-in
+                           (point-min) (point-max))
+                          (lambda (x y)
+                            (< (overlay-start x) (overlay-start y)))))
+               (files (mapcar (lambda (o)
+                                (file-name-nondirectory
+                                 (overlay-get o 'djot-image-file)))
+                              ovs)))
+          (should (equal files '("b.png" "b.png"))))))))
+
+(ert-deftest djot-mode-test-inline-images-non-incremental ()
+  "Preserve `match-data' and refresh inline images without incremental cache."
+  (djot-mt--with-image-dir '("a.png" "b.png") t
+    (with-temp-buffer
+      (insert "![alt](a.png)\n")
+      (djot-mode)
+      (djot-incremental-mode -1)
+      (should (string-match "\\(SENT\\)" "xSENTy"))
+      (let ((md (match-data))
+            (inhibit-message t))
+        (djot-toggle-inline-images 1)
+        (should (equal (match-data) md))
+        (should (= (length (djot--image-overlays-in
+                            (point-min) (point-max)))
+                   1))
+        (goto-char 8)
+        (delete-char 5)
+        (insert "b.png")
+        (should (string-match "\\(KEEP\\)" "aKEEPb"))
+        (let ((md2 (match-data)))
+          (timer-event-handler djot--image-refresh-timer)
+          (should (equal (match-data) md2)))
+        (let ((ov (car (djot--image-overlays-in
+                        (point-min) (point-max)))))
+          (should (equal (file-name-nondirectory
+                          (overlay-get ov 'djot-image-file))
+                         "b.png")))
+        (djot-toggle-inline-images 0)
+        (should-not (djot--image-overlays-in
+                     (point-min) (point-max)))))))
+
+(ert-deftest djot-mode-test-inline-images-narrowing-and-captions ()
+  "Handle narrowing across nested images, ref edits, and orphan captions."
+  (djot-mt--with-image-dir '("a.png" "b.png") t
+    ;; Narrowing: leading blanks, outer alt crossing, cross-boundary.
+    (with-temp-buffer
+      (insert "\n\n![![inner](b.png)](a.png)\n")
+      (djot-mode)
+      (narrow-to-region 1 2)
+      (should-not (djot--image-collect-rows (point-min) (point-max)))
+      (narrow-to-region 5 22)
+      (should-not (djot--image-collect-rows (point-min) (point-max))))
+    (with-temp-buffer
+      (insert "Before ![alt](a.png) after.\n\n[r]: ./a.png\n\n"
+              "![ref][r]\n")
+      (djot-mode)
+      (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+      (narrow-to-region 1 16)
+      (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+      (widen)
+      (should (= (length (djot--image-overlays-in
+                          (point-min) (point-max)))
+                 2))
+      ;; Narrowed link-def edit updates out-of-restriction ref image.
+      (goto-char 1)
+      (search-forward "./a.png")
+      (narrow-to-region (line-beginning-position) (line-end-position))
+      (replace-match "./b.png" t t)
+      (timer-event-handler djot--image-refresh-timer)
+      (widen)
+      (goto-char (point-max))
+      (search-backward "![ref]")
+      (let ((ov (car (djot--image-overlays-in
+                      (point) (point-max)))))
+        (should (equal (file-name-nondirectory
+                        (overlay-get ov 'djot-image-file))
+                       "b.png"))))
+    ;; Paragraph -> table activates orphan caption `^ ![pic](...)'.
+    (with-temp-buffer
+      (insert "| a | b\n\n^ ![pic](./a.png)\n")
+      (djot-mode)
+      (djot--edit-take-damage)
+      (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+      (should-not (djot--image-overlays-in (point-min) (point-max)))
+      (goto-char 8)
+      (insert "|")
+      (should-not (djot--edit-provisional-damage 8 9))
+      (timer-event-handler djot--image-refresh-timer)
+      (should (= (length (djot--image-overlays-in
+                          (point-min) (point-max)))
+                 1)))))
+
+(ert-deftest djot-mode-test-inline-images-rollback-and-multiframe ()
+  "Preserve overlays on quit rollback and ignore TTY frames on GUI."
+  (djot-mt--with-image-dir '("a.png" "b.png") t
+    ;; Quit/error rollback preserves old overlay & pending state.
+    (with-temp-buffer
+      (insert "![1](a.png) ![2](b.png)\n")
+      (djot-mode)
+      (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+      (let ((orig-ov (car (djot--image-overlays-in 1 12)))
+            (n 0))
+        (cl-letf (((symbol-function 'create-image)
+                   (lambda (file &optional _type _data-p &rest props)
+                     (setq n (1+ n))
+                     (when (= n 2) (signal 'quit nil))
+                     (append (list 'image :file file) props))))
+          (goto-char 1)
+          (search-forward "a.png")
+          (replace-match "b.png" t t)
+          (search-forward "b.png")
+          (replace-match "a.png" t t)
+          (should (eq (condition-case nil
+                          (djot--image-run-pending (current-buffer))
+                        (quit 'quitted))
+                      'quitted))
+          (should (or djot--image-pending-full
+                      djot--image-pending-beg))
+          (let ((post-ovs (djot--image-overlays-in
+                           (point-min) (point-max))))
+            (should (= (length post-ovs) 2))
+            (should (memq orig-ov post-ovs))))))
+    ;; Multi-frame GUI+TTY safety: ignore TTY cols, keep GUI refresh.
+    (with-temp-buffer
+      (insert "![1](a.png)\n")
+      (djot-mode)
+      (let ((djot-inline-image-max-width nil)
+            (tty-win 'tty-w)
+            (gui-win 'gui-w))
+        (cl-letf (((symbol-function 'get-buffer-window-list)
+                   (lambda (&rest _) (list tty-win)))
+                  ((symbol-function 'window-frame)
+                   (lambda (w) (if (eq w gui-win) 'gui-f 'tty-f)))
+                  ((symbol-function 'display-graphic-p)
+                   (lambda (&optional f) (eq f 'gui-f)))
+                  ((symbol-function 'window-body-width)
+                   (lambda (w &optional _px)
+                     (if (eq w gui-win) 640 80))))
+          (should-not (djot--image-max-width))
+          (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+          (should-not djot--inline-images-active))
+        (cl-letf (((symbol-function 'get-buffer-window-list)
+                   (lambda (&rest _) (list tty-win gui-win)))
+                  ((symbol-function 'window-frame)
+                   (lambda (w) (if (eq w gui-win) 'gui-f 'tty-f)))
+                  ((symbol-function 'display-graphic-p)
+                   (lambda (&optional f) (eq f 'gui-f)))
+                  ((symbol-function 'window-body-width)
+                   (lambda (w &optional _px)
+                     (if (eq w gui-win) 640 80))))
+          (should (= (djot--image-max-width) 608))
+          (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+          (goto-char 1)
+          (insert " ")
+          (timer-event-handler djot--image-refresh-timer)
+          (should (= (length (djot--image-overlays-in
+                              (point-min) (point-max)))
+                     1)))))))
+
+(ert-deftest djot-mode-test-inline-images-indirect-peers ()
+  "Notify image-active indirect buffer siblings on shared-text edits."
+  (djot-mt--with-image-dir '("a.png" "b.png") t
+    (let ((base (generate-new-buffer "Djot ra8 peer img base"))
+          clone1 clone2)
       (unwind-protect
-          (with-temp-buffer
-            (insert "```py\n# comment\n```\n")
-            (djot-mode)
-            (goto-char 7)
-            (setq vis 0)
-            (should-not (djot--tab-key-filter nil))
-            (should (= vis 0)))
-        (advice-remove 'djot--fold-visible-headings on-vis))))
-  ;; Narrowed `djot--list-item-owns-line-p' & read-only dispatch guard.
-  (with-temp-buffer
-    (insert "[^1]: - a\n\nPlain.\n")
-    (djot-mode)
-    (narrow-to-region 7 (point-max))
-    (goto-char 9)
-    (should-not (djot--meta-lr-key-filter #'djot-indent-item))
-    (widen)
-    (goto-char (point-max))
-    (search-backward "Plain")
-    (setq buffer-read-only t)
-    (should-error (djot-move-up) :type 'buffer-read-only))
-  ;; 3. Lifecycle, cloning, invisibility-spec, comments, Lint & Src clones.
-  ;; Pure clone roundtrip + invisibility-spec preservation.
+          (progn
+            (with-current-buffer base
+              (insert "![ref][r]\n\n[r]: ./a.png\n")
+              (djot-mode)
+              (let ((inhibit-message t)) (djot-toggle-inline-images 1))
+              (setq clone2
+                    (clone-indirect-buffer "Djot ra8 peer img c2" nil))
+              (setq clone1
+                    (make-indirect-buffer
+                     base "Djot ra8 peer img edit" nil))
+              (with-current-buffer clone1
+                (djot-mode)
+                (goto-char 1)
+                (search-forward "./a.png")
+                (replace-match "./b.png" t t)))
+            (dolist (b (list base clone2))
+              (with-current-buffer b
+                (should (timerp djot--image-refresh-timer))
+                (timer-event-handler djot--image-refresh-timer)
+                (let ((ov (car (djot--image-overlays-in 1 12))))
+                  (should (equal (file-name-nondirectory
+                                  (overlay-get ov 'djot-image-file))
+                                 "b.png")))))
+            ;; Edits in base also refresh image-active clone2.
+            (with-current-buffer base
+              (goto-char 1)
+              (search-forward "./b.png")
+              (replace-match "./a.png" t t))
+            (with-current-buffer clone2
+              (should (timerp djot--image-refresh-timer))
+              (timer-event-handler djot--image-refresh-timer)
+              (let ((ov (car (djot--image-overlays-in 1 12))))
+                (should (equal (file-name-nondirectory
+                                (overlay-get ov 'djot-image-file))
+                               "a.png"))))
+            (with-current-buffer clone2 (text-mode))
+            (with-current-buffer base (text-mode))
+            (should-not (memq base djot--inline-image-buffers))
+            (should-not (memq clone2 djot--inline-image-buffers)))
+        (when (buffer-live-p clone2) (kill-buffer clone2))
+        (when (buffer-live-p clone1) (kill-buffer clone1))
+        (when (buffer-live-p base) (kill-buffer base))))))
+
+(ert-deftest djot-mode-test-inline-images-visual-layers ()
+  "Coordinate inline images with folding, markup hiding, and `src-edit'."
+  (djot-mt--with-image-dir '("a.png" "b.png") t
+    (with-temp-buffer
+      (insert "# Sec\n\n![ok](a.png) ![miss](no.png)\n\n"
+              "[![wrap](a.png)](https://example.org)\n\n"
+              "```md\n![lit](a.png)\n```\n\n![tail](b.png)\n")
+      (djot-mode)
+      (let ((noninteractive nil))
+        (font-lock-mode 1)
+        (jit-lock-mode 1))
+      (let ((inhibit-message t))
+        (djot-toggle-markup-hiding 1)
+        (djot-toggle-inline-images 1))
+      (goto-char 1)
+      (djot-cycle)
+      (let ((fold-ov (car (djot--fold-overlays-in
+                           (point-min) (point-max)))))
+        (should fold-ov)
+        ;; Images exist for ok, wrap, tail; never inside code block.
+        (should (= (length (djot--image-overlays-in
+                            (point-min) (point-max)))
+                   3))
+        ;; src-edit write-back refreshes downstream image cleanly.
+        (djot-cycle)
+        (search-forward "![lit]")
+        (djot-edit-code-block)
+        (insert "![lit2](b.png)\n")
+        (let ((inhibit-message t)) (djot-src-edit-exit))
+        (when (timerp djot--image-refresh-timer)
+          (timer-event-handler djot--image-refresh-timer))
+        (should (= (length (djot--image-overlays-in
+                            (point-min) (point-max)))
+                   3))))))
+
+(ert-deftest djot-mode-test-lifecycle-clone-invisibility-roundtrip ()
+  "Preserve `buffer-invisibility-spec' and markup state on clone roundtrip."
   (save-window-excursion
     (let ((base (generate-new-buffer "Djot ra8 clone base"))
           clone)
@@ -1748,8 +1649,10 @@
             (should (member '(djot-fold . t) buffer-invisibility-spec))
             (should (memq 'djot-markup buffer-invisibility-spec)))
         (when (buffer-live-p clone) (kill-buffer clone))
-        (when (buffer-live-p base) (kill-buffer base)))))
-  ;; Simulated Emacs 30.1 undetached `make-indirect-buffer(..., t)' + src-edit.
+        (when (buffer-live-p base) (kill-buffer base))))))
+
+(ert-deftest djot-mode-test-lifecycle-undetached-indirect-clones ()
+  "Handle Emacs 30.1 undetached `make-indirect-buffer' handoff and src-edit."
   (let ((base (generate-new-buffer "Djot ra8 ind30 base"))
         ind edit1 edit2)
     (unwind-protect
@@ -1817,8 +1720,10 @@
       (when (buffer-live-p edit2) (kill-buffer edit2))
       (when (buffer-live-p edit1) (kill-buffer edit1))
       (when (buffer-live-p ind) (kill-buffer ind))
-      (when (buffer-live-p base) (kill-buffer base))))
-  ;; `clone-buffer', `make-indirect-buffer(..., nil)', 3-buffer relay & cleanup.
+      (when (buffer-live-p base) (kill-buffer base)))))
+
+(ert-deftest djot-mode-test-lifecycle-relay-and-hook-cleanup ()
+  "Relay mode state across 3 indirect buffers and remove all local hooks."
   (let ((base (generate-new-buffer "Djot ra8 relay base"))
         cloned ind1 ind2)
     (unwind-protect
@@ -1856,92 +1761,126 @@
             ;; Re-enter `djot-mode' and exit cleanly verifying hook removal.
             (djot-mode)
             (text-mode)
-            (should-not (memq #'djot--image-peer-after-change
-                              after-change-functions))
-            (dolist (hook '(imenu-after-jump-hook
-                            xref-after-jump-hook
-                            clone-indirect-buffer-hook
-                            clone-buffer-hook
-                            font-lock-mode-hook
-                            change-major-mode-hook
-                            kill-buffer-hook
-                            which-func-functions
-                            eldoc-documentation-functions
-                            completion-at-point-functions
-                            xref-backend-functions))
-              (should-not (memq #'djot--fold-reveal-point
-                                (symbol-value hook)))
-              (should-not (memq #'djot--detach-cloned-locals
-                                (symbol-value hook)))
-              (should-not (memq #'djot--mode-cleanup (symbol-value hook)))
-              (should-not (memq #'djot--markup-font-lock-sync
-                                (symbol-value hook))))))
+            (djot-mode-test--check-cleanup)
+            (dolist (pair '((after-change-functions
+                             . djot--image-peer-after-change)
+                            (after-change-functions . djot--image-after-change)
+                            (post-command-hook . djot--markup-reveal-update)
+                            (imenu-after-jump-hook . djot--fold-reveal-point)
+                            (xref-after-jump-hook . djot--fold-reveal-point)
+                            (clone-indirect-buffer-hook
+                             . djot--detach-cloned-locals)
+                            (clone-buffer-hook . djot--detach-cloned-locals)
+                            (font-lock-mode-hook . djot--markup-font-lock-sync)
+                            (change-major-mode-hook . djot--mode-cleanup)
+                            (kill-buffer-hook . djot--mode-cleanup)
+                            (which-func-functions . djot--current-heading-path)
+                            (eldoc-documentation-functions
+                             . djot--eldoc-function)
+                            (completion-at-point-functions
+                             . djot--completion-at-point)
+                            (xref-backend-functions . djot--xref-backend)))
+              (should-not (memq (cdr pair) (symbol-value (car pair)))))))
       (when (buffer-live-p cloned) (kill-buffer cloned))
       (when (buffer-live-p ind2) (kill-buffer ind2))
       (when (buffer-live-p ind1) (kill-buffer ind1))
-      (when (buffer-live-p base) (kill-buffer base))))
-  ;; Djot comments guard `%'/`}' and spare `{%% foo %}' / `{.cls % note %}'.
+      (when (buffer-live-p base) (kill-buffer base)))))
+
+(ert-deftest djot-mode-test-inline-image-src-overrides ()
+  "Resolve explicit lowercase `src' attribute overrides on inline images."
   (with-temp-buffer
+    (insert "![i1](wrong.png){src=\"right.png\"}\n"
+            "![i2][imgref]{src=\"over.png\"}\n"
+            "![i3\ncont](wrong.png){src=\"multi.png\"}\n\n"
+            "{src=\"def.png\"}\n[imgref]: raw.png\n")
     (djot-mode)
-    (dolist (bad '("50% off\n" "a {.cls} b\n"))
-      (erase-buffer)
-      (insert bad)
-      (should-error (comment-region (point-min) (point-max)) :type 'user-error))
-    (dolist (pair '(("{%% foo %}\n" . "{%% foo %}\n")
-                    ("{.cls % note %}\n" . "{.cls % note %}\n")
-                    ("{% foo }\n" . "foo\n")
-                    ("{%%}\n" . "\n")
-                    ("{ % foo % }\n" . "foo\n")
-                    ("{%Alpha%}\n" . "Alpha\n")))
-      (erase-buffer)
-      (insert (car pair))
-      (uncomment-region (point-min) (point-max))
-      (should (equal (buffer-string) (cdr pair)))))
-  ;; Cloned `*Djot Lint*' report & switched `*Djot Src*' clone lighter.
-  (save-window-excursion
-    (let ((src (generate-new-buffer "Djot ra8 lint src"))
-          report rep-clone)
-      (unwind-protect
-          (progn
-            (with-current-buffer src
-              (insert "[bad][missing]\n")
-              (djot-mode)
-              (setq report (djot-lint))
-              (with-current-buffer report
-                (setq rep-clone
-                      (clone-indirect-buffer "Djot ra8 lint clone" nil))))
-            (with-current-buffer src
-              (goto-char 1)
-              (insert "\n"))
-            (with-current-buffer rep-clone
-              (djot-lint)
-              (goto-char (point-min))
-              (forward-button 1)
-              (push-button)
-              (should (eq (current-buffer) src))))
-        (when (buffer-live-p rep-clone) (kill-buffer rep-clone))
-        (when (buffer-live-p report) (kill-buffer report))
-        (when (buffer-live-p src) (kill-buffer src)))))
-  (let ((src (generate-new-buffer "Djot ra8 src lighter"))
-        edit eclone)
+    (let ((links-cell (cons nil nil))
+          (doc-cell (cons nil nil))
+          (rows (djot--image-collect-rows (point-min) (point-max))))
+      (should (equal (mapcar (lambda (r)
+                               (djot--image-extract-target
+                                (nth 0 r) (nth 1 r) (nth 2 r)
+                                links-cell doc-cell))
+                             rows)
+                     '("right.png" "over.png" "multi.png"))))))
+
+(ert-deftest djot-mode-test-clone-cleanup-preserves-base-state ()
+  "Preserve base sessions, markup invisibility, and timer when killing clone."
+  (let ((base (generate-new-buffer "djot-clone-base"))
+        ind edit-buf)
     (unwind-protect
-        (with-current-buffer src
-          (insert "```text\nhello\n```\n")
-          (djot-mode)
-          (goto-char 9)
-          (djot-edit-code-block)
-          (setq edit (current-buffer))
-          (with-current-buffer edit
-            (prog-mode)
-            (setq eclone (clone-indirect-buffer "Djot ra8 src eclone" nil))
-            (with-current-buffer eclone
-              (should (equal (format-mode-line
-                              (cdr (assq 'djot-src-edit-mode
-                                         minor-mode-alist)))
-                             "")))))
-      (when (buffer-live-p eclone) (kill-buffer eclone))
-      (when (buffer-live-p edit) (kill-buffer edit))
-      (when (buffer-live-p src) (kill-buffer src)))))
+        (progn
+          (with-current-buffer base
+            (insert "# H\n\n*bold*\n\n```elisp\n(+ 1 2)\n```\n")
+            (djot-mode)
+            (let ((noninteractive nil)) (font-lock-mode 1))
+            (djot-toggle-markup-hiding 1)
+            (font-lock-ensure)
+            (goto-char (1+ (string-search "(+ 1 2)" (buffer-string))))
+            (djot-edit-code-block))
+          (with-current-buffer base
+            (setq edit-buf
+                  (djot--src-session-edit-buf (car djot--src-edit-sessions))
+                  djot--inline-images-active t
+                  djot--image-refresh-timer
+                  (run-with-idle-timer 30 nil #'ignore)))
+          (setq ind (make-indirect-buffer base "djot-clone-ind" t))
+          (kill-buffer ind)
+          (with-current-buffer base
+            (should (= (length djot--src-edit-sessions) 1))
+            (should (eq (get-text-property 6 'invisible) 'djot-markup))
+            (should (memq djot--image-refresh-timer timer-idle-list)))
+          (with-current-buffer edit-buf
+            (goto-char (point-max))
+            (insert "3\n")
+            (djot-src-edit-save))
+          (with-current-buffer base
+            (should (string-search "(+ 1 2)\n3\n" (buffer-string)))))
+      (when (buffer-live-p edit-buf) (kill-buffer edit-buf))
+      (when (buffer-live-p ind) (kill-buffer ind))
+      (when (buffer-live-p base)
+        (with-current-buffer base
+          (when (timerp djot--image-refresh-timer)
+            (cancel-timer djot--image-refresh-timer)))
+        (kill-buffer base)))))
+
+(ert-deftest djot-mode-test-meta-return-narrow-and-readonly-fold-guards ()
+  "Reject narrowed `djot-meta-return' and preserve folds on read-only errors."
+  (with-temp-buffer
+    (insert "{.cls}\n# Heading\n\nBody\n")
+    (djot-mode)
+    (narrow-to-region 1 6)
+    (goto-char 2)
+    (should-error (djot-meta-return) :type 'user-error)
+    (widen)
+    (should (equal (buffer-string) "{.cls}\n# Heading\n\nBody\n"))
+    (goto-char 9)
+    (djot-cycle)
+    (should (djot--fold-overlays-in (point-min) (point-max)))
+    (let ((buffer-read-only t))
+      (should-error (djot-meta-return) :type 'buffer-read-only)
+      (should-error (djot-insert-heading-respect-content)
+                    :type 'buffer-read-only))
+    (should (djot--fold-overlays-in (point-min) (point-max)))))
+
+(ert-deftest djot-mode-test-image-hook-and-heading-path-match-data ()
+  "Preserve caller `match-data' in image change hook and heading path queries."
+  (with-temp-buffer
+    (insert "# Intro  \n\nBody\n")
+    (djot-mode)
+    (unwind-protect
+        (let ((sample "item-42"))
+          (setq djot--inline-images-active t)
+          (add-hook 'after-change-functions #'djot--image-after-change nil t)
+          (goto-char (point-max))
+          (should (string-match "\\([a-z]+\\)-\\([0-9]+\\)" sample))
+          (let ((saved (match-data)))
+            (insert "[img]: pic.png\n")
+            (should (equal (djot--current-heading-path) "Intro"))
+            (should (equal (match-data) saved))
+            (should (equal (match-string 1 sample) "item"))
+            (should (equal (match-string 2 sample) "42"))))
+      (djot--mode-cleanup))))
 
 (ert-deftest djot-mode-test-r1-base-and-image-p0-fixes ()
   "Verify R1.5a P0 fixes for `djot-mode-base' and `djot-mode' images."

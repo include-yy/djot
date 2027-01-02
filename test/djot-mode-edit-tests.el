@@ -545,30 +545,17 @@
       (djot-toggle-span)
       (should (string-search "[word]{}" (buffer-string))))))
 
-(ert-deftest djot-mode-test-attributed-blocks-and-escaped-footnotes ()
-  "Attributed definitions/blocks and escaped `\\]' footnotes stay aligned."
-  ;; 1. Leading attributes (including multiline) on link/footnote defs & quotes.
+(ert-deftest djot-mode-test-attributed-and-escaped-footnote-jumps ()
+  "Jump bidirectionally on attributed and escaped `\\]' footnotes."
   (with-temp-buffer
-    (insert "Use [guide][] and [^1] and [^a\\]b].\n\n"
-            "{k=\"a\n [fake]: b\"}\n[guide]: https://example.org/guide\n\n"
+    (insert "Use [^1] and [^a\\]b].\n\n"
             "{.note}\n[^1]: Attributed footnote\n\n"
-            "[^a\\]b]: Escaped bracket body\n\n"
-            "{.callout}\n> quote one\n> quote two\n")
+            "[^a\\]b]: Escaped bracket body\n")
     (djot-mode)
-    ;; Xref identifier at point on attributed `[guide]:` and `[^1]:`.
-    (goto-char (point-min))
-    (search-forward "[guide]:")
-    (goto-char (match-beginning 0))
-    (let ((id (xref-backend-identifier-at-point 'djot)))
-      (should (equal (substring-no-properties id) "guide"))
-      (should (= (length (xref-backend-references 'djot id)) 1)))
+    ;; `C-c C-c' and `C-c C-x f' on attributed `[^1]:' jump back to `[^1]'.
     (goto-char (point-min))
     (search-forward "[^1]:")
     (goto-char (match-beginning 0))
-    (let ((id (xref-backend-identifier-at-point 'djot)))
-      (should (equal (substring-no-properties id) "[^1]"))
-      (should (= (length (xref-backend-references 'djot id)) 1)))
-    ;; `C-c C-c` and `C-c C-x f` on attributed `[^1]:` jump back to `[^1]`.
     (should (equal (djot--footnote-context-at-point) '(def . "1")))
     (djot-ctrl-c-ctrl-c)
     (should (looking-at-p "\\[\\^1\\]"))
@@ -576,44 +563,18 @@
     (should (looking-at-p "\\[\\^1\\]:"))
     (djot-footnote-action)
     (should (looking-at-p "\\[\\^1\\]"))
-    ;; Escaped `\]` footnote label in Eldoc and bidirectional jump.
+    ;; Escaped `\]' footnote label bidirectional jump.
     (goto-char (point-min))
     (search-forward "[^a\\]b].")
     (goto-char (1+ (match-beginning 0)))
-    (should (equal (djot--eldoc-function)
-                   "[^a\\]b]: Escaped bracket body"))
     (djot-ctrl-c-ctrl-c)
     (should (looking-at-p "\\[\\^a\\\\\\]b\\]:"))
     (should (equal (djot--footnote-context-at-point) '(def . "a\\]b")))
     (djot-ctrl-c-ctrl-c)
-    (should (looking-at-p "\\[\\^a\\\\\\]b\\]"))
-    ;; `TAB` (`djot-cycle`) folds attributed blockquote on `> quote one`.
-    (goto-char (point-min))
-    (search-forward "> quote one")
-    (goto-char (match-beginning 0))
-    (let ((inhibit-message t)
-          (first-eol (line-end-position)))
-      (djot-cycle)
-      (let ((ovs (djot--fold-overlays-in (point-min) (point-max) 'block)))
-        (should (= (length ovs) 1))
-        (should (= (overlay-start (car ovs)) first-eol)))))
-  ;; 2. Heading-less `S-TAB` keeps opener visible after multiline block attrs.
-  (with-temp-buffer
-    (insert "{k=\"a\n b\"}\n::: note\nBody line\n:::\n")
-    (djot-mode)
-    (let ((inhibit-message t)
-          (opener-eol (save-excursion
-                        (goto-char (point-min))
-                        (search-forward "::: note")
-                        (line-end-position))))
-      (djot-global-cycle)
-      (let ((ovs (djot--fold-overlays-in (point-min) (point-max) 'block)))
-        (should (= (length ovs) 1))
-        (should (= (overlay-start (car ovs)) opener-eol))))))
+    (should (looking-at-p "\\[\\^a\\\\\\]b\\]"))))
 
-(ert-deftest djot-mode-test-link-edit-at-point-hooks-and-memos ()
-  "Edit/unwrap link at point, preserve hook match-data, and memoize tables."
-  ;; 1. `djot-insert-link` edits or unwraps bracketed links at point.
+(ert-deftest djot-mode-test-link-edit-at-point ()
+  "Edit or unwrap bracketed links at point while preserving autolinks."
   (with-temp-buffer
     (insert "Read [click](https://old.org){.btn} and <https://auto.org>.")
     (djot-mode)
@@ -650,56 +611,10 @@
     ;; Autolinks are not treated as bracketed links; 2-arg call still inserts.
     (search-forward "auto.org")
     (djot-insert-link "https://ins.org" "")
-    (should (string-search "[](https://ins.org)" (buffer-string))))
-  ;; 2. Image change hook and heading path preserve caller `match-data'.
-  (with-temp-buffer
-    (insert "# Intro  \n\nBody\n")
-    (djot-mode)
-    (unwind-protect
-        (let ((sample "item-42"))
-          (setq djot--inline-images-active t)
-          (add-hook 'after-change-functions #'djot--image-after-change nil t)
-          (goto-char (point-max))
-          (should (string-match "\\([a-z]+\\)-\\([0-9]+\\)" sample))
-          (let ((saved (match-data)))
-            (insert "[img]: pic.png\n")
-            (should (equal (djot--current-heading-path) "Intro"))
-            (should (equal (match-data) saved))
-            (should (equal (match-string 1 sample) "item"))
-            (should (equal (match-string 2 sample) "42"))))
-      (djot--mode-cleanup)))
-  ;; 3. Single-slot table memo and single ordered-list scan in `C-c C-c`.
-  (with-temp-buffer
-    (insert "| a | b |\n|---|---|\n| 1 | 22 |\n\n1. one\n9. two\n")
-    (djot-mode)
-    (let ((trows 0)
-          (oinfos 0))
-      (let ((on-rows (lambda (&rest _) (setq trows (1+ trows))))
-            (on-ord (lambda (&rest _) (setq oinfos (1+ oinfos)))))
-        (advice-add 'djot--table-rows :before on-rows)
-        (advice-add 'djot--ordered-list-info :before on-ord)
-        (unwind-protect
-            (progn
-              (goto-char (point-min))
-              (search-forward "1")
-              (should (eq (djot--tab-key-filter nil) #'djot-table-next-cell))
-              (should (djot--table-context t))
-              (should (djot--table-context nil))
-              (should (= trows 1))
-              (let ((inhibit-message t))
-                (djot-ctrl-c-ctrl-c))
-              (should (= trows 1))
-              (goto-char (point-min))
-              (search-forward "9. two")
-              (djot-ctrl-c-ctrl-c)
-              (should (= oinfos 1))
-              (should (string-search "1. one\n2. two\n" (buffer-string))))
-          (advice-remove 'djot--table-rows on-rows)
-          (advice-remove 'djot--ordered-list-info on-ord))))))
+    (should (string-search "[](https://ins.org)" (buffer-string)))))
 
-(ert-deftest djot-mode-test-ra5-inline-links-footnotes-and-templates ()
-  "Verify RA.5 inline toggles, link formatting, footnotes, and templates."
-  ;; 1. Whole-line/padded unwrap, whitespace-only rules, blockquote blanks.
+(ert-deftest djot-mode-test-inline-toggle-whitespace-and-quotes ()
+  "Trim padding on unwrap and guard whitespace-only and blockquote blanks."
   (with-temp-buffer
     (djot-mode)
     (let ((transient-mark-mode t))
@@ -747,10 +662,33 @@
       (push-mark 1 t t)
       (goto-char (point-max))
       (djot-toggle-strong)
-      (should (equal (buffer-string) "*a\n>\nb*"))))
-  ;; 2. Link formatting, blank-line rejection, and clipboard match-data.
+      (should (equal (buffer-string) "*a\n>\nb*")))))
+
+(ert-deftest djot-mode-test-inline-toggle-blank-line-guards ()
+  "Reject inline toggle across blank lines while sparing trailing newlines."
+  (with-temp-buffer
+    (insert "Para one\n\nPara two\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark 1 t t)
+      (goto-char (point-max))
+      (should-error (djot-toggle-strong) :type 'user-error)
+      (should-error (djot-toggle-code) :type 'user-error)
+      (should (use-region-p))
+      (should (equal (buffer-string) "Para one\n\nPara two\n"))
+      ;; Trailing newline without interior blank line stays outside non-code.
+      (erase-buffer)
+      (insert "hello\n")
+      (push-mark 1 t t)
+      (goto-char (point-max))
+      (djot-toggle-strong)
+      (should (equal (buffer-string) "*hello*\n")))))
+
+(ert-deftest djot-mode-test-link-format-and-blank-guards ()
+  "Validate link formatting, blank-line guards, and clipboard `match-data'."
   (should (equal (djot--format-link "Intro" "[]") "[Intro][]"))
   (should (equal (djot--format-link "Esc" "[a\\]b]") "[Esc][a\\]b]"))
+  (should (equal (djot--format-link "txt" "#a)b") "[txt](#a%29b)"))
   (should-not (djot--ref-target-p "[a][b]"))
   (should-not (djot--ref-target-p "[a [b]]"))
   (should (equal (djot-render-html (djot--format-link "Bad" "[a][b]"))
@@ -782,9 +720,10 @@
     (should (string-match "\\([a-z]+\\)-\\([0-9]+\\)" sample))
     (let ((saved (match-data)))
       (should (equal (djot--clipboard-url) "https://example.org/p"))
-      (should (equal (match-data) saved))))
-  ;; 3. Footnotes: CRLF, narrowed/CRLF/blockquote context, same-line jump,
-  ;;    and same-line link-definition renumbering indentation.
+      (should (equal (match-data) saved)))))
+
+(ert-deftest djot-mode-test-footnote-crlf-context-and-link-def-renumber ()
+  "Verify footnote CRLF inserts, narrow/quote context, jumps, and link defs."
   (dolist (spec '(("Body.\r\n\r\n" "Body[^1].\r\n\r\n[^1]: ")
                   ("Body.\r\n" "Body[^1].\r\n\r\n[^1]: ")
                   ("Body.\r\nTail" "Body[^1].\r\nTail\r\n\r\n[^1]: ")))
@@ -863,8 +802,10 @@
       (let ((before (djot-render-html (buffer-string))))
         (djot-renumber-footnotes)
         (should (equal (djot-render-html (buffer-string)) before))
-        (should (string-search "[^1]:  [foo]:" (buffer-string))))))
-  ;; 4. Structure templates: fences, quotes, comments, tables, errors, CRLF.
+        (should (string-search "[^1]:  [foo]:" (buffer-string)))))))
+
+(ert-deftest djot-mode-test-template-fences-and-quotes ()
+  "Preserve quote prefixes and CRLF boundaries in code, div, and quote blocks."
   (with-temp-buffer
     (insert ">")
     (djot-mode)
@@ -931,7 +872,10 @@
       (push-mark 1 t t)
       (goto-char (point-max))
       (djot-insert-structure-template "quote")
-      (should (equal (buffer-string) "> a\r\n>\r\n> b\r\n"))))
+      (should (equal (buffer-string) "> a\r\n>\r\n> b\r\n")))))
+
+(ert-deftest djot-mode-test-template-comments-tables-and-dispatch ()
+  "Verify comment/table templates, unknown template keys, and `match-data'."
   (with-temp-buffer
     (djot-mode)
     (let ((transient-mark-mode t))
@@ -998,10 +942,34 @@
           (should-not (string-search "nil" (error-message-string err))))
         (should (equal (match-data) saved))))))
 
-(ert-deftest djot-mode-test-ra5-audit-fixes ()
-  "Verify all confirmed RA.5 audit fixes with HTML oracle checks."
-  ;; 1. Inline toggles: fence opener hazard, math/raw adjacency, attributes,
-  ;;    delimiters, blocked contexts, col-0/narrowed quotes, and mark safety.
+(ert-deftest djot-mode-test-structure-template-empty-guard ()
+  "Reject `djot-insert-structure-template' when template alist is empty."
+  (with-temp-buffer
+    (djot-mode)
+    (let ((djot-structure-template-alist nil))
+      (should-error (djot-insert-structure-template) :type 'user-error))))
+
+(ert-deftest djot-mode-test-comment-region-guards ()
+  "Guard `%'/`}' in `comment-region' and handle special forms on uncomment."
+  (with-temp-buffer
+    (djot-mode)
+    (dolist (bad '("50% off\n" "a {.cls} b\n"))
+      (erase-buffer)
+      (insert bad)
+      (should-error (comment-region (point-min) (point-max)) :type 'user-error))
+    (dolist (pair '(("{%% foo %}\n" . "{%% foo %}\n")
+                    ("{.cls % note %}\n" . "{.cls % note %}\n")
+                    ("{% foo }\n" . "foo\n")
+                    ("{%%}\n" . "\n")
+                    ("{ % foo % }\n" . "foo\n")
+                    ("{%Alpha%}\n" . "Alpha\n")))
+      (erase-buffer)
+      (insert (car pair))
+      (uncomment-region (point-min) (point-max))
+      (should (equal (buffer-string) (cdr pair))))))
+
+(ert-deftest djot-mode-test-inline-toggle-code-attr-and-delim-hazards ()
+  "Protect fence openers, math/raw spans, trailing attrs, and closing delims."
   (with-temp-buffer
     (djot-mode)
     (let ((transient-mark-mode t))
@@ -1099,9 +1067,14 @@
       (insert "foo{.x}")
       (push-mark 1 t t)
       (goto-char 4)
-      (should-error (djot-toggle-span) :type 'user-error)
+      (should-error (djot-toggle-span) :type 'user-error))))
+
+(ert-deftest djot-mode-test-inline-toggle-context-and-mark-guards ()
+  "Reject blocked/multi-block/quote blanks and keep mark state consistent."
+  (with-temp-buffer
+    (djot-mode)
+    (let ((transient-mark-mode t))
       ;; Blocked contexts and multi-block selections.
-      (erase-buffer)
       (insert "`<b>`{=html}")
       (goto-char 3)
       (should-error (djot-toggle-strong) :type 'user-error)
@@ -1150,8 +1123,10 @@
       (push-mark 1 t t)
       (goto-char 6)
       (should-error (djot-toggle-strong) :type 'text-read-only)
-      (should (use-region-p))))
-  ;; 2. Links: candidates, URL encoding, clipboard properties/paste, and href.
+      (should (use-region-p)))))
+
+(ert-deftest djot-mode-test-link-candidates-encoding-and-href-strip ()
+  "Verify link candidates, URL encoding, clipboard safety, and href strip."
   (with-temp-buffer
     (insert "# Section [1]\n\n# a\\]b\n\n[ ]: /u\n")
     (djot-mode)
@@ -1206,8 +1181,10 @@
       (should-error (djot-insert-link "https://x.org") :type 'user-error)
       (erase-buffer)
       (should-error (djot-insert-link "https://x.org" "p\n\nq")
-                    :type 'user-error)))
-  ;; 3. Footnotes: label trim/guards, unclosed EOF fence, shadowed gaps/refs.
+                    :type 'user-error))))
+
+(ert-deftest djot-mode-test-footnote-guards-narrow-and-shadowed-renumber ()
+  "Verify footnote label guards, narrowing, and shadowed def renumbering."
   (with-temp-buffer
     (insert "> [^> a]\n\n[^> a]: note\n")
     (djot-mode)
@@ -1257,9 +1234,10 @@
       (insert unused-doc)
       (djot-mode)
       (djot-renumber-footnotes)
-      (should (equal (buffer-string) unused-doc))))
-  ;; 4. Templates: H1 full-line close, H2 mid-CRLF, M1-M4 containers/blanks,
-  ;;    H8-H11 & M19 comment blocks, narrowing, and L6-L8.
+      (should (equal (buffer-string) unused-doc)))))
+
+(ert-deftest djot-mode-test-template-crlf-containers-and-narrowing ()
+  "Verify templates inside containers, CRLF lines, div/heading/narrow."
   (with-temp-buffer
     (djot-mode)
     (let ((transient-mark-mode t))
@@ -1356,6 +1334,48 @@
         (push-mark 8 t t)
         (goto-char 14)
         (should-error (djot-insert-code-block "elisp") :type 'user-error)))))
+
+(ert-deftest djot-mode-test-edit-readonly-prompts-and-footnote-edges ()
+  "Reject read-only edit commands before prompts and validate footnote labels."
+  (with-temp-buffer
+    (insert "Body.\n\n[^1]: first\n")
+    (djot-mode)
+    (setq buffer-read-only t)
+    (let ((prompts 0))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _) (setq prompts (1+ prompts)) ""))
+                ((symbol-function 'read-string)
+                 (lambda (&rest _) (setq prompts (1+ prompts)) ""))
+                ((symbol-function 'read-char-choice)
+                 (lambda (&rest _) (setq prompts (1+ prompts)) ?s)))
+        (dolist (cmd '(djot-insert-link
+                       djot-insert-footnote
+                       djot-insert-code-block
+                       djot-insert-structure-template))
+          (should-error (call-interactively cmd) :type 'buffer-read-only))
+        (should (= prompts 0))))
+    (setq buffer-read-only nil)
+    (goto-char 5)
+    (let ((scans 0)
+          (orig (symbol-function 'djot--edit-parser)))
+      (cl-letf (((symbol-function 'djot--edit-parser)
+                 (lambda (&rest args)
+                   (setq scans (1+ scans))
+                   (apply orig args)))
+                ((symbol-function 'read-string)
+                 (lambda (_prompt &optional _init _hist default) default)))
+        (call-interactively #'djot-insert-footnote)
+        (should (= scans 1))
+        (should (vectorp djot--defs-cache))
+        (should (string-search "[^2]" (buffer-string))))))
+  (with-temp-buffer
+    (insert "Body.\n\n[^a b]: original\n")
+    (djot-mode)
+    (goto-char 5)
+    (djot-insert-footnote "a  b")
+    (should (equal (buffer-string) "Body[^a  b].\n\n[^a b]: original\n"))
+    (dolist (bad '("a[b" "a]b" "a\\" "   "))
+      (should-error (djot-insert-footnote bad) :type 'user-error))))
 
 (ert-deftest djot-mode-test-r1-edit-p0-fixes ()
   "Verify R1.5a P0 fixes for `djot-mode-edit'."

@@ -243,7 +243,7 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
 
 ### 按需检查引用
 
-[引用检查测试](../djot-mode-nav-tests.el#L288)覆盖前向引用、覆盖定义、带格式的隐式标签、空目标、
+[引用检查测试](../djot-mode-nav-tests.el#L292)覆盖前向引用、覆盖定义、带格式的隐式标签、空目标、
 嵌套和未引用的脚注、标题 ID、属性覆盖与围栏。交互测试从缩窄缓冲区打开报告，跳回原文再返回，
 修改正文后拒绝旧坐标，重查后核对位置和问题清除。200 处错误的样例只创建一次私有解析器。
 
@@ -376,7 +376,7 @@ DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-
 
 [大纲与折叠测试](../djot-mode-outline-tests.el)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
 多行属性与续行、关闭自动重扫后的真实跳转、缩窄和关闭增量缓存。
-[Outline 用例](../djot-mode-outline-tests.el#L132)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
+[Outline 用例](../djot-mode-outline-tests.el#L136)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
 [查询对照](query-imenu.el)单独运行。沿用 [Q3](#q3-查询执行器) 准备的 JSON 输入和 Bash 数组。
 
 ```bash

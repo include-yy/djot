@@ -96,7 +96,16 @@
       (should (string-search "::: tip\n" (buffer-string)))
       (should (string-suffix-p "\n:::\n" (buffer-string)))
       (should (equal (djot-mt--norm-fill-events (buffer-string))
-                     (djot-mt--norm-fill-events src))))))
+                     (djot-mt--norm-fill-events src)))))
+  ;; `fill-paragraph' inside inline markup of a top-level attributed block.
+  (with-temp-buffer
+    (insert "{.note}\n"
+            "This is a *very long attributed paragraph* that exceeds column.\n")
+    (djot-mode)
+    (setq fill-column 40)
+    (goto-char 22)
+    (fill-paragraph)
+    (should (string-prefix-p "{.note}\nThis is a *very long" (buffer-string)))))
 
 (ert-deftest djot-mode-test-fill-lists-and-definitions ()
   "Preserve list, task, definition and footnote prefixes when filling."
@@ -254,7 +263,15 @@
     (should (string-search "> - [x] quoted\n" (buffer-string)))
     (goto-char (1- (point-max)))
     (djot-toggle-checkbox)
-    (should (string-suffix-p "- [x]\n" (buffer-string)))))
+    (should (string-suffix-p "- [x]\n" (buffer-string))))
+  ;; Indented child task toggled at column 0.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- [ ] parent\n\n  - [ ] child\n")
+    (goto-char 1)
+    (forward-line 2)
+    (djot-toggle-checkbox)
+    (should (equal (buffer-string) "- [ ] parent\n\n  - [x] child\n"))))
 
 (ert-deftest djot-mode-test-toggle-checkbox-guards ()
   "Ignore fenced code, verbatim spans, read-only buffers and out-of-narrowing."
@@ -297,7 +314,14 @@
     (save-restriction
       (narrow-to-region (line-beginning-position) (line-end-position))
       (djot-toggle-checkbox))
-    (should (string-suffix-p "- [x] second\n" (buffer-string)))))
+    (should (string-suffix-p "- [x] second\n" (buffer-string))))
+  ;; Narrowed fenced code block inside item guards against `C-c C-c'.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "```\n- [ ] a\n```\n")
+    (narrow-to-region 5 12)
+    (goto-char 6)
+    (should-error (djot-ctrl-c-ctrl-c) :type 'user-error)))
 
 (ert-deftest djot-mode-test-insert-item ()
   "Insert matching next items for bullet, task, ordered, definition and quotes."
@@ -343,7 +367,37 @@
     (should (string-search "> - quoted\n> - two\n" (buffer-string)))
     (goto-char 1)
     (search-forward "- code")
-    (should-error (djot-insert-item) :type 'user-error)))
+    (should-error (djot-insert-item) :type 'user-error))
+  ;; Empty item before EOF, narrowed definition guard, `- > : term', folded.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- [ ] parent\n\n  - [x] child\n")
+    (goto-char (point-max))
+    (insert "- ")
+    (djot-insert-item)
+    (should (string-suffix-p "- \n- " (buffer-string))))
+  (with-temp-buffer
+    (djot-mode)
+    (insert ": term\n\n  body1\n  body2\n")
+    (narrow-to-region 1 16)
+    (goto-char 5)
+    (should-error (djot-insert-item) :type 'user-error))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- > : term\n  >\n  >   body\n")
+    (goto-char 7)
+    (djot-insert-item)
+    (insert "term2")
+    (should (equal (buffer-string)
+                   "- > : term\n  >\n  >   body\n  >\n  > : term2\n")))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- parent\n\n  - child1\n")
+    (goto-char 5)
+    (djot-cycle)
+    (djot-insert-item)
+    (insert "sibling")
+    (should (equal (buffer-string) "- parent\n\n  - child1\n- sibling\n"))))
 
 (ert-deftest djot-mode-test-list-indent-and-move ()
   "Indent, dedent and reorder Djot list items across layouts and guards."
@@ -564,7 +618,16 @@
     (insert "| a | b |\n")
     (goto-char 3)
     (let ((buffer-read-only t))
-      (should-error (djot-table-align) :type 'buffer-read-only))))
+      (should-error (djot-table-align) :type 'buffer-read-only)))
+  ;; Leading block comment before a table does not break table commands.
+  (with-temp-buffer
+    (insert "{% tbl note %}\n| a | bb |\n|---|---|\n| 1 | 2 |\n")
+    (djot-mode)
+    (goto-char (point-min))
+    (search-forward "| 1 |")
+    (djot-table-align)
+    (should (string-search "| a | bb |" (buffer-string)))
+    (should (string-search "| 1 | 2  |" (buffer-string)))))
 
 (ert-deftest djot-mode-test-table-caption-boundaries ()
   "A pipe in a caption or an attribute value cannot be a table row."
@@ -1403,9 +1466,8 @@
     (goto-char 7)
     (should-error (djot-indent-item) :type 'user-error)))
 
-(ert-deftest djot-mode-test-ra6-audit-fixes ()
-  "Verify all RA.6 audit fixes across filling, lists, motion and indentation."
-  ;; 1. Ambiguous single-letter Roman/alpha lists (`i./j.', `x./y.', `h./i.').
+(ert-deftest djot-mode-test-ordered-list-roman-alpha-disambiguation ()
+  "Disambiguate single-letter Roman and alpha list markers on move and insert."
   (dolist (spec '(("i. one\nj. two\n" "i. one" down "i. two\nj. one\n")
                   ("x. one\ny. two\n" "x. one" down "x. two\ny. one\n")
                   ("I. one\nJ. two\n" "I. one" down "I. two\nJ. one\n")
@@ -1432,9 +1494,10 @@
     (search-forward "i. one")
     (djot-insert-item)
     (insert "mid")
-    (should (equal (buffer-string) "i. one\nj. mid\nj. two\n")))
-  ;; 2. Paragraph filling semantics & regexes: lazy `>', `[^a>b]:', justify,
-  ;; `\ ', `:::', URLs, inline code/math/attrs, bare CR, `(1)' & `C-a M-q'.
+    (should (equal (buffer-string) "i. one\nj. mid\nj. two\n"))))
+
+(ert-deftest djot-mode-test-fill-protected-spans-and-cr ()
+  "Keep protected spans and bare CR semantics intact during `fill-paragraph'."
   (dolist (case
            (list
             (cons 20 "> First line alpha beta\n>notquote gamma delta.\n")
@@ -1466,8 +1529,10 @@
     (goto-char 1)
     (fill-paragraph)
     (should-not (string-search "<br>" (djot-render-html (buffer-string))))
-    (should (string-search "Alpha\\\r" (buffer-string))))
-  ;; Center/right/default justification preserves list/footnote markers, no TAB.
+    (should (string-search "Alpha\\\r" (buffer-string)))))
+
+(ert-deftest djot-mode-test-fill-justify-and-paragraph-bounds ()
+  "Preserve marker justification, paragraph boundaries, and `C-a M-q' fill."
   (with-temp-buffer
     (djot-mode)
     (setq-local fill-column 25)
@@ -1485,7 +1550,6 @@
     (fill-paragraph 'right)
     (should (string-search "\n[^1]: " (buffer-string)))
     (should-not (string-match-p "\t" (buffer-string))))
-  ;; `(1) ', `{*strong*}', `___', `C-a M-q' on prefix, and `word{.cls}'.
   (with-temp-buffer
     (djot-mode)
     (insert "(1) item\n{*strong*}\n___\n")
@@ -1508,9 +1572,10 @@
     (insert "Alpha beta word{.cls} gamma delta epsilon zeta.\n")
     (goto-char 18)
     (fill-paragraph)
-    (should (> (count-lines (point-min) (point-max)) 2)))
-  ;; 3. List dedent/indent: tight sibling guard, TABs, footnote boundary,
-  ;; tight sublist preservation, CRLF blank lines, col 0 probe, and EOL empty.
+    (should (> (count-lines (point-min) (point-max)) 2))))
+
+(ert-deftest djot-mode-test-list-indent-dedent-edges ()
+  "Verify tight sibling, TAB, footnote indent bounds, sublists, and CRLF."
   (dolist (spec
            (list
             (list "- a\n\n  - b\n  - c\n" "  - b" #'djot-dedent-item
@@ -1552,20 +1617,10 @@
     (search-forward "> - b")
     (djot-indent-item)
     (should (equal (buffer-string)
-                   "> - a\r\n>\r\n>   - b\r\n>\r\n>     p2\r\n")))
-  (with-temp-buffer
-    (djot-mode)
-    (insert "- [ ] parent\n\n  - [ ] child\n")
-    (goto-char 1)
-    (forward-line 2)
-    (djot-toggle-checkbox)
-    (should (equal (buffer-string) "- [ ] parent\n\n  - [x] child\n"))
-    (goto-char (point-max))
-    (insert "- ")
-    (djot-insert-item)
-    (should (string-suffix-p "- \n- " (buffer-string))))
-  ;; 4. Renumber width-change sync, CRLF EOF move, differing indent/unclosed
-  ;; guards, narrowed code/item boundaries, `- > : term', folded insert & box.
+                   "> - a\r\n>\r\n>   - b\r\n>\r\n>     p2\r\n"))))
+
+(ert-deftest djot-mode-test-list-renumber-sync-and-move-guards ()
+  "Sync continuation width on renumber/move and guard unequal/unclosed lists."
   (dolist (spec
            (list
             (list "1. x\n10. - a\n    - b\n" "10." #'djot-renumber-list
@@ -1595,37 +1650,10 @@
     (djot-mode)
     (insert "- a\n- b\n\n  ```\n  code\n")
     (goto-char 7)
-    (should-error (djot-move-item-up) :type 'user-error))
-  (with-temp-buffer
-    (djot-mode)
-    (insert "```\n- [ ] a\n```\n")
-    (narrow-to-region 5 12)
-    (goto-char 6)
-    (should-error (djot-ctrl-c-ctrl-c) :type 'user-error))
-  (with-temp-buffer
-    (djot-mode)
-    (insert ": term\n\n  body1\n  body2\n")
-    (narrow-to-region 1 16)
-    (goto-char 5)
-    (should-error (djot-insert-item) :type 'user-error))
-  (with-temp-buffer
-    (djot-mode)
-    (insert "- > : term\n  >\n  >   body\n")
-    (goto-char 7)
-    (djot-insert-item)
-    (insert "term2")
-    (should (equal (buffer-string)
-                   "- > : term\n  >\n  >   body\n  >\n  > : term2\n")))
-  (with-temp-buffer
-    (djot-mode)
-    (insert "- parent\n\n  - child1\n")
-    (goto-char 5)
-    (djot-cycle)
-    (djot-insert-item)
-    (insert "sibling")
-    (should (equal (buffer-string) "- parent\n\n  - child1\n- sibling\n")))
-  ;; 5. Smart indentation: quote-in-list, footnote-in-quote/list, attrs,
-  ;; `[^a>b]:', mid-line narrowing, CRLF blank/empty, same-line openers & `>>'.
+    (should-error (djot-move-item-up) :type 'user-error)))
+
+(ert-deftest djot-mode-test-indent-line-edges ()
+  "Indent container continuations cleanly across quotes, lists, notes, CRLF."
   (with-temp-buffer
     (djot-mode)
     (electric-indent-local-mode 1)
@@ -1676,9 +1704,8 @@
     (funcall indent-line-function)
     (should (equal (buffer-string) "-\r\n  "))))
 
-(ert-deftest djot-mode-test-ra7-table-and-src-edit-audit-fixes ()
-  "Verify all RA.7 audit fixes across pipe tables and code block editing."
-  ;; 1. Odd trailing backslashes before TAB keep <th>a\</th> semantics.
+(ert-deftest djot-mode-test-table-header-guards-and-alignment ()
+  "Protect mid/pre-header table rows, trailing backslashes, and multi-seps."
   (dolist (sep '("|---|---|\n" "|:---|---|\n" "|---:|---|\n" "|:---:|---|\n"))
     (with-temp-buffer
       (djot-mode)
@@ -1687,8 +1714,6 @@
         (goto-char 3)
         (djot-table-align)
         (should (equal (djot-render-html (buffer-string)) html)))))
-  ;; 2. delete-row & move-row protect mid-table/pre-header headers and
-  ;; avoid landing on separator rows.
   (with-temp-buffer
     (djot-mode)
     (insert "| h1 |\n|----|\n| b1 |\n| h2 |\n|----|\n| b2 |\n")
@@ -1720,7 +1745,21 @@
     (goto-char 1)
     (search-forward "pre")
     (should-error (djot-table-move-row-down) :type 'user-error))
-  ;; 3. CRLF C-e, 1-row container-prefixed EOL, and narrowed CRLF tables.
+  ;; TABLE-04/mid-header alignment and `match-data' preservation.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "| pre |\n| h1  |\n|-----|\n|----:|\n| xxxxxx |\n"
+            "| h2  |\n|----:|\n| yyy |\n")
+    (goto-char 3)
+    (should (string-match "\\(keep\\)" "keep"))
+    (let ((md (match-data)))
+      (djot-table-align)
+      (should (equal (match-data) md)))
+    (should (string-search "| pre    |\n|     h1 |" (buffer-string)))
+    (should (string-search "|     h2 |\n|-------:|" (buffer-string)))))
+
+(ert-deftest djot-mode-test-table-crlf-containers-and-narrowing ()
+  "Handle CRLF, 1-row containers, footnote indent, and narrowed tables."
   (with-temp-buffer
     (djot-mode)
     (insert "| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n")
@@ -1757,7 +1796,16 @@
     (djot-table-insert-row)
     (widen)
     (should (equal (buffer-string) "| a | b |\r\n|   |   |\r\n")))
-  ;; 4. read-only text properties, ragged read-only nav, align point save.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "Ref[^note].\n\n[^note]: | a | b |\n  |---|---|\n  | 1 | 2 |\n")
+    (goto-char 1)
+    (search-forward "| 1")
+    (djot-table-insert-row)
+    (should (string-search "\n  | 1 | 2 |\n  |   |   |\n" (buffer-string)))))
+
+(ert-deftest djot-mode-test-table-readonly-point-and-folds ()
+  "Preserve point on align, respect read-only, and reveal table folds."
   (with-temp-buffer
     (djot-mode)
     (insert "{.cls}\n|a|bb|\n|---|---|\n|1|2|\n\n^ Cap\n")
@@ -1796,8 +1844,7 @@
     (djot-table-next-cell)
     (should (looking-at "z"))
     (should-error (djot-table-next-cell) :type 'user-error))
-  ;; 5. Fold reveal on table navigation & edit; TABLE-04/mid-header alignment
-  ;; & footnote short-indent continuation + match-data preservation.
+  ;; Fold reveal on table navigation & edit (native `djot-fold' & `outline').
   (with-temp-buffer
     (djot-mode)
     (insert "> |a|bb|\n> |---|---|\n> |1|2|\n>\n> tail\n")
@@ -1819,27 +1866,10 @@
     (outline-hide-subtree)
     (goto-char 8)
     (djot-table-next-cell)
-    (should-not (invisible-p (point))))
-  (with-temp-buffer
-    (djot-mode)
-    (insert "| pre |\n| h1  |\n|-----|\n|----:|\n| xxxxxx |\n"
-            "| h2  |\n|----:|\n| yyy |\n")
-    (goto-char 3)
-    (should (string-match "\\(keep\\)" "keep"))
-    (let ((md (match-data)))
-      (djot-table-align)
-      (should (equal (match-data) md)))
-    (should (string-search "| pre    |\n|     h1 |" (buffer-string)))
-    (should (string-search "|     h2 |\n|-------:|" (buffer-string))))
-  (with-temp-buffer
-    (djot-mode)
-    (insert "Ref[^note].\n\n[^note]: | a | b |\n  |---|---|\n  | 1 | 2 |\n")
-    (goto-char 1)
-    (search-forward "| 1")
-    (djot-table-insert-row)
-    (should (string-search "\n  | 1 | 2 |\n  |   |   |\n" (buffer-string))))
-  ;; 6. Src-edit CR/double-CR fence collision, literal `\r', EOF `\r' opener,
-  ;; `>\t' whitespace-only lines, unclosed bare `\r' body end & entry points.
+    (should-not (invisible-p (point)))))
+
+(ert-deftest djot-mode-test-src-edit-crlf-fences-and-entry-points ()
+  "Handle CR/EOF fence collisions, tab quotes, and src-edit entry points."
   (with-temp-buffer
     (djot-mode)
     (insert "```el\na\n```\n\nAfter.\n")
@@ -1908,9 +1938,10 @@
                    (cadr spec)))
       (djot-edit-code-block)
       (should (equal (buffer-string) "a\n"))
-      (djot-src-edit-abort)))
-  ;; 7. Hook error cleanup, concurrent sessions, mode switch & clone isolation,
-  ;; text-read-only rollback tick, select-mode safety, cursors, folds & undo.
+      (djot-src-edit-abort))))
+
+(ert-deftest djot-mode-test-src-edit-sessions-clones-and-modes ()
+  "Isolate src-edit sessions, clones, hooks, read-only, and mode selection."
   (with-temp-buffer
     (insert "```\na\n```\n")
     (djot-mode)
@@ -2040,8 +2071,10 @@
             (progn
               (should-not (derived-mode-p 'djot-mode))
               (djot-src-edit-abort))
-          (when djot--src-edit-session (djot-src-edit-abort))))))
-  ;; Exact cursors, folded unclosed/widened blocks, match-data, undo, doc.
+          (when djot--src-edit-session (djot-src-edit-abort)))))))
+
+(ert-deftest djot-mode-test-src-edit-cursors-folds-and-undo ()
+  "Preserve cursors, unfold overlays, `match-data', and undo in src-edit."
   (dolist (spec `((">\t```el\n>\tx = 1\n>\t```\n" "1" "2")
                   ("    ```el\n abcdef\n    ```\n" "d" "Z")
                   (,(concat "> ```el\n> s = \"中文e\u0301X\"\n> ```\n")
@@ -2152,6 +2185,123 @@
         (should (string-search "C-c C-c" doc))
         (should (string-search "C-x C-s" doc))
         (should (string-search "C-c C-k" doc))))))
+
+(ert-deftest djot-mode-test-table-header-and-separator-guards ()
+  "Protect table separator and header rows during delete and insert."
+  (with-temp-buffer
+    (insert "| H1 | H2 |\n|---|:---:|\n| a | b |\n| c | d |\n")
+    (djot-mode)
+    (goto-char 1)
+    (search-forward "H1")
+    (should-error (djot-table-delete-row) :type 'user-error)
+    (djot-table-insert-row)
+    (should (equal (buffer-string)
+                   (concat "| H1 | H2 |\n"
+                           "|----|:--:|\n"
+                           "|    |    |\n"
+                           "| a  | b  |\n"
+                           "| c  | d  |\n")))
+    (goto-char 1)
+    (search-forward ":--:")
+    (should-error (djot-table-delete-row) :type 'user-error)
+    (should-error (djot-table-insert-row t) :type 'user-error)))
+
+(ert-deftest djot-mode-test-src-edit-clone-lighter ()
+  "Clear `djot-src-edit-mode' lighter on mode-switched clone buffers."
+  (let ((src (generate-new-buffer "Djot ra8 src lighter"))
+        edit eclone)
+    (unwind-protect
+        (with-current-buffer src
+          (insert "```text\nhello\n```\n")
+          (djot-mode)
+          (goto-char 9)
+          (djot-edit-code-block)
+          (setq edit (current-buffer))
+          (with-current-buffer edit
+            (prog-mode)
+            (setq eclone (clone-indirect-buffer "Djot ra8 src eclone" nil))
+            (with-current-buffer eclone
+              (should (equal (format-mode-line
+                              (cdr (assq 'djot-src-edit-mode
+                                         minor-mode-alist)))
+                             "")))))
+      (when (buffer-live-p eclone) (kill-buffer eclone))
+      (when (buffer-live-p edit) (kill-buffer edit))
+      (when (buffer-live-p src) (kill-buffer src)))))
+
+(ert-deftest djot-mode-test-src-edit-fold-reveal ()
+  "Reveal native and outline folds on `djot-src-edit-exit'."
+  (with-temp-buffer
+    (insert "```elisp\n(+ 1 2)\n```\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-cycle)
+    (djot-edit-code-block)
+    (insert ";; a\n")
+    (djot-src-edit-exit)
+    (should-not (invisible-p (point))))
+  (with-temp-buffer
+    (insert "# H\n\n```elisp\n(+ 1 2)\n```\n")
+    (djot-mode)
+    (outline-minor-mode 1)
+    (goto-char 1)
+    (search-forward "```elisp")
+    (djot-edit-code-block)
+    (let ((edit-buf (current-buffer))
+          (src (djot--src-session-source djot--src-edit-session)))
+      (with-current-buffer src
+        (goto-char 1)
+        (outline-hide-subtree))
+      (with-current-buffer edit-buf
+        (djot-src-edit-exit))
+      (with-current-buffer src
+        (should-not (invisible-p (point)))))))
+
+(ert-deftest djot-mode-test-list-nested-mret-and-renumber-edges ()
+  "Handle nested list `M-RET' and `djot-renumber-list' edge arguments."
+  (with-temp-buffer
+    (insert "1. - a\n")
+    (djot-mode)
+    (goto-char 6)
+    (djot-meta-return)
+    (should (equal (buffer-string) "1. - a\n   - \n")))
+  (with-temp-buffer
+    (insert "3. a\n4. b\n")
+    (djot-mode)
+    (goto-char 1)
+    (should-error (djot-renumber-list -1) :type 'user-error)
+    (djot-renumber-list 0)
+    (should (equal (buffer-string) "0. a\n1. b\n"))))
+
+(ert-deftest djot-mode-test-table-memo-and-ordered-list-scan ()
+  "Reuse single-slot table memo and single ordered-list scan in `C-c C-c'."
+  (with-temp-buffer
+    (insert "| a | b |\n|---|---|\n| 1 | 22 |\n\n1. one\n9. two\n")
+    (djot-mode)
+    (let ((trows 0)
+          (oinfos 0))
+      (let ((on-rows (lambda (&rest _) (setq trows (1+ trows))))
+            (on-ord (lambda (&rest _) (setq oinfos (1+ oinfos)))))
+        (advice-add 'djot--table-rows :before on-rows)
+        (advice-add 'djot--ordered-list-info :before on-ord)
+        (unwind-protect
+            (progn
+              (goto-char (point-min))
+              (search-forward "1")
+              (should (eq (djot--tab-key-filter nil) #'djot-table-next-cell))
+              (should (djot--table-context t))
+              (should (djot--table-context nil))
+              (should (= trows 1))
+              (let ((inhibit-message t))
+                (djot-ctrl-c-ctrl-c))
+              (should (= trows 1))
+              (goto-char (point-min))
+              (search-forward "9. two")
+              (djot-ctrl-c-ctrl-c)
+              (should (= oinfos 1))
+              (should (string-search "1. one\n2. two\n" (buffer-string))))
+          (advice-remove 'djot--table-rows on-rows)
+          (advice-remove 'djot--ordered-list-info on-ord))))))
 
 (ert-deftest djot-mode-test-r1-blocks-p0-fixes ()
   "Verify R1.5a P0 fixes for fill, lists, and `djot-src-edit-mode'."
