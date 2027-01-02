@@ -2850,13 +2850,12 @@ indentation in the match so motion always lands at line start."
         (setq found ov)))
     found))
 
-(defun djot--fold-reveal-point (&optional pos)
-  "Remove any `djot-fold' or active `outline' overlays hiding POS.
+(defun djot--fold-reveal-overlays (ovs)
+  "Remove `djot-fold' or active `outline' overlays in OVS.
 Return non-nil if any fold overlay was removed."
-  (let ((p (or pos (point)))
-        (outline-p (bound-and-true-p outline-minor-mode))
+  (let ((outline-p (bound-and-true-p outline-minor-mode))
         lo hi removed)
-    (dolist (ov (overlays-at p))
+    (dolist (ov ovs)
       (cond
        ((overlay-get ov 'djot-fold)
         (delete-overlay ov)
@@ -2875,6 +2874,19 @@ Return non-nil if any fold overlay was removed."
           (widen)
           (outline-flag-region lo hi nil))))
     removed))
+
+(defun djot--fold-reveal-point (&optional pos)
+  "Remove any `djot-fold' or active `outline' overlays hiding POS.
+Return non-nil if any fold overlay was removed."
+  (djot--fold-reveal-overlays (overlays-at (or pos (point)))))
+
+(defun djot--fold-reveal-range (beg end)
+  "Remove `djot-fold' or active `outline' overlays intersecting BEG..END.
+Return non-nil if any fold overlay was removed."
+  (let ((from (max (point-min) (min beg end)))
+        (to (min (point-max) (max beg end))))
+    (djot--fold-reveal-overlays
+     (overlays-in from (min (point-max) (1+ to))))))
 
 (defun djot--fold-trim-end (beg end &optional trim-blanks)
   "Trim trailing newline from BEG..END, optionally skipping trailing blanks.
@@ -9339,7 +9351,9 @@ Skip escaped characters and verbatim backtick spans using
     (goto-char start)
     (let* ((bol (line-beginning-position))
            (end (line-end-position))
-           (eol (if (and (eq (char-before end) ?\r) (eq (char-after end) ?\n))
+           (eol (if (and (> end bol)
+                         (eq (char-before end) ?\r)
+                         (save-restriction (widen) (eq (char-after end) ?\n)))
                     (1- end)
                   end)))
       (skip-chars-forward " \t>" eol)
@@ -9385,16 +9399,18 @@ Skip escaped characters and verbatim backtick spans using
 (defun djot--table-on-line (row-only)
   "Find a table on this line, requiring a pipe by point for ROW-ONLY."
   (save-excursion
-    (let* ((end (line-end-position))
-           (probe (djot--line-probe-pos (line-beginning-position) end))
-           (pos (max probe (min (point) (1- end)))))
-      ;; On a list opener, leave the marker to the list commands and
-      ;; look inside the table only when point reaches the first pipe.
-      (goto-char probe)
-      (when (or (not row-only) (search-forward "|" (min end (1+ pos)) t))
-        (goto-char (if (eq (char-after probe) ?|) probe pos))
-        (cl-find 'table (djot-source-path-at-point)
-                 :key (lambda (row) (plist-get row :type)))))))
+    (let* ((bol (line-beginning-position))
+           (leol (djot--logical-eol))
+           (probe (djot--line-probe-pos bol leol))
+           (cprobe (djot--line-content-probe bol leol))
+           (pos (max probe (min (point) (max bol (1- leol))))))
+      ;; On a list or footnote opener, leave the marker prefix to those
+      ;; commands and look inside the table only once point reaches `|'.
+      (unless (and row-only (< (point) cprobe) (< probe cprobe))
+        (when (or (not row-only) (eq (char-after cprobe) ?|))
+          (goto-char (if (eq (char-after cprobe) ?|) cprobe pos))
+          (cl-find 'table (djot-source-path-at-point)
+                   :key (lambda (row) (plist-get row :type))))))))
 
 (defvar-local djot--table-context-memo nil
   "Single-slot memo `[BUF TICK POS PMIN PMAX REQ TCTX]' for tables.")
@@ -9430,11 +9446,17 @@ With REQUIRE-ROW, return nil unless point lies on an actual pipe row."
                              (_ (<= lo first last hi)))
                    (let ((ncols 1) cur)
                      (dotimes (i n)
-                       (let ((row (aref rows i)))
+                       (let* ((row (aref rows i))
+                              (eol (djot--trow-eol row))
+                              (phys-eol (if (and (< eol (point-max))
+                                                 (eq (char-after eol) ?\r)
+                                                 (eq (char-after (1+ eol))
+                                                     ?\n))
+                                            (1+ eol)
+                                          eol)))
                          (setq ncols
                                (max ncols (length (djot--trow-cells row))))
-                         (when (<= (djot--trow-bol row) pt
-                                   (djot--trow-eol row))
+                         (when (<= (djot--trow-bol row) pt phys-eol)
                            (setq cur i))))
                      (when (or cur (not req))
                        (djot--make-tctx
@@ -9442,7 +9464,9 @@ With REQUIRE-ROW, return nil unless point lies on an actual pipe row."
                         :first-bol first :last-eol last
                         :cur-col (and cur
                                       (djot--table-col-at
-                                       pt (djot--trow-pipes (aref rows cur))
+                                       (min pt
+                                            (djot--trow-eol (aref rows cur)))
+                                       (djot--trow-pipes (aref rows cur))
                                        ncols))))))))))
         (setq djot--table-context-memo
               (vector (current-buffer) tick pt lo hi req res))
@@ -9454,9 +9478,14 @@ With REQUIRE-ROW, return nil unless point lies on an actual pipe row."
 
 (defun djot--table-pad-cells (cells ncols fill)
   "Return a fresh list of length NCOLS from CELLS padded with FILL."
-  (let (out)
-    (dotimes (c ncols)
-      (push (if (< c (length cells)) (nth c cells) fill) out))
+  (let ((tail cells)
+        out)
+    (dotimes (_ ncols)
+      (if tail
+          (progn
+            (push (car tail) out)
+            (setq tail (cdr tail)))
+        (push fill out)))
     (nreverse out)))
 
 (defun djot--table-format-sep-cell (align width)
@@ -9467,35 +9496,43 @@ With REQUIRE-ROW, return nil unless point lies on an actual pipe row."
     ('center (concat ":" (make-string width ?-) ":"))
     (_       (make-string (+ width 2) ?-))))
 
+(defun djot--odd-trailing-backslash-p (text)
+  "Return non-nil when TEXT ends with an odd number of backslashes."
+  (let ((i (1- (length text)))
+        (cnt 0))
+    (while (and (>= i 0) (eq (aref text i) ?\\))
+      (setq cnt (1+ cnt)
+            i (1- i)))
+    (= (logand cnt 1) 1)))
+
 (defun djot--table-format-data-cell (text align width)
   "Format a Djot data cell TEXT for ALIGN and column display WIDTH."
-  (let ((pad (max 0 (- width (string-width text)))))
+  (let* ((pad (max 0 (- width (string-width text))))
+         (trail (if (djot--odd-trailing-backslash-p text) "\t" " ")))
     (pcase align
-      ('right (concat " " (make-string pad ?\s) text " "))
+      ('right (concat " " (make-string pad ?\s) text trail))
       ('center (let* ((lp (/ pad 2))
                       (rp (- pad lp)))
-                 (concat " " (make-string lp ?\s) text
-                         (make-string rp ?\s) " ")))
-      (_ (concat " " text (make-string pad ?\s) " ")))))
+                 (concat " " (make-string lp ?\s) text trail
+                         (make-string rp ?\s))))
+      (_ (concat " " text trail (make-string pad ?\s))))))
 
 (defun djot--table-row-prefix (ctx i)
   "Keep container prefixes at physical row I of CTX when rows move."
-  (let ((old (djot--tctx-rows ctx)))
-    (if (< i (length old))
-        (djot--trow-prefix (aref old i))
-      (djot--block-cont-prefix (djot--trow-prefix (aref old 0))))))
+  (let* ((old (djot--tctx-rows ctx))
+         (len (length old)))
+    (cond
+     ((< i len) (djot--trow-prefix (aref old i)))
+     ((> len 1) (djot--trow-prefix (aref old (1- len))))
+     (t (djot--block-cont-prefix (djot--trow-prefix (aref old 0)))))))
 
 (defun djot--table-render (rows ncols ctx newline)
   "Render ROWS with NCOLS using prefixes from CTX and separator NEWLINE."
   (let ((widths (make-vector ncols 1))
-        (first-sep nil)
         (n (length rows)))
     (dotimes (i n)
       (let ((row (aref rows i)))
-        (if (eq (djot--trow-kind row) 'sep)
-            (unless first-sep
-              (setq first-sep (djot--table-pad-cells
-                               (djot--trow-cells row) ncols 'default)))
+        (unless (eq (djot--trow-kind row) 'sep)
           (let ((cells (djot--trow-cells row))
                 (c 0))
             (while (and cells (< c ncols))
@@ -9504,26 +9541,42 @@ With REQUIRE-ROW, return nil unless point lies on an actual pipe row."
                   (setf (aref widths c) w)))
               (setq cells (cdr cells)
                     c (1+ c)))))))
-    (let ((aligns (or first-sep (make-list ncols 'default)))
+    (let ((body-aligns (make-vector ncols 'default))
           lines)
       (dotimes (i n)
         (let* ((row (aref rows i))
                (kind (djot--trow-kind row))
                parts)
           (if (eq kind 'sep)
-              (progn
-                (setq aligns (djot--table-pad-cells
-                              (djot--trow-cells row) ncols 'default))
+              (let ((cells (djot--trow-cells row)))
                 (dotimes (c ncols)
-                  (push (djot--table-format-sep-cell
-                         (nth c aligns) (aref widths c))
-                        parts)))
-            (let ((cells (djot--table-pad-cells
-                          (djot--trow-cells row) ncols "")))
-              (dotimes (c ncols)
-                (push (djot--table-format-data-cell
-                       (nth c cells) (nth c aligns) (aref widths c))
-                      parts))))
+                  (let ((a (if cells (car cells) 'default)))
+                    (setf (aref body-aligns c) a)
+                    (push (djot--table-format-sep-cell a (aref widths c))
+                          parts)
+                    (when cells (setq cells (cdr cells))))))
+            (let ((aligns body-aligns))
+              (when (and (< (1+ i) n)
+                         (eq (djot--trow-kind (aref rows (1+ i))) 'sep))
+                (let ((j (1+ i)))
+                  (while (and (< (1+ j) n)
+                              (eq (djot--trow-kind (aref rows (1+ j))) 'sep))
+                    (setq j (1+ j)))
+                  (setq aligns (make-vector ncols 'default))
+                  (let ((scells (djot--trow-cells (aref rows j)))
+                        (c 0))
+                    (while (and scells (< c ncols))
+                      (setf (aref aligns c) (car scells))
+                      (setq scells (cdr scells)
+                            c (1+ c))))))
+              (let ((cells (djot--trow-cells row)))
+                (dotimes (c ncols)
+                  (push (djot--table-format-data-cell
+                         (if cells (car cells) "")
+                         (aref aligns c)
+                         (aref widths c))
+                        parts)
+                  (when cells (setq cells (cdr cells)))))))
           (push (concat (djot--table-row-prefix ctx i) "|"
                         (mapconcat #'identity (nreverse parts) "|") "|")
                 lines)))
@@ -9547,33 +9600,61 @@ With REQUIRE-ROW, return nil unless point lies on an actual pipe row."
 (defun djot--table-goto-cell (ctx row-idx col-idx &optional offset)
   "Move point to cell (ROW-IDX, COL-IDX) of CTX.
 When OFFSET is non-nil, advance OFFSET characters into the cell text."
-  (goto-char (djot--tctx-first-bol ctx))
-  (forward-line row-idx)
-  (let* ((prefix (djot--table-row-prefix ctx row-idx))
-         (row (djot--table-parse-line (+ (point) (length prefix)))))
-    (when row
-      (let* ((pipes (djot--trow-pipes row))
-             (c (min col-idx (max 0 (- (length pipes) 2))))
-             (p0 (nth c pipes))
-             (p1 (nth (1+ c) pipes)))
-        (if (eq (djot--trow-kind row) 'sep)
+  (save-match-data
+    (goto-char (djot--tctx-first-bol ctx))
+    (forward-line row-idx)
+    (let* ((prefix (djot--table-row-prefix ctx row-idx))
+           (row (djot--table-parse-line (+ (point) (length prefix)))))
+      (when row
+        (let* ((pipes (djot--trow-pipes row))
+               (c (min col-idx (max 0 (- (length pipes) 2))))
+               (p0 (nth c pipes))
+               (p1 (nth (1+ c) pipes)))
+          (if (eq (djot--trow-kind row) 'sep)
+              (goto-char (1+ p0))
             (goto-char (1+ p0))
-          (goto-char (1+ p0))
-          (skip-chars-forward " \t" p1)
-          (if (< (point) p1)
-              (when (and offset (> offset 0))
-                (goto-char (min p1 (+ (point) offset))))
-            (goto-char (min (+ p0 2) p1))))))))
+            (skip-chars-forward " \t" p1)
+            (if (< (point) p1)
+                (when (and offset (> offset 0))
+                  (goto-char (min p1 (+ (point) offset))))
+              (goto-char (min (+ p0 2) p1))))
+          (when (djot--fold-reveal-point)
+            (setq djot--fold-global-state nil)))))))
+
+(defun djot--table-writable-p (beg end)
+  "Return non-nil when BEG..END can be modified without read-only errors."
+  (or inhibit-read-only
+      (and (not buffer-read-only)
+           (let ((pos beg)
+                 (ok t))
+             (when (and (> beg (point-min))
+                        (get-text-property (1- beg) 'read-only)
+                        (let ((rs (get-text-property
+                                   (1- beg) 'rear-nonsticky)))
+                          (not (or (eq rs t) (memq 'read-only rs)))))
+               (setq ok nil))
+             (while (and ok (< pos end))
+               (if (get-text-property pos 'read-only)
+                   (setq ok nil)
+                 (setq pos (next-single-property-change
+                            pos 'read-only nil end))))
+             (and ok
+                  (not (cl-some (lambda (ov) (overlay-get ov 'read-only))
+                                (overlays-in beg end))))))))
 
 (defun djot--table-apply (first-bol last-eol new-text)
   "Replace FIRST-BOL..LAST-EOL with NEW-TEXT when different."
   (let ((old-text (buffer-substring-no-properties first-bol last-eol)))
     (unless (equal old-text new-text)
       (barf-if-buffer-read-only)
-      (atomic-change-group
-        (goto-char first-bol)
-        (delete-region first-bol last-eol)
-        (insert new-text)))))
+      (save-excursion
+        (atomic-change-group
+          (goto-char first-bol)
+          (delete-region first-bol last-eol)
+          (insert new-text)))
+      (when (djot--fold-reveal-range
+             first-bol (+ first-bol (length new-text)))
+        (setq djot--fold-global-state nil)))))
 
 (defun djot--table-require-context (&optional require-row)
   "Return `djot--tctx' at point or signal a user error.
@@ -9590,7 +9671,7 @@ When TARGET-ROW or TARGET-COL is nil, skip moving point.  Pass OFFSET to
 `djot--table-goto-cell'."
   (let* ((first-bol (djot--tctx-first-bol ctx))
          (last-eol (djot--tctx-last-eol ctx))
-         (nl (djot--line-ending-at first-bol)))
+         (nl (save-restriction (widen) (djot--line-ending-at first-bol))))
     (djot--table-apply
      first-bol last-eol
      (djot--table-render rows ncols ctx nl))
@@ -9633,18 +9714,25 @@ new row when advancing past the last cell."
          (rows (djot--tctx-rows ctx))
          (ncols (djot--tctx-ncols ctx))
          (nrows (length rows))
+         (writable (djot--table-writable-p
+                    (djot--tctx-first-bol ctx)
+                    (djot--tctx-last-eol ctx)))
          (nr (djot--tctx-cur-row ctx))
-         (nc (1+ (djot--tctx-cur-col ctx))))
-    (when (>= nc ncols)
+         (nc (1+ (djot--tctx-cur-col ctx)))
+         (row-cols (if writable
+                       ncols
+                     (max 1 (1- (length (djot--trow-pipes
+                                         (aref rows nr))))))))
+    (when (>= nc row-cols)
       (setq nr (1+ nr) nc 0))
     (while (and (< nr nrows)
                 (eq (djot--trow-kind (aref rows nr)) 'sep))
       (setq nr (1+ nr) nc 0))
     (if (< nr nrows)
-        (if buffer-read-only
-            (djot--table-goto-cell ctx nr nc)
-          (djot--table-commit ctx rows ncols nr nc))
-      (when buffer-read-only
+        (if writable
+            (djot--table-commit ctx rows ncols nr nc)
+          (djot--table-goto-cell ctx nr nc))
+      (unless writable
         (user-error "End of Djot table"))
       (let* ((blank (djot--make-trow
                      :kind 'row
@@ -9659,18 +9747,29 @@ Align the table first when writable and skip separator rows."
   (let* ((ctx (djot--table-require-context t))
          (rows (djot--tctx-rows ctx))
          (ncols (djot--tctx-ncols ctx))
+         (writable (djot--table-writable-p
+                    (djot--tctx-first-bol ctx)
+                    (djot--tctx-last-eol ctx)))
          (pr (djot--tctx-cur-row ctx))
          (pc (1- (djot--tctx-cur-col ctx))))
     (when (< pc 0)
-      (setq pr (1- pr) pc (1- ncols)))
+      (setq pr (1- pr))
+      (while (and (>= pr 0)
+                  (eq (djot--trow-kind (aref rows pr)) 'sep))
+        (setq pr (1- pr)))
+      (when (>= pr 0)
+        (setq pc (if writable
+                     (1- ncols)
+                   (max 0 (- (length (djot--trow-pipes (aref rows pr)))
+                             2))))))
     (while (and (>= pr 0)
                 (eq (djot--trow-kind (aref rows pr)) 'sep))
-      (setq pr (1- pr) pc (1- ncols)))
+      (setq pr (1- pr)))
     (when (< pr 0)
       (user-error "Beginning of Djot table"))
-    (if buffer-read-only
-        (djot--table-goto-cell ctx pr pc)
-      (djot--table-commit ctx rows ncols pr pc))))
+    (if writable
+        (djot--table-commit ctx rows ncols pr pc)
+      (djot--table-goto-cell ctx pr pc))))
 
 (defun djot-table-insert-row (&optional above)
   "Insert an empty row below the current Djot pipe table row.
@@ -9713,18 +9812,26 @@ or the only remaining data row."
     (when (eq kind 'sep)
       (user-error "Cannot delete a table separator row"))
     (when (and (< (1+ cur-row) nrows)
-               (eq (djot--trow-kind (aref rows (1+ cur-row))) 'sep)
-               (or (= cur-row 0)
-                   (eq (djot--trow-kind (aref rows (1- cur-row))) 'sep)))
-      (user-error "Cannot delete the table header row"))
+               (eq (djot--trow-kind (aref rows (1+ cur-row))) 'sep))
+      (user-error "Cannot delete a table header row"))
     (when (or (= nrows 1)
               (= 1 (cl-count 'row rows :key #'djot--trow-kind)))
       (user-error "Cannot delete the only data row of a table"))
-    (let ((new-rows (vconcat (cl-subseq rows 0 cur-row)
-                             (cl-subseq rows (1+ cur-row)))))
+    (let* ((new-rows (vconcat (cl-subseq rows 0 cur-row)
+                              (cl-subseq rows (1+ cur-row))))
+           (new-n (length new-rows))
+           (target (min cur-row (1- new-n))))
+      (while (and (< target new-n)
+                  (eq (djot--trow-kind (aref new-rows target)) 'sep))
+        (setq target (1+ target)))
+      (when (>= target new-n)
+        (setq target (1- (min cur-row new-n)))
+        (while (and (>= target 0)
+                    (eq (djot--trow-kind (aref new-rows target)) 'sep))
+          (setq target (1- target))))
       (djot--table-commit
        ctx new-rows (djot--tctx-ncols ctx)
-       (min cur-row (- nrows 2)) (djot--tctx-cur-col ctx)))))
+       target (djot--tctx-cur-col ctx)))))
 
 (defun djot-table-insert-column (&optional before)
   "Insert an empty column to the right of the current Djot table column.
@@ -9774,7 +9881,11 @@ With prefix argument BEFORE, insert the new column to the left."
     (when (eq (djot--trow-kind (aref rows cur-row)) 'sep)
       (user-error "Cannot move a table separator row"))
     (when (or (< target 0) (>= target (length rows))
-              (eq (djot--trow-kind (aref rows target)) 'sep))
+              (eq (djot--trow-kind (aref rows target)) 'sep)
+              (and (< (1+ cur-row) (length rows))
+                   (eq (djot--trow-kind (aref rows (1+ cur-row))) 'sep))
+              (and (< (1+ target) (length rows))
+                   (eq (djot--trow-kind (aref rows (1+ target))) 'sep)))
       (user-error "Cannot move table row past header or boundary"))
     (let ((offset (djot--table-cell-offset
                    (aref rows cur-row) cur-col (point)))
@@ -9834,7 +9945,7 @@ With prefix argument BEFORE, insert the new column to the left."
   source edit-buf overlay
   open-mark body-beg body-end close-mark
   fence-char fence-len close-len need-open-nl final-nl
-  line-prefix quote-prefix newline body-text
+  line-prefix ws-prefix quote-prefix qdepth indent newline body-text
   source-tick window-config)
 
 (defvar-local djot--src-edit-sessions nil
@@ -9842,6 +9953,7 @@ With prefix argument BEFORE, insert the new column to the left."
 
 (defvar-local djot--src-edit-session nil
   "The `djot--src-session' associated with this dedicated edit buffer.")
+(put 'djot--src-edit-session 'permanent-local t)
 
 (defvar-keymap djot-src-edit-mode-map
   :doc "Keymap for `djot-src-edit-mode'."
@@ -9854,6 +9966,22 @@ With prefix argument BEFORE, insert the new column to the left."
   "Minor mode active in a dedicated Djot code block edit buffer."
   :lighter " Djot-Src"
   :keymap djot-src-edit-mode-map)
+(put 'djot-src-edit-mode 'permanent-local t)
+
+(defun djot--src-edit-owned-session ()
+  "Return the active edit session owned by the current edit buffer."
+  (and djot--src-edit-session
+       (eq (djot--src-session-edit-buf djot--src-edit-session)
+           (current-buffer))
+       djot--src-edit-session))
+
+(defun djot--src-edit-clear-overlays ()
+  "Delete all `djot-src-edit' overlays in the current buffer."
+  (save-restriction
+    (widen)
+    (dolist (ov (overlays-in (point-min) (point-max)))
+      (when (overlay-get ov 'djot-src-edit)
+        (delete-overlay ov)))))
 
 (defun djot--src-edit-detach (session)
   "Release overlays, markers and source registration for SESSION."
@@ -9873,12 +10001,21 @@ With prefix argument BEFORE, insert the new column to the left."
 
 (defun djot--src-edit-kill-hook ()
   "Clean up source markers and overlays when killing an edit buffer."
-  (when djot--src-edit-session
-    (djot--src-edit-detach djot--src-edit-session)
-    (setq djot--src-edit-session nil)))
+  (when-let* ((session (djot--src-edit-owned-session)))
+    (djot--src-edit-detach session))
+  (setq djot--src-edit-session nil))
+
+(defun djot--src-edit-detach-clone ()
+  "Detach copied edit-session state in a cloned edit buffer."
+  (remove-hook 'kill-buffer-hook #'djot--src-edit-kill-hook t)
+  (remove-hook 'clone-indirect-buffer-hook #'djot--src-edit-detach-clone t)
+  (setq djot--src-edit-session nil)
+  (when djot-src-edit-mode
+    (djot-src-edit-mode -1))
+  (kill-local-variable 'header-line-format))
 
 (defun djot--src-edit-line-info (open-beg)
-  "Return (CONTINUATION BLANK QDEPTH INDENT) for the fence at OPEN-BEG."
+  "Return (CONTINUATION WS-PREFIX BLANK QDEPTH INDENT) for OPEN-BEG."
   (save-restriction
     (widen)
     (save-excursion
@@ -9888,38 +10025,77 @@ With prefix argument BEFORE, insert the new column to the left."
                       (buffer-substring-no-properties bol open-beg)))
              (blank (string-trim-right prefix "[ \t]+"))
              (depth (cl-count ?> blank))
-             (after (if (zerop depth) 0 (1+ (length blank)))))
-        (list prefix blank depth (- (length prefix) after))))))
+             (blen (length blank))
+             (ws-prefix (if (and (> depth 0)
+                                 (< blen (length prefix))
+                                 (eq (aref prefix blen) ?\t))
+                            (let ((copy (copy-sequence prefix)))
+                              (aset copy blen ?\s)
+                              copy)
+                          prefix))
+             (after (if (zerop depth) 0 (1+ blen))))
+        (list prefix ws-prefix blank depth
+              (max 0 (- (length prefix) after)))))))
+
+(defun djot--src-edit-line-body-beg (bol leol qdepth indent)
+  "Return position after QDEPTH quotes and INDENT hspaces on BOL..LEOL."
+  (let ((cstart (car (djot--skip-quote-prefix bol leol qdepth t)))
+        (rem indent))
+    (while (and (> rem 0) (< cstart leol)
+                (djot--hspace-p (char-after cstart)))
+      (setq cstart (1+ cstart)
+            rem (1- rem)))
+    cstart))
 
 (defun djot--src-edit-select-mode (lang)
   "Activate an appropriate major mode for LANG in the current edit buffer."
   (let ((modes (djot--code-block-modes lang))
+        (treesit-auto-install-grammar nil)
         (activated nil))
     (while (and modes (not activated))
       (let ((mode (pop modes)))
+        (setq buffer-read-only nil)
         (condition-case nil
             (progn
               (funcall mode)
-              (unless (djot--ts-mode-ready-p mode)
-                (error "Tree-sitter grammar unavailable for %s" mode))
+              (setq buffer-read-only nil)
+              (when (or (eq major-mode 'fundamental-mode)
+                        (derived-mode-p 'djot-mode)
+                        (not (djot--ts-mode-ready-p mode)))
+                (error "Mode %s unsuitable for editing" mode))
               (setq activated t))
           (error nil))))
     (unless activated
-      (text-mode))))
+      (setq buffer-read-only nil)
+      (text-mode)
+      (setq buffer-read-only nil))))
 
-(defun djot--src-edit-max-fence-run (lines fence-char)
-  "Return the longest possible closing FENCE-CHAR run in LINES."
-  (let ((best 0))
-    (dolist (line lines best)
-      (when-let* ((fence (djot--code-fence-match line))
-                  (_ (eq (car fence) fence-char))
-                  (_ (string-empty-p (nth 2 fence))))
-        (setq best (max best (cadr fence)))))))
+(defun djot--src-edit-max-fence-run
+    (lines fence-char &optional lf-only had-nl)
+  "Return the longest possible closing FENCE-CHAR run in LINES.
+When LF-ONLY is non-nil, strip a trailing CR when followed by a line break
+or when HAD-NL is non-nil."
+  (let ((best 0)
+        (rest lines))
+    (while rest
+      (let* ((raw (pop rest))
+             (line (if (and lf-only
+                            (or rest had-nl)
+                            (string-suffix-p "\r" raw))
+                       (substring raw 0 -1)
+                     raw)))
+        (when-let* ((fence (djot--code-fence-match line))
+                    (_ (eq (car fence) fence-char))
+                    (_ (string-empty-p (nth 2 fence))))
+          (setq best (max best (cadr fence))))))
+    best))
 
 (defun djot--src-edit-format-body (text session)
   "Format edited TEXT with SESSION prefixes and return (FORMATTED . MAX-RUN)."
   (let* ((nl (djot--src-session-newline session))
+         (lf-only (equal nl "\n"))
          (line-pre (djot--src-session-line-prefix session))
+         (ws-pre (djot--src-session-ws-prefix session))
          (quote-pre (djot--src-session-quote-prefix session))
          (final-nl (djot--src-session-final-nl session))
          (fchar (djot--src-session-fence-char session)))
@@ -9929,14 +10105,23 @@ With prefix argument BEFORE, insert the new column to the left."
       (let* ((terminated (if (and final-nl (not (string-suffix-p "\n" text)))
                              (concat text "\n")
                            text))
-             (text (string-replace "\r\n" "\n" terminated))
-             (had-nl (string-suffix-p "\n" text))
-             (lines (split-string (string-remove-suffix "\n" text) "\n"))
-             (max-run (djot--src-edit-max-fence-run lines fchar))
+             (norm (if lf-only
+                       (string-replace "\r\n" "\n" terminated)
+                     terminated))
+             (had-nl (string-suffix-p "\n" norm))
+             (body (if had-nl (string-remove-suffix "\n" norm) norm))
+             (lines (split-string body "\n"))
+             (max-run (djot--src-edit-max-fence-run
+                       lines fchar lf-only had-nl))
+             (same-ws (equal ws-pre line-pre))
              (prefixed
               (mapcar (lambda (line)
-                        (if (string-empty-p line) quote-pre
-                          (concat line-pre line)))
+                        (cond
+                         ((string-empty-p line) quote-pre)
+                         ((and (not same-ws)
+                               (string-match-p "\\`[ \t]+\\'" line))
+                          (concat ws-pre line))
+                         (t (concat line-pre line))))
                       lines))
              (joined (mapconcat #'identity prefixed nl)))
         (cons (if had-nl (concat joined nl) joined)
@@ -9947,9 +10132,17 @@ With prefix argument BEFORE, insert the new column to the left."
   (save-restriction
     (widen)
     (save-excursion
-      (let* ((eol (line-end-position))
-             (probe (djot--line-probe-pos (line-beginning-position) eol)))
-        (goto-char (max probe (min (point) (1- eol))))
+      (let* ((bol (line-beginning-position))
+             (leol (djot--logical-eol))
+             (probe (djot--line-content-probe bol leol))
+             (trim-eol (save-excursion
+                         (goto-char leol)
+                         (skip-chars-backward " \t" probe)
+                         (point)))
+             (pos (if (> trim-eol probe)
+                      (max probe (min (point) (1- trim-eol)))
+                    probe)))
+        (goto-char pos)
         (cl-find-if (lambda (row)
                       (memq (plist-get row :type) '(code-block raw-block)))
                     (djot-source-path-at-point))))))
@@ -9966,24 +10159,37 @@ With prefix argument BEFORE, insert the new column to the left."
         (goto-char (plist-get cb :end))
         (if (> qdepth 0)
             (forward-line 1)
-          (skip-chars-forward " \t\r\n")
+          (let ((skip t))
+            (while (and skip (not (eobp)))
+              (let ((lstart (point))
+                    (leol (djot--logical-eol)))
+                (skip-chars-forward " \t" leol)
+                (if (< (point) leol)
+                    (progn
+                      (goto-char lstart)
+                      (setq skip nil))
+                  (forward-line 1)
+                  (when (= (point) lstart)
+                    (setq skip nil))))))
           (unless (eobp) (beginning-of-line)))
         (point)))))
 
 (defun djot--src-edit-find-existing (open-beg)
-  "Return an existing live edit session in this buffer for OPEN-BEG, or nil."
-  (cl-find-if
-   (lambda (s)
-     (and (eq (djot--src-session-source s) (current-buffer))
-          (buffer-live-p (djot--src-session-edit-buf s))
-          (let ((m (djot--src-session-open-mark s)))
-            (and (markerp m) (eq (marker-position m) open-beg)))))
-   djot--src-edit-sessions))
+  "Return an active unmodified edit session for OPEN-BEG, or nil."
+  (let ((tick (buffer-chars-modified-tick)))
+    (cl-find-if
+     (lambda (s)
+       (and (eq (djot--src-session-source s) (current-buffer))
+            (buffer-live-p (djot--src-session-edit-buf s))
+            (eql (djot--src-session-source-tick s) tick)
+            (let ((m (djot--src-session-open-mark s)))
+              (and (markerp m) (eq (marker-position m) open-beg)))))
+     djot--src-edit-sessions)))
 
 (defun djot--src-edit-setup-buffer
-    (edit-buf body-text lang session rel-line rel-col)
+    (edit-buf body-text lang session rel-line rel-char)
   "Initialize EDIT-BUF with BODY-TEXT, LANG mode, SESSION and cursor offset.
-REL-LINE and REL-COL place point relative to the start of the code body."
+REL-LINE and REL-CHAR place point relative to the start of the code body."
   (with-current-buffer edit-buf
     (insert body-text)
     (djot--src-edit-select-mode lang)
@@ -9996,15 +10202,18 @@ REL-LINE and REL-COL place point relative to the start of the code body."
                   " \\[djot-src-edit-save] write back,"
                   " \\[djot-src-edit-abort] abort")))
     (add-hook 'kill-buffer-hook #'djot--src-edit-kill-hook nil t)
+    (add-hook 'clone-indirect-buffer-hook #'djot--src-edit-detach-clone nil t)
     (goto-char (point-min))
     (forward-line rel-line)
-    (move-to-column rel-col)
+    (goto-char (min (line-end-position)
+                    (+ (line-beginning-position) rel-char)))
+    (setq buffer-undo-list nil)
     (set-buffer-modified-p nil)))
 
 (defun djot-edit-code-block ()
   "Edit the Djot fenced code or raw block at point in a dedicated buffer.
-Use \\[djot-src-edit-exit] to write changes back and close,
-\\[djot-src-edit-save] to write back without closing, or
+\\<djot-src-edit-mode-map>Use \\[djot-src-edit-exit] to write changes back
+and close, \\[djot-src-edit-save] to write back without closing, or
 \\[djot-src-edit-abort] to discard changes."
   (interactive "*")
   (barf-if-buffer-read-only)
@@ -10017,7 +10226,7 @@ Use \\[djot-src-edit-exit] to write changes back and close,
                  (open-end (cdr open))
                  (close-beg (car close))
                  (close-end (cdr close))
-                 (`(,line-pre ,quote-pre ,qdepth ,indent)
+                 (`(,line-pre ,ws-pre ,quote-pre ,qdepth ,indent)
                   (djot--src-edit-line-info open-beg))
                  (body-end (djot--src-edit-body-end cb qdepth)))
       (unless (and (<= (point-min) open-beg)
@@ -10030,7 +10239,7 @@ Use \\[djot-src-edit-exit] to write changes back and close,
                            (line-end-position)))
                (need-open-nl (and (not close-beg) (>= open-eol (point-max))))
                (body-beg (if need-open-nl (point-max) (1+ open-eol)))
-               (nl (djot--line-ending-at open-end))
+               (nl (save-restriction (widen) (djot--line-ending-at open-end)))
                (fence (djot--code-fence-match
                        (buffer-substring-no-properties open-beg open-end)))
                (raw-lang (or (nth 2 fence) ""))
@@ -10040,13 +10249,20 @@ Use \\[djot-src-edit-exit] to write changes back and close,
                        raw-lang))
                (body-text (djot--strip-code-body
                            body-beg body-end qdepth indent))
-               (in-body (and (>= (point) body-beg) (<= (point) body-end)))
+               (in-body (and (>= (point) body-beg)
+                             (if close-beg
+                                 (< (point) body-end)
+                               (<= (point) body-end))))
                (rel-line (if in-body
                              (count-lines body-beg (line-beginning-position))
                            0))
-               (rel-col (if in-body
-                            (max 0 (- (current-column) (string-width line-pre)))
-                          0))
+               (rel-char (if in-body
+                             (let* ((bol (line-beginning-position))
+                                    (leol (djot--logical-eol))
+                                    (cbeg (djot--src-edit-line-body-beg
+                                           bol leol qdepth indent)))
+                               (max 0 (- (min (point) leol) cbeg)))
+                           0))
                (src-buf (current-buffer))
                (final-nl (or close-beg
                              (save-restriction
@@ -10057,26 +10273,44 @@ Use \\[djot-src-edit-exit] to write changes back and close,
                           (format "*Djot Src %s[%s]*"
                                   (buffer-name src-buf)
                                   (if (string-empty-p lang) "text" lang))))
-               (session (djot--make-src-session
-                         :source src-buf :edit-buf edit-buf :overlay ov
-                         :open-mark (copy-marker open-beg nil)
-                         :body-beg (copy-marker body-beg nil)
-                         :body-end (copy-marker body-end t)
-                         :close-mark (and close-beg (copy-marker close-beg t))
-                         :fence-char (or (nth 0 fence) ?\`)
-                         :fence-len (or (nth 1 fence) 3)
-                         :close-len (and close-beg (- close-end close-beg))
-                         :need-open-nl need-open-nl
-                         :final-nl final-nl
-                         :line-prefix line-pre :quote-prefix quote-pre
-                         :body-text body-text :newline nl
-                         :source-tick (buffer-chars-modified-tick)
-                         :window-config (current-window-configuration))))
-          (overlay-put ov 'face 'secondary-selection)
-          (push session djot--src-edit-sessions)
-          (djot--src-edit-setup-buffer
-           edit-buf body-text lang session rel-line rel-col)
-          (pop-to-buffer edit-buf))))))
+               (session nil)
+               (completed nil))
+          (unwind-protect
+              (progn
+                (setq session
+                      (djot--make-src-session
+                       :source src-buf :edit-buf edit-buf :overlay ov
+                       :open-mark (copy-marker open-beg nil)
+                       :body-beg (copy-marker body-beg nil)
+                       :body-end (copy-marker body-end t)
+                       :close-mark (and close-beg (copy-marker close-beg t))
+                       :fence-char (or (nth 0 fence) ?\`)
+                       :fence-len (or (nth 1 fence) 3)
+                       :close-len (and close-beg (- close-end close-beg))
+                       :need-open-nl need-open-nl
+                       :final-nl final-nl
+                       :line-prefix line-pre :ws-prefix ws-pre
+                       :quote-prefix quote-pre
+                       :qdepth qdepth :indent indent
+                       :body-text body-text :newline nl
+                       :source-tick (buffer-chars-modified-tick)
+                       :window-config (current-window-configuration)))
+                (overlay-put ov 'face 'secondary-selection)
+                (overlay-put ov 'djot-src-edit t)
+                (push session djot--src-edit-sessions)
+                (djot--src-edit-setup-buffer
+                 edit-buf body-text lang session rel-line rel-char)
+                (pop-to-buffer edit-buf)
+                (setq completed t))
+            (unless completed
+              (if session
+                  (djot--src-edit-detach session)
+                (delete-overlay ov))
+              (when (buffer-live-p edit-buf)
+                (with-current-buffer edit-buf
+                  (setq djot--src-edit-session nil)
+                  (set-buffer-modified-p nil))
+                (kill-buffer edit-buf)))))))))
 
 (defun djot--src-edit-replace (session text)
   "Apply changed TEXT atomically in the source buffer of SESSION."
@@ -10090,109 +10324,162 @@ Use \\[djot-src-edit-exit] to write changes back and close,
                (char (djot--src-session-fence-char session))
                (new-width (max width (1+ run)))
                (need-nl (and (djot--src-session-need-open-nl session)
-                             (not (string-empty-p body)))))
-    (atomic-change-group
-      (save-excursion
-        ;; Grow the closer at its far end.  END and CLOSE advance when
-        ;; inserting the body, including when the old body was empty.
-        (when (and close (< closing new-width))
-          (goto-char (+ close closing))
-          (insert (make-string (- new-width closing) char)))
-        (when (> new-width width)
-          (goto-char open)
-          (insert (make-string (- new-width width) char)))
-        (delete-region beg end)
-        (goto-char beg)
-        (when need-nl (insert (djot--src-session-newline session)))
-        (insert body)))
+                             (not (string-empty-p body))))
+               (open-nl (and need-nl
+                             (if (and (equal (djot--src-session-newline
+                                              session)
+                                             "\n")
+                                      (eq (char-before beg) ?\r))
+                                 "\r\n"
+                               (djot--src-session-newline session))))
+               (old-tick (djot--src-session-source-tick session))
+               (end-pos (marker-position end))
+               (adj-marks nil)
+               (ok nil))
+    (dolist (s djot--src-edit-sessions)
+      (unless (eq s session)
+        (let ((om (djot--src-session-open-mark s)))
+          (when (and (markerp om) (eql (marker-position om) end-pos))
+            (set-marker-insertion-type om t)
+            (push s adj-marks)))))
+    (unwind-protect
+        (progn
+          (atomic-change-group
+            (save-excursion
+              ;; Grow the closer at its far end.  END and CLOSE advance when
+              ;; inserting the body, including when the old body was empty.
+              (when (and close (< closing new-width))
+                (goto-char (+ close closing))
+                (insert (make-string (- new-width closing) char)))
+              (when (> new-width width)
+                (goto-char open)
+                (insert (make-string (- new-width width) char)))
+              (delete-region beg end)
+              (goto-char beg)
+              (when need-nl (insert open-nl))
+              (insert body)))
+          (setq ok t))
+      (dolist (s adj-marks)
+        (let ((om (djot--src-session-open-mark s)))
+          (when (markerp om)
+            (set-marker-insertion-type om nil)
+            (when-let* ((sov (djot--src-session-overlay s)))
+              (move-overlay sov (marker-position om) (overlay-end sov))))))
+      (unless ok
+        (let ((cur-tick (buffer-chars-modified-tick)))
+          (dolist (s djot--src-edit-sessions)
+            (when (eql (djot--src-session-source-tick s) old-tick)
+              (setf (djot--src-session-source-tick s) cur-tick))))))
     (when need-nl
-      (set-marker beg (+ beg (length (djot--src-session-newline session))))
+      (set-marker beg (+ beg (length open-nl)))
       (setf (djot--src-session-need-open-nl session) nil))
     (when close
       (setq closing (max closing new-width))
       (setf (djot--src-session-close-len session) closing))
-    (move-overlay (djot--src-session-overlay session)
-                  open (if close (+ close closing) end))
-    (setf (djot--src-session-fence-len session) new-width
-          (djot--src-session-body-text session) text
-          (djot--src-session-source-tick session)
-          (buffer-chars-modified-tick))))
+    (let ((ov (djot--src-session-overlay session)))
+      (move-overlay ov open (if close (+ close closing) end))
+      (when (djot--fold-reveal-range (overlay-start ov) (overlay-end ov))
+        (setq djot--fold-global-state nil)))
+    (let ((new-tick (buffer-chars-modified-tick)))
+      (setf (djot--src-session-fence-len session) new-width
+            (djot--src-session-body-text session) text)
+      (dolist (s djot--src-edit-sessions)
+        (when (or (eq s session)
+                  (eql (djot--src-session-source-tick s) old-tick))
+          (setf (djot--src-session-source-tick s) new-tick))))))
 
 (defun djot--src-edit-write-back (session)
   "Write the full edit buffer back to SESSION and return its body start."
-  (let ((src (djot--src-session-source session))
-        (text (save-restriction
-                (widen)
-                (buffer-substring-no-properties (point-min) (point-max)))))
-    (unless (buffer-live-p src)
-      (user-error "The Djot source buffer has been killed"))
-    (with-current-buffer src
-      (barf-if-buffer-read-only)
-      (unless (marker-buffer (djot--src-session-open-mark session))
-        (user-error "Code edit session is no longer attached"))
-      (unless (eq (buffer-chars-modified-tick)
-                  (djot--src-session-source-tick session))
-        (user-error "Source buffer was modified outside code edit"))
-      (let ((ov (djot--src-session-overlay session)))
-        (unless (and (<= (point-min) (overlay-start ov))
-                     (<= (overlay-end ov) (point-max)))
-          (user-error "Code block extends outside the restriction")))
-      ;; Reformatting unchanged text could normalize indentation or EOLs.
-      (unless (equal text (djot--src-session-body-text session))
-        (djot--src-edit-replace session text))
-      (marker-position (djot--src-session-body-beg session)))))
+  (save-match-data
+    (let ((src (djot--src-session-source session))
+          (text (save-restriction
+                  (widen)
+                  (buffer-substring-no-properties (point-min) (point-max)))))
+      (unless (buffer-live-p src)
+        (user-error "The Djot source buffer has been killed"))
+      (with-current-buffer src
+        (barf-if-buffer-read-only)
+        (unless (marker-buffer (djot--src-session-open-mark session))
+          (user-error "Code edit session is no longer attached"))
+        (unless (eq (buffer-chars-modified-tick)
+                    (djot--src-session-source-tick session))
+          (user-error "Source buffer was modified outside code edit"))
+        (let ((ov (djot--src-session-overlay session)))
+          (unless (and (<= (point-min) (overlay-start ov))
+                       (<= (overlay-end ov) (point-max)))
+            (user-error "Code block extends outside the restriction")))
+        ;; Reformatting unchanged text could normalize indentation or EOLs.
+        (unless (equal text (djot--src-session-body-text session))
+          (djot--src-edit-replace session text))
+        (marker-position (djot--src-session-body-beg session))))))
 
 (defun djot-src-edit-save ()
   "Write the current code block edit buffer back to its Djot source buffer."
   (interactive)
-  (unless djot--src-edit-session
-    (user-error "Not in a Djot code block edit buffer"))
-  (djot--src-edit-write-back djot--src-edit-session)
-  (set-buffer-modified-p nil)
-  (message "Updated Djot code block"))
+  (let ((session (or (djot--src-edit-owned-session)
+                     (user-error "Not in a Djot code block edit buffer"))))
+    (djot--src-edit-write-back session)
+    (set-buffer-modified-p nil)
+    (message "Updated Djot code block")))
 
 (defun djot--src-edit-finish (session write-back)
   "Close SESSION's edit buffer, writing back edits when WRITE-BACK is non-nil."
-  (let ((src (djot--src-session-source session))
-        (edit-buf (djot--src-session-edit-buf session))
-        (wconfig (djot--src-session-window-config session))
-        (rel-line (1- (line-number-at-pos nil t)))
-        (rel-col (save-restriction (widen) (current-column)))
-        (line-pre (djot--src-session-line-prefix session))
-        (body-start nil))
-    (when write-back
-      (setq body-start (djot--src-edit-write-back session)))
-    (setq djot--src-edit-session nil)
-    (djot--src-edit-detach session)
-    (when (buffer-live-p edit-buf)
-      (with-current-buffer edit-buf
-        (set-buffer-modified-p nil))
-      (kill-buffer edit-buf))
-    (when (buffer-live-p src)
-      (when (and wconfig (not noninteractive))
-        (ignore-errors (set-window-configuration wconfig)))
-      (pop-to-buffer src)
-      (when (and write-back body-start
-                 (<= (point-min) body-start (point-max)))
-        (goto-char body-start)
-        (forward-line rel-line)
-        (move-to-column (+ (string-width line-pre) rel-col)))
-      (when (djot--fold-reveal-point)
-        (setq djot--fold-global-state nil)))))
+  (save-match-data
+    (let ((src (djot--src-session-source session))
+          (edit-buf (djot--src-session-edit-buf session))
+          (wconfig (djot--src-session-window-config session))
+          (rel-line (1- (line-number-at-pos nil t)))
+          (rel-char (save-restriction
+                      (widen)
+                      (- (point) (line-beginning-position))))
+          (qdepth (djot--src-session-qdepth session))
+          (indent (djot--src-session-indent session))
+          (ov-beg nil)
+          (ov-end nil)
+          (body-start nil))
+      (when write-back
+        (setq body-start (djot--src-edit-write-back session)))
+      (when-let* ((ov (djot--src-session-overlay session))
+                  ((overlay-buffer ov)))
+        (setq ov-beg (overlay-start ov)
+              ov-end (overlay-end ov)))
+      (setq djot--src-edit-session nil)
+      (djot--src-edit-detach session)
+      (when (buffer-live-p edit-buf)
+        (with-current-buffer edit-buf
+          (set-buffer-modified-p nil))
+        (kill-buffer edit-buf))
+      (when (buffer-live-p src)
+        (when (and wconfig (not noninteractive))
+          (ignore-errors (set-window-configuration wconfig)))
+        (pop-to-buffer src)
+        (when (and write-back body-start
+                   (<= (point-min) body-start (point-max)))
+          (goto-char body-start)
+          (forward-line rel-line)
+          (let* ((bol (line-beginning-position))
+                 (leol (djot--logical-eol))
+                 (cbeg (djot--src-edit-line-body-beg
+                        bol leol qdepth indent)))
+            (goto-char (min leol (+ cbeg rel-char)))))
+        (let ((r1 (djot--fold-reveal-point))
+              (r2 (and ov-beg ov-end (djot--fold-reveal-range ov-beg ov-end))))
+          (when (or r1 r2)
+            (setq djot--fold-global-state nil)))))))
 
 (defun djot-src-edit-exit ()
   "Write edits back to the Djot source buffer and close the edit buffer."
   (interactive)
-  (unless djot--src-edit-session
-    (user-error "Not in a Djot code block edit buffer"))
-  (djot--src-edit-finish djot--src-edit-session t))
+  (let ((session (or (djot--src-edit-owned-session)
+                     (user-error "Not in a Djot code block edit buffer"))))
+    (djot--src-edit-finish session t)))
 
 (defun djot-src-edit-abort ()
   "Discard edits and close the Djot code block edit buffer."
   (interactive)
-  (unless djot--src-edit-session
-    (user-error "Not in a Djot code block edit buffer"))
-  (djot--src-edit-finish djot--src-edit-session nil))
+  (let ((session (or (djot--src-edit-owned-session)
+                     (user-error "Not in a Djot code block edit buffer"))))
+    (djot--src-edit-finish session nil)))
 
 ;;;; Inline image previews
 
@@ -10885,6 +11172,7 @@ ARG as the starting number)."
 
 (defun djot--detach-cloned-locals ()
   "Drop shallow-copied foreign references in a cloned indirect buffer."
+  (djot--src-edit-clear-overlays)
   (setq djot--mode-owner (current-buffer)
         djot--defs-cache nil
         djot--src-edit-sessions nil
@@ -10924,6 +11212,7 @@ ARG as the starting number)."
   (dolist (session (copy-sequence djot--src-edit-sessions))
     (when (eq (djot--src-session-source session) (current-buffer))
       (djot--src-edit-detach session)))
+  (djot--src-edit-clear-overlays)
   (setq djot--src-edit-sessions nil
         djot--defs-cache nil
         djot--code-fontify-cache nil
