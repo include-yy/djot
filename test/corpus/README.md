@@ -208,12 +208,13 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
 
 ### 标题升降级
 
-[主模式测试](../djot-mode-tests.el#L988)检查标题和子树的升降级、相邻标题防合并、一次撤销、
+[大纲与折叠测试](../djot-mode-outline-tests.el)检查标题和子树的升降级、相邻标题防合并、一次撤销、
 只读位置回滚，以及 Imenu 和 Outline 的更新。可单独运行以下命令。
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./djot-mode.el -l ./test/djot-mode-tests.el \
+  -l ./test/djot-mode-outline-tests.el \
   --eval '(ert-run-tests-batch-and-exit "djot-mode-test-heading")'
 ```
 
@@ -224,13 +225,14 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
 
 ### 链接与脚注导航
 
-[主模式用例](../djot-mode-tests.el#L770)覆盖同名定义、嵌套脚注、带格式的隐式引用、标题 ID、
+[导航与 Lint 测试](../djot-mode-nav-tests.el)覆盖同名定义、嵌套脚注、带格式的隐式引用、标题 ID、
 围栏和未完成的输入。在独立的 xref 历史中连续跳转，修改前文后逐次返回。相对路径用临时目录里的
 Djot 文件验证，测试结束即清理。外部链接由测试函数接收，不启动浏览器。
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./djot-mode.el -l ./test/djot-mode-tests.el \
+  -l ./test/djot-mode-nav-tests.el \
   --eval '(ert-run-tests-batch-and-exit "djot-mode-test-link")'
 ```
 
@@ -241,13 +243,14 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
 
 ### 按需检查引用
 
-[引用检查测试](../djot-mode-tests.el#L1146)覆盖前向引用、覆盖定义、带格式的隐式标签、空目标、
+[引用检查测试](../djot-mode-nav-tests.el#L288)覆盖前向引用、覆盖定义、带格式的隐式标签、空目标、
 嵌套和未引用的脚注、标题 ID、属性覆盖与围栏。交互测试从缩窄缓冲区打开报告，跳回原文再返回，
 修改正文后拒绝旧坐标，重查后核对位置和问题清除。200 处错误的样例只创建一次私有解析器。
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
   -l ./djot-mode.el -l ./test/djot-mode-tests.el \
+  -l ./test/djot-mode-nav-tests.el \
   --eval '(ert-run-tests-batch-and-exit "djot-mode-test-lint")'
 ```
 
@@ -371,9 +374,9 @@ DJOT_COPY_ARTICLE=scratch/q0/why.dj emacs -Q --batch -L . "${loads[@]}" -f djot-
 
 ### Q4 Imenu 对照
 
-[主模式测试](../djot-mode-tests.el#L550)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
+[大纲与折叠测试](../djot-mode-outline-tests.el)随普通 ERT 运行，覆盖父标题、跳级、重名、空标题、
 多行属性与续行、关闭自动重扫后的真实跳转、缩窄和关闭增量缓存。
-[Outline 用例](../djot-mode-tests.el#L641)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
+[Outline 用例](../djot-mode-outline-tests.el#L132)另查双向搜索、折叠与展开、围栏编辑以及切换主模式。
 [查询对照](query-imenu.el)单独运行。沿用 [Q3](#q3-查询执行器) 准备的 JSON 输入和 Bash 数组。
 
 ```bash
@@ -440,7 +443,7 @@ done
 
 ### Font Lock 着色回放
 
-以下命令回到当前主线仓库根目录。离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-tests.el)。
+以下命令回到当前主线仓库根目录。离线 CI 的 `Font Lock` 步骤用字节码运行[主模式回放](../djot-mode-font-lock-tests.el)。
 在 12 段输入的每个字符边界插入文字、星号、反引号、换行、空行或围栏，再删除。
 普通 Font Lock 和 JIT Lock 各验证 2,760 次修改。每次只对编辑点附近调用
 `font-lock-ensure`，然后逐字符比较当前缓冲区和独立缓冲区从头着色的 `face`。
@@ -448,7 +451,8 @@ done
 
 ```sh
 emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./djot-incremental.el \
-  -l ./djot-mode.el -l ./test/djot-mode-tests.el -f djot-mode-test-font-lock-replay
+  -l ./djot-mode.el -l ./test/djot-mode-tests.el \
+  -l ./test/djot-mode-font-lock-tests.el -f djot-mode-test-font-lock-replay
 ```
 
 ## matklad 真实文档

@@ -163,8 +163,14 @@
     (djot-cov--load "djot.el")
     (load-file "djot-html.el")
     (djot-cov--load "djot-incremental.el")
-    (load-file "djot-mode.el")
-    (dolist (suite '("tests" "mode-tests" "spec" "guide" "invariants"
+    (dolist (sub '("djot-mode-base.el" "djot-mode-outline.el"
+                   "djot-mode-nav.el" "djot-mode-edit.el"
+                   "djot-mode-blocks.el" "djot-mode.el"))
+      (load-file sub))
+    (dolist (suite '("tests" "mode-tests" "mode-font-lock-tests"
+                     "mode-outline-tests" "mode-nav-tests"
+                     "mode-edit-tests" "mode-blocks-tests"
+                     "spec" "guide" "invariants"
                      "fv" "fv-prefix" "fv-attrs" "fv-stack" "fv-inline"
                      "fv-text" "fv-index" "fv-edits" "fv-events" "fv-cost"))
       (load-file (format "test/djot-%s.el" suite)))

@@ -50,9 +50,14 @@ def compare(names, html, manifest, reference=False):
 
 def run(emacs, docs, bench):
     """Compile and run the current sources outside the checkout."""
-    files = ("djot", "djot-html", "djot-incremental", "djot-mode",
-             "test/djot-tests", "test/djot-mode-tests", "bench/bench-scaling",
-             "test/corpus/matklad")
+    files = ("djot", "djot-html", "djot-incremental",
+             "djot-mode-base", "djot-mode-outline", "djot-mode-nav",
+             "djot-mode-edit", "djot-mode-blocks", "djot-mode",
+             "test/djot-tests", "test/djot-mode-tests",
+             "test/djot-mode-font-lock-tests", "test/djot-mode-outline-tests",
+             "test/djot-mode-nav-tests", "test/djot-mode-edit-tests",
+             "test/djot-mode-blocks-tests",
+             "bench/bench-scaling", "test/corpus/matklad")
     with tempfile.TemporaryDirectory(prefix="djot-blog-") as tmp:
         work = Path(tmp)
         sources = []

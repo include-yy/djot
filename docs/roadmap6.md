@@ -1,6 +1,6 @@
 # djot.el 第六轮开发清单（Roadmap 6）
 
-**下一项：[R0 代码拆分](#r0-代码拆分)。**
+**下一项：[R1 待定](#r1-待定)**（如跳过 R1，则推进至 [R2 文档、源码引用与公开说明总整理](#r2-文档源码引用与公开说明总整理)）。
 本轮从 `66678c2`（2027-01-02）开始，目标是先完成超长主模式及测试代码的模块化拆分，再完成面向 `1.0` 发布的文档核对、静态体检与全量验收。
 
 [第五轮](roadmap5.md)已于 2027-01-02 归档（完成 R0 核心四模块整理、RA.1～RA.8 `djot-mode.el` 全区走查加固及全文件局部状态台账核销、离线 CI 并行化）。本轮先执行 **R0 代码拆分**，预留 **R1 待定**，原第五轮的 R1～R4 顺延一个标号为本轮的 **R2～R5**。
@@ -9,12 +9,19 @@
 
 ## R0 代码拆分
 
-- [ ] **设计并实施模块代码拆分，降低单文件体量并保持公开接口与按需加载契约**
+- [x] **设计并实施模块代码拆分，降低单文件体量并保持公开接口与按需加载契约**（2027-01-02 本地验收，基于 `cabc232`）
 
-- 现状：`djot-mode.el` 经第五轮 R0.4 与 RA.1～RA.8 加固后已增至 11,649 行（28 个 `;;;;` 分节），体量超过其余三个核心模块之和（`djot.el` 4,735 行、`djot-html.el` 1,427 行、`djot-incremental.el` 2,526 行），对应主模式测试 [test/djot-mode-tests.el](../test/djot-mode-tests.el) 达 11,426 行；优先聚焦超长模块及对应测试的拆分方案，核心解析器与增量缓存如无必要继续遵循[基础模块维护边界](architecture.md#基础模块的维护边界)。
-- 设计先行：先明确子模块划分边界、内部共享层、依赖拓扑（无循环依赖）、局部状态台账与字节编译声明，经维护者确认后再实施。
-- 兼容与打包约束：保持纯 Elisp、Emacs 30.1+、无外部运行时依赖，保持公开入口（`djot` / `djot-html` / `djot-incremental` / `djot-mode`）与 `;;;###autoload` 按需加载契约；同步更新 [test/djot-package.el](../test/djot-package.el)、[test/ci.py](../test/ci.py)、[test/test_inventory.py](../test/test_inventory.py) 与相关构建脚本。
-- 验证口径：纯结构拆分与行为修改分开验证，每步守住严格字节编译、`checkdoc`（含动词检查）、80 列、LF、双轨 ERT `.el`/`.elc`、Font Lock 编辑回放及 `python -B test/ci.py --full`。
+  - **设计决策**：经 AST 依赖分析与打包/影响面审计，确认保留 `djot-incremental.el` 与 `djot-incremental-mode` 原名，按“视觉与单一生命周期总控留在 `djot-mode.el`（Leaf-in-Mode）”策略保持 `require` 立即加载，将 `djot-mode.el`（11,649 行）按严格 5 层无环 DAG 拆为根目录平铺的 **6 个文件**，并将 [test/djot-mode-tests.el](../test/djot-mode-tests.el)（11,426 行）按相同边界拆为 **6 个测试文件**；顺带修复 `djot-mode.el` 裸 `autoload` 覆盖 `djot-autoloads.el` 文档字符串的问题。依赖图与分层说明见[架构指南 · 模块分层与依赖图](architecture.md#模块分层与依赖图)。
+  - **拆分前解耦与模块布局**：仅将 5 处跨层原语（`djot-code-block-mode-alist`、代码块语言模式解析簇、`djot--logical-eol`、`djot--link-close-delim-pos`）上移至 `djot-mode-base.el`，并将 `djot-structure-template-alist` / `djot-list-indent-width` 随所属域置于 `edit` / `blocks`，保留 `djot--detach-cloned-locals` 与 `djot--mode-cleanup` 于顶层 `djot-mode.el` 原位不动：
+    - `djot-mode-base.el`（1,160 行，L0）：块/引用/CRLF 前缀原语、观察器锚点扫描、代码块语言模式解析。
+    - `djot-mode-outline.el`（1,360 行，L1）：Imenu、Outline、原生折叠、标题升降级与子树重排。
+    - `djot-mode-nav.el`（1,974 行，L2）：链接跳转与定义快照、`xref` 后端、Eldoc、CAPF 与 `djot-lint`。
+    - `djot-mode-blocks.el`（2,727 行，L2）：结构感知折行、列表编辑、智能续行缩进、管道表格与 `djot-src-edit-mode`。
+    - `djot-mode-edit.el`（2,018 行，L3）：行内标记切换、链接插入/改写、脚注命令与结构块模板。
+    - `djot-mode.el`（2,520 行，L4）：面与定制项、键位图、Font Lock / 标记隐藏、内联图片预览、上下文分派、注释与生命周期总控。
+  - **测试与配套同步**：拆分为 `test/djot-mode-tests.el`（1,942 行，20 测试 + 10 个共用辅助）、`test/djot-mode-font-lock-tests.el`（2,167 行，30 测试）、`test/djot-mode-outline-tests.el`（1,469 行，26 测试）、`test/djot-mode-nav-tests.el`（2,373 行，38 测试）、`test/djot-mode-edit-tests.el`（1,357 行，12 测试）与 `test/djot-mode-blocks-tests.el`（2,154 行，31 测试），共 157 测试一字未删；同步更新 [test/ci.py](../test/ci.py)、[test/fv_audit.py](../test/fv_audit.py)、[test/fv_mutations.py](../test/fv_mutations.py)、[test/release.py](../test/release.py)、[test/djot-package.el](../test/djot-package.el)、[test/corpus/matklad.py](../test/corpus/matklad.py)、[test/coverage.el](../test/coverage.el)、[test/README.md](../test/README.md)、[AGENTS.md](../AGENTS.md)、[docs/architecture.md](architecture.md) 与 [test/corpus/README.md](../test/corpus/README.md)，并清理历史清单失效行号片段以保持文档严格校验。
+  - **验证**：Emacs `read` 顶层表单等价校验通过；按字母顺序独立严格编译全部 9 份源码及 6 份测试文件零警告；`python -B test/ci.py --full`、`python -B test/corpus/compare_rev.py HEAD`、独立 `.el` 下 `djot-mode` 6 套件 ERT（157/157）、`python -B test/check_docs.py`、`python -B test/test_inventory.py` 与 `git diff --check` 全部通过。
+  - **未验证范围**：`Emacs 30.1`（传统 GC）、Lean 4.22.0 / 78 项 FV8 变异与远程 GitHub Actions CI 留待 `R4`。
 
 ## R1 待定
 

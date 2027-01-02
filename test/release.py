@@ -37,7 +37,9 @@ def main():
         command = [emacs, "-Q", "--batch", "-l", ROOT / "test/djot-package.el"]
         # Derive the descriptor from the same bytes that will be installed.
         files = ("djot.el", "djot-html.el", "djot-incremental.el",
-                 "djot-mode.el", "LICENSE")
+                 "djot-mode-base.el", "djot-mode-outline.el",
+                 "djot-mode-nav.el", "djot-mode-edit.el",
+                 "djot-mode-blocks.el", "djot-mode.el", "LICENSE")
         for file in files:
             (work / file).write_bytes((ROOT / file).read_bytes())
         # No package-generated autoloads exist in the bare source directory.

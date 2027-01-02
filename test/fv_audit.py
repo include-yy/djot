@@ -11,9 +11,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from ci import ROOT, SUITES, check
+from ci import PACKAGE_MODULES, ROOT, SUITES, check
 
-CORE = tuple(s + ".el" for s in SUITES[:4])
+CORE = tuple(s + ".el" for s in PACKAGE_MODULES)
 SOURCES = tuple(s + ".el" for s in SUITES)
 FUNCTIONS = {"defun", "defsubst"}
 LOOPS = set("while dolist pcase-dolist dotimes cl-loop mapc mapcar mapconcat maphash "

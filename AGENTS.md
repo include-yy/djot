@@ -8,7 +8,7 @@
 
 ## 目录约定
 
-- 根目录放核心解析器 [djot.el](djot.el)、HTML 渲染器 [djot-html.el](djot-html.el)、可选增量缓存 [djot-incremental.el](djot-incremental.el) 和主模式 [djot-mode.el](djot-mode.el)，直接用 `-L .` 加载。
+- 根目录放核心解析器 [djot.el](djot.el)、HTML 渲染器 [djot-html.el](djot-html.el)、可选增量缓存 [djot-incremental.el](djot-incremental.el)、主模式 [djot-mode.el](djot-mode.el) 及其内部子模块 `djot-mode-{base,outline,nav,edit,blocks}.el`（见[模块分层与依赖图](docs/architecture.md#模块分层与依赖图)），直接用 `-L .` 加载。
 - [test/](test/README.md) 与 [bench/](bench/README.md) 分别放测试与性能基准，大规模差分与冻结快照在 [test/corpus/](test/corpus/README.md#文件清单)。增删、改名或移动 `test/`、`bench/` 文件时，同步更新对应清单（每文件在首列用 `[相对路径](相对路径)` 登记一次，由 [test_inventory.py](test/test_inventory.py) 核对）。
 - [spec/](spec/README.md) 保存上游语法快照、许可、[补漏规范](spec/clarifications.md)和[章节对应表](spec/conformance.md)。上游原件逐字节保留，不得修改。
 - [docs/](docs/) 放架构指南、复杂度说明与开发清单，`docs/history/` 放历史记录与数据。

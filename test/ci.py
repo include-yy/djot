@@ -20,8 +20,13 @@ import check
 
 # The stage-one review froze 14,021 matches, including fixes after 1fab2fd.
 REVIEW = "86b0e0707097ef0851bac9e4f13c9fbd7fb9f5f1"
-SUITES = ("djot", "djot-html", "djot-incremental", "djot-mode",
-          "test/djot-tests", "test/djot-mode-tests", "test/djot-spec",
+PACKAGE_MODULES = ("djot", "djot-html", "djot-incremental",
+                   "djot-mode-base", "djot-mode-outline", "djot-mode-nav",
+                   "djot-mode-edit", "djot-mode-blocks", "djot-mode")
+SUITES = (*PACKAGE_MODULES, "test/djot-tests", "test/djot-mode-tests",
+          "test/djot-mode-font-lock-tests", "test/djot-mode-outline-tests",
+          "test/djot-mode-nav-tests", "test/djot-mode-edit-tests",
+          "test/djot-mode-blocks-tests", "test/djot-spec",
           "test/djot-guide", "test/djot-invariants", "test/djot-fv",
           "test/djot-fv-prefix", "test/djot-fv-attrs",
           "test/djot-fv-stack", "test/djot-fv-inline",
@@ -34,7 +39,10 @@ STYLE = """(progn
   (require 'checkdoc)
   (let* ((coding-system-for-read 'utf-8-unix)
          (vc-handled-backends nil)      ; Do not run Git for every file.
-         (core '("djot.el" "djot-html.el" "djot-incremental.el" "djot-mode.el"))
+         (core '("djot.el" "djot-html.el" "djot-incremental.el"
+                 "djot-mode-base.el" "djot-mode-outline.el"
+                 "djot-mode-nav.el" "djot-mode-edit.el"
+                 "djot-mode-blocks.el" "djot-mode.el"))
          (status 0)
          (report (lambda (text start &rest _)
                    (message "%s:%d: %s" (buffer-name) (line-number-at-pos start)
@@ -219,8 +227,14 @@ def main():
                                       "-f", "djot-test-source-edits"], 10),
                     ("Font Lock", [*emacs, "-l", "./djot.elc", "-l", "./djot-html.elc",
                                    "-l", "./djot-incremental.elc",
+                                   "-l", "./djot-mode-base.elc",
+                                   "-l", "./djot-mode-outline.elc",
+                                   "-l", "./djot-mode-nav.elc",
+                                   "-l", "./djot-mode-edit.elc",
+                                   "-l", "./djot-mode-blocks.elc",
                                    "-l", "./djot-mode.elc",
                                    "-l", "./test/djot-mode-tests.elc",
+                                   "-l", "./test/djot-mode-font-lock-tests.elc",
                                    "-f", "djot-mode-test-font-lock-replay"], 3),
                     ("depth", [*emacs, "-l", "./djot.elc", "-l",
                                "./bench/bench-depth.el",

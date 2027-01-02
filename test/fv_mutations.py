@@ -52,7 +52,17 @@ ALL_STATUSES = (
     STATUS_INFRA,
 )
 
-CORE_EL = ("djot.el", "djot-html.el", "djot-incremental.el", "djot-mode.el")
+CORE_EL = (
+    "djot.el",
+    "djot-html.el",
+    "djot-incremental.el",
+    "djot-mode-base.el",
+    "djot-mode-outline.el",
+    "djot-mode-nav.el",
+    "djot-mode-edit.el",
+    "djot-mode-blocks.el",
+    "djot-mode.el",
+)
 FV_TESTS_EL = (
     "test/djot-fv.el",
     "test/djot-fv-prefix.el",

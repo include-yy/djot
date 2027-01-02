@@ -25,10 +25,10 @@
 (declare-function outline-hide-subtree "outline" (&optional event))
 (declare-function outline-show-subtree "outline" (&optional event))
 (declare-function djot-mode "djot-mode" ())
-(declare-function djot-follow-link "djot-mode" ())
-(declare-function djot-promote-heading "djot-mode" (&optional subtree))
-(declare-function djot-demote-heading "djot-mode" (&optional subtree))
-(declare-function djot-lint "djot-mode" ())
+(declare-function djot-follow-link "djot-mode-nav" ())
+(declare-function djot-promote-heading "djot-mode-outline" (&optional subtree))
+(declare-function djot-demote-heading "djot-mode-outline" (&optional subtree))
+(declare-function djot-lint "djot-mode-nav" ())
 
 (defun djot-package-describe ()
   "Write the package descriptor from the core library's headers."
@@ -61,7 +61,9 @@
   "Check that activating the installed copy loads no Djot modules."
   (djot-package-initialize)
   (let ((dir (expand-file-name (getenv "DJOT_PACKAGE") package-user-dir)))
-    (dolist (module '(djot djot-html djot-incremental djot-mode))
+    (dolist (module '(djot djot-html djot-incremental djot-mode-base
+                           djot-mode-outline djot-mode-nav djot-mode-edit
+                           djot-mode-blocks djot-mode))
       (let ((lib (symbol-name module)))
         (should-not (featurep module))
         (should (file-equal-p (locate-library lib)
@@ -186,7 +188,14 @@
             (djot-package--check-html-keys)
             (should (featurep 'djot))
             (should (featurep 'djot-incremental))
+            (should (featurep 'djot-mode-base))
+            (should (featurep 'djot-mode-outline))
+            (should (featurep 'djot-mode-nav))
+            (should (featurep 'djot-mode-edit))
+            (should (featurep 'djot-mode-blocks))
             (should (featurep 'djot-mode))
+            (should (stringp (documentation 'djot-render-buffer)))
+            (should (stringp (documentation 'djot-export)))
             (should (bound-and-true-p djot-incremental-mode))
             (should (commandp 'djot-mark-block))
             (should (commandp 'djot-narrow-to-block))
