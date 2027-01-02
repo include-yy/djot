@@ -6534,11 +6534,11 @@
                     (setq sindexes 0)
                     (should-not (djot--ordered-list-at-point-p))
                     (should (= sindexes 1))
-                    ;; Roman numeral second item `ii. two' still renumbers.
+                    ;; Roman numeral second item `ii. two' renumbers in roman.
                     (search-forward "ii. two")
                     (should (djot--ordered-list-at-point-p))
                     (djot-ctrl-c-ctrl-c)
-                    (should (string-search "i. one\nj. two\n"
+                    (should (string-search "i. one\nii. two\n"
                                            (buffer-string)))))
               (when (buffer-live-p ind) (kill-buffer ind))
               (when (buffer-live-p base) (kill-buffer base))))
@@ -9751,5 +9751,557 @@
         (push-mark 8 t t)
         (goto-char 14)
         (should-error (djot-insert-code-block "elisp") :type 'user-error)))))
+
+
+(ert-deftest djot-mode-test-ra6-fill-and-crlf ()
+  "RA.6: CRLF paragraphs fill cleanly across single-line, multi-line and LF."
+  ;; Single-line, EOF, and multi-line CRLF paragraphs preserve `\r\n'.
+  (dolist (case
+           (list
+            (cons (concat "Alpha beta gamma delta epsilon zeta eta"
+                          " theta iota\r\nkappa lambda mu nu xi omicron"
+                          " pi rho sigma\r\n")
+                  5)
+            (cons "Alpha beta gamma delta epsilon zeta eta theta iota.\r\n" 5)
+            (cons "> Alpha beta gamma delta epsilon zeta eta theta.\r\n" 25)
+            (cons "Prev.\r\n\r\nAlpha beta gamma delta epsilon zeta eta." 25)))
+    (with-temp-buffer
+      (djot-mode)
+      (setq-local fill-column 28)
+      (insert (car case))
+      (let ((orig (buffer-string)))
+        (goto-char (cdr case))
+        (fill-paragraph)
+        (let ((s (buffer-string)))
+          (should-not (string-match-p "\r[^\n]" s))
+          (should-not (string-match-p "[^\r]\n" s))
+          (should (equal (djot-mt--norm-fill-events s)
+                         (djot-mt--norm-fill-events orig)))))))
+  ;; Exact-width multi-line and C-e in CRLF containers, plus trailing trim.
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 20)
+    (let ((exact "aaaaa bbbbb ccccc dd\r\neeeee fffff ggggg hh\r\n"))
+      (insert exact)
+      (goto-char 5)
+      (fill-paragraph)
+      (should (equal (buffer-string) exact))))
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 25)
+    (insert "Alpha beta\r\ngamma delta   \r\n")
+    (goto-char 5)
+    (fill-paragraph)
+    (should (equal (buffer-string) "Alpha beta gamma delta\r\n")))
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 22)
+    (insert "> Alpha beta gamma delta epsilon.\r\n")
+    (goto-char 1)
+    (end-of-line)
+    (fill-paragraph)
+    (should-not (string-match-p "[^\r]\n" (buffer-string)))
+    (should (string-search "\r\n> " (buffer-string))))
+  ;; LF buffer: filled result has no \r at all.
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 30)
+    (insert "Alpha beta gamma delta epsilon zeta eta.\n")
+    (goto-char 5)
+    (fill-paragraph)
+    (should-not (string-match-p "\r" (buffer-string)))))
+
+(ert-deftest djot-mode-test-ra6-roman-ordered-renumber ()
+  "RA.6: Roman numeral ordered lists renumber in roman, not alpha."
+  ;; lower-roman: C-c C-c on scrambled list renumbers i./ii./iii.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "i. one\niii. two\nii. three\n")
+    (goto-char 1)
+    (search-forward "iii. two")
+    (djot-ctrl-c-ctrl-c)
+    (should (string-search "i. one\nii. two\niii. three\n"
+                           (buffer-string))))
+  ;; upper-roman: renumber preserves roman style.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "I. one\nIII. two\n")
+    (goto-char 1)
+    (search-forward "III. two")
+    (djot-ctrl-c-ctrl-c)
+    (should (string-search "I. one\nII. two\n" (buffer-string))))
+  ;; paren-roman: renumber keeps paren form.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "(i) one\n(iii) two\n")
+    (goto-char 1)
+    (search-forward "(iii) two")
+    (djot-ctrl-c-ctrl-c)
+    (should (string-search "(i) one\n(ii) two\n" (buffer-string))))
+  ;; Insert after roman item advances in roman.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "i. one\nii. two\n")
+    (goto-char 1)
+    (search-forward "ii. two")
+    (djot-insert-item)
+    (should (string-search "i. one\nii. two\niii. " (buffer-string))))
+  ;; Move roman items preserves sequential renumber.
+  (with-temp-buffer
+    (djot-mode)
+    (buffer-enable-undo)
+    (insert "i. one\nii. two\niii. three\n")
+    (undo-boundary)
+    (goto-char 1)
+    (search-forward "ii. two")
+    (djot-move-item-down)
+    (undo-boundary)
+    (should (string-search "i. one\nii. three\niii. two\n"
+                           (buffer-string)))
+    (undo 1)
+    (should (string-search "i. one\nii. two\niii. three\n"
+                           (buffer-string))))
+  ;; roman) form starting scrambled.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "i) one\niii) two\n")
+    (goto-char 1)
+    (search-forward "iii) two")
+    (djot-ctrl-c-ctrl-c)
+    (should (string-search "i) one\nii) two\n" (buffer-string))))
+  ;; Roman upper bound (> 3999) refuses cleanly and O(N) formatting holds.
+  (should (equal (djot--int-to-roman 3999 t) "MMMCMXCIX"))
+  (should-error (djot--int-to-roman 0 nil) :type 'user-error)
+  (with-temp-buffer
+    (djot-mode)
+    (insert "i. one\nii. two\n")
+    (goto-char 1)
+    (should-error (djot-renumber-list 0) :type 'user-error)
+    (should-error (djot-renumber-list 3999) :type 'user-error)))
+
+(ert-deftest djot-mode-test-ra6-alpha-boundary ()
+  "RA.6: Alpha lists at z/Z boundary: insert repeats, overflow errors."
+  ;; Insert after z/Z keeps z/Z instead of wrapping.
+  (dolist (case '(("y. one\nz. two\n" "z. two" "z. two\nz. " "{.")
+                  ("Y. one\nZ. two\n" "Z. two" "Z. two\nZ. " "[.")))
+    (with-temp-buffer
+      (djot-mode)
+      (insert (nth 0 case))
+      (goto-char 1)
+      (search-forward (nth 1 case))
+      (djot-insert-item)
+      (should (string-search (nth 2 case) (buffer-string)))
+      (should-not (string-search (nth 3 case) (buffer-string)))))
+  ;; Exceeding z/Z during renumbering signals user-error.
+  (dolist (doc '("z. one\nz. two\n" "Z. one\nZ. two\n"))
+    (with-temp-buffer
+      (djot-mode)
+      (insert doc)
+      (goto-char 1)
+      (should-error (djot-renumber-list) :type 'user-error)
+      (should (equal (buffer-string) doc))))
+  ;; Move at y/z stays within Z and renumbers safely.
+  (with-temp-buffer
+    (djot-mode)
+    (buffer-enable-undo)
+    (insert "y. one\nz. two\n")
+    (undo-boundary)
+    (goto-char 1)
+    (search-forward "y. one")
+    (djot-move-item-down)
+    (undo-boundary)
+    (should (string-search "y. two\nz. one\n" (buffer-string)))
+    (undo 1)
+    (should (string-search "y. one\nz. two\n" (buffer-string)))))
+
+(ert-deftest djot-mode-test-ra6-footnote-sibling-scan ()
+  "RA.6: `djot--list-siblings' handles footnotes in O(N) and keeps match-data."
+  ;; Two items in a footnote body are found as siblings without match-data loss.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "See[^1].\n\n[^1]: 1. item\n    2. item2\n\nBody.\n")
+    (goto-char 1)
+    (search-forward "2. item2")
+    (should (string-match "\\(keep\\)-\\(me\\)" "keep-me"))
+    (let ((saved (match-data))
+          (info (djot--ordered-list-info)))
+      (should (equal (match-data) saved))
+      (should info)
+      (should (= (length (car info)) 2))
+      (should (equal (cadr info) 'num))))
+  ;; Non-item lines with many spaces do not amplify `djot-source-path-at-point'.
+  (let ((calls 0)
+        (orig (symbol-function 'djot-source-path-at-point)))
+    (cl-letf (((symbol-function 'djot-source-path-at-point)
+               (lambda ()
+                 (setq calls (1+ calls))
+                 (funcall orig))))
+      (with-temp-buffer
+        (insert "{.c" (apply #'concat (make-list 80 " .x")) "}\n"
+                "1. first\n3. second\n")
+        (djot-mode)
+        (djot-incremental-mode -1)
+        (goto-char (point-min))
+        (search-forward "3. second")
+        (setq calls 0)
+        (djot-renumber-list)
+        (should (<= calls 10))
+        (should (string-search "1. first\n2. second\n" (buffer-string))))))
+  ;; Direct `djot-renumber-list' inside footnote body normalises markers.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "See[^1].\n\n[^1]: 1. item\n    5. item2\n\nBody.\n")
+    (goto-char 1)
+    (search-forward "5. item2")
+    (let ((before-html (djot-render-html (buffer-string))))
+      (djot-renumber-list)
+      (should (string-search "    2. item2" (buffer-string)))
+      (should (equal (djot-render-html (buffer-string)) before-html)))))
+
+(ert-deftest djot-mode-test-ra6-ctrl-c-footnote-def-precedence ()
+  "RA.6: C-c C-c preserves innermost-first precedence inside footnotes."
+  ;; On [^1]: label, C-c C-c jumps to [^1]; inside ordered items, it renumbers.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "See[^1].\n\n[^1]: 1. item\n    3. item2\n\nBody.\n")
+    (goto-char 1)
+    (search-forward "[^1]:")
+    (goto-char (match-beginning 0))
+    (djot-ctrl-c-ctrl-c)
+    (should (looking-at-p "\\[\\^1\\]\\."))
+    (search-forward "3. item2")
+    (djot-ctrl-c-ctrl-c)
+    (should (string-search "1. item\n    2. item2\n" (buffer-string))))
+  ;; Separate-line ordered list inside footnote renumbers with C-u prefix too.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "See[^1].\n\n[^1]:\n\n  1. item\n  3. item2\n")
+    (goto-char 1)
+    (search-forward "3. item2")
+    (djot-ctrl-c-ctrl-c 5)
+    (should (string-search "  5. item\n  6. item2\n" (buffer-string)))
+    (djot-footnote-action)
+    (should (looking-at-p "\\[\\^1\\]\\."))))
+
+(ert-deftest djot-mode-test-ra6-same-line-item-guards ()
+  "RA.6: Commands guard same-line footnote items while keeping separate nested."
+  ;; djot-insert-item on the footnote-def label line errors; M-<left>/<right>
+  ;; filter passes through to word motion instead of failing on edit commands.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "[^1]: 1. item\n    2. item2\n\nBody.\n")
+    (goto-char 7)
+    (should-error (djot-insert-item) :type 'user-error)
+    (should-not (djot--meta-lr-key-filter #'djot-indent-item)))
+  ;; Separate-line nested list inside footnote remains continuable.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "See[^1].\n\n[^1]:\n\n  1. - a\n")
+    (goto-char (point-min))
+    (search-forward "- a")
+    (djot-meta-return)
+    (insert "b")
+    (should (equal (buffer-string)
+                   "See[^1].\n\n[^1]:\n\n  1. - a\n     - b\n")))
+  ;; djot-meta-return falls back to clean newline (including CRLF & folds).
+  (with-temp-buffer
+    (djot-mode)
+    (buffer-enable-undo)
+    (insert "[^1]: 1. item\n    2. item2\n\nBody.\n")
+    (undo-boundary)
+    (goto-char 7)
+    (djot-meta-return)
+    (undo-boundary)
+    (should (equal (buffer-string)
+                   "[^1]: 1. item\n\n    2. item2\n\nBody.\n"))
+    (undo 1)
+    (should (equal (buffer-string)
+                   "[^1]: 1. item\n    2. item2\n\nBody.\n")))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "[^1]: 1. item\r\n    2. item2\r\n")
+    (goto-char 7)
+    (djot-meta-return)
+    (should (equal (buffer-string)
+                   "[^1]: 1. item\r\n\r\n    2. item2\r\n")))
+  ;; djot-indent-item on a same-line item errors.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "[^1]: - item\n    - two\n")
+    (goto-char 7)
+    (should-error (djot-indent-item) :type 'user-error)))
+
+(ert-deftest djot-mode-test-ra6-audit-fixes ()
+  "Verify all RA.6 audit fixes across filling, lists, motion and indentation."
+  ;; 1. Ambiguous single-letter Roman/alpha lists (`i./j.', `x./y.', `h./i.').
+  (dolist (spec '(("i. one\nj. two\n" "i. one" down "i. two\nj. one\n")
+                  ("x. one\ny. two\n" "x. one" down "x. two\ny. one\n")
+                  ("I. one\nJ. two\n" "I. one" down "I. two\nJ. one\n")
+                  ("h. one\ni. two\n" "i. two" up "h. two\ni. one\n")))
+    (with-temp-buffer
+      (djot-mode)
+      (insert (nth 0 spec))
+      (goto-char (point-min))
+      (search-forward (nth 1 spec))
+      (if (eq (nth 2 spec) 'down)
+          (djot-move-item-down)
+        (djot-move-item-up))
+      (should (equal (buffer-string) (nth 3 spec)))
+      (should (equal (djot-render-html (buffer-string))
+                     (djot-render-html (nth 3 spec))))))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "i. one\nj. two\n")
+    (goto-char 1)
+    (let ((before (djot-render-html (buffer-string))))
+      (djot-renumber-list)
+      (should (equal (buffer-string) "i. one\nj. two\n"))
+      (should (equal (djot-render-html (buffer-string)) before)))
+    (search-forward "i. one")
+    (djot-insert-item)
+    (insert "mid")
+    (should (equal (buffer-string) "i. one\nj. mid\nj. two\n")))
+  ;; 2. Paragraph filling semantics & regexes: lazy `>', `[^a>b]:', justify,
+  ;; `\ ', `:::', URLs, inline code/math/attrs, bare CR, `(1)' & `C-a M-q'.
+  (dolist (case
+           (list
+            (cons 20 "> First line alpha beta\n>notquote gamma delta.\n")
+            (cons 25
+                  "See[^a>b].\n\n> [^a>b]: Alpha beta gamma delta epsilon.\n")
+            (cons 18 "Alpha beta gamma\\ delta epsilon zeta.\n")
+            (cons 18 "Alpha beta gamma\\\\\\ \nSecond line.\n")
+            (cons 18 "::: tip\nAlpha beta gamma :::\n:::\n")
+            (cons 24 "Alpha beta `foo    bar` gamma delta.\n")
+            (cons 18 "Alpha beta `` `a` `` gamma delta.\n")
+            (cons 24 "Alpha beta $`a   b` gamma delta.\n")
+            (cons 28 "Alpha beta [click](http://e.com/foo bar) gamma.\n")
+            (cons 80 "Alpha beta [click](http://e.com/\npath/to/page) gamma.\n")
+            (cons 24 "Alpha word{title=\"a   b\"} beta gamma.\n")
+            (cons 40 "Alpha\\\r x\nBeta gamma delta.\n")))
+    (with-temp-buffer
+      (djot-mode)
+      (setq-local fill-column (car case))
+      (insert (cdr case))
+      (let ((orig-events (djot-mt--norm-fill-events (buffer-string))))
+        (goto-char (+ (point-min) (/ (- (point-max) (point-min)) 2)))
+        (fill-paragraph)
+        (should (equal (djot-mt--norm-fill-events (buffer-string))
+                       orig-events)))))
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 40)
+    (insert "Alpha\\\r \nBeta gamma delta.\n")
+    (goto-char 1)
+    (fill-paragraph)
+    (should-not (string-search "<br>" (djot-render-html (buffer-string))))
+    (should (string-search "Alpha\\\r" (buffer-string))))
+  ;; Center/right/default justification preserves list/footnote markers, no TAB.
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 25)
+    (dlet ((default-justification 'center))
+      (insert "- Alpha beta gamma delta epsilon.\n")
+      (goto-char 5)
+      (fill-paragraph)
+      (should (string-prefix-p "- " (buffer-string)))
+      (should-not (string-match-p "\t" (buffer-string)))))
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 25)
+    (insert "See[^1].\n\n[^1]: Alpha beta gamma delta epsilon.\n")
+    (goto-char 20)
+    (fill-paragraph 'right)
+    (should (string-search "\n[^1]: " (buffer-string)))
+    (should-not (string-match-p "\t" (buffer-string))))
+  ;; `(1) ', `{*strong*}', `___', `C-a M-q' on prefix, and `word{.cls}'.
+  (with-temp-buffer
+    (djot-mode)
+    (insert "(1) item\n{*strong*}\n___\n")
+    (goto-char 1)
+    (should (looking-at-p djot--paragraph-start-re))
+    (forward-line 1)
+    (should-not (looking-at-p djot--paragraph-separate-re))
+    (forward-line 1)
+    (should-not (looking-at-p djot--paragraph-separate-re)))
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 22)
+    (insert "- Alpha beta gamma delta epsilon.\n")
+    (goto-char 1)
+    (fill-paragraph)
+    (should (string-search "\n  " (buffer-string))))
+  (with-temp-buffer
+    (djot-mode)
+    (setq-local fill-column 22)
+    (insert "Alpha beta word{.cls} gamma delta epsilon zeta.\n")
+    (goto-char 18)
+    (fill-paragraph)
+    (should (> (count-lines (point-min) (point-max)) 2)))
+  ;; 3. List dedent/indent: tight sibling guard, TABs, footnote boundary,
+  ;; tight sublist preservation, CRLF blank lines, col 0 probe, and EOL empty.
+  (dolist (spec
+           (list
+            (list "- a\n\n  - b\n  - c\n" "  - b" #'djot-dedent-item
+                  "- a\n\n- b\n\n  - c\n" nil)
+            (list "- outer\n\n\t- inner\n\t  p2\n" "\t- inner"
+                  #'djot-dedent-item "- outer\n\n- inner\n  p2\n" nil)
+            (list "  - a\n\n    ```\n    all:\n    \techo hi\n    ```\n"
+                  "- a" #'djot-dedent-item
+                  "- a\n\n  ```\n  all:\n  \techo hi\n  ```\n" t)))
+    (with-temp-buffer
+      (djot-mode)
+      (insert (nth 0 spec))
+      (let ((orig-html (djot-render-html (buffer-string))))
+        (goto-char 1)
+        (search-forward (nth 1 spec))
+        (funcall (nth 2 spec))
+        (should (equal (buffer-string) (nth 3 spec)))
+        (when (nth 4 spec)
+          (should (equal (djot-render-html (buffer-string)) orig-html))))))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "See[^1].\n\n[^1]:\n\n  - a\n  - b\n")
+    (goto-char 1)
+    (search-forward "  - a")
+    (djot-dedent-item)
+    (should (string-search "[^1]:\n\n - a\n\n  - b\n" (buffer-string)))
+    (should-error (djot-dedent-item) :type 'user-error))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- a\n\n  - b\n- c\n")
+    (goto-char 1)
+    (search-forward "- c")
+    (djot-indent-item)
+    (should (equal (buffer-string) "- a\n\n  - b\n  - c\n")))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "> - a\r\n> - b\r\n>\r\n>   p2\r\n")
+    (goto-char 1)
+    (search-forward "> - b")
+    (djot-indent-item)
+    (should (equal (buffer-string)
+                   "> - a\r\n>\r\n>   - b\r\n>\r\n>     p2\r\n")))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- [ ] parent\n\n  - [ ] child\n")
+    (goto-char 1)
+    (forward-line 2)
+    (djot-toggle-checkbox)
+    (should (equal (buffer-string) "- [ ] parent\n\n  - [x] child\n"))
+    (goto-char (point-max))
+    (insert "- ")
+    (djot-insert-item)
+    (should (string-suffix-p "- \n- " (buffer-string))))
+  ;; 4. Renumber width-change sync, CRLF EOF move, differing indent/unclosed
+  ;; guards, narrowed code/item boundaries, `- > : term', folded insert & box.
+  (dolist (spec
+           (list
+            (list "1. x\n10. - a\n    - b\n" "10." #'djot-renumber-list
+                  "1. x\n2. - a\n   - b\n")
+            (list "9. a\n10. ```\n    code\n    ```\n" "10."
+                  #'djot-move-item-up
+                  "9. ```\n   code\n   ```\n10. a\n")))
+    (with-temp-buffer
+      (djot-mode)
+      (insert (nth 0 spec))
+      (goto-char 1)
+      (search-forward (nth 1 spec))
+      (funcall (nth 2 spec))
+      (should (equal (buffer-string) (nth 3 spec)))))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- a\r\n- b")
+    (goto-char 3)
+    (djot-move-item-down)
+    (should (equal (buffer-string) "- b\r\n- a")))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "  - a\n- b\n")
+    (goto-char 3)
+    (should-error (djot-move-item-down) :type 'user-error))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- a\n- b\n\n  ```\n  code\n")
+    (goto-char 7)
+    (should-error (djot-move-item-up) :type 'user-error))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "```\n- [ ] a\n```\n")
+    (narrow-to-region 5 12)
+    (goto-char 6)
+    (should-error (djot-ctrl-c-ctrl-c) :type 'user-error))
+  (with-temp-buffer
+    (djot-mode)
+    (insert ": term\n\n  body1\n  body2\n")
+    (narrow-to-region 1 16)
+    (goto-char 5)
+    (should-error (djot-insert-item) :type 'user-error))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- > : term\n  >\n  >   body\n")
+    (goto-char 7)
+    (djot-insert-item)
+    (insert "term2")
+    (should (equal (buffer-string)
+                   "- > : term\n  >\n  >   body\n  >\n  > : term2\n")))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- parent\n\n  - child1\n")
+    (goto-char 5)
+    (djot-cycle)
+    (djot-insert-item)
+    (insert "sibling")
+    (should (equal (buffer-string) "- parent\n\n  - child1\n- sibling\n")))
+  ;; 5. Smart indentation: quote-in-list, footnote-in-quote/list, attrs,
+  ;; `[^a>b]:', mid-line narrowing, CRLF blank/empty, same-line openers & `>>'.
+  (with-temp-buffer
+    (djot-mode)
+    (electric-indent-local-mode 1)
+    (insert "- item\n\n  > quote")
+    (newline nil t)
+    (should (equal (buffer-string) "- item\n\n  > quote\n  > ")))
+  (dolist (spec
+           (list
+            (list "ref[^1]\n\n> [^1]: p1\n>\n>   p2\n" ">   p2"
+                  "ref[^1]\n\n> [^1]: p1\n>\n>   p2\n")
+            (list "ref[^1]\n\n[^1]: > p1\n      >\n      > p2\n" "> p2"
+                  "ref[^1]\n\n[^1]: > p1\n      >\n      > p2\n")
+            (list "> {.a\n>  .b}\n> para\n" ">  .b}"
+                  "> {.a\n>  .b}\n> para\n")
+            (list "ref[^a>b]\n\n> [^a>b]: - p1\n>           cont\n" "cont"
+                  "ref[^a>b]\n\n> [^a>b]: - p1\n>           cont\n")
+            (list "> quote\n>>\n" ">>" "> quote\n> >>\n")))
+    (with-temp-buffer
+      (djot-mode)
+      (insert (nth 0 spec))
+      (goto-char 1)
+      (search-forward (nth 1 spec))
+      (funcall indent-line-function)
+      (should (equal (buffer-string) (nth 2 spec)))))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "> quote\n")
+    (narrow-to-region 3 9)
+    (goto-char 3)
+    (should (eq (funcall indent-line-function) 'noindent))
+    (widen)
+    (should (equal (buffer-string) "> quote\n")))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- ```el\n")
+    (goto-char (point-max))
+    (should (eq (funcall indent-line-function) 'noindent)))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "- > quote\n")
+    (goto-char (point-max))
+    (funcall indent-line-function)
+    (should (equal (buffer-string) "- > quote\n  > ")))
+  (with-temp-buffer
+    (djot-mode)
+    (insert "-\r\n")
+    (goto-char (point-max))
+    (funcall indent-line-function)
+    (should (equal (buffer-string) "-\r\n  "))))
 
 ;;; djot-mode-tests.el ends here
