@@ -17,6 +17,8 @@
 (require 'djot-mode-outline)
 (require 'djot-mode-nav)
 
+(declare-function comment-region-default "newcomment" (beg end &optional arg))
+
 ;;;; Structure template options
 
 (defcustom djot-structure-template-alist
@@ -39,6 +41,11 @@ Each entry has the form (KEY TYPE DESCRIPTION)."
   :group 'djot)
 
 ;;;; Inline markup and link commands
+
+(defun djot--active-region-bounds ()
+  "Return (BEG . END) for an active non-empty region, or nil."
+  (when (and (use-region-p) (> (region-end) (region-beginning)))
+    (cons (region-beginning) (region-end))))
 
 (defun djot--max-char-run (text char)
   "Return the longest contiguous run of CHAR in TEXT."
@@ -202,14 +209,6 @@ When NODE is non-nil, inspect it instead of rescanning at BEG."
       (and (> qdepth 0)
            (string-match-p "\n[ \t]*\\(?:>[ \t]+\\)*>[ \t]*\r?\n" text))))
 
-(defun djot--trailing-backslashes (str)
-  "Return the number of trailing backslashes at the end of STR."
-  (let ((i (1- (length str)))
-        (n 0))
-    (while (and (>= i 0) (eq (aref str i) ?\\))
-      (setq n (1+ n) i (1- i)))
-    n))
-
 (defconst djot--leaf-or-container-types
   '(paragraph heading caption table-cell term code-block raw-block
     thematic-break link-definition footnote-definition list-item
@@ -320,7 +319,7 @@ When NODE is non-nil, inspect it instead of rescanning at BEG."
                            (djot--thematic-break-p str i full-len)))
                  (when-let* ((lm (djot--list-marker-match
                                   str nil i full-len)))
-                   (let ((stop (aref lm 5)))
+                   (let ((stop (djot--lm-body-start lm)))
                      (when (and (> stop i)
                                 (<= stop len)
                                 (or (< stop full-len)
@@ -417,7 +416,7 @@ OPEN and CLOSE are the default delimiter strings for KIND."
           (when (djot--code-wrap-starts-fence-p wbeg wend wrapped)
             (user-error "Multi-line code wrap would start a code block"))
           wrapped))
-    (when (cl-oddp (djot--trailing-backslashes text))
+    (when (djot--escaped-p text 0 (length text))
       (user-error "Text ending with unescaped `\\' escapes closing delimiter"))
     (pcase kind
       ((or 'mark 'delete 'insert)
@@ -460,6 +459,50 @@ OPEN and CLOSE are the default delimiter strings for KIND."
                 "Text contains unmatched `%c' delimiter" ch)))
            res))))))
 
+(defun djot--toggle-inline-region (kind open close beg end)
+  "Wrap or unwrap active region BEG..END for inline KIND using OPEN and CLOSE."
+  (let ((wbeg beg)
+        (wend end)
+        (blank-only nil))
+    (unless (eq kind 'code)
+      (save-excursion
+        (goto-char beg)
+        (skip-chars-forward " \t\r\n" end)
+        (let ((tb (point)))
+          (goto-char end)
+          (skip-chars-backward " \t\r\n" tb)
+          (if (< tb (point))
+              (setq wbeg tb wend (point))
+            (setq blank-only t)))))
+    (let ((node-beg (djot--inline-node-at beg kind)))
+      (if-let* ((node (or (djot--inline-node-matching
+                           beg end kind node-beg)
+                          (and (not blank-only)
+                               (or (/= wbeg beg) (/= wend end))
+                               (djot--inline-node-matching
+                                wbeg wend kind
+                                (and (= wbeg beg) node-beg))))))
+          (progn
+            (djot--unwrap-inline-node node)
+            (deactivate-mark))
+        (when (and blank-only
+                   (memq kind '(strong emphasis superscript subscript)))
+          (user-error "Cannot wrap whitespace-only text in %s markup" kind))
+        (when-let* ((reason (djot--inline-edit-reason wbeg wend)))
+          (user-error "%s" reason))
+        (let ((text (buffer-substring-no-properties wbeg wend)))
+          (when (djot--inline-has-blank-line-p
+                 text (djot--effective-quote-depth wbeg))
+            (user-error "Inline markup cannot span blank lines"))
+          (let ((wrapped (djot--prepare-inline-wrap
+                          kind open close wbeg wend text)))
+            (atomic-change-group
+              (delete-region wbeg wend)
+              (goto-char wbeg)
+              (insert wrapped))
+            (deactivate-mark)
+            (goto-char (+ wbeg (length wrapped)))))))))
+
 (defun djot--toggle-inline (kind open close)
   "Toggle Djot inline markup KIND using OPEN and CLOSE delimiters.
 When the region is active, unwrap KIND if it matches the selection or
@@ -468,50 +511,7 @@ point if present, or insert OPEN and CLOSE with point between them."
   (barf-if-buffer-read-only)
   (save-match-data
     (if-let* ((bounds (djot--active-region-bounds)))
-        (let* ((beg (car bounds))
-               (end (cdr bounds))
-               (wbeg beg)
-               (wend end)
-               (blank-only nil))
-          (unless (eq kind 'code)
-            (save-excursion
-              (goto-char beg)
-              (skip-chars-forward " \t\r\n" end)
-              (let ((tb (point)))
-                (goto-char end)
-                (skip-chars-backward " \t\r\n" tb)
-                (if (< tb (point))
-                    (setq wbeg tb wend (point))
-                  (setq blank-only t)))))
-          (let ((node-beg (djot--inline-node-at beg kind)))
-            (if-let* ((node (or (djot--inline-node-matching
-                                 beg end kind node-beg)
-                                (and (not blank-only)
-                                     (or (/= wbeg beg) (/= wend end))
-                                     (djot--inline-node-matching
-                                      wbeg wend kind
-                                      (and (= wbeg beg) node-beg))))))
-                (progn
-                  (djot--unwrap-inline-node node)
-                  (deactivate-mark))
-              (when (and blank-only
-                         (memq kind '(strong emphasis superscript subscript)))
-                (user-error "Cannot wrap whitespace-only text in %s markup"
-                            kind))
-              (when-let* ((reason (djot--inline-edit-reason wbeg wend)))
-                (user-error "%s" reason))
-              (let ((text (buffer-substring-no-properties wbeg wend)))
-                (when (djot--inline-has-blank-line-p
-                       text (djot--effective-quote-depth wbeg))
-                  (user-error "Inline markup cannot span blank lines"))
-                (let ((wrapped (djot--prepare-inline-wrap
-                                kind open close wbeg wend text)))
-                  (atomic-change-group
-                    (delete-region wbeg wend)
-                    (goto-char wbeg)
-                    (insert wrapped))
-                  (deactivate-mark)
-                  (goto-char (+ wbeg (length wrapped))))))))
+        (djot--toggle-inline-region kind open close (car bounds) (cdr bounds))
       (let* ((pos (point))
              (node (djot--inline-node-at pos kind))
              (nopen (and node (plist-get node :open)))
@@ -703,7 +703,7 @@ point if present, or insert OPEN and CLOSE with point between them."
   "Format Djot link from TEXT and URL, using reference syntax for `[ref]'."
   (when (djot--inline-has-blank-line-p url 0)
     (user-error "Link target cannot span blank lines"))
-  (when (cl-oddp (djot--trailing-backslashes text))
+  (when (djot--escaped-p text 0 (length text))
     (user-error "Link text cannot end with an unescaped backslash"))
   (if (djot--ref-target-p url)
       (concat "[" text "]" url)
@@ -833,6 +833,11 @@ point at the corresponding label offset."
         (when (and rel (<= keep-pos cbeg))
           (goto-char (+ obeg 1 rel)))))))
 
+(defun djot--check-link-text (text pos)
+  "Signal a `user-error' if link label TEXT at POS spans a blank line."
+  (when (djot--inline-has-blank-line-p text (djot--effective-quote-depth pos))
+    (user-error "Link text cannot span blank lines")))
+
 (defun djot-insert-link (&optional url text)
   "Insert a Djot link `[TEXT](URL)' (or `[TEXT][ref]') or edit one at point.
 Interactively, offer completion for `#id' anchors and `[ref]' definitions
@@ -847,12 +852,10 @@ new link and place point inside any empty brackets or parentheses."
      (barf-if-buffer-read-only)
      (let* ((bounds (djot--active-region-bounds))
             (editing (djot--bracket-link-at-point bounds))
-            (_ (when (and bounds (not editing)
-                          (djot--inline-has-blank-line-p
-                           (buffer-substring-no-properties
-                            (car bounds) (cdr bounds))
-                           (djot--effective-quote-depth (car bounds))))
-                 (user-error "Link text cannot span blank lines")))
+            (_ (when (and bounds (not editing))
+                 (djot--check-link-text
+                  (buffer-substring-no-properties (car bounds) (cdr bounds))
+                  (car bounds))))
             (default-url (unless editing (djot--clipboard-url)))
             (cands (djot--link-url-candidates))
             (prompt (cond
@@ -870,30 +873,24 @@ new link and place point inside any empty brackets or parentheses."
           (let ((beg (car bounds))
                 (end (cdr bounds))
                 (node (djot--bracket-link-at-point bounds)))
-            (unless node
-              (when (djot--inline-has-blank-line-p
-                     (buffer-substring-no-properties beg end)
-                     (djot--effective-quote-depth beg))
-                (user-error "Link text cannot span blank lines")))
             (if node
                 (djot--replace-or-unwrap-link node url)
-              (let* ((inner (buffer-substring-no-properties beg end))
-                     (formatted (djot--format-link inner url)))
-                (atomic-change-group
-                  (delete-region beg end)
-                  (goto-char beg)
-                  (insert formatted))
-                (when (string-empty-p url)
-                  (backward-char 1))))
+              (let ((inner (buffer-substring-no-properties beg end)))
+                (djot--check-link-text inner beg)
+                (let ((formatted (djot--format-link inner url)))
+                  (atomic-change-group
+                    (delete-region beg end)
+                    (goto-char beg)
+                    (insert formatted))
+                  (when (string-empty-p url)
+                    (backward-char 1)))))
             (deactivate-mark))
         (if-let* ((_ (null text))
                   (node (djot--bracket-link-at-point)))
             (djot--replace-or-unwrap-link node url (point))
           (let ((lbl (or text ""))
                 (start (point)))
-            (when (djot--inline-has-blank-line-p
-                   lbl (djot--effective-quote-depth start))
-              (user-error "Link text cannot span blank lines"))
+            (djot--check-link-text lbl start)
             (let ((formatted (djot--format-link lbl url)))
               (atomic-change-group
                 (insert formatted))
@@ -927,8 +924,7 @@ new link and place point inside any empty brackets or parentheses."
         (setq beg (1+ beg)))
       (while (and (> end beg)
                   (djot--hspace-p (aref raw (1- end)))
-                  (cl-evenp (djot--trailing-backslashes
-                             (substring raw beg (1- end)))))
+                  (not (djot--escaped-p raw beg (1- end))))
         (setq end (1- end)))
       (substring raw beg end))))
 
@@ -1033,12 +1029,18 @@ point to the new definition."
                 (when (< pmax (point-max))
                   (save-excursion
                     (goto-char pmax)
-                    (unless (and (bolp) (looking-at-p "[ \t]*\r?$"))
-                      (setq narrowed-tail-nl
-                            (let ((nl (djot--template-newline pmax)))
+                    (let ((nl (djot--template-newline pmax)))
+                      (cond
+                       ((not (and (bolp) (looking-at-p "[ \t]*\r?$")))
+                        (setq narrowed-tail-nl
                               (if (looking-at-p "\r?\n")
                                   nl
-                                (concat nl nl)))))))))))
+                                (concat nl nl))))
+                       ((save-excursion
+                          (skip-chars-forward " \t\r\n")
+                          (and (< (point) (point-max))
+                               (> (point) (line-beginning-position))))
+                        (setq narrowed-tail-nl nl))))))))))
         (atomic-change-group
           (insert "[^" name "]")
           (unless exists
@@ -1061,8 +1063,7 @@ point to the new definition."
                 (insert narrowed-tail-nl)
                 (goto-char def-pos)))))
         (unless exists
-          (when (djot--fold-reveal-point (point))
-            (setq djot--fold-global-state nil))
+          (djot--fold-reveal-point (point))
           (save-excursion
             (goto-char ref-pos)
             (xref-push-marker-stack)))))))
@@ -1143,10 +1144,53 @@ run even if the brackets span several lines with container prefixes."
         (when (< (point) eol)
           (let ((tail (buffer-substring-no-properties (point) eol)))
             (when (or (djot--code-fence-match tail)
-                      (djot--list-marker-match tail t)
+                      (and (not (djot--thematic-break-p tail))
+                           (djot--list-marker-match tail t))
                       (djot--footnote-def-match tail)
                       (djot--link-def-match tail))
               (puthash gap (point) gaps))))))))
+
+(defun djot--collect-inactive-footnote-refs
+    (parser ctx all-tables def-pos shadowed-bodies ref-cb take-fn)
+  "Collect unused and shadowed numeric footnote refs from PARSER and CTX.
+ALL-TABLES, DEF-POS and SHADOWED-BODIES track alternate definitions.
+REF-CB observes shadowed IR bodies; TAKE-FN drains collected items."
+  (let* ((fn-state (djot--pstate-footnotes (djot-parser--state parser)))
+         (seen (and fn-state (djot--fn-numbers fn-state)))
+         (notes (djot--ctx-footnotes ctx))
+         unused-list unused-refs shadowed-refs)
+    (maphash (lambda (key body)
+               (unless (and seen (gethash key seen))
+                 (when (> (length body) 0)
+                   (push (cons (or (gethash key def-pos) 0) body)
+                         unused-list))))
+             notes)
+    (dolist (pair (sort unused-list :key #'car :lessp #'<))
+      (djot--emit-ir-range (cdr pair) 0 (length (cdr pair)) ctx nil nil))
+    (setq unused-refs (funcall take-fn))
+    ;; Collect shadowed nested table entries not winning in NOTES, and
+    ;; emit all shadowed definition IR bodies for reference rewriting.
+    (dolist (table all-tables)
+      (unless (eq table notes)
+        (maphash (lambda (key body)
+                   (when (and (vectorp body)
+                              (> (length body) 0)
+                              (not (eq body (gethash key notes))))
+                     (push body shadowed-bodies)))
+                 table)))
+    (when shadowed-bodies
+      (let ((saved (djot--ctx-observer ctx))
+            (sh-obs (djot--make-observer nil nil nil ref-cb)))
+        (unwind-protect
+            (progn
+              (setf (djot--ctx-observer ctx) sh-obs)
+              (dolist (body (nreverse shadowed-bodies))
+                (when (> (length body) 0)
+                  (djot--emit-ir-range body 0 (length body)
+                                       ctx nil nil))))
+          (setf (djot--ctx-observer ctx) saved))
+        (setq shadowed-refs (funcall take-fn))))
+    (cons unused-refs shadowed-refs)))
 
 (defun djot--collect-numeric-footnotes ()
   "Collect (POSITION KEY AFTER-COLON) records and indentation-sensitive gaps.
@@ -1160,7 +1204,10 @@ source order, then unreferenced/shadowed-body references."
              (all-tables nil)
              (shadowed-bodies nil)
              (def-pos (make-hash-table :test #'equal))
-             live-refs unused-refs shadowed-refs defs target-list
+             live-refs defs target-list
+             (take-fn (lambda ()
+                        (prog1 (nreverse target-list)
+                          (setq target-list nil))))
              (ref-cb
               (lambda (text smap beg _end cell)
                 (when-let* ((event (car cell))
@@ -1199,58 +1246,24 @@ source order, then unreferenced/shadowed-body references."
              (parser (djot--edit-parser (point-min) (point-max) obs))
              (ctx (djot-parser--ctx parser)))
         (while (djot-parser-next parser))
-        (setq live-refs (nreverse target-list)
-              target-list nil)
-        ;; Collect unreferenced footnote bodies in source definition order.
-        (let* ((fn-state (djot--pstate-footnotes (djot-parser--state parser)))
-               (seen (and fn-state (djot--fn-numbers fn-state)))
-               (notes (djot--ctx-footnotes ctx))
-               unused-list)
-          (maphash (lambda (key body)
-                     (unless (and seen (gethash key seen))
-                       (when (> (length body) 0)
-                         (push (cons (or (gethash key def-pos) 0) body)
-                               unused-list))))
-                   notes)
-          (dolist (pair (sort unused-list :key #'car :lessp #'<))
-            (djot--emit-ir-range (cdr pair) 0 (length (cdr pair)) ctx nil nil))
-          (setq unused-refs (nreverse target-list)
-                target-list nil)
-          ;; Collect shadowed nested table entries not winning in NOTES, and
-          ;; emit all shadowed definition IR bodies for reference rewriting.
-          (dolist (table all-tables)
-            (unless (eq table notes)
-              (maphash (lambda (key body)
-                         (when (and (vectorp body)
-                                    (> (length body) 0)
-                                    (not (eq body (gethash key notes))))
-                           (push body shadowed-bodies)))
-                       table)))
-          (when shadowed-bodies
-            (let ((saved (djot--ctx-observer ctx))
-                  (sh-obs (djot--make-observer nil nil nil ref-cb)))
-              (unwind-protect
-                  (progn
-                    (setf (djot--ctx-observer ctx) sh-obs)
-                    (dolist (body (nreverse shadowed-bodies))
-                      (when (> (length body) 0)
-                        (djot--emit-ir-range body 0 (length body)
-                                             ctx nil nil))))
-                (setf (djot--ctx-observer ctx) saved))
-              (setq shadowed-refs (nreverse target-list)))))
-        ;; Populate same-line gaps for shadowed definitions skipped by Pass 2.
-        (dolist (d defs)
-          (djot--record-shadowed-gap (nth 2 d) gaps))
-        (let ((seen-pos (make-hash-table :test #'eql))
-              (ordered nil))
-          (dolist (item (nconc live-refs
-                               (sort defs :key #'car :lessp #'<)
-                               unused-refs
-                               shadowed-refs))
-            (unless (gethash (car item) seen-pos)
-              (puthash (car item) t seen-pos)
-              (push item ordered)))
-          (cons (nreverse ordered) gaps))))))
+        (setq live-refs (funcall take-fn))
+        (pcase-let ((`(,unused-refs . ,shadowed-refs)
+                     (djot--collect-inactive-footnote-refs
+                      parser ctx all-tables def-pos shadowed-bodies
+                      ref-cb take-fn)))
+          ;; Populate same-line gaps for shadowed definitions skipped by Pass 2.
+          (dolist (d defs)
+            (djot--record-shadowed-gap (nth 2 d) gaps))
+          (let ((seen-pos (make-hash-table :test #'eql))
+                (ordered nil))
+            (dolist (item (nconc live-refs
+                                 (sort defs :key #'car :lessp #'<)
+                                 unused-refs
+                                 shadowed-refs))
+              (unless (gethash (car item) seen-pos)
+                (puthash (car item) t seen-pos)
+                (push item ordered)))
+            (cons (nreverse ordered) gaps)))))))
 
 (defun djot--footnote-gap-edit (start end delta)
   "Offset label growth DELTA in the gap START..END after the colon."
@@ -1395,37 +1408,32 @@ opener, or nil when non-prefix prose precedes POS."
   "Return blank separator line for container PREFIX at quote depth QDEPTH."
   (if (> qdepth 0) (string-trim-right prefix) ""))
 
-(defun djot--comment-quote-prefix-info (line qdepth &optional start)
-  "Match up to QDEPTH leading `>' quote markers in LINE from START.
-Return `(END-INDEX . MATCHED-COUNT)'."
-  (let ((len (length line))
-        (i (or start 0))
-        (n 0)
-        (done nil))
-    (while (and (not done) (< n qdepth) (< i len))
-      (let ((beg i))
-        (while (and (< i len) (djot--hspace-p (aref line i)))
-          (setq i (1+ i)))
-        (if (and (< i len) (eq (aref line i) ?>)
-                 (or (= (1+ i) len)
-                     (djot--hspace-p (aref line (1+ i)))))
-            (progn
-              (setq i (1+ i) n (1+ n))
-              (cond
-               ((>= i len))
-               ((eq (aref line i) ?\s)
-                (setq i (1+ i)))
-               ((eq (aref line i) ?\t)
-                (let ((q (1+ i)))
-                  (while (and (< q len) (djot--hspace-p (aref line q)))
-                    (setq q (1+ q)))
-                  (setq i (if (= q len) len (1+ i)))))))
-          (setq i beg done t))))
-    (cons i n)))
+(defun djot--template-lead-context (pos nl)
+  "Return `(PREFIX QDEPTH BLANK LEAD)' at POS using newline string NL."
+  (pcase-let* ((`(,prefix ,need-space ,qdepth ,at-start)
+                (djot--template-container-info pos))
+               (blank (djot--template-blank-line prefix qdepth))
+               (lead (cond
+                      ((null at-start) (concat nl blank nl prefix))
+                      ((and (eq at-start t)
+                            (djot--prev-line-nonblank-p pos qdepth))
+                       (concat blank nl prefix))
+                      (need-space " ")
+                      (t ""))))
+    (list prefix qdepth blank lead)))
 
-(defun djot--comment-quote-prefix-end (line qdepth)
-  "Return index in LINE past up to QDEPTH leading Djot `>' quote markers."
-  (car (djot--comment-quote-prefix-info line qdepth)))
+(defun djot--strip-template-line-prefix (ln plen qdepth)
+  "Strip leading container prefix up to QDEPTH or PLEN spaces from LN."
+  (cond
+   ((> qdepth 0)
+    (substring ln (djot--skip-string-quote-prefix ln qdepth)))
+   ((> plen 0)
+    (let ((i 0)
+          (lim (min plen (length ln))))
+      (while (and (< i lim) (djot--hspace-p (aref ln i)))
+        (setq i (1+ i)))
+      (substring ln i)))
+   (t ln)))
 
 (defun djot--line-blank-in-container-p (pos qdepth)
   "Return non-nil if physical line at POS is blank within QDEPTH."
@@ -1433,7 +1441,7 @@ Return `(END-INDEX . MATCHED-COUNT)'."
     (goto-char pos)
     (let* ((ln (buffer-substring-no-properties
                 (line-beginning-position) (djot--logical-eol)))
-           (q (djot--comment-quote-prefix-end ln qdepth)))
+           (q (djot--skip-string-quote-prefix ln qdepth)))
       (string-match-p "\\`[ \t]*\\'" (substring ln q)))))
 
 (defun djot--prev-line-nonblank-p (pos qdepth)
@@ -1474,21 +1482,15 @@ Return `(END-INDEX . MATCHED-COUNT)'."
         (cons first
               (mapcar
                (lambda (ln)
-                 (cond
-                  ((> qdepth 0)
-                   (let ((q (djot--comment-quote-prefix-end ln qdepth)))
-                     (if (string-match-p "\\`[ \t]*\\'" (substring ln q))
-                         (djot--template-blank-line prefix qdepth)
-                       (concat prefix (substring ln q)))))
-                  ((and (> plen 0) (not (string-empty-p ln)))
-                   (let ((i 0)
-                         (lim (min plen (length ln))))
-                     (while (and (< i lim) (djot--hspace-p (aref ln i)))
-                       (setq i (1+ i)))
-                     (if (string-match-p "\\`[ \t]*\\'" ln)
-                         ""
-                       (concat prefix (substring ln i)))))
-                  (t ln)))
+                 (let ((inner (djot--strip-template-line-prefix
+                               ln plen qdepth)))
+                   (cond
+                    ((and (string-match-p "\\`[ \t]*\\'" inner)
+                          (or (> qdepth 0) (> plen 0)))
+                     (djot--template-blank-line prefix qdepth))
+                    ((or (> qdepth 0) (> plen 0))
+                     (concat prefix inner))
+                    (t ln))))
                rest))
         nl))
      trail)))
@@ -1502,45 +1504,33 @@ MAKE-OPENER receives the fence string and returns the opening header line."
         (when (>= beg end)
           (user-error "Cannot wrap empty selection in fenced block"))
         (djot--check-narrowed-block-bounds beg end)
-        (let* ((raw-body (buffer-substring-no-properties beg end))
-               (nl (if (string-search "\r\n" raw-body)
-                       "\r\n"
-                     (djot--template-newline beg)))
-               (info (djot--template-container-info beg))
-               (prefix (car info))
-               (need-space (cadr info))
-               (qdepth (nth 2 info))
-               (at-start (nth 3 info))
-               (body (djot--prefix-wrapped-lines raw-body nl prefix qdepth))
-               (fence (make-string
-                       (max 3 (1+ (djot--max-char-run body fence-char)))
-                       fence-char))
-               (blank (djot--template-blank-line prefix qdepth))
-               (need-lead-blank
-                (or (null at-start)
-                    (and (eq at-start t)
-                         (djot--prev-line-nonblank-p beg qdepth))))
-               (open-prefix
-                (cond
-                 ((null at-start) (concat nl blank nl prefix))
-                 (need-lead-blank (concat blank nl prefix))
-                 (need-space " ")
-                 (t "")))
-               (open-str (concat open-prefix
-                                 (funcall make-opener fence)
-                                 nl prefix))
-               (end-bol (save-excursion (goto-char end) (bolp)))
-               (end-eob (save-excursion (goto-char end) (eobp)))
-               (end-mid (save-excursion
-                          (goto-char end)
-                          (and (not (bolp)) (< end (djot--logical-eol)))))
-               (need-mid (not end-bol))
-               (close-str (concat (if need-mid nl "")
-                                  prefix fence
-                                  (cond
-                                   ((and end-bol (not end-eob)) nl)
-                                   (end-mid (concat nl prefix))
-                                   (t "")))))
+        (pcase-let* ((raw-body (buffer-substring-no-properties beg end))
+                     (nl (if (string-search "\r\n" raw-body)
+                             "\r\n"
+                           (djot--template-newline beg)))
+                     (`(,prefix ,qdepth ,_blank ,open-prefix)
+                      (djot--template-lead-context beg nl))
+                     (body (djot--prefix-wrapped-lines
+                            raw-body nl prefix qdepth))
+                     (fence (make-string
+                             (max 3 (1+ (djot--max-char-run body fence-char)))
+                             fence-char))
+                     (open-str (concat open-prefix
+                                       (funcall make-opener fence)
+                                       nl prefix))
+                     (end-bol (save-excursion (goto-char end) (bolp)))
+                     (end-eob (save-excursion (goto-char end) (eobp)))
+                     (end-mid (save-excursion
+                                (goto-char end)
+                                (and (not (bolp))
+                                     (< end (djot--logical-eol)))))
+                     (need-mid (not end-bol))
+                     (close-str (concat (if need-mid nl "")
+                                        prefix fence
+                                        (cond
+                                         ((and end-bol (not end-eob)) nl)
+                                         (end-mid (concat nl prefix))
+                                         (t "")))))
           (atomic-change-group
             (goto-char end)
             (insert close-str)
@@ -1552,30 +1542,19 @@ MAKE-OPENER receives the fence string and returns the opening header line."
     (let ((pt (djot--snap-crlf-pos (point) nil)))
       (goto-char pt)
       (djot--check-narrowed-block-bounds pt pt)
-      (let* ((eol (djot--logical-eol))
-             (nl (djot--template-newline pt))
-             (info (djot--template-container-info pt))
-             (prefix (car info))
-             (need-space (cadr info))
-             (qdepth (nth 2 info))
-             (at-start (nth 3 info))
-             (blank (djot--template-blank-line prefix qdepth))
-             (lead (cond
-                    ((null at-start) (concat nl blank nl prefix))
-                    ((and (eq at-start t)
-                          (djot--prev-line-nonblank-p pt qdepth))
-                     (concat blank nl prefix))
-                    (need-space " ")
-                    (t "")))
-             (fence (make-string 3 fence-char))
-             (need-trail (< pt eol))
-             body-pos)
-        (atomic-change-group
-          (insert lead (funcall make-opener fence) nl prefix)
-          (setq body-pos (point))
-          (insert nl prefix fence)
-          (when need-trail (insert nl prefix)))
-        (goto-char body-pos)))))
+      (pcase-let* ((eol (djot--logical-eol))
+                   (nl (djot--template-newline pt))
+                   (`(,prefix ,_qdepth ,_blank ,lead)
+                    (djot--template-lead-context pt nl))
+                   (fence (make-string 3 fence-char))
+                   (need-trail (< pt eol)))
+        (let (body-pos)
+          (atomic-change-group
+            (insert lead (funcall make-opener fence) nl prefix)
+            (setq body-pos (point))
+            (insert nl prefix fence)
+            (when need-trail (insert nl prefix)))
+          (goto-char body-pos))))))
 
 (defun djot-insert-code-block (&optional lang)
   "Insert a Djot fenced code block for optional LANG, or wrap the region."
@@ -1614,18 +1593,7 @@ MAKE-OPENER receives the fence string and returns the opening header line."
          (rest (cdr lines))
          (fmt-rest
           (lambda (ln)
-            (let ((inner
-                   (cond
-                    ((> qdepth 0)
-                     (substring ln (djot--comment-quote-prefix-end
-                                    ln qdepth)))
-                    ((> plen 0)
-                     (let ((i 0)
-                           (lim (min plen (length ln))))
-                       (while (and (< i lim) (djot--hspace-p (aref ln i)))
-                         (setq i (1+ i)))
-                       (substring ln i)))
-                    (t ln))))
+            (let ((inner (djot--strip-template-line-prefix ln plen qdepth)))
               (if (string-match-p "\\`[ \t]*\\'" inner)
                   (concat prefix ">")
                 (concat prefix "> " inner)))))
@@ -1643,53 +1611,41 @@ MAKE-OPENER receives the fence string and returns the opening header line."
           (when (>= beg end)
             (user-error "Cannot quote empty selection"))
           (djot--check-narrowed-block-bounds beg end)
-          (let* ((text (buffer-substring-no-properties beg end))
-                 (trail-nl (cond
-                            ((string-suffix-p "\r\n" text) "\r\n")
-                            ((string-suffix-p "\n" text) "\n")))
-                 (core (if trail-nl
-                           (substring text 0 (- (length trail-nl)))
-                         text))
-                 (nl (if (string-search "\r\n" text)
-                         "\r\n"
-                       (or trail-nl (djot--template-newline beg))))
-                 (info (djot--template-container-info beg))
-                 (prefix (car info))
-                 (need-space (cadr info))
-                 (qdepth (nth 2 info))
-                 (at-start (nth 3 info))
-                 (blank (djot--template-blank-line prefix qdepth))
-                 (need-lead-blank
-                  (or (null at-start)
-                      (and (eq at-start t)
-                           (djot--prev-line-nonblank-p beg qdepth))))
-                 (lead (cond
-                        ((null at-start) (concat nl blank nl prefix))
-                        (need-lead-blank (concat blank nl prefix))
-                        (need-space " ")
-                        (t "")))
-                 (end-bol (save-excursion (goto-char end) (bolp)))
-                 (end-eob (save-excursion (goto-char end) (eobp)))
-                 (end-mid (save-excursion
-                            (goto-char end)
-                            (and (not (bolp)) (< end (djot--logical-eol)))))
-                 (next-nonblank (and (not end-mid) (not end-eob)
-                                     (if end-bol
-                                         (not (djot--line-blank-in-container-p
-                                               end qdepth))
-                                       (djot--next-line-nonblank-p
-                                        end qdepth))))
-                 (tail (cond
-                        (end-mid (concat nl blank nl prefix))
-                        ((and trail-nl next-nonblank)
-                         (concat trail-nl blank nl))
-                        (trail-nl trail-nl)
-                        (next-nonblank (concat nl blank))
-                        (t "")))
-                 (quoted (concat lead
-                                 (djot--quote-region-lines
-                                  core nl prefix qdepth)
-                                 tail)))
+          (pcase-let* ((text (buffer-substring-no-properties beg end))
+                       (trail-nl (cond
+                                  ((string-suffix-p "\r\n" text) "\r\n")
+                                  ((string-suffix-p "\n" text) "\n")))
+                       (core (if trail-nl
+                                 (substring text 0 (- (length trail-nl)))
+                               text))
+                       (nl (if (string-search "\r\n" text)
+                               "\r\n"
+                             (or trail-nl (djot--template-newline beg))))
+                       (`(,prefix ,qdepth ,blank ,lead)
+                        (djot--template-lead-context beg nl))
+                       (end-bol (save-excursion (goto-char end) (bolp)))
+                       (end-eob (save-excursion (goto-char end) (eobp)))
+                       (end-mid (save-excursion
+                                  (goto-char end)
+                                  (and (not (bolp))
+                                       (< end (djot--logical-eol)))))
+                       (next-nonblank
+                        (and (not end-mid) (not end-eob)
+                             (if end-bol
+                                 (not (djot--line-blank-in-container-p
+                                       end qdepth))
+                               (djot--next-line-nonblank-p end qdepth))))
+                       (tail (cond
+                              (end-mid (concat nl blank nl prefix))
+                              ((and trail-nl next-nonblank)
+                               (concat trail-nl blank nl))
+                              (trail-nl trail-nl)
+                              (next-nonblank (concat nl blank))
+                              (t "")))
+                       (quoted (concat lead
+                                       (djot--quote-region-lines
+                                        core nl prefix qdepth)
+                                       tail)))
             (atomic-change-group
               (goto-char beg)
               (delete-region beg end)
@@ -1699,29 +1655,19 @@ MAKE-OPENER receives the fence string and returns the opening header line."
       (let ((pt (djot--snap-crlf-pos (point) nil)))
         (goto-char pt)
         (djot--check-narrowed-block-bounds pt pt)
-        (let* ((eol (djot--logical-eol))
-               (nl (djot--template-newline pt))
-               (info (djot--template-container-info pt))
-               (prefix (car info))
-               (need-space (cadr info))
-               (qdepth (nth 2 info))
-               (at-start (nth 3 info))
-               (blank (djot--template-blank-line prefix qdepth))
-               (lead (cond
-                      ((null at-start) (concat nl blank nl prefix "> "))
-                      ((and (eq at-start t)
-                            (djot--prev-line-nonblank-p pt qdepth))
-                       (concat blank nl prefix "> "))
-                      (need-space " > ")
-                      (t "> ")))
-               (need-trail (< pt eol))
-               qpos)
-          (atomic-change-group
-            (insert lead)
-            (setq qpos (point))
-            (when need-trail
-              (insert nl blank nl prefix)))
-          (goto-char qpos))))))
+        (pcase-let* ((eol (djot--logical-eol))
+                     (nl (djot--template-newline pt))
+                     (`(,prefix ,_qdepth ,blank ,lead-base)
+                      (djot--template-lead-context pt nl))
+                     (lead (concat lead-base "> "))
+                     (need-trail (< pt eol)))
+          (let (qpos)
+            (atomic-change-group
+              (insert lead)
+              (setq qpos (point))
+              (when need-trail
+                (insert nl blank nl prefix)))
+            (goto-char qpos)))))))
 
 (defun djot--comment-advance-steps (line rules &optional cont)
   "Advance LINE past container RULES, adding markers when CONT is non-nil.
@@ -1731,7 +1677,7 @@ Return `(FINAL-LINE . CONTENT-INDEX)'."
     (dolist (step rules)
       (if (eq step 'blockquote)
           (pcase-let* ((`(,end . ,matched)
-                        (djot--comment-quote-prefix-info ln 1 pos)))
+                        (djot--skip-string-quote-prefix ln 1 pos t)))
             (if (> matched 0)
                 (setq pos end)
               (if cont
@@ -1797,12 +1743,115 @@ Optional QDEPTH gives the enclosing blockquote depth to skip per line."
       (dolist (ln (cdr lines))
         (unless hit
           (let* ((len (length ln))
-                 (q (djot--comment-quote-prefix-end ln qd))
+                 (q (djot--skip-string-quote-prefix ln qd))
                  (pos (djot--scan-hspace ln q len))
                  (colons (djot--div-closer-colons ln pos len)))
             (when (and colons (>= colons min-div))
               (setq hit t)))))
       hit)))
+
+(defun djot--comment-wrap-context (beg end trail-nl)
+  "Inspect widened container context for multiline comment BEG..END.
+TRAIL-NL is non-nil when the wrapped region ends with a newline."
+  (save-restriction
+    (widen)
+    (save-excursion
+      (goto-char beg)
+      (let* ((cinfo (djot--template-container-info beg))
+             (b-ok (and (not (cadr cinfo)) (nth 3 cinfo)))
+             (path (djot-source-path-at-point))
+             (steps (djot--container-attr-steps path nil beg))
+             (qd (cl-count 'blockquote steps))
+             (in-head nil)
+             (min-div nil))
+        (dolist (entry path)
+          (let ((etype (plist-get entry :type)))
+            (cond
+             ((eq etype 'heading) (setq in-head t))
+             ((>= (plist-get entry :beg) beg))
+             ((memq etype '(blockquote footnote-definition))
+              (setq min-div nil))
+             ((eq etype 'div)
+              (save-excursion
+                (goto-char (djot--block-body-beg entry))
+                (when-let* ((m (djot--div-fence-match
+                                (buffer-substring-no-properties
+                                 (point) (djot--logical-eol)))))
+                  (setq min-div
+                        (if min-div (min min-div (car m)) (car m)))))))))
+        (goto-char end)
+        (let ((e-ok
+               (or trail-nl
+                   (let ((eol (djot--logical-eol)))
+                     (or (>= end eol)
+                         (string-match-p
+                          "\\`[ \t]*\\'"
+                          (buffer-substring-no-properties end eol)))))))
+          (list b-ok e-ok qd steps in-head min-div
+                (djot--quote-depth-before beg)))))))
+
+(defun djot--comment-wrap-multiline (beg end text)
+  "Wrap multiline TEXT in BEG..END with valid Djot `{% ... %}' comments."
+  (let* ((trail-nl (cond
+                    ((string-suffix-p "\r\n" text) "\r\n")
+                    ((string-suffix-p "\n" text) "\n")))
+         (core (if trail-nl
+                   (substring text 0 (- (length trail-nl)))
+                 text))
+         (nl (if (string-search "\r\n" core)
+                 "\r\n"
+               (or trail-nl (djot--template-newline beg))))
+         (wctx (djot--comment-wrap-context beg end trail-nl))
+         (bol-ok (nth 0 wctx))
+         (eol-ok (nth 1 wctx))
+         (qdepth (nth 2 wctx))
+         (steps (nth 3 wctx))
+         (in-heading (nth 4 wctx))
+         (min-div (nth 5 wctx))
+         (split-qdepth (nth 6 wctx))
+         (lines (split-string core "\r?\n"))
+         (first-chunk t)
+         (wrapped-any nil)
+         (out nil)
+         (chunk nil)
+         (emit
+          (lambda (rev)
+            (when (djot--comment-chunk-hits-div-closer-p
+                   rev min-div split-qdepth)
+              (user-error "Comment cannot span a closing div fence"))
+            (if (and in-heading first-chunk)
+                (dolist (line rev)
+                  (push (djot--comment-wrap-chunk
+                         (list line) nil nl qdepth steps nil)
+                        out))
+              (push (djot--comment-wrap-chunk
+                     rev
+                     (or (not first-chunk) (and bol-ok eol-ok))
+                     nl qdepth steps (not first-chunk))
+                    out)))))
+    (dolist (ln lines)
+      (let ((q (djot--skip-string-quote-prefix ln split-qdepth)))
+        (if (string-match-p "\\`[ \t]*\\'" (substring ln q))
+            (progn
+              (when chunk
+                (funcall emit (nreverse chunk))
+                (setq chunk nil first-chunk nil wrapped-any t))
+              (push ln out))
+          (push ln chunk))))
+    (when chunk
+      (funcall emit (nreverse chunk))
+      (setq wrapped-any t))
+    (unless wrapped-any
+      (user-error "Comment cannot wrap blank lines"))
+    (let ((wrapped (concat (mapconcat #'identity (nreverse out) nl)
+                           (or trail-nl ""))))
+      (atomic-change-group
+        (goto-char beg)
+        (delete-region beg end)
+        (insert wrapped))
+      (deactivate-mark)
+      (goto-char beg)
+      (search-forward "{% " (+ beg (length wrapped)) t))))
 
 (defun djot--insert-comment-template ()
   "Insert a Djot comment block or wrap the active region in `{% ... %}'."
@@ -1823,108 +1872,7 @@ Optional QDEPTH gives the enclosing blockquote depth to skip per line."
                   (insert "{% "))
                 (deactivate-mark)
                 (goto-char (+ beg 3)))
-            (let* ((trail-nl (cond
-                              ((string-suffix-p "\r\n" text) "\r\n")
-                              ((string-suffix-p "\n" text) "\n")))
-                   (core (if trail-nl
-                             (substring text 0 (- (length trail-nl)))
-                           text))
-                   (nl (if (string-search "\r\n" core)
-                           "\r\n"
-                         (or trail-nl (djot--template-newline beg))))
-                   (wctx
-                    (save-restriction
-                      (widen)
-                      (save-excursion
-                        (goto-char beg)
-                        (let* ((cinfo (djot--template-container-info beg))
-                               (b-ok (and (not (cadr cinfo)) (nth 3 cinfo)))
-                               (path (djot-source-path-at-point))
-                               (steps (djot--container-attr-steps path nil beg))
-                               (qd (cl-count 'blockquote steps))
-                               (in-head nil)
-                               (min-div nil))
-                          (dolist (entry path)
-                            (let ((etype (plist-get entry :type)))
-                              (cond
-                               ((eq etype 'heading) (setq in-head t))
-                               ((>= (plist-get entry :beg) beg))
-                               ((memq etype '(blockquote footnote-definition))
-                                (setq min-div nil))
-                               ((eq etype 'div)
-                                (save-excursion
-                                  (goto-char (djot--block-body-beg entry))
-                                  (when-let*
-                                      ((m (djot--div-fence-match
-                                           (buffer-substring-no-properties
-                                            (point)
-                                            (djot--logical-eol)))))
-                                    (setq min-div
-                                          (if min-div
-                                              (min min-div (car m))
-                                            (car m)))))))))
-                          (goto-char end)
-                          (let ((e-ok
-                                 (or trail-nl
-                                     (let ((eol (djot--logical-eol)))
-                                       (or (>= end eol)
-                                           (string-match-p
-                                            "\\`[ \t]*\\'"
-                                            (buffer-substring-no-properties
-                                             end eol)))))))
-                            (list b-ok e-ok qd steps in-head min-div
-                                  (djot--quote-depth-before beg)))))))
-                   (bol-ok (nth 0 wctx))
-                   (eol-ok (nth 1 wctx))
-                   (qdepth (nth 2 wctx))
-                   (steps (nth 3 wctx))
-                   (in-heading (nth 4 wctx))
-                   (min-div (nth 5 wctx))
-                   (split-qdepth (nth 6 wctx))
-                   (lines (split-string core "\r?\n"))
-                   (first-chunk t)
-                   (wrapped-any nil)
-                   (out nil)
-                   (chunk nil)
-                   (emit
-                    (lambda (rev)
-                      (when (djot--comment-chunk-hits-div-closer-p
-                             rev min-div split-qdepth)
-                        (user-error
-                         "Comment cannot span a closing div fence"))
-                      (if (and in-heading first-chunk)
-                          (dolist (line rev)
-                            (push (djot--comment-wrap-chunk
-                                   (list line) nil nl qdepth steps nil)
-                                  out))
-                        (push (djot--comment-wrap-chunk
-                               rev
-                               (or (not first-chunk) (and bol-ok eol-ok))
-                               nl qdepth steps (not first-chunk))
-                              out)))))
-              (dolist (ln lines)
-                (let ((q (djot--comment-quote-prefix-end ln split-qdepth)))
-                  (if (string-match-p "\\`[ \t]*\\'" (substring ln q))
-                      (progn
-                        (when chunk
-                          (funcall emit (nreverse chunk))
-                          (setq chunk nil first-chunk nil wrapped-any t))
-                        (push ln out))
-                    (push ln chunk))))
-              (when chunk
-                (funcall emit (nreverse chunk))
-                (setq wrapped-any t))
-              (unless wrapped-any
-                (user-error "Comment cannot wrap blank lines"))
-              (let ((wrapped (concat (mapconcat #'identity (nreverse out) nl)
-                                     (or trail-nl ""))))
-                (atomic-change-group
-                  (goto-char beg)
-                  (delete-region beg end)
-                  (insert wrapped))
-                (deactivate-mark)
-                (goto-char beg)
-                (search-forward "{% " (+ beg (length wrapped)) t))))))
+            (djot--comment-wrap-multiline beg end text))))
     (let (pos)
       (atomic-change-group
         (insert "{% ")
@@ -1939,35 +1887,24 @@ Optional QDEPTH gives the enclosing blockquote depth to skip per line."
   (let ((pt (djot--snap-crlf-pos (point) nil)))
     (goto-char pt)
     (djot--check-narrowed-block-bounds pt pt)
-    (let* ((eol (djot--logical-eol))
-           (nl (djot--template-newline pt))
-           (info (djot--template-container-info pt))
-           (prefix (car info))
-           (need-space (cadr info))
-           (qdepth (nth 2 info))
-           (at-start (nth 3 info))
-           (blank (djot--template-blank-line prefix qdepth))
-           (lead (cond
-                  ((null at-start) (concat nl blank nl prefix))
-                  ((and (eq at-start t)
-                        (djot--prev-line-nonblank-p pt qdepth))
-                   (concat blank nl prefix))
-                  (need-space " ")
-                  (t "")))
-           (need-trail (< pt eol))
-           (next-nonblank (and (not need-trail)
-                               (djot--next-line-nonblank-p pt qdepth)))
-           pos)
-      (atomic-change-group
-        (insert lead "| ")
-        (setq pos (point))
-        (insert "Column 1 | Column 2 |" nl
-                prefix "|----------|----------|" nl
-                prefix "|          |          |")
-        (cond
-         (need-trail (insert nl blank nl prefix))
-         (next-nonblank (insert nl blank))))
-      (goto-char pos))))
+    (pcase-let* ((eol (djot--logical-eol))
+                 (nl (djot--template-newline pt))
+                 (`(,prefix ,qdepth ,blank ,lead)
+                  (djot--template-lead-context pt nl))
+                 (need-trail (< pt eol))
+                 (next-nonblank (and (not need-trail)
+                                     (djot--next-line-nonblank-p pt qdepth))))
+      (let (pos)
+        (atomic-change-group
+          (insert lead "| ")
+          (setq pos (point))
+          (insert "Column 1 | Column 2 |" nl
+                  prefix "|----------|----------|" nl
+                  prefix "|          |          |")
+          (cond
+           (need-trail (insert nl blank nl prefix))
+           (next-nonblank (insert nl blank))))
+        (goto-char pos)))))
 
 (defun djot-insert-structure-template (&optional type extra)
   "Insert a Djot block structure template or wrap the active region.
@@ -2014,6 +1951,38 @@ EXTRA supplies an optional language or div class without prompting."
         (_ (user-error
             "Unknown Djot structure template: %s"
             (or spec (if (characterp type) (char-to-string type) type))))))))
+
+;;;; Comment region helpers
+
+(defun djot--uncomment-region (beg end &optional _arg)
+  "Uncomment Djot `{% ... %}' comments inside BEG..END."
+  (save-excursion
+    (save-match-data
+      (save-restriction
+        (narrow-to-region beg end)
+        (goto-char (point-min))
+        (while (re-search-forward "{[ \t]*%\\([^%}]*\\)%?[ \t]*}" nil t)
+          (let* ((inner (match-string 1))
+                 (start-nl (string-match-p "\\`[\r\n]" inner))
+                 (end-nl (string-match-p "[\r\n]\\'" inner)))
+            (when (and (not start-nl) (string-prefix-p " " inner))
+              (setq inner (substring inner 1)))
+            (when (and (not end-nl) (string-suffix-p " " inner))
+              (setq inner (substring inner 0 -1)))
+            (replace-match inner t t)))))))
+
+(defun djot--comment-region (beg end &optional arg)
+  "Comment or uncomment Djot text in BEG..END according to ARG."
+  (if (and arg (< (prefix-numeric-value arg) 0))
+      (djot--uncomment-region beg end (and (numberp arg) (- arg)))
+    (let ((from (min beg end))
+          (to (max beg end)))
+      (save-excursion
+        (save-match-data
+          (goto-char from)
+          (when (re-search-forward "[%}]" to t)
+            (user-error "Djot comments cannot contain `%%' or `}'"))
+          (comment-region-default from to arg))))))
 
 (provide 'djot-mode-edit)
 ;;; djot-mode-edit.el ends here

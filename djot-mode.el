@@ -280,8 +280,6 @@ Set to nil for no limit."
 (defun djot--font-lock-face (type)
   "Return the face for the contents of a source element of TYPE."
   (pcase type
-    ('heading 'djot-heading)
-    ('blockquote 'djot-blockquote)
     ('term 'djot-term)
     ('caption 'djot-caption)
     ('strong 'bold)
@@ -289,7 +287,7 @@ Set to nil for no limit."
     ('mark 'highlight)
     ('insert 'success)
     ('delete 'djot-deletion)
-    ((or 'code 'raw-inline 'code-block 'raw-block) 'djot-code)
+    ((or 'code 'raw-inline 'raw-block) 'djot-code)
     ((or 'link 'image 'footnote-ref) 'djot-link)
     ('link-definition 'djot-link-target)
     ((or 'inline-math 'display-math 'symbol 'superscript 'subscript)
@@ -490,11 +488,24 @@ contiguous `|' lines, whereas a caption follows a non-pipe or blank line."
 
 (defvar treesit-auto-install-grammar)
 
+(defvar djot--fontify-buffers (make-hash-table :test #'eq)
+  "Reusable hidden buffers keyed by major mode for code block fontification.
+A value of `failed' caches a mode that errored during initialization.")
+
+(defvar-local djot--code-fontify-cache nil
+  "Hash table mapping `(MODE . TEXT)' to relative fontified runs.")
+
 (defvar djot--fontifying-code-block nil
   "Non-nil while fontifying an embedded code block to prevent recursion.")
 
 (defconst djot--code-fontify-cache-limit 128
   "Maximum cached code-block fontification entries per buffer.")
+
+(defun djot--fontify-mode-failed-p (mode)
+  "Return non-nil when MODE or its alias target failed to initialize."
+  (let ((target (or (djot--resolve-mode-symbol mode) mode)))
+    (or (eq (gethash mode djot--fontify-buffers) 'failed)
+        (eq (gethash target djot--fontify-buffers) 'failed))))
 
 (defun djot--fontify-buffer-for-mode (mode)
   "Return a reusable hidden fontification buffer initialized in MODE, or nil."
@@ -519,12 +530,9 @@ contiguous `|' lines, whereas a caption follows a non-pipe or blank line."
                           (font-lock-verbose nil)
                           (treesit-auto-install-grammar nil))
                       (delay-mode-hooks (funcall mode))
-                      (when (or (eq major-mode 'fundamental-mode)
-                                (derived-mode-p 'djot-mode))
-                        (error "Not a usable code-block major mode: %s" mode))
                       (setq buffer-read-only nil)
-                      (unless (djot--ts-mode-ready-p mode)
-                        (error "Tree-sitter grammar unavailable for %s" mode))
+                      (unless (djot--code-block-mode-ready-p mode)
+                        (error "Mode unavailable for %s" mode))
                       (font-lock-set-defaults)))
                   (puthash mode buf djot--fontify-buffers)
                   (setq kept t)
@@ -635,6 +643,20 @@ Each span is `(BEG END . FACE)' using 1-based positions in TEXT."
                    start limit)))
               (setq j (1+ j)))))))))
 
+(defun djot--paint-code-block-runs
+    (spans line-map body-start body-stop start limit)
+  "Apply base `djot-code-block' face and SPANS across BODY-START..BODY-STOP.
+Use LINE-MAP when non-nil and clip painting to START..LIMIT."
+  (if (not line-map)
+      (djot--font-lock-paint
+       body-start body-stop 'djot-code-block start limit)
+    (dotimes (i (length line-map))
+      (let* ((seg (aref line-map i))
+             (b (nth 2 seg))
+             (e (+ b (- (cadr seg) (car seg)))))
+        (djot--font-lock-paint b e 'djot-code-block start limit))))
+  (djot--paint-code-runs spans line-map body-start start limit))
+
 (defun djot--font-lock-code-block (beg end from close start limit)
   "Paint code block BEG..END within START..LIMIT.
 FROM ends the opener.  CLOSE starts the closing fence after any
@@ -657,7 +679,10 @@ container prefix or indentation, or is nil for an unclosed block."
                            djot-fontify-code-block-max-size)))
           (let* ((fence (djot--code-fence-match
                          (buffer-substring-no-properties beg from)))
-                 (modes (and fence (djot--code-block-modes (nth 2 fence))))
+                 (modes (and fence
+                             (cl-remove-if #'djot--fontify-mode-failed-p
+                                           (djot--code-block-modes
+                                            (nth 2 fence)))))
                  (need-body (and (< body-start limit) (> body-stop start)))
                  (ext (and modes need-body
                            (djot--code-block-extract
@@ -674,17 +699,8 @@ container prefix or indentation, or is nil for an unclosed block."
                                  (runs (djot--code-block-cached-runs
                                         mode text)))
                       (unless (eq runs 'fallback)
-                        (if (not line-map)
-                            (djot--font-lock-paint
-                             body-start body-stop 'djot-code-block start limit)
-                          (dotimes (i (length line-map))
-                            (let* ((seg (aref line-map i))
-                                   (b (nth 2 seg))
-                                   (e (+ b (- (cadr seg) (car seg)))))
-                              (djot--font-lock-paint
-                               b e 'djot-code-block start limit))))
-                        (djot--paint-code-runs
-                         runs line-map body-start start limit)
+                        (djot--paint-code-block-runs
+                         runs line-map body-start body-stop start limit)
                         (setq handled t)))))))))))
     (unless handled
       (let ((body-beg (or from beg)))
@@ -695,6 +711,9 @@ container prefix or indentation, or is nil for an unclosed block."
     (djot--font-lock-paint close end 'djot-markup start limit)))
 
 ;;;; Inline markup hiding
+
+(defvar-local djot--mode-owner nil
+  "Buffer owning local `djot-mode' timers, sessions and markers.")
 
 (defconst djot--concealable-types
   '(strong emphasis code raw-inline mark insert delete
@@ -766,12 +785,6 @@ container prefix or indentation, or is nil for an unclosed block."
   "Return M's position when M belongs to the current buffer, else nil."
   (and (markerp m) (eq (marker-buffer m) (current-buffer))
        (marker-position m)))
-
-(defun djot--remove-invisibility-spec (elem)
-  "Remove ELEM from `buffer-invisibility-spec' without mutating shared conses."
-  (when (consp buffer-invisibility-spec)
-    (setq buffer-invisibility-spec
-          (remove elem buffer-invisibility-spec))))
 
 (defun djot--has-shared-text-state-p (buf)
   "Return non-nil when BUF has live shared Font Lock or reveal state."
@@ -1012,6 +1025,30 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
                       (font-lock-flush a b)
                     (font-lock-fontify-region a b)))))))))))
 
+(defun djot--markup-has-revealed-p (owner)
+  "Return non-nil if shared reveal OWNER currently tracks revealed spans."
+  (with-current-buffer owner
+    (or djot--revealed-spans
+        (djot--local-marker-pos djot--reveal-beg))))
+
+(defun djot--markup-install-revealed (owner target tick)
+  "Install revealed TARGET `(BEG END SPANS)' onto OWNER at TICK."
+  (let ((spans (nth 2 target)))
+    (save-restriction
+      (widen)
+      (with-silent-modifications
+        (let ((pmin (point-min))
+              (pmax (point-max)))
+          (dolist (span spans)
+            (let ((a (max pmin (car span)))
+                  (b (min pmax (cdr span))))
+              (when (< a b)
+                (djot--markup-clear-invisible a b)))))))
+    (with-current-buffer owner
+      (setq djot--revealed-spans spans
+            djot--revealed-tick tick))
+    (djot--markup-set-bounds-on owner (nth 0 target) (nth 1 target))))
+
 (defun djot--markup-reveal-update ()
   "Reveal concealed inline markup around point and re-hide left spans."
   (when (and djot-hide-markup djot--markup-concealed-p)
@@ -1024,12 +1061,8 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
             (let* ((owner (djot--shared-text-owner))
                    (same-tick (eq (buffer-chars-modified-tick)
                                   (buffer-local-value 'djot--revealed-tick
-                                                      owner)))
-                   (has-old
-                    (or (buffer-local-value 'djot--revealed-spans owner)
-                        (with-current-buffer owner
-                          (djot--local-marker-pos djot--reveal-beg)))))
-              (when has-old
+                                                      owner))))
+              (when (djot--markup-has-revealed-p owner)
                 (djot--markup-restore-revealed nil)
                 (when same-tick
                   (djot--markup-clear-revealed-state))))
@@ -1047,12 +1080,10 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
           (let* ((owner (djot--shared-text-owner))
                  (tick (buffer-chars-modified-tick))
                  (old-spans (buffer-local-value 'djot--revealed-spans owner))
-                 (old-tick (buffer-local-value 'djot--revealed-tick owner))
-                 (same-tick (eq tick old-tick))
-                 (has-old
-                  (or old-spans
-                      (with-current-buffer owner
-                        (djot--local-marker-pos djot--reveal-beg))))
+                 (same-tick (eq tick
+                                (buffer-local-value 'djot--revealed-tick
+                                                    owner)))
+                 (has-old (djot--markup-has-revealed-p owner))
                  (at-conceal (and (not (eobp))
                                   (get-text-property (point) 'djot-conceal))))
             (if (not at-conceal)
@@ -1061,8 +1092,6 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
                   (when same-tick
                     (djot--markup-clear-revealed-state)))
               (let* ((target (djot--markup-target-at-point))
-                     (outer-beg (nth 0 target))
-                     (outer-end (nth 1 target))
                      (new-spans (nth 2 target)))
                 (unless (and same-tick (equal new-spans old-spans))
                   (when has-old
@@ -1070,21 +1099,7 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
                   (if (not new-spans)
                       (when same-tick
                         (djot--markup-clear-revealed-state))
-                    (save-restriction
-                      (widen)
-                      (with-silent-modifications
-                        (let ((pmin (point-min))
-                              (pmax (point-max)))
-                          (dolist (span new-spans)
-                            (let ((a (max pmin (car span)))
-                                  (b (min pmax (cdr span))))
-                              (when (< a b)
-                                (djot--markup-clear-invisible a b)))))))
-                    (with-current-buffer owner
-                      (setq djot--revealed-spans new-spans
-                            djot--revealed-tick tick))
-                    (djot--markup-set-bounds-on
-                     owner outer-beg outer-end)))))))))))
+                    (djot--markup-install-revealed owner target tick)))))))))))
 
 (defun djot--markup-shared-active-p ()
   "Return another live buffer sharing this text that hides markup, or nil."
@@ -1134,10 +1149,7 @@ Markup hiding stays dormant while `font-lock-mode' is disabled."
                    (tick (buffer-chars-modified-tick))
                    (same-tick
                     (eq tick (buffer-local-value 'djot--revealed-tick owner)))
-                   (has-old
-                    (or (buffer-local-value 'djot--revealed-spans owner)
-                        (with-current-buffer owner
-                          (djot--local-marker-pos djot--reveal-beg))))
+                   (has-old (djot--markup-has-revealed-p owner))
                    (keep-target (and has-old same-tick
                                      (djot--markup-peer-target peer)))
                    (keep-spans (nth 2 keep-target)))
@@ -1146,21 +1158,7 @@ Markup hiding stays dormant while `font-lock-mode' is disabled."
                  (and same-tick keep-spans) peer)
                 (cond
                  ((and same-tick keep-spans)
-                  (save-restriction
-                    (widen)
-                    (with-silent-modifications
-                      (let ((pmin (point-min))
-                            (pmax (point-max)))
-                        (dolist (span keep-spans)
-                          (let ((a (max pmin (car span)))
-                                (b (min pmax (cdr span))))
-                            (when (< a b)
-                              (djot--markup-clear-invisible a b)))))))
-                  (with-current-buffer owner
-                    (setq djot--revealed-spans keep-spans
-                          djot--revealed-tick tick))
-                  (djot--markup-set-bounds-on
-                   owner (nth 0 keep-target) (nth 1 keep-target)))
+                  (djot--markup-install-revealed owner keep-target tick))
                  (same-tick
                   (djot--markup-clear-revealed-state)))))
           (save-restriction
@@ -1746,6 +1744,55 @@ Return nil when graphical display or image decoding is unavailable."
       (setq i (1+ i))))
   acc)
 
+(defun djot--image-collect-incremental (beg end)
+  "Collect image rows within widened blocks intersecting BEG..END."
+  ;; Index only top-level blocks that actually contain `![', leaving
+  ;; off-screen prose blocks lazy even during a full-buffer refresh.
+  (let (acc)
+    (save-excursion
+      (save-match-data
+        (save-restriction
+          (widen)
+          (let ((case-fold-search nil))
+            (djot--edit-refresh)
+            (let* ((blocks (djot--cache-blocks djot--edit-cache))
+                   (first (and (< beg end)
+                               (djot--edit-locate blocks (1+ beg)))))
+              (when first
+                (let* ((fb (aref blocks (car first)))
+                       (scan-pos (max (point-min)
+                                      (+ (cdr first) (djot--block-beg fb))))
+                       (last (djot--edit-locate blocks end))
+                       (scan-end
+                        (if last
+                            (let ((lb (aref blocks (car last))))
+                              (if (< (+ (cdr last) (djot--block-beg lb)) end)
+                                  (+ (cdr last) (djot--block-end lb))
+                                end))
+                          (point-max))))
+                  (when (< scan-pos scan-end)
+                    (goto-char scan-pos)
+                    (while (search-forward "![" scan-end t)
+                      (let* ((mpos (match-beginning 0))
+                             (hit (djot--edit-locate blocks (1+ mpos))))
+                        (if (not hit)
+                            (goto-char scan-end)
+                          (let* ((blk (aref blocks (car hit)))
+                                 (bbeg (+ (cdr hit) (djot--block-beg blk)))
+                                 (bend (+ (cdr hit) (djot--block-end blk))))
+                            (if (< mpos bbeg)
+                                (goto-char (max (1+ mpos) bbeg))
+                              (let ((sb (max beg bbeg))
+                                    (se (min end bend)))
+                                (when (< sb se)
+                                  (djot--map-source-blocks
+                                   sb se
+                                   (lambda (base data)
+                                     (setq acc (djot--image-collect-block
+                                                base data beg end acc))))))
+                              (goto-char (max (point) bend)))))))))))))))
+    acc))
+
 (defun djot--image-collect-rows (beg end)
   "Return sorted (BEG END CLOSE-POS IN-NOTE) entries for images in BEG..END."
   (let ((acc nil)
@@ -1757,52 +1804,7 @@ Return nil when graphical display or image decoding is unavailable."
          (lambda (base data)
            (setq acc (djot--image-collect-block base data beg end acc)))
          t)
-      ;; Index only top-level blocks that actually contain `![', leaving
-      ;; off-screen prose blocks lazy even during a full-buffer refresh.
-      (save-excursion
-        (save-match-data
-          (save-restriction
-            (widen)
-            (let ((case-fold-search nil))
-              (djot--edit-refresh)
-              (let* ((blocks (djot--cache-blocks djot--edit-cache))
-                     (first (and (< beg end)
-                                 (djot--edit-locate blocks (1+ beg)))))
-                (when first
-                  (let* ((fb (aref blocks (car first)))
-                         (scan-pos (max (point-min)
-                                        (+ (cdr first)
-                                           (djot--block-beg fb))))
-                         (last (djot--edit-locate blocks end))
-                         (scan-end
-                          (if last
-                              (let ((lb (aref blocks (car last))))
-                                (if (< (+ (cdr last) (djot--block-beg lb))
-                                       end)
-                                    (+ (cdr last) (djot--block-end lb))
-                                  end))
-                            (point-max))))
-                    (when (< scan-pos scan-end)
-                      (goto-char scan-pos)
-                      (while (search-forward "![" scan-end t)
-                        (let* ((mpos (match-beginning 0))
-                               (hit (djot--edit-locate blocks (1+ mpos))))
-                          (if (not hit)
-                              (goto-char scan-end)
-                            (let* ((blk (aref blocks (car hit)))
-                                   (bbeg (+ (cdr hit) (djot--block-beg blk)))
-                                   (bend (+ (cdr hit) (djot--block-end blk))))
-                              (if (< mpos bbeg)
-                                  (goto-char (max (1+ mpos) bbeg))
-                                (let ((sb (max beg bbeg))
-                                      (se (min end bend)))
-                                  (when (< sb se)
-                                    (djot--map-source-blocks
-                                     sb se
-                                     (lambda (base data)
-                                       (setq acc (djot--image-collect-block
-                                                  base data beg end acc))))))
-                                (goto-char (max (point) bend))))))))))))))))
+      (setq acc (djot--image-collect-incremental beg end)))
     (let ((ordered (nreverse acc))
           (last-end 0)
           result)
@@ -1828,6 +1830,22 @@ Record FILE and MAX-WIDTH for incremental reuse."
     (overlay-put ov 'evaporate t)
     (overlay-put ov 'help-echo file)
     ov))
+
+(defun djot--image-reuse-overlay (by-span key file max-width)
+  "Reuse a matching overlay in BY-SPAN under KEY for FILE and MAX-WIDTH."
+  (let ((bucket (and by-span (gethash key by-span)))
+        reused)
+    (dolist (ov bucket)
+      (when (and (not reused)
+                 (equal (overlay-get ov 'djot-image-file) file)
+                 (equal (overlay-get ov 'djot-image-width) max-width))
+        (setq reused ov)))
+    (when reused
+      (let ((rest (delq reused bucket)))
+        (if rest
+            (puthash key rest by-span)
+          (remhash key by-span)))
+      t)))
 
 (defun djot--image-refresh-range (beg end &optional force)
   "Display inline local images in BEG..END and return the number displayed.
@@ -1861,28 +1879,13 @@ When FORCE is non-nil, recreate existing overlays and flush cached images."
                                       doc-cell in-note))
                              (file (djot--image-resolve-file target)))
                   (when file
-                    (let* ((key (cons rbeg rend))
-                           (bucket (and by-span (gethash key by-span)))
-                           reused)
-                      (dolist (ov bucket)
-                        (when (and (not reused)
-                                   (equal (overlay-get ov 'djot-image-file)
-                                          file)
-                                   (equal (overlay-get ov 'djot-image-width)
-                                          max-width))
-                          (setq reused ov)))
-                      (if reused
-                          (progn
-                            (let ((rest (delq reused bucket)))
-                              (if rest
-                                  (puthash key rest by-span)
-                                (remhash key by-span)))
-                            (setq count (1+ count)))
-                        (when-let* ((img (djot--image-create file max-width)))
-                          (push (djot--image-put
-                                 rbeg rend file max-width img)
-                                created)
-                          (setq count (1+ count))))))))
+                    (if (djot--image-reuse-overlay
+                         by-span (cons rbeg rend) file max-width)
+                        (setq count (1+ count))
+                      (when-let* ((img (djot--image-create file max-width)))
+                        (push (djot--image-put rbeg rend file max-width img)
+                              created)
+                        (setq count (1+ count)))))))
               (when by-span
                 (maphash
                  (lambda (_key ovs)
@@ -1950,9 +1953,8 @@ When FORCE is non-nil, recreate existing overlays and flush cached images."
                   (unless done
                     (djot--image-restore-pending full pbeg pend)))))))))))
 
-(defun djot--image-notify-peers (beg end)
-  "Schedule inline image refreshes on peers sharing this buffer's text.
-BEG and END delimit the edited range in the current buffer."
+(defun djot--image-notify-peers ()
+  "Schedule inline image refreshes on peers sharing this buffer's text."
   (when djot--inline-image-buffers
     (let ((self (current-buffer))
           (base (djot--markup-base-buffer))
@@ -1967,17 +1969,16 @@ BEG and END delimit the edited range in the current buffer."
               (unless (eq djot--mode-owner buf)
                 (djot--detach-cloned-locals))
               (setq djot--image-pending-full t)
-              (ignore beg end)
               (unless (timerp djot--image-refresh-timer)
                 (setq djot--image-refresh-timer
                       (run-with-idle-timer
                        0.1 nil #'djot--image-run-pending buf)))))))
       (setq djot--inline-image-buffers (nreverse keep)))))
 
-(defun djot--image-peer-after-change (beg end _old-len)
-  "Notify peer Djot buffers showing inline images after BEG..END edits."
+(defun djot--image-peer-after-change (_beg _end _old-len)
+  "Notify peer Djot buffers showing inline images after a buffer edit."
   (when djot--inline-image-buffers
-    (djot--image-notify-peers beg end)))
+    (djot--image-notify-peers)))
 
 (defun djot--image-after-change (beg end _old-len)
   "Schedule an inline image refresh after editing BEG..END."
@@ -2055,6 +2056,29 @@ images."
                    count)))))))
 
 ;;;; Context-sensitive dispatch
+
+(defun djot--current-block ()
+  "Return the top-level block at point or signal a user error.
+At the end of an unterminated line, use its last character."
+  (save-excursion
+    (goto-char (djot--point-probe))
+    (or (djot-block-at-point)
+        (user-error "No Djot block at point"))))
+
+(defun djot-mark-block ()
+  "Select the top-level Djot block at point, including its attributes.
+Place point at the beginning and mark after the final newline, if any."
+  (interactive)
+  (let ((block (djot--current-block)))
+    (goto-char (plist-get block :beg))
+    (push-mark (plist-get block :end) nil t)))
+
+(defun djot-narrow-to-block ()
+  "Restrict editing to the top-level Djot block at point.
+Use \\[widen] to restore access to the whole buffer."
+  (interactive)
+  (let ((block (djot--current-block)))
+    (narrow-to-region (plist-get block :beg) (plist-get block :end))))
 
 (defun djot--on-section-heading-p ()
   "Return non-nil if point is on a top-level Djot section heading."
@@ -2176,63 +2200,7 @@ footnote definition label, fall back to a newline after the current line."
             (goto-char target)
             (djot--fold-reveal-range cur-eol target)))))
      ((djot--on-section-heading-p)
-      (save-match-data
-        (let* ((pos (djot--point-probe))
-               (lower (point-min))
-               (upper (point-max))
-               (heading
-                (save-restriction
-                  (widen)
-                  (let ((rest (djot--headings t)) found)
-                    (while (and rest (not found))
-                      (let ((h (pop rest)))
-                        (when (and (< pos (nth 3 h))
-                                   (<= (djot--heading-block-beg h) pos))
-                          (setq found h))))
-                    found))))
-          (unless heading
-            (user-error "Point is not on a Djot heading or list item"))
-          (let* ((hbeg (cadr heading))
-                 (hend-raw (nth 3 heading))
-                 (level (car heading))
-                 (info (save-restriction
-                         (widen)
-                         (save-excursion
-                           (goto-char hbeg)
-                           (list (buffer-substring-no-properties
-                                  (max lower (pos-bol)) hbeg)
-                                 (line-end-position)
-                                 (djot--fold-trim-end hbeg hend-raw)))))
-                 (indent (nth 0 info))
-                 (first-eol (nth 1 info))
-                 (hend (nth 2 info)))
-            (unless (<= lower hbeg hend upper)
-              (user-error "Heading extends outside the restriction"))
-            (if (or (djot--fold-at-eol first-eol 'heading)
-                    (djot--outline-at-eol first-eol))
-                (djot-insert-heading-respect-content)
-              (let* ((nl (save-restriction
-                           (widen)
-                           (djot--line-ending-at hbeg)))
-                     (extra (save-restriction
-                              (widen)
-                              (save-excursion
-                                (goto-char hend)
-                                (skip-chars-forward " \t\r\n")
-                                (djot--heading-gap-after
-                                 (buffer-substring-no-properties hend (point))
-                                 (point) nl))))
-                     (prefix (concat nl nl indent (make-string level ?#) " "))
-                     (target nil))
-                (atomic-change-group
-                  (save-excursion
-                    (goto-char hend)
-                    (insert prefix)
-                    (setq target (point))
-                    (unless (string-empty-p extra)
-                      (insert extra))))
-                (goto-char target)
-                (djot--fold-reveal-point hend)))))))
+      (djot--insert-sibling-heading))
      (t (user-error "Point is not on a Djot heading or list item")))))
 
 (defsubst djot--line-folded-p ()
@@ -2281,65 +2249,19 @@ starting number), or jump from footnote definitions."
 
 ;;;; Mode lifecycle and major mode entry
 
-(defvar add-log-current-defun-function)
-(defvar which-func-functions)
-(defvar eldoc-documentation-functions)
 (defvar comment-padding)
 (defvar comment-use-syntax)
 (defvar comment-quote-nested)
 (defvar comment-region-function)
 (defvar uncomment-region-function)
 
-(defun djot--uncomment-region (beg end &optional _arg)
-  "Uncomment Djot `{% ... %}' comments inside BEG..END."
-  (save-excursion
-    (save-match-data
-      (save-restriction
-        (narrow-to-region beg end)
-        (goto-char (point-min))
-        (while (re-search-forward "{[ \t]*%\\([^%}]*\\)%?[ \t]*}" nil t)
-          (let* ((inner (match-string 1))
-                 (start-nl (string-match-p "\\`[\r\n]" inner))
-                 (end-nl (string-match-p "[\r\n]\\'" inner)))
-            (when (and (not start-nl) (string-prefix-p " " inner))
-              (setq inner (substring inner 1)))
-            (when (and (not end-nl) (string-suffix-p " " inner))
-              (setq inner (substring inner 0 -1)))
-            (replace-match inner t t)))))))
-
-(defun djot--comment-region (beg end &optional arg)
-  "Comment or uncomment Djot text in BEG..END according to ARG."
-  (if (and arg (< (prefix-numeric-value arg) 0))
-      (djot--uncomment-region beg end (and (numberp arg) (- arg)))
-    (let ((from (min beg end))
-          (to (max beg end)))
-      (save-excursion
-        (save-match-data
-          (goto-char from)
-          (when (re-search-forward "[%}]" to t)
-            (user-error "Djot comments cannot contain `%%' or `}'"))
-          (comment-region-default from to arg))))))
-
 (defun djot--detach-cloned-locals ()
   "Drop shallow-copied foreign references in a cloned indirect buffer."
   (when (consp buffer-invisibility-spec)
     (setq buffer-invisibility-spec (copy-sequence buffer-invisibility-spec)))
-  (let ((kept nil)
-        (kept-ovs nil))
-    (dolist (session djot--src-edit-sessions)
-      (when (eq (djot--src-session-source session) (current-buffer))
-        (push session kept)
-        (when-let* ((ov (djot--src-session-overlay session)))
-          (push ov kept-ovs))))
-    (setq djot--src-edit-sessions (nreverse kept))
-    (save-restriction
-      (widen)
-      (dolist (ov (overlays-in (point-min) (point-max)))
-        (when (and (overlay-get ov 'djot-src-edit)
-                   (not (memq ov kept-ovs)))
-          (delete-overlay ov)))))
-  (when (eq imenu-create-index-function #'djot--imenu-index)
-    (djot--imenu-cleanup))
+  (djot--blocks-detach-clone)
+  (djot--outline-detach-clone)
+  (djot--nav-detach-clone)
   (unless (and (markerp djot--reveal-beg)
                (eq (marker-buffer djot--reveal-beg) (current-buffer)))
     (setq djot--reveal-beg nil))
@@ -2365,13 +2287,7 @@ starting number), or jump from footnote definitions."
                  (eq (marker-buffer djot--image-pending-end) (current-buffer)))
       (setq djot--image-pending-end nil))
     (setq djot--mode-owner (current-buffer)
-          djot--defs-cache nil
           djot--code-fontify-cache nil
-          djot--outline-index nil
-          djot--fold-target-memo nil
-          djot--table-context-memo nil
-          djot--lint-report nil
-          imenu--index-alist nil
           djot--revealed-spans nil
           djot--revealed-tick nil
           djot--font-lock-tick nil
@@ -2403,56 +2319,27 @@ starting number), or jump from footnote definitions."
   (remove-hook 'change-major-mode-hook #'djot--mode-cleanup t)
   (remove-hook 'clone-indirect-buffer-hook #'djot--detach-cloned-locals t)
   (remove-hook 'clone-buffer-hook #'djot--detach-cloned-locals t)
-  (remove-hook 'xref-backend-functions #'djot--xref-backend t)
-  (remove-hook 'xref-after-jump-hook #'djot--fold-reveal-point t)
-  (remove-hook 'imenu-after-jump-hook #'djot--fold-reveal-point t)
-  (remove-hook 'which-func-functions #'djot--current-heading-path t)
-  (remove-hook 'eldoc-documentation-functions #'djot--eldoc-function t)
-  (remove-hook 'completion-at-point-functions #'djot--completion-at-point t)
   (remove-hook 'font-lock-mode-hook #'djot--markup-font-lock-sync t)
   (remove-hook 'after-change-functions #'djot--image-peer-after-change t)
-  (when (eq imenu-create-index-function #'djot--imenu-index)
-    (djot--imenu-cleanup)
-    (setq imenu--index-alist nil))
-  (dolist (session (copy-sequence djot--src-edit-sessions))
-    (when (eq (djot--src-session-source session) (current-buffer))
-      (djot--src-edit-detach session)))
-  (djot--src-edit-clear-overlays)
-  (setq djot--src-edit-sessions nil
-        djot--defs-cache nil
-        djot--code-fontify-cache nil
-        djot--outline-index nil
-        djot--fold-target-memo nil
-        djot--table-context-memo nil
-        djot--lint-report nil)
-  (save-restriction
-    (widen)
-    (djot--fold-clear (point-min) (point-max)))
-  (djot--remove-invisibility-spec '(djot-fold . t))
-  (setq djot--fold-global-state nil)
+  (djot--outline-cleanup)
+  (djot--nav-cleanup)
+  (djot--blocks-cleanup)
+  (setq djot--code-fontify-cache nil)
   (let ((owned (eq djot--mode-owner (current-buffer))))
     (djot--image-apply-state nil)
     (setq djot--mode-owner nil)
-    (if owned
-        (when (djot--has-shared-text-state-p (current-buffer))
-          (let ((next (djot--shared-text-owner (current-buffer))))
-            (if (and next (not (eq next (current-buffer))))
-                (djot--handoff-shared-text-state (current-buffer) next)
-              (setq djot--font-lock-tick nil
-                    djot--revealed-spans nil
-                    djot--revealed-tick nil)
-              (djot--markup-set-bounds-on (current-buffer) nil nil))))
+    (if (and owned (djot--has-shared-text-state-p (current-buffer)))
+        (let ((next (djot--shared-text-owner (current-buffer))))
+          (if (and next (not (eq next (current-buffer))))
+              (djot--handoff-shared-text-state (current-buffer) next)
+            (setq djot--font-lock-tick nil
+                  djot--revealed-spans nil
+                  djot--revealed-tick nil)
+            (djot--markup-set-bounds-on (current-buffer) nil nil)))
       (setq djot--font-lock-tick nil
             djot--revealed-spans nil
             djot--revealed-tick nil)
-      (when (and (markerp djot--reveal-beg)
-                 (eq (marker-buffer djot--reveal-beg) (current-buffer)))
-        (set-marker djot--reveal-beg nil))
-      (when (and (markerp djot--reveal-end)
-                 (eq (marker-buffer djot--reveal-end) (current-buffer)))
-        (set-marker djot--reveal-end nil))
-      (setq djot--reveal-beg nil
-            djot--reveal-end nil))
+      (djot--markup-set-bounds-on (current-buffer) nil nil))
     (djot--markup-apply-state nil)
     (when djot-incremental-mode
       (djot-incremental-mode -1))))
@@ -2481,7 +2368,6 @@ inline markup hiding and local image previews.
   (setq-local text-property-default-nonsticky
               (append '((invisible . t) (djot-conceal . t))
                       text-property-default-nonsticky))
-  (add-to-invisibility-spec '(djot-fold . t))
   (setq-local comment-start "{% ")
   (setq-local comment-end " %}")
   (setq-local comment-start-skip "{[ \t]*%[ \t]*")
@@ -2491,19 +2377,9 @@ inline markup hiding and local image previews.
   (setq-local comment-quote-nested nil)
   (setq-local comment-region-function #'djot--comment-region)
   (setq-local uncomment-region-function #'djot--uncomment-region)
-  (setq-local paragraph-start djot--paragraph-start-re)
-  (setq-local paragraph-separate djot--paragraph-separate-re)
-  (setq-local fill-paragraph-function #'djot--fill-paragraph)
-  (setq-local indent-line-function #'djot--indent-line)
-  (setq-local imenu-create-index-function #'djot--imenu-index)
-  (setq-local imenu-auto-rescan t)
-  (add-hook 'imenu-after-jump-hook #'djot--fold-reveal-point nil t)
-  (setq-local add-log-current-defun-function #'djot--current-heading-path)
-  (add-hook 'which-func-functions #'djot--current-heading-path nil t)
-  (add-hook 'eldoc-documentation-functions #'djot--eldoc-function nil t)
-  (add-hook 'completion-at-point-functions #'djot--completion-at-point nil t)
-  (setq-local outline-search-function #'djot--outline-search)
-  (setq-local outline-level #'djot--outline-level)
+  (djot--outline-setup)
+  (djot--nav-setup)
+  (djot--blocks-setup)
   (setq-local font-lock-defaults '(djot--font-lock-keywords t))
   (setq-local font-lock-fontify-region-function
               #'djot--font-lock-fontify-region)
@@ -2511,8 +2387,6 @@ inline markup hiding and local image previews.
               (cons #'djot--font-lock-extend font-lock-extend-region-functions))
   (setq-local font-lock-extend-after-change-region-function
               #'djot--font-lock-after-change)
-  (add-hook 'xref-backend-functions #'djot--xref-backend nil t)
-  (add-hook 'xref-after-jump-hook #'djot--fold-reveal-point nil t)
   (add-hook 'font-lock-mode-hook #'djot--markup-font-lock-sync nil t)
   (add-hook 'after-change-functions #'djot--image-peer-after-change nil t)
   (add-hook 'clone-indirect-buffer-hook #'djot--detach-cloned-locals nil t)

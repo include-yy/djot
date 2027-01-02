@@ -3,11 +3,13 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'ert)
+(require 'subr-x)
+(require 'imenu)
+(require 'xref)
 (require 'djot-mode)
 (require 'djot-html)
-(require 'outline)
-(require 'xref)
 
 (defvar add-log-current-defun-function)
 (defvar which-func-functions)
@@ -930,7 +932,6 @@
     (djot-mode)
     (goto-char (point-min))
     (forward-line 1)
-    (should (equal (djot--quote-cont-prefix (point) 2) "> > "))
     (djot--indent-line)
     (should (equal (buffer-string) "> > hello\n> > >literal\n")))
   (should (equal (djot--block-cont-prefix "> - [^a\tb>c]:\t")

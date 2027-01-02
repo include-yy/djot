@@ -3,8 +3,12 @@
 
 ;;; Code:
 
-(require 'djot-mode-tests)
+(require 'cl-lib)
+(require 'ert)
+(require 'subr-x)
+(require 'imenu)
 (require 'outline)
+(require 'djot-mode-tests)
 
 (defvar add-log-current-defun-function)
 (defvar which-func-functions)

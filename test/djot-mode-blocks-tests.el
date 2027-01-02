@@ -3,8 +3,11 @@
 
 ;;; Code:
 
-(require 'djot-mode-tests)
+(require 'cl-lib)
+(require 'ert)
+(require 'subr-x)
 (require 'outline)
+(require 'djot-mode-tests)
 
 (defun djot-mt--norm-fill-events (str)
   "Parse STR into events, normalizing `softbreak' to spaces for fill checks."

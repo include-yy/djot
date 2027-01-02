@@ -3,8 +3,12 @@
 
 ;;; Code:
 
-(require 'djot-mode-tests)
+(require 'cl-lib)
+(require 'ert)
+(require 'subr-x)
+(require 'outline)
 (require 'xref)
+(require 'djot-mode-tests)
 
 (defvar eldoc-documentation-functions)
 (defvar eldoc-documentation-strategy)

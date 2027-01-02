@@ -3,6 +3,8 @@
 
 ;;; Code:
 
+(require 'cl-lib)
+(require 'ert)
 (require 'djot-mode-tests)
 
 (ert-deftest djot-mode-test-font-lock-faces ()

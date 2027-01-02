@@ -17,7 +17,19 @@
 (require 'outline)
 (require 'xref)
 
+(defvar add-log-current-defun-function)
+(defvar which-func-functions)
+
 ;;;; Section navigation and Outline
+
+(defun djot--heading-block-beg (heading)
+  "Return the start position of HEADING, including leading attributes."
+  (save-restriction
+    (widen)
+    (save-excursion
+      (goto-char (cadr heading))
+      (or (plist-get (djot-block-at-point) :beg)
+          (line-beginning-position)))))
 
 (defun djot--imenu-label (title suffix)
   "Leave space for SUFFIX when Imenu limits the length of TITLE."
@@ -439,15 +451,6 @@ When TRIM-BLANKS is non-nil, stop at the end of the last non-blank line."
     (while (and (< end-idx n) (> (car (aref headings end-idx)) level))
       (setq end-idx (1+ end-idx)))
     end-idx))
-
-(defun djot--heading-block-beg (heading)
-  "Return the start position of HEADING, including leading attributes."
-  (save-restriction
-    (widen)
-    (save-excursion
-      (goto-char (cadr heading))
-      (or (plist-get (djot-block-at-point) :beg)
-          (line-beginning-position)))))
 
 (defun djot--fold-heading-sub-end (headings idx eol)
   "Return the fold end position for HEADINGS[IDX] whose line ends at EOL."
@@ -915,75 +918,80 @@ a top-level heading owning its original attributes, if any."
     (djot--extra-heading-gap
      (point) (buffer-substring-no-properties (point) beg) next)))
 
+(defun djot--subtree-swap-indices (headings pos direction)
+  "Locate section indices `(FIRST SECOND SECOND-END)' in HEADINGS at POS.
+DIRECTION is -1 for up or 1 for down."
+  (let ((n (length headings))
+        (idx 0))
+    (while (and (< idx n) (<= (nth 3 (aref headings idx)) pos))
+      (setq idx (1+ idx)))
+    (unless (< idx n)
+      (user-error "Point is not on a Djot section heading"))
+    (let* ((cur (aref headings idx))
+           (cur-beg (djot--heading-block-beg cur))
+           (level (car cur)))
+      (unless (<= cur-beg pos)
+        (user-error "Point is not on a Djot section heading"))
+      (let ((cur-end-idx (djot--fold-subtree-end-idx headings idx)))
+        (if (< direction 0)
+            (let ((p (1- idx)))
+              (while (and (>= p 0) (> (car (aref headings p)) level))
+                (setq p (1- p)))
+              (unless (and (>= p 0) (= (car (aref headings p)) level))
+                (user-error
+                 "Cannot move subtree past parent or top of document"))
+              (list p idx cur-end-idx))
+          (unless (and (< cur-end-idx n)
+                       (= (car (aref headings cur-end-idx)) level))
+            (user-error
+             "Cannot move subtree past parent or end of document"))
+          (list idx cur-end-idx
+                (djot--fold-subtree-end-idx headings cur-end-idx)))))))
+
 (defun djot--subtree-swap-plan (direction orig lower upper)
   "Compute `(A-BEG B-END REPLACEMENT NEW-POS)' to move subtree in DIRECTION.
 ORIG is original point; LOWER..UPPER is the active buffer restriction."
   (save-restriction
     (widen)
-    (let* ((pos (djot--point-probe))
-           (headings (vconcat (djot--headings t)))
-           (n (length headings))
-           (idx 0))
-      (while (and (< idx n) (<= (nth 3 (aref headings idx)) pos))
-        (setq idx (1+ idx)))
-      (unless (< idx n)
-        (user-error "Point is not on a Djot section heading"))
-      (let* ((cur (aref headings idx))
-             (cur-beg (djot--heading-block-beg cur))
-             (level (car cur)))
-        (unless (<= cur-beg pos)
-          (user-error "Point is not on a Djot section heading"))
-        (let* ((cur-end-idx (djot--fold-subtree-end-idx headings idx))
-               (pair
-                (if (< direction 0)
-                    (let ((p (1- idx)))
-                      (while (and (>= p 0) (> (car (aref headings p)) level))
-                        (setq p (1- p)))
-                      (unless (and (>= p 0) (= (car (aref headings p)) level))
-                        (user-error
-                         "Cannot move subtree past parent or top of document"))
-                      (list p idx cur-end-idx))
-                  (unless (and (< cur-end-idx n)
-                               (= (car (aref headings cur-end-idx)) level))
-                    (user-error
-                     "Cannot move subtree past parent or end of document"))
-                  (list idx cur-end-idx
-                        (djot--fold-subtree-end-idx headings cur-end-idx)))))
-          (pcase-let* ((`(,first-idx ,second-idx ,second-end-idx) pair)
-                       (a (aref headings first-idx))
-                       (b (aref headings second-idx))
-                       (a-beg (djot--heading-block-beg a))
-                       (b-beg (djot--heading-block-beg b))
-                       (next-h (and (< second-end-idx n)
-                                    (aref headings second-end-idx)))
-                       (b-end (if next-h
-                                  (djot--heading-block-beg next-h)
-                                (point-max)))
-                       (a-parts (djot--split-trailing-blanks
-                                 (buffer-substring-no-properties a-beg b-beg)))
-                       (b-parts (djot--split-trailing-blanks
-                                 (buffer-substring-no-properties b-beg b-end)))
-                       (a-body (car a-parts))
-                       (b-body (car b-parts))
-                       (lead (djot--subtree-leading-gap a-beg b))
-                       (sep (concat (cdr a-parts)
-                                    (djot--extra-heading-gap
-                                     (+ b-beg (length b-body))
-                                     (cdr a-parts) a)))
-                       (tail (concat (cdr b-parts)
-                                     (djot--extra-heading-gap
-                                      (+ a-beg (length a-body))
-                                      (cdr b-parts) next-h)))
-                       (moved-len (length (if (< direction 0) b-body a-body)))
-                       (rel (min moved-len
-                                 (- orig (if (< direction 0) b-beg a-beg))))
-                       (new-pos (+ a-beg (length lead) rel
-                                   (if (< direction 0) 0
-                                     (+ (length b-body) (length sep))))))
-            (unless (and (<= lower a-beg) (<= b-end upper))
-              (user-error "Subtree extends outside the restriction"))
-            (list a-beg b-end
-                  (concat lead b-body sep a-body tail) new-pos)))))))
+    (let* ((headings (vconcat (djot--headings t)))
+           (n (length headings)))
+      (pcase-let* ((`(,first-idx ,second-idx ,second-end-idx)
+                    (djot--subtree-swap-indices
+                     headings (djot--point-probe) direction))
+                   (a (aref headings first-idx))
+                   (b (aref headings second-idx))
+                   (a-beg (djot--heading-block-beg a))
+                   (b-beg (djot--heading-block-beg b))
+                   (next-h (and (< second-end-idx n)
+                                (aref headings second-end-idx)))
+                   (b-end (if next-h
+                              (djot--heading-block-beg next-h)
+                            (point-max)))
+                   (a-parts (djot--split-trailing-blanks
+                             (buffer-substring-no-properties a-beg b-beg)))
+                   (b-parts (djot--split-trailing-blanks
+                             (buffer-substring-no-properties b-beg b-end)))
+                   (a-body (car a-parts))
+                   (b-body (car b-parts))
+                   (lead (djot--subtree-leading-gap a-beg b))
+                   (sep (concat (cdr a-parts)
+                                (djot--extra-heading-gap
+                                 (+ b-beg (length b-body))
+                                 (cdr a-parts) a)))
+                   (tail (concat (cdr b-parts)
+                                 (djot--extra-heading-gap
+                                  (+ a-beg (length a-body))
+                                  (cdr b-parts) next-h)))
+                   (moved-len (length (if (< direction 0) b-body a-body)))
+                   (rel (min moved-len
+                             (- orig (if (< direction 0) b-beg a-beg))))
+                   (new-pos (+ a-beg (length lead) rel
+                               (if (< direction 0) 0
+                                 (+ (length b-body) (length sep))))))
+        (unless (and (<= lower a-beg) (<= b-end upper))
+          (user-error "Subtree extends outside the restriction"))
+        (list a-beg b-end
+              (concat lead b-body sep a-body tail) new-pos)))))
 
 (defun djot--move-subtree (direction)
   "Move the current Djot section subtree in DIRECTION (-1 up, 1 down)."
@@ -1300,6 +1308,22 @@ preceding block, and signal a user error inside an unclosed block."
                (t (user-error
                    "Cannot insert heading inside an unclosed block"))))))))))
 
+(defun djot--insert-heading-at (content-end limit prefix extra)
+  "Insert heading PREFIX and optional EXTRA at CONTENT-END within LIMIT."
+  (let (ins-end target)
+    (atomic-change-group
+      (save-excursion
+        (goto-char content-end)
+        (insert prefix)
+        (setq target (point))
+        (unless (string-empty-p extra)
+          (insert extra))
+        (setq ins-end (point))))
+    (djot--fold-prepare-insert
+     content-end ins-end (+ limit (- ins-end content-end)))
+    (setq djot--fold-global-state nil)
+    (goto-char target)))
+
 (defun djot-insert-heading-respect-content ()
   "Insert a sibling Djot heading at the end of the current section subtree."
   (interactive "*")
@@ -1334,21 +1358,8 @@ preceding block, and signal a user error inside an unclosed block."
                             content-end nl level raw-indent))
                    (trail (buffer-substring-no-properties content-end end))
                    (extra (djot--heading-gap-after trail end nl))
-                   (prefix (concat nl nl indent (make-string level ?#) " "))
-                   (ins-end nil)
-                   (target nil))
-              (atomic-change-group
-                (save-excursion
-                  (goto-char content-end)
-                  (insert prefix)
-                  (setq target (point))
-                  (unless (string-empty-p extra)
-                    (insert extra))
-                  (setq ins-end (point))))
-              (djot--fold-prepare-insert
-               content-end ins-end (+ end (- ins-end content-end)))
-              (setq djot--fold-global-state nil)
-              (goto-char target)))
+                   (prefix (concat nl nl indent (make-string level ?#) " ")))
+              (djot--insert-heading-at content-end end prefix extra)))
         (let ((limit (if (> n 0)
                          (djot--heading-block-beg (aref all 0))
                        (save-restriction (widen) (point-max)))))
@@ -1359,21 +1370,104 @@ preceding block, and signal a user error inside an unclosed block."
                  (empty (= content-end lower))
                  (trail (buffer-substring-no-properties content-end limit))
                  (after (djot--heading-gap-after trail limit nl))
-                 ins-end target)
+                 (prefix (if empty "# " (concat nl nl "# "))))
             (unless empty
               (djot--insert-heading-indent content-end nl 1 ""))
+            (djot--insert-heading-at content-end limit prefix after)))))))
+
+(defun djot--insert-sibling-heading ()
+  "Insert a sibling heading below the current heading or folded subtree."
+  (save-match-data
+    (let* ((pos (djot--point-probe))
+           (lower (point-min))
+           (upper (point-max))
+           (heading
+            (save-restriction
+              (widen)
+              (let ((rest (djot--headings t)) found)
+                (while (and rest (not found))
+                  (let ((h (pop rest)))
+                    (when (and (< pos (nth 3 h))
+                               (<= (djot--heading-block-beg h) pos))
+                      (setq found h))))
+                found))))
+      (unless heading
+        (user-error "Point is not on a Djot heading or list item"))
+      (let* ((hbeg (cadr heading))
+             (hend-raw (nth 3 heading))
+             (level (car heading))
+             (info (save-restriction
+                     (widen)
+                     (save-excursion
+                       (goto-char hbeg)
+                       (list (buffer-substring-no-properties
+                              (max lower (pos-bol)) hbeg)
+                             (line-end-position)
+                             (djot--fold-trim-end hbeg hend-raw)))))
+             (indent (nth 0 info))
+             (first-eol (nth 1 info))
+             (hend (nth 2 info)))
+        (unless (<= lower hbeg hend upper)
+          (user-error "Heading extends outside the restriction"))
+        (if (or (djot--fold-at-eol first-eol 'heading)
+                (djot--outline-at-eol first-eol))
+            (djot-insert-heading-respect-content)
+          (let* ((nl (save-restriction (widen) (djot--line-ending-at hbeg)))
+                 (extra (save-restriction
+                          (widen)
+                          (save-excursion
+                            (goto-char hend)
+                            (skip-chars-forward " \t\r\n")
+                            (djot--heading-gap-after
+                             (buffer-substring-no-properties hend (point))
+                             (point) nl))))
+                 (prefix (concat nl nl indent (make-string level ?#) " "))
+                 (target nil))
             (atomic-change-group
               (save-excursion
-                (goto-char content-end)
-                (insert (if empty "# " (concat nl nl "# ")))
+                (goto-char hend)
+                (insert prefix)
                 (setq target (point))
-                (unless (string-empty-p after)
-                  (insert after))
-                (setq ins-end (point))))
-            (djot--fold-prepare-insert
-             content-end ins-end (+ limit (- ins-end content-end)))
-            (setq djot--fold-global-state nil)
-            (goto-char target)))))))
+                (unless (string-empty-p extra)
+                  (insert extra))))
+            (goto-char target)
+            (djot--fold-reveal-point hend)))))))
+
+;;;; Outline lifecycle
+
+(defun djot--outline-setup ()
+  "Install buffer-local Imenu, Outline, breadcrumb and folding settings."
+  (add-to-invisibility-spec '(djot-fold . t))
+  (setq-local imenu-create-index-function #'djot--imenu-index)
+  (setq-local imenu-auto-rescan t)
+  (add-hook 'imenu-after-jump-hook #'djot--fold-reveal-point nil t)
+  (setq-local add-log-current-defun-function #'djot--current-heading-path)
+  (add-hook 'which-func-functions #'djot--current-heading-path nil t)
+  (setq-local outline-search-function #'djot--outline-search)
+  (setq-local outline-level #'djot--outline-level))
+
+(defun djot--outline-detach-clone ()
+  "Detach outline caches and Imenu markers in a cloned indirect buffer."
+  (when (eq imenu-create-index-function #'djot--imenu-index)
+    (djot--imenu-cleanup))
+  (setq djot--outline-index nil
+        djot--fold-target-memo nil
+        imenu--index-alist nil))
+
+(defun djot--outline-cleanup ()
+  "Release buffer-local outline hooks, Imenu markers and folding state."
+  (remove-hook 'imenu-after-jump-hook #'djot--fold-reveal-point t)
+  (remove-hook 'which-func-functions #'djot--current-heading-path t)
+  (when (eq imenu-create-index-function #'djot--imenu-index)
+    (djot--imenu-cleanup)
+    (setq imenu--index-alist nil))
+  (setq djot--outline-index nil
+        djot--fold-target-memo nil
+        djot--fold-global-state nil)
+  (save-restriction
+    (widen)
+    (djot--fold-clear (point-min) (point-max)))
+  (djot--remove-invisibility-spec '(djot-fold . t)))
 
 (provide 'djot-mode-outline)
 ;;; djot-mode-outline.el ends here

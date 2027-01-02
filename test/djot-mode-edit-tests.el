@@ -3,6 +3,10 @@
 
 ;;; Code:
 
+(require 'cl-lib)
+(require 'ert)
+(require 'subr-x)
+(require 'xref)
 (require 'djot-mode-tests)
 
 (ert-deftest djot-mode-test-inline-wrap-toggle ()

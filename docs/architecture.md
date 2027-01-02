@@ -436,8 +436,8 @@ flowchart LR
 核心解析器直接提供[标题 ID 提取](../djot.el#L2532)与[引用名规范化](../djot.el#L237)。
 HTML 和增量模块还会读取核心的块 IR 和 Pull 私有状态。两条线都要留意这些结构的变更。
 
-- **编辑命令调用 HTML**　进入主模式时[启用增量缓存](../djot-mode.el#L2505)。
-  [两个自动加载声明](../djot-mode.el#L2511-L2514)让 `C-c C-v` 和 `C-c C-e` 首次调用时再加载渲染器。
+- **编辑命令调用 HTML**　进入主模式时[启用增量缓存](../djot-mode.el#L2398)。
+  [两个自动加载声明](../djot-mode.el#L2404-L2407)让 `C-c C-v` 和 `C-c C-e` 首次调用时再加载渲染器。
 - **HTML 读取快照**　[缓冲区预览](../djot-html.el#L1198-L1209)与[缓冲区导出](../djot-html.el#L1368-L1371)
   仅在[启用缓存且未缩窄](../djot-html.el#L1118-L1120)时读取
   [`djot-buffer-events`](../djot-incremental.el#L2164) 返回的只读事件。关闭缓存或缩窄时直接解析可访问文本。
