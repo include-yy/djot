@@ -23,7 +23,8 @@
 
 核心三模块（`djot.el`、`djot-html.el`、`djot-incremental.el`）与主模式六模块（`djot-mode.el` 及内部子模块 `djot-mode-{base,outline,nav,edit,blocks}.el`）须保持同一提交版本。当前包版本为 `0.3.0`，同一版本内的开发快照请用 Git 提交号区分。由于 `package-vc` 默认会克隆完整仓库历史与文档，且在当前根目录布局下会递归编译 `test/`、`bench/` 等子目录，此处不推荐使用 `package-vc` 安装。
 
-> 提示：若 Emacs 开启了原生编译（`native-comp`），首次安装或加载时后台原生编译 `djot.el` 可能需要较长时间，完成前会先以字节码运行。
+> [!TIP]
+> 若 Emacs 开启了原生编译（`native-comp`），首次安装或加载时后台原生编译 `djot.el` 可能需要较长时间，完成前会先以字节码运行。
 
 ### 直接从源码检出加载
 
@@ -34,11 +35,9 @@
 (require 'djot-mode)  ; 编辑文档时自动启用增量缓存
 ```
 
-| 直接加载源码时的用途 | 加载入口 |
-|---|---|
-| 解析文本、拉取事件 | `(require 'djot)` |
-| 渲染、导出 HTML，同时获得解析接口 | `(require 'djot-html)` |
-| 编辑文档、用快捷键预览或导出 | `(require 'djot-mode)` |
+- **仅解析文本、拉取事件**：`(require 'djot)`
+- **渲染或导出 HTML（自动加载解析器）**：`(require 'djot-html)`
+- **编辑文档并按需预览或导出**：`(require 'djot-mode)`
 
 建议先在仓库根目录字节编译全部九份运行时模块。
 
@@ -101,11 +100,9 @@ flowchart LR
     P -->|djot-export-html| D
 ```
 
-只为编辑文档加载 `djot-mode` 时，`C-c C-v` 与 `C-c C-e` 会在首次调用时自动加载渲染器。
-默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。
-片段渲染、预览、文件写出和整页导出均可在最后一个参数 `options` 中传入[渲染回调](#自定义-html-输出)。
+只为编辑文档加载 `djot-mode` 时，`C-c C-v` 与 `C-c C-e` 会在首次调用时自动加载渲染器。默认渲染产出 HTML5 片段（无外层页面包装），原始 HTML 块/行内片段会原样透传，嵌入不可信来源前请自行清洗。片段渲染、预览、文件写出和整页导出均可在最后一个参数 `options` 中传入[渲染回调](#自定义-html-输出)。
 
-**核心解析与 HTML 片段渲染**
+### 核心解析与 HTML 片段渲染
 
 - `(djot-render-html source &optional options)`
 
@@ -127,7 +124,7 @@ flowchart LR
 
   消费一条只读事件；到达末尾后持续返回 `nil`。
 
-**预览与独立页面导出**
+### 预览与独立页面导出
 
 - `(djot-render-region beg end &optional options)`
 
@@ -153,13 +150,19 @@ flowchart LR
 
   读取 UTF-8 `input-file` 并写出独立 UTF-8 HTML5 页面，沿用 `djot-render-file` 的默认命名与防覆盖规则。
 
-渲染与导出默认选项可在 `djot` 定制组通过 `defcustom` 配置：`djot-html-options`（所有 HTML 片段、预览与导出入口共享的默认 `options` plist，默认 `nil`）以及整页专用的 `djot-export-language`、`djot-export-viewport`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。逐键优先级为：`显式 options > djot-html-options > 现有默认 / djot-export-*`（显式传入 `nil` 可单次关闭继承的回调或清空默认值）。
+渲染与导出默认选项可在 `djot` 定制组中通过 `defcustom` 配置：
+
+- `djot-html-options`（默认 `nil`）：所有 HTML 片段、预览与导出入口共享的默认 `options` plist。
+- 整页导出专用项：`djot-export-language`、`djot-export-viewport`、`djot-export-head`、`djot-export-preamble`、`djot-export-postamble`。
+- 逐键优先级：`显式 options > djot-html-options > 现有默认 / djot-export-*`（显式传入 `nil` 可单次关闭继承的回调或清空默认值）。
 
 **预览与写文件安全保证**：
 - 预览命令支持只读源缓冲区与缩窄；复用 `*djot-html*` 但拒绝覆盖只读、关联文件、间接或与源缓冲区共享文本的目标；渲染中断或报错时自动恢复原有预览内容、光标与缩窄状态。
 - `djot-render-file`、`djot-export` 与 `djot-export-file` 拒绝输出路径与输入文件相同（如输入 `page.html` 时需另指定输出名），会在目标目录暂存完整文件后原子重命名替换（遵循目标符号链接）。在 Windows 上会临时移开旧文件，安装失败时尝试还原，若还原亦失败则在错误中给出保留原文件的路径。
 
-**缓冲区增量缓存**（通过 `(require 'djot-incremental)` 加载）
+### 缓冲区增量缓存
+
+通过 `(require 'djot-incremental)` 加载：
 
 - `(djot-incremental-mode &optional arg)`
 
@@ -181,10 +184,7 @@ flowchart LR
 
 ### 自定义 HTML 输出
 
-可以把常用回调与选项放进全局 `djot-html-options` plist，让 `C-c C-v`、`C-c C-e` 及各程序入口共享；
-单次调用传入的 `options` 会按需逐键覆盖（传 `nil` 可关闭本次继承的回调），不修改原 plist。
-如需按项目或命令切换配置，可用 `let` 临时重绑 `djot-html-options` 或自定义包装命令传入 `options`。
-回调返回 `nil` 时，渲染器按默认规则输出当前元素。下面只替换 `:smile:` 和一个链接，保留其他符号。
+可以把常用回调与选项放进全局 `djot-html-options` plist，让 `C-c C-v`、`C-c C-e` 及各程序入口共享；单次调用传入的 `options` 会按需逐键覆盖（传 `nil` 可关闭本次继承的回调），不修改原 plist。如需按项目或命令切换配置，可用 `let` 临时重绑 `djot-html-options` 或自定义包装命令传入 `options`。回调返回 `nil` 时，渲染器按默认规则输出当前元素。下面只替换 `:smile:` 和一个链接，保留其他符号。
 
 ```elisp
 (require 'djot-html)
@@ -203,25 +203,20 @@ flowchart LR
 ;; => "<p>:smile: <a href=\"guide.html\">指南</a></p>\n"
 ```
 
-| 选项 | 回调形参 | 传入内容和返回值 |
-|---|---|---|
-| `:symbol-handler` | `(name)` | `name` 不含两侧冒号。返回替换该符号的 HTML。 |
-| `:math-handler` | `(tex display-p attrs)` | `tex` 为未转义的公式正文，展示公式的 `display-p` 为 `t`，行内为 `nil`。返回完整 HTML 或 MathML。 |
-| `:code-highlighter` | `(code lang attrs)` | 接收代码正文和语言标签，无标签时 `lang` 为 `""`。返回整块 HTML，或返回 `(cons 'code inner-html)` 仅替换内部内容，保留 `<pre>`、`<code>` 及属性。 |
-| `:raw-handler` | `(format content block-p)` | 接收格式名、原文和块标志（块为 `t`，行内为 `nil`）。返回替换内容，返回 `""` 可省略该片段。默认仅透传 `"html"` 格式。 |
-| `:url-handler` | `(url kind attrs)` | 接收已解析的地址，`kind` 为 `link` 或 `image`。返回新的 URL 字符串，渲染器负责 HTML 属性转义。未解析的引用不调用此函数。 |
+| 选项与形参 | 传入内容与返回值 |
+|---|---|
+| `:symbol-handler`<br><sub>`(name)`</sub> | `name` 不含两侧冒号；返回替换该符号的 HTML 字符串。 |
+| `:math-handler`<br><sub>`(tex display-p attrs)`</sub> | `tex` 为未转义公式正文，`display-p` 展示公式为 `t`、行内为 `nil`；返回完整 HTML 或 MathML。 |
+| `:code-highlighter`<br><sub>`(code lang attrs)`</sub> | 接收代码正文与语言标签（无标签时 `lang` 为 `""`）；返回整块 HTML，或返回 `(cons 'code inner-html)` 仅替换内部内容并保留 `<pre>`、`<code>` 及属性。 |
+| `:raw-handler`<br><sub>`(format content block-p)`</sub> | 接收格式名、原文与块标志（块为 `t`、行内为 `nil`）；返回替换内容，返回 `""` 可省略该片段（默认仅透传 `"html"` 格式）。 |
+| `:url-handler`<br><sub>`(url kind attrs)`</sub> | 接收已解析地址，`kind` 为 `link` 或 `image`；返回新的 URL 字符串，渲染器负责 HTML 属性转义；未解析的引用不调用此函数。 |
 
-`attrs` 是属性关联表（alist）。回调收到字符串和属性表的副本，应通过返回值提供输出。
-渲染器在回调结束后恢复当前缓冲区，并丢弃返回字符串的 Emacs 文本属性。
-图片的 `alt` 和自动页面标题按原事件提取纯文本，不嵌入回调生成的 HTML。
-文件入口保留了输出文件名参数，使用默认文件名时可写作 `(djot-render-file "post.dj" nil options)`。
+`attrs` 是属性关联表（alist）。回调收到字符串和属性表的副本，应通过返回值提供输出。渲染器在回调结束后恢复当前缓冲区，并丢弃返回字符串的 Emacs 文本属性。图片的 `alt` 和自动页面标题按原事件提取纯文本，不嵌入回调生成的 HTML。文件入口保留了输出文件名参数，使用默认文件名时可写作 `(djot-render-file "post.dj" nil options)`。
 
-**URL 的优先级**：回调只改写由目标地址派生的值。按照 [HTML-02](spec/clarifications.md#html-02-html-派生属性与用户属性唯一性)，
-显式小写 `href` 或 `src` 仍可覆盖它。沿用上例，`[指南](guide.dj){href=other}` 的目标为 `other`，
-写作 `{HREF=other}` 时则保留 `guide.html`。
+**URL 的优先级**：回调只改写由目标地址派生的值。按照 [HTML-02](spec/clarifications.md#html-02-html-派生属性与用户属性唯一性)，显式小写 `href` 或 `src` 仍可覆盖它。沿用上例，`[指南](guide.dj){href=other}` 的目标为 `other`，写作 `{HREF=other}` 时则保留 `guide.html`。
 
-**处理不可信输入**：除 URL 外，回调返回的 HTML 字符串会直接写入输出。请在拼入正文或属性前按上下文转义。
-仅去掉原始 HTML 或改写派生 URL 无法保证最终页面安全，嵌入前仍需清洗。
+> [!WARNING]
+> **处理不可信输入**：除 URL 外，回调返回的 HTML 字符串会直接写入输出，请在拼入正文或属性前按上下文转义。仅去掉原始 HTML 或改写派生 URL 无法保证最终页面安全，嵌入前仍需清洗。
 
 ## 使用 djot-mode 编辑文档
 
@@ -229,70 +224,49 @@ flowchart LR
 
 下表按用途分组列出默认键位，各命令的完整行为见其文档字符串（`C-h f`）。
 
-**导航与选择**
-
-| 快捷键 | 命令 | 功能 |
-|---|---|---|
-| `C-c C-n` / `C-c C-p` | `djot-next-visible-heading` / `djot-previous-visible-heading` | 跳到下一个/上一个可见标题，跳过折叠隐藏的子标题。 |
-| `C-c C-f` / `C-c C-b` | `djot-forward-heading-same-level` / `djot-backward-heading-same-level` | 在当前父节内跳到同级标题。 |
-| `C-c C-u` | `djot-up-heading` | 跳到父级标题。 |
-| `C-c C-j` | `djot-goto` | 用面包屑补全跳转到任意章节（`M-,` 返回）。 |
-| `C-c C-o` | `djot-follow-link` | 跟随光标处最内层的链接、图片或脚注（`M-,` 返回）。 |
-| `C-c C-SPC` / `C-c @` | `djot-mark-block` / `djot-mark-subtree` | 选中顶层块或章节子树，含前置属性。 |
-| `C-x n b` / `C-x n s` | `djot-narrow-to-block` / `djot-narrow-to-subtree` | 缩窄至顶层块或章节子树（`C-x n w` 恢复）。 |
-
-**折叠**
-
-| 快捷键 | 命令 | 功能 |
-|---|---|---|
-| `TAB` | `djot-cycle` | 在标题和多行块首行循环折叠；表格行内跳到下一单元格；其他位置正常缩进。 |
-| `S-TAB` / `C-u TAB` | `djot-global-cycle` | 全局循环 `OVERVIEW → CONTENTS → SHOW ALL`。 |
-
-**结构编辑**
-
-| 快捷键 | 命令 | 功能 |
-|---|---|---|
-| `M-RET` | `djot-meta-return` | 续写同类列表项，或在标题后插入同级标题。 |
-| `M-S-RET` | `djot-insert-todo-item` | 插入未完成任务项 `- [ ] `。 |
-| `C-RET` | `djot-insert-heading-respect-content` | 在当前章节子树末尾插入同级标题。 |
-| `M-<left>` / `M-<right>` | `djot-promote-or-dedent` / `djot-demote-or-indent` | 标题升降级、列表项缩进，或交换表格列。 |
-| `M-S-<left>` / `M-S-<right>` | `djot-promote-subtree-or-dedent` / `djot-demote-subtree-or-indent` | 子树升降级、列表项缩进，或删除/插入表格列。 |
-| `M-<up>` / `M-<down>` | `djot-move-up` / `djot-move-down` | 移动章节子树、同级列表项或表格数据行。 |
-| `C-c <` / `C-c >` | `djot-promote-heading` / `djot-demote-heading` | 标题升降一级，`C-u` 连同子树。 |
-| `C-c <right>` / `C-c <left>` | `djot-indent-item` / `djot-dedent-item` | 缩进或反缩进列表项及其子项。 |
-| `C-c C-,` | `djot-insert-structure-template` | 按 `djot-structure-template-alist` 插入或包裹代码块、div、引用、原始 HTML、注释、表格模板。 |
-| `C-c '` | `djot-edit-code-block` | 在对应语言的独立缓冲中编辑代码块或原始块。 |
-| `C-c C-c` | `djot-ctrl-c-ctrl-c` | 上下文操作：对齐表格、脚注跳转、切换复选框或重排有序列表。 |
-
-**行内格式、链接与脚注**
-
-| 快捷键 | 命令 | 功能 |
-|---|---|---|
-| `C-c C-s b` / `e` / `c` | `djot-toggle-strong` 等 | 包裹或切换 `*strong*`、`_emph_`、`` `code` ``。 |
-| `C-c C-s m` / `d` / `i` | `djot-toggle-mark` 等 | 包裹或切换 `{=mark=}`、`{-del-}`、`{+ins+}`。 |
-| `C-c C-s ^` / `~` / `s` | `djot-toggle-superscript` 等 | 包裹或切换 `^sup^`、`~sub~`、`[span]{}`。 |
-| `C-c C-s C` | `djot-insert-code-block` | 插入或包裹围栏代码块。 |
-| `C-c C-l` | `djot-insert-link` | 插入、原地改写或剥离链接，支持 `#id`/`#fn<N>`/`[ref]` 补全与剪贴板 URL 默认值。 |
-| `C-c C-s f` / `C-c C-x f` | `djot-insert-footnote` / `djot-footnote-action` | 插入自动编号脚注；上下文脚注操作（跳转，`C-u` 重排编号）。 |
-
-**表格**
-
-| 快捷键 | 命令 | 功能 |
-|---|---|---|
-| `C-c C-t a` | `djot-table-align` | 按显示宽度对齐各列与分隔行。 |
-| `C-c C-t r` / `C-c C-t R` | `djot-table-insert-row` / `djot-table-delete-row` | 在当前行下方插入新行（`C-u` 插到上方）或删除数据行（表格内也可用 `M-S-<down>` / `M-S-<up>`）。 |
-| `C-c C-t c` / `C-c C-t C` | `djot-table-insert-column` / `djot-table-delete-column` | 在当前列右侧插入新列（`C-u` 插到左侧）或删除当前列（表格内 `M-S-<right>` 插到左侧、`M-S-<left>` 删除列）。 |
-| `C-c C-t n` / `C-c C-t p` | `djot-table-next-cell` / `djot-table-previous-cell` | 跳到下一格（末格追加新行）或上一格（表格内也可用 `TAB` / `S-TAB`）。 |
-
-**显示、预览与检查**
-
-| 快捷键 | 命令 | 功能 |
-|---|---|---|
-| `C-c C-x C-v` | `djot-toggle-inline-images` | 开关本地图片内联预览。 |
-| `C-c C-x C-m` | `djot-toggle-markup-hiding` | 开关行内标记隐藏。 |
-| `C-c C-v` | `djot-render-buffer` | 在 `*djot-html*` 中查看可见区域的 HTML。 |
-| `C-c C-e` | `djot-export` | 将可见区域（含未保存编辑）导出为独立 HTML5 页面。 |
-| `M-x djot-lint` | `djot-lint` | 检查缺失的引用、脚注与本地锚点。 |
+| 快捷键 | 功能与对应命令 |
+|---|---|
+| **导航与选择** | |
+| `C-c C-n` / `C-c C-p` | 跳到下一个 / 上一个可见标题，跳过折叠隐藏的子标题。<br><sub>`djot-next-visible-heading` · `djot-previous-visible-heading`</sub> |
+| `C-c C-f` / `C-c C-b` | 在当前父节内跳到同级标题。<br><sub>`djot-forward-heading-same-level` · `djot-backward-heading-same-level`</sub> |
+| `C-c C-u` | 跳到父级标题。<br><sub>`djot-up-heading`</sub> |
+| `C-c C-j` | 用面包屑补全跳转到任意章节（`M-,` 返回）。<br><sub>`djot-goto`</sub> |
+| `C-c C-o` | 跟随光标处最内层的链接、图片或脚注（`M-,` 返回）。<br><sub>`djot-follow-link`</sub> |
+| `C-c C-SPC` / `C-c @` | 选中顶层块或章节子树，含前置属性。<br><sub>`djot-mark-block` · `djot-mark-subtree`</sub> |
+| `C-x n b` / `C-x n s` | 缩窄至顶层块或章节子树（`C-x n w` 恢复）。<br><sub>`djot-narrow-to-block` · `djot-narrow-to-subtree`</sub> |
+| **折叠** | |
+| `TAB` | 在标题和多行块首行循环折叠；表格行内跳到下一单元格；其他位置正常缩进。<br><sub>`djot-cycle`</sub> |
+| `S-TAB` / `C-u TAB` | 全局循环 `OVERVIEW → CONTENTS → SHOW ALL`。<br><sub>`djot-global-cycle`</sub> |
+| **结构编辑** | |
+| `M-RET` | 续写同类列表项，或在标题后插入同级标题。<br><sub>`djot-meta-return`</sub> |
+| `M-S-RET` | 插入未完成任务项 `- [ ] `。<br><sub>`djot-insert-todo-item`</sub> |
+| `C-RET` | 在当前章节子树末尾插入同级标题。<br><sub>`djot-insert-heading-respect-content`</sub> |
+| `M-<left>` / `M-<right>` | 标题升降级、列表项缩进，或交换表格列。<br><sub>`djot-promote-or-dedent` · `djot-demote-or-indent`</sub> |
+| `M-S-<left>` / `M-S-<right>` | 子树升降级、列表项缩进，或删除 / 插入表格列。<br><sub>`djot-promote-subtree-or-dedent` · `djot-demote-subtree-or-indent`</sub> |
+| `M-<up>` / `M-<down>` | 移动章节子树、同级列表项或表格数据行。<br><sub>`djot-move-up` · `djot-move-down`</sub> |
+| `C-c <` / `C-c >` | 标题升降一级，`C-u` 连同子树。<br><sub>`djot-promote-heading` · `djot-demote-heading`</sub> |
+| `C-c <right>` / `C-c <left>` | 缩进或反缩进列表项及其子项。<br><sub>`djot-indent-item` · `djot-dedent-item`</sub> |
+| `C-c C-,` | 按 `djot-structure-template-alist` 插入或包裹代码块、div、引用、原始 HTML、注释、表格模板。<br><sub>`djot-insert-structure-template`</sub> |
+| `C-c '` | 在对应语言的独立缓冲中编辑代码块或原始块。<br><sub>`djot-edit-code-block`</sub> |
+| `C-c C-c` | 上下文操作：对齐表格、脚注跳转、切换复选框或重排有序列表。<br><sub>`djot-ctrl-c-ctrl-c`</sub> |
+| **行内格式、链接与脚注** | |
+| `C-c C-s b` / `e` / `c` | 包裹或切换 `*strong*`、`_emph_`、`` `code` ``。<br><sub>`djot-toggle-strong` 等</sub> |
+| `C-c C-s m` / `d` / `i` | 包裹或切换 `{=mark=}`、`{-del-}`、`{+ins+}`。<br><sub>`djot-toggle-mark` 等</sub> |
+| `C-c C-s ^` / `~` / `s` | 包裹或切换 `^sup^`、`~sub~`、`[span]{}`。<br><sub>`djot-toggle-superscript` 等</sub> |
+| `C-c C-s C` | 插入或包裹围栏代码块。<br><sub>`djot-insert-code-block`</sub> |
+| `C-c C-l` | 插入、原地改写或剥离链接，支持 `#id` / `#fn<N>` / `[ref]` 补全与剪贴板 URL 默认值。<br><sub>`djot-insert-link`</sub> |
+| `C-c C-s f` / `C-c C-x f` | 插入自动编号脚注；上下文脚注操作（跳转，`C-u` 重排编号）。<br><sub>`djot-insert-footnote` · `djot-footnote-action`</sub> |
+| **表格** | |
+| `C-c C-t a` | 按显示宽度对齐各列与分隔行。<br><sub>`djot-table-align`</sub> |
+| `C-c C-t r` / `C-c C-t R` | 在当前行下方插入新行（`C-u` 插到上方）或删除数据行（表格内也可用 `M-S-<down>` / `M-S-<up>`）。<br><sub>`djot-table-insert-row` · `djot-table-delete-row`</sub> |
+| `C-c C-t c` / `C-c C-t C` | 在当前列右侧插入新列（`C-u` 插到左侧）或删除当前列（表格内 `M-S-<right>` 插到左侧、`M-S-<left>` 删除列）。<br><sub>`djot-table-insert-column` · `djot-table-delete-column`</sub> |
+| `C-c C-t n` / `C-c C-t p` | 跳到下一格（末格追加新行）或上一格（表格内也可用 `TAB` / `S-TAB`）。<br><sub>`djot-table-next-cell` · `djot-table-previous-cell`</sub> |
+| **显示、预览与检查** | |
+| `C-c C-x C-v` | 开关本地图片内联预览。<br><sub>`djot-toggle-inline-images`</sub> |
+| `C-c C-x C-m` | 开关行内标记隐藏。<br><sub>`djot-toggle-markup-hiding`</sub> |
+| `C-c C-v` | 在 `*djot-html*` 中查看可见区域的 HTML。<br><sub>`djot-render-buffer`</sub> |
+| `C-c C-e` | 将可见区域（含未保存编辑）导出为独立 HTML5 页面。<br><sub>`djot-export`</sub> |
+| `M-x djot-lint` | 检查缺失的引用、脚注与本地锚点。<br><sub>`djot-lint`</sub> |
 
 常用内置编辑集成：
 - **注释（`M-;`）**：`comment-dwim` 原生使用 Djot 注释语法 `{% ... %}`。
@@ -313,9 +287,7 @@ flowchart LR
 光标位于链接标签或目标上时按 `C-c C-o`（或在 `djot-mode` 中使用标准 `xref` 键位 `M-.` 跳转定义与标识符补全、`M-?` 反查全文引用、`M-,` 返回）：
 
 - `[read *this*][guide]`、`[guide][]` 与 `[^note]` 支持在引用与有效定义间双向跳转。
-- `M-?`（`xref-find-references`）可从链接定义、脚注定义标记、标题或任意引用处反查全文所有引用点（含折叠格式化引用、隐式标题引用与未引用脚注内的引用，自动跳过代码块）。
-  从链接处反查会区分参考式引用名、直接目标和标题锚点，支持带括号或跨行的地址和自动邮箱链接。
-  `xref` 使用行内链接和图片生效的 `href` 与 `src`。地址与引用名同名时，编辑后再跳转仍按原类型定位。
+- `M-?`（`xref-find-references`）可从链接定义、脚注定义标记、标题或任意引用处反查全文所有引用点（含折叠格式化引用、隐式标题引用与未引用脚注内的引用，自动跳过代码块）。从链接处反查会区分参考式引用名、直接目标和标题锚点，支持带括号或跨行的地址和自动邮箱链接。`xref` 使用行内链接和图片生效的 `href` 与 `src`。地址与引用名同名时，编辑后再跳转仍按原类型定位。
 - 标题引用、块/行内显式 `{#id}` 锚点及生成的脚注锚点 `#fn<N>` / `#fnref<N>`（如 `[intro](#Introduction)`、`{#note}` 或 `[n](#fn1)`）均可通过 `C-c C-o`、`M-.` / `M-?`、`Eldoc`、`[text](#` 补全与 `C-c C-l` 候选解析定位，必要时自动展开折叠或解除缩窄；`[#name]` 样式的链接引用键与 `#id` 文档锚点命名空间严格隔离，互不遮蔽。
 - `http`/`https`/`mailto` 链接交由 Emacs `browse-url` 打开；本地路径打开对应文件，支持 `notes.dj#Introduction`、`notes.dj#id` 与 `notes.dj#fn1` 跨文件定位到目标章节、显式锚点或脚注。
 - `M-,`（`xref-go-back`）可逐级退回位置（不恢复先前的折叠或缩窄；外部浏览器跳转不计入 Emacs 跳转栈）。
@@ -327,12 +299,10 @@ flowchart LR
 
 在 Djot 缓冲区运行 `M-x djot-lint` 会检查整篇文档（包括未保存修改与缩窄区之外的内容），在只读 `*Djot Lint*` 报告中按源码顺序列出缺失的链接/图片/脚注定义、未解析本地锚点、孤立表格题注以及紧列表中被省略的段落块属性（行列号从 1 开始）：
 
-| 快捷键          | 功能                                 |
-|-----------------|--------------------------------------|
-| `TAB` / `S-TAB` | 在各条问题间移动。                   |
-| `RET`           | 跳到源缓冲区对应位置（`M-,` 返回）。 |
-| `g`             | 重新检查并刷新报告。                 |
-| `q`             | 关闭报告窗口。                       |
+- `TAB` / `S-TAB`：在各条问题间移动。
+- `RET`：跳到源缓冲区对应位置（`M-,` 返回）。
+- `g`：重新检查并刷新报告。
+- `q`：关闭报告窗口。
 
 编辑源文档后建议先按 `g` 刷新再跳转。该检查仅在手动调用时运行：接受空行内目标，跳过代码字面量，也会检查未被引用的脚注内部，核对所有 Djot 显式及自动生成的 ID，不解析原始 HTML，也不访问外部文件或网络。
 
@@ -457,11 +427,8 @@ Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部�
 
 - 首次整篇查询（包括 HTML 预览）会一并构建可编辑区间与顶层块索引；嵌套源码路径按块惰性计算。
 - 两个索引均存储整型字符偏移（延迟累加偏移，不在缓冲区挂载大量 marker），详见[整型偏移索引测量](docs/history/editing/integer-offsets.md)。
-- 编辑变动累积到下次查询时一次处理。独立普通段落（含附带属性与多段连续替换）、结构稳定的管道表格、
-  符合条件的[单行顶层标题](docs/architecture.md#单行顶层标题的局部更新)、闭合围栏代码块正文，
-  以及简单顶层列表或显式引用块内的单行文本编辑，均可局部重解析并复用未变块的事件。
-- 修改对齐行、题注、围栏边界、引用或脚注定义、首次脚注引用顺序，或改变列表缩进、标记、空行等结构时，
-  会回退到全量重建。标题改名涉及冲突的自动 ID 或隐式引用时也会重建。
+- 编辑变动累积到下次查询时一次处理。独立普通段落（含附带属性与多段连续替换）、结构稳定的管道表格、符合条件的[单行顶层标题](docs/architecture.md#单行顶层标题的局部更新)、闭合围栏代码块正文，以及简单顶层列表或显式引用块内的单行文本编辑，均可局部重解析并复用未变块的事件。
+- 修改对齐行、题注、围栏边界、引用或脚注定义、首次脚注引用顺序，或改变列表缩进、标记、空行等结构时，会回退到全量重建。标题改名涉及冲突的自动 ID 或隐式引用时也会重建。
 - `M-x djot-render-buffer` 仅在启用增量缓存且缓冲区未缩窄时复用事件。缩窄后按独立文档解析可访问范围。
 
 ### 定位顶层块
@@ -498,17 +465,13 @@ Imenu 严格按 Djot 章节层级组织：引用、列表、div 和脚注内部�
 
 ## 运行测试与基准
 
-在包含 `1fab2fd` 与 `86b0e07` 的完整检出中，使用 Git、Python 3.10+ 和 Emacs 30.1+ 即可离线验证。
-从仓库根目录运行与 [GitHub Actions CI](.github/workflows/ci.yml)（Emacs 30.1 / 30.2 / 31.1）相同的入口。
+在包含 `1fab2fd` 与 `86b0e07` 的完整检出中，使用 Git、Python 3.10+ 和 Emacs 30.1+ 即可离线验证。从仓库根目录运行与 [GitHub Actions CI](.github/workflows/ci.yml)（Emacs 30.1 / 30.2 / 31.1）相同的入口。
 
 ```sh
 python3 -B test/ci.py
 ```
 
-可用 `--emacs` 指定可执行文件，用 `--expect-version 30.1` 校验版本。驱动会在 `scratch/` 下新建目录，保存 `ci.log` 与[逐例差分报告](test/corpus/README.md#持续集成)。
-驱动先严格编译，再把互不依赖的检查并行运行，默认并发数为 CPU 逻辑核数；`--jobs 1` 按原顺序串行运行，便于排查。
-日志按固定顺序记录各项输出与耗时，末尾给出总墙钟时间。12 逻辑核的本机完整运行约 1 分钟，GitHub Actions 单个作业的离线检查约 1～1.5 分钟。
-各项检查的内容、规模、输入与复现条件见[测试总览](test/README.md)。离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`，无需安装 Lean。
+可用 `--emacs` 指定可执行文件，用 `--expect-version 30.1` 校验版本。驱动会在 `scratch/` 下新建目录，保存 `ci.log` 与[逐例差分报告](test/corpus/README.md#持续集成)。驱动先严格编译，再把互不依赖的检查并行运行，默认并发数为 CPU 逻辑核数；`--jobs 1` 按原顺序串行运行，便于排查。日志按固定顺序记录各项输出与耗时，末尾给出总墙钟时间。12 逻辑核的本机完整运行约 1 分钟，GitHub Actions 单个作业的离线检查约 1～1.5 分钟。各项检查的内容、规模、输入与复现条件见[测试总览](test/README.md)。离线 CI 忽略 `DJOT_JS` 和 `DJOT_TEST_DIR`，无需安装 Lean。
 
 ### 常用分项命令
 
@@ -548,16 +511,14 @@ emacs -Q --batch -L . -l ./djot.el -l ./djot-html.el -l ./test/djot-guide.el -f 
 
 ### 性能与复杂度基准
 
-从[基准索引](bench/README.md)选择当前或历史版本的入口。[第四轮代表性负载](bench/README.md#第四轮代表性负载)
-使用 [bench-research.el](bench/bench-research.el) 复测长标签、宽表编辑后查路径及缓存分阶段重建。默认使用合成输入，也可传入真实文档。
+从[基准索引](bench/README.md)选择当前或历史版本的入口。[第四轮代表性负载](bench/README.md#第四轮代表性负载)使用 [bench-research.el](bench/bench-research.el) 复测长标签、宽表编辑后查路径及缓存分阶段重建。默认使用合成输入，也可传入真实文档。
 
 - **文档吞吐与缩放曲线**：`emacs -Q --batch -L . -l bench/bench-scaling.el -f djot-bench-documents` 与 `-f djot-bench-scaling`（支持 `djot-bench-events` 对照默认 GC 与局部 64 MiB 阈值，另见[块扫描基准](docs/history/parser/block-scans.md)与[事件分配与 GC 测量](docs/history/parser/event-gc.md)）。
 - **原生编译与多构建实测**：见[第三轮专项 J7 热点与七组合矩阵报告](docs/history/quality-audit-3/profiling.md)（Emacs 30.1 / 32.0.50 Classic GC / MPS × 字节码 / 原生编译）及早期[原生编译研究](docs/history/parser/native-comp.md)。解析器不修改调用者的编译与 GC 设置。
 
 ## 后续计划
 
-当前进度见[开发清单](docs/roadmap6.md)，历轮归档与质量专项见[历史索引](docs/history/README.md)。
-[实时排版预览](docs/roadmap-pesudo.md)已暂缓，现有的 `C-c C-v`、`C-c C-e` 与本地图片内联预览照常可用。
+第六轮开发清单已于 `0.3.0` 归档，见[开发清单](docs/roadmap6.md)；历轮归档与质量专项见[历史索引](docs/history/README.md)。[实时排版预览](docs/roadmap-pesudo.md)已暂缓，现有的 `C-c C-v`、`C-c C-e` 与本地图片内联预览照常可用。
 
 ## 许可
 
