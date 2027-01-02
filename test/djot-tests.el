@@ -2988,8 +2988,8 @@
   (dolist (entry '((djot-parser-create 1 1)
                    (djot-parser-next 1 1)
                    (djot-parse 1 1)
-                   (djot-render-html 1 2) (djot-export-html 1 2)
                    (djot-render-html 1 2)
+                   (djot-export-html 1 2)
                    (djot-render-region 2 3 t)
                    (djot-render-buffer 0 1 t) (djot-export 0 2 t)
                    (djot-render-file 1 3 t) (djot-export-file 1 3 t)
@@ -7973,6 +7973,20 @@ and complete source path, allowing for the shift of the suffix."
                            (djot-parse (buffer-string))))))
       (dolist (b (list ind2 ind base))
         (when (buffer-live-p b) (kill-buffer b))))))
+
+(ert-deftest djot-test-parser-non-string-errors ()
+  "Non-string parser inputs and non-parser cursors signal typed errors."
+  (dolist (bad (list nil 42 'foo [1 2] '(a b)))
+    (should (equal (should-error (djot-parser-create bad)
+                                 :type 'wrong-type-argument)
+                   (list 'wrong-type-argument 'stringp bad)))
+    (should (equal (should-error (djot-parse bad)
+                                 :type 'wrong-type-argument)
+                   (list 'wrong-type-argument 'stringp bad))))
+  (dolist (bad (list nil "hi" 42))
+    (should (equal (should-error (djot-parser-next bad)
+                                 :type 'wrong-type-argument)
+                   (list 'wrong-type-argument 'djot-parser-p bad)))))
 
 (provide 'djot-tests)
 ;;; djot-tests.el ends here

@@ -1,12 +1,17 @@
 ;;; djot-mode-nav.el --- Djot links, Xref and lint -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
+;; Copyright (C) 2026-2027 include-yy <yy@egh0bww1.com>
+
 ;; SPDX-License-Identifier: MIT
 
 ;;; Commentary:
 
 ;; Layer 2 link resolution, `xref' backend, Eldoc hints, completion
 ;; at point and reference integrity diagnostics for `djot-mode'.
+;;
+;; Contract: depends on `djot-mode-base' and `djot-mode-outline';
+;; owns `djot--defs-cache', lint buffers and nav hooks via the
+;; lifecycle triple `djot--nav-{setup,detach-clone,cleanup}'.
 
 ;;; Code:
 

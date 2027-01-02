@@ -1,6 +1,7 @@
 ;;; djot-mode.el --- Major mode for Djot text -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
+;; Copyright (C) 2026-2027 include-yy <yy@egh0bww1.com>
+
 ;; SPDX-License-Identifier: MIT
 
 ;;; Commentary:
@@ -16,6 +17,10 @@
 ;;   `djot-mode-blocks'  - filling, lists, indent, tables and src-edit
 ;;   `djot-mode-edit'    - inline toggles, link/footnote and templates
 ;;   `djot-mode'         - faces, keymaps, Font Lock, images and lifecycle
+;;
+;; Contract: top-level orchestrator for Font Lock, markup hiding,
+;; inline image previews and lifecycle (`djot--detach-cloned-locals',
+;; `djot--mode-cleanup').  See `docs/architecture.md' for invariants.
 
 ;;; Code:
 

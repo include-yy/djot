@@ -1,6 +1,6 @@
 ;;; djot.el --- Pull parser for Djot -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
+;; Copyright (C) 2026-2027 include-yy <yy@egh0bww1.com>
 
 ;; Author: include-yy <yy@egh0bww1.com>
 ;; Maintainer: include-yy <yy@egh0bww1.com>
@@ -54,7 +54,7 @@
 
 (defgroup djot nil
   "Djot markup parsing, export, and editing."
-  :group 'text)
+  :group 'text :prefix "djot-")
 
 ;;;; Observer hooks
 
@@ -4693,6 +4693,8 @@ Optional OBSERVER is a `djot--observer' oclosure passed when parsing."
 Parse blocks, definitions and heading IDs now, then expand inlines on demand.
 The parser may retain STR.  Keep it unchanged until the parser is exhausted.
 Pass the parser to `djot-parser-next', `funcall', or `djot-render-html'."
+  (unless (stringp str)
+    (signal 'wrong-type-argument (list 'stringp str)))
   (let ((case-fold-search nil))
     (djot--make-parser (djot--plain-string str))))
 

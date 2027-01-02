@@ -1,12 +1,17 @@
 ;;; djot-mode-edit.el --- Djot inline edit helpers -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
+;; Copyright (C) 2026-2027 include-yy <yy@egh0bww1.com>
+
 ;; SPDX-License-Identifier: MIT
 
 ;;; Commentary:
 
 ;; Layer 3 inline markup toggles, link insertion/rewriting, footnote
 ;; commands and structure block templates for `djot-mode'.
+;;
+;; Contract: depends on `djot-mode-{base,outline,nav}'; stateless
+;; (no buffer-local state, hooks, overlays, timers or markers).
+;; See `docs/architecture.md' for the module DAG and invariants.
 
 ;;; Code:
 

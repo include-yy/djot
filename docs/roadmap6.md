@@ -1,6 +1,6 @@
 # djot.el 第六轮开发清单（Roadmap 6）
 
-**下一项：[R3 元数据、打包与静态体检](#r3-元数据打包与静态体检)**。
+**下一项：[R4 全量验收、传统 GC 基线与形式化终检](#r4-全量验收传统-gc-基线与形式化终检)**。
 本轮从 `66678c2`（2027-01-02）开始，目标是先完成超长主模式及测试代码的模块化拆分，再完成面向架构整理与 `1.0` 发布的文档核对、静态体检与全量验收。
 
 [第五轮](roadmap5.md)已于 2027-01-02 归档（完成 R0 核心四模块整理、RA.1～RA.8 `djot-mode.el` 全区走查加固及全文件局部状态台账核销、离线 CI 并行化）。本轮先执行 **R0 代码拆分**，随后开展 **R1 分模块架构走查与组件整理**，原第五轮的 R1～R4 顺延一个标号为本轮的 **R2～R5**。
@@ -139,11 +139,12 @@
 
 ## R3 元数据、打包与静态体检
 
-- [ ] **核对全包元信息、自动加载、静态规则与打包安装**
+- [x] **核对全包元信息、自动加载、静态规则与打包安装**（2027-01-02 本地验收，基于 `b0f8b8e`）：
 
-- 统一核对全部核心与拆分后模块的版权/SPDX 许可年份、包头字段（`Version`、`Package-Requires`、`Keywords`、`URL`）与 `Commentary` 一致性。
-- 逐项复核公开符号的 `;;;###autoload`、`defcustom` 类型与分组、核心 `checkdoc`（含 `checkdoc-verb-check-experimental-flag t`）零警告、全仓 80 列、严格字节编译零警告，以及 `djot-parser-create` / `djot-parse` 非字符串入参的边界错误信号一致性（原拟评估的 `djot--quote-cont-prefix` 已排入 `R1.5b` 一并清理）。
-- 核对 [test/djot-package.el](../test/djot-package.el) 源码与 tar 包安装及按需加载检查，确认符合 `package.el` / MELPA 常规要求；评估在 `test/`、`bench/` 子目录放置 `.nosearch`（同步更新清单校验）以阻止 `package-vc` 递归编译测试与基准子目录。
+  - **包头、许可与模块契约**：[LICENSE](../LICENSE) 与全部 9 份运行时模块版权年份统一为 `2026-2027`，SPDX 空行风格一致；核对 [djot.el](../djot.el) 包头字段（`Version 0.2.0`、`Package-Requires ((emacs "30.1"))`、`Keywords`、`URL`）并为 `defgroup djot` 补齐 `:prefix "djot-"`；为 6 份 `djot-mode*.el` 的 `;;; Commentary:` 补充与[模块分层与依赖图](architecture.md#模块分层与依赖图)对齐的模块契约摘要，并同步刷新 [docs/architecture.md](architecture.md) 与 [docs/reading-djot.md](reading-djot.md) 行号锚点及 Mermaid 行数。
+  - **公开接口、定制项与静态体检**：逐项复核 15 处 `;;;###autoload`、全部 15 个显式 `defcustom` 的 `:type` widget 匹配与 `:group 'djot`、核心 9 模块 `checkdoc`（`checkdoc-verb-check-experimental-flag t`）零警告、全仓 Lisp 80 列、17 份源码/测试文件逐文件隔离严格字节编译零警告；统一 `djot-parser-create` 与 `djot-parse` 非字符串入参错误信号为 `(wrong-type-argument stringp ARG)`（与 `djot-parser-next` 一致），在 [test/djot-tests.el](../test/djot-tests.el) 新增 `djot-test-parser-non-string-errors` 并清理 `djot-test-public-entry-points` 重复项（总 ERT `698` 项）。
+  - **打包与 `.nosearch` 评估**：加强 [test/djot-package.el](../test/djot-package.el) 对 `djot.el` 摘要/`:url`/`:keywords`/`:maintainer` 与安装态 autoload 错参信号的核验，并通过 [test/release.py](../test/release.py) 离线 tar 安装与按需加载检查（`Emacs 32.0.50 verified djot-0.2.0`）；核查 Emacs 源码（`loaddefs-gen.el`、`bytecomp.el`、`package.el`）证实 `loaddefs-generate` 本身不递归子目录，而 `byte-recompile-directory` 与 `package--native-compile-async` 均忽略 `.nosearch`（`.nosearch` 仅影响 `normal-top-level-add-subdirs-to-load-path`），故**不**在 `test/`、`bench/` 放置无效 `.nosearch`，维持 [README.md](../README.md) 推荐的 `test/release.py` tar 安装路径。
+  - **验证与未验证范围**：`python -B test/ci.py`（42.8s，12 并发）全部通过，含严格字节编译、35 项文档单测（2 skipped）、15 项 FV 变异单测、39 项 Python 单测、3,379 个本地链接、`Lisp style`（`checkdoc` + 80 列）、打包安装、`.el`/`.elc` 双轨 ERT 各 `698/698`（核心 381、模式 238、不变量 27、FV 52）、40,366 块源码路径、5,520 步 Font Lock 回放、`depth`、`edits` 与 275 文件 LF；`python -B test/corpus/compare_rev.py HEAD` 对照 `b0f8b8e` 的 11,573 份输入事件与 HTML 零差异；`Emacs 30.1`（传统 GC）、Lean 4.22.0 / 78 项 FV8 变异与远程 GitHub Actions CI 留待 `R4`。
 
 ## R4 全量验收、传统 GC 基线与形式化终检
 

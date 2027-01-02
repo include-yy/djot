@@ -1,6 +1,7 @@
 ;;; djot-mode-base.el --- Shared djot-mode helpers -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
+;; Copyright (C) 2026-2027 include-yy <yy@egh0bww1.com>
+
 ;; SPDX-License-Identifier: MIT
 
 ;;; Commentary:
@@ -8,6 +9,10 @@
 ;; Layer 0 internal helpers shared across `djot-mode' submodules.
 ;; Contains block/quote/line prefix primitives, observer anchor
 ;; tracking and fenced code-block language mode resolution.
+;;
+;; Contract: depends only on `djot-incremental'; stateless (no
+;; buffer-local state, hooks, overlays, timers or markers).  See
+;; `docs/architecture.md' for the module DAG and cross-layer rules.
 
 ;;; Code:
 

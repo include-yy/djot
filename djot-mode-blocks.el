@@ -1,6 +1,7 @@
 ;;; djot-mode-blocks.el --- Djot lists, tables, code -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026 include-yy <yy@egh0bww1.com>
+;; Copyright (C) 2026-2027 include-yy <yy@egh0bww1.com>
+
 ;; SPDX-License-Identifier: MIT
 
 ;;; Commentary:
@@ -8,6 +9,10 @@
 ;; Layer 2 block-level editing for `djot-mode': structure-aware
 ;; filling, list manipulation, smart indentation, pipe tables and
 ;; dedicated code block editing (`djot-src-edit-mode').
+;;
+;; Contract: depends on `djot-mode-base' and `djot-mode-outline';
+;; owns table memo and src-edit sessions/overlays via the lifecycle
+;; triple `djot--blocks-{setup,detach-clone,cleanup}'.
 
 ;;; Code:
 

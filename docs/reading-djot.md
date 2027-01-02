@@ -49,8 +49,8 @@ Elisp 表达式。把光标放在右括号之后，按 `C-j` 查看值。若源�
 | 动作 | 从这里读 | 要找的答案 |
 |---|---|---|
 | 创建 | [`djot-parser-create`](../djot.el#L4691) → [`djot--make-parser`](../djot.el#L4675) → [`djot--block-parse`](../djot.el#L2574) | 第一次拉取之前已经做了什么？ |
-| 拉取 | [`djot-parser-next`](../djot.el#L4700) → [`djot--pstate-next`](../djot.el#L4648) → [`djot--parser-refill`](../djot.el#L4626) | 返回一个事件需要展开多少内容？ |
-| 收集 | [`djot-parse`](../djot.el#L4709) → [`djot--emit-remaining-blocks`](../djot.el#L4555) → [`djot--emit-ir-range`](../djot.el#L2887) | 一次性解析和逐条拉取在哪里共用代码？ |
+| 拉取 | [`djot-parser-next`](../djot.el#L4702) → [`djot--pstate-next`](../djot.el#L4648) → [`djot--parser-refill`](../djot.el#L4626) | 返回一个事件需要展开多少内容？ |
+| 收集 | [`djot-parse`](../djot.el#L4711) → [`djot--emit-remaining-blocks`](../djot.el#L4555) → [`djot--emit-ir-range`](../djot.el#L2887) | 一次性解析和逐条拉取在哪里共用代码？ |
 
 `djot-parser-create` 返回一个可调用的闭包，类型是 [`djot-parser`](../djot.el#L4495)。`oclosure` 为这个闭包声明了三个字段，
 `blocks` 保存正文块，`ctx` 保存文档上下文，`state` 保存本次读取的进度。`djot-parser-next` 校验 `djot-parser-p` 后直接调用 `(funcall parser)`，
