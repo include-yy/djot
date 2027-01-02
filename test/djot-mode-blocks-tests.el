@@ -2150,5 +2150,138 @@
         (should (string-search "C-x C-s" doc))
         (should (string-search "C-c C-k" doc))))))
 
+(ert-deftest djot-mode-test-r1-blocks-p0-fixes ()
+  "Verify R1.5a P0 fixes for fill, lists, and `djot-src-edit-mode'."
+  ;; A-L2b-1..6: protected fill links, hardbreaks, nbsp/folded attrs, fold.
+  (dolist (pair
+           '(("Alpha beta [click](http://e.com/`a)b` foo bar) gamma.\n" . 24)
+             ("Alpha beta [click][a `]` b]{title=\"a   b\"} gamma.\n" . 24)
+             ("Alpha beta gamma `foo   \\\nbar   baz` delta epsilon.\n" . 20)
+             ("Alpha [click](http://e.com/foo\\\nbar) beta gamma.\n" . 24)
+             ("Alpha word{title=\"foo\\\nbar\"} beta gamma.\n" . 24)
+             ("Alpha word{title=\"foo  \n  bar\"} beta gamma.\n" . 24)
+             ("Alpha beta gamma delta \\" . 22)
+             ("Alpha beta gamma delta \\\t" . 22)
+             ("Alpha beta gamma delta \\ " . 22)))
+    (with-temp-buffer
+      (insert (car pair))
+      (djot-mode)
+      (setq-local fill-column (cdr pair))
+      (goto-char 3)
+      (fill-paragraph)
+      (should (equal (djot-mt--norm-fill-events (buffer-string))
+                     (djot-mt--norm-fill-events (car pair))))))
+  (with-temp-buffer
+    (insert "Alpha `foo   bar`\nbeta.\n")
+    (djot-mode)
+    (setq-local fill-column 40)
+    (goto-char 3)
+    (fill-paragraph)
+    (should (equal (buffer-string) "Alpha `foo   bar` beta.\n")))
+  (with-temp-buffer
+    (insert "- a b\n  c d\n")
+    (djot-mode)
+    (setq-local fill-column 80)
+    (goto-char 5)
+    (djot-cycle)
+    (should (djot--fold-at-eol (pos-eol) 'block))
+    (goto-char 9)
+    (fill-paragraph)
+    (should-not (djot--fold-overlays-in (point-min) (point-max))))
+  ;; A-L2b-7..10: nested quote item, blocked fallback, dedent EOL, renumber.
+  (with-temp-buffer
+    (insert "- a\n- b\n\n  > quote\n")
+    (djot-mode)
+    (goto-char 14)
+    (djot-indent-item)
+    (should (string-search "  - b\n\n    > quote\n" (buffer-string))))
+  (with-temp-buffer
+    (insert "- [ ] task with `- [ ]` code\n")
+    (djot-mode)
+    (goto-char 17)
+    (should-error (djot-toggle-checkbox) :type 'user-error))
+  (with-temp-buffer
+    (insert "- [ ] a\n\n  ```\n  - [ ] fenced\n  ```\n")
+    (djot-mode)
+    (goto-char 10)
+    (should-error (djot-toggle-checkbox) :type 'user-error)
+    (should-error (djot-insert-item) :type 'user-error))
+  (with-temp-buffer
+    (insert "- a\n\n  - b\n  x\n")
+    (djot-mode)
+    (goto-char 12)
+    (djot-dedent-item)
+    (should (= (point) 10))
+    (should (eq (char-after) ?x)))
+  (with-temp-buffer
+    (insert "1. x\n10. - a\n\n p2\n")
+    (djot-mode)
+    (goto-char 7)
+    (djot-renumber-list)
+    (should (string-suffix-p "\n\n p2\n" (buffer-string))))
+  (with-temp-buffer
+    (insert "1. x\n10. - a\n    - b\n")
+    (djot-mode)
+    (save-restriction
+      (narrow-to-region 1 15)
+      (goto-char 7)
+      (should-error (djot-renumber-list) :type 'user-error)))
+  ;; A-L2b-11..13: close-len spaces, adjacent opener widen, clone-buffer.
+  (with-temp-buffer
+    (insert "```el\nhi\n```   \n")
+    (djot-mode)
+    (goto-char 7)
+    (djot-edit-code-block)
+    (let ((eb (current-buffer)))
+      (unwind-protect
+          (progn
+            (erase-buffer)
+            (insert "``````\nx\n")
+            (djot-src-edit-exit))
+        (when (buffer-live-p eb) (kill-buffer eb))))
+    (should (equal (buffer-string) "```````el\n``````\nx\n```````   \n")))
+  (with-temp-buffer
+    (let ((src (current-buffer))
+          e1 e2)
+      (insert "> ```el\n```el\n(+ 1 2)\n```\n")
+      (djot-mode)
+      (unwind-protect
+          (progn
+            (goto-char 8)
+            (djot-edit-code-block)
+            (setq e1 (current-buffer))
+            (with-current-buffer src
+              (goto-char 15)
+              (djot-edit-code-block)
+              (setq e2 (current-buffer)))
+            (with-current-buffer e2
+              (erase-buffer)
+              (insert "```\n(+ 1 2)\n")
+              (djot-src-edit-save))
+            (with-current-buffer e1
+              (insert "x\n")
+              (djot-src-edit-exit))
+            (with-current-buffer src
+              (should (string-search "````el\n```\n(+ 1 2)\n````\n"
+                                     (buffer-string)))))
+        (when (buffer-live-p e1) (kill-buffer e1))
+        (when (buffer-live-p e2) (kill-buffer e2)))))
+  (with-temp-buffer
+    (insert "```text\nhello\n```\n")
+    (djot-mode)
+    (goto-char 9)
+    (djot-edit-code-block)
+    (let ((eb (current-buffer))
+          cb)
+      (unwind-protect
+          (progn
+            (setq cb (clone-buffer "Djot r1 src clone"))
+            (with-current-buffer cb
+              (should-not djot-src-edit-mode)
+              (should-not djot--src-edit-session)
+              (should-not header-line-format)))
+        (when (buffer-live-p cb) (kill-buffer cb))
+        (when (buffer-live-p eb) (kill-buffer eb))))))
+
 (provide 'djot-mode-blocks-tests)
 ;;; djot-mode-blocks-tests.el ends here

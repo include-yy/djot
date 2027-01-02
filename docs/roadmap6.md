@@ -1,6 +1,6 @@
 # djot.el 第六轮开发清单（Roadmap 6）
 
-**下一项：[R1 分模块架构走查与组件整理](#r1-分模块架构走查与组件整理)**。
+**下一项：[R1.5b 批次 B：P1 架构收口与 P2 长函数拆解](#r1-分模块架构走查与组件整理)**。
 本轮从 `66678c2`（2027-01-02）开始，目标是先完成超长主模式及测试代码的模块化拆分，再完成面向架构整理与 `1.0` 发布的文档核对、静态体检与全量验收。
 
 [第五轮](roadmap5.md)已于 2027-01-02 归档（完成 R0 核心四模块整理、RA.1～RA.8 `djot-mode.el` 全区走查加固及全文件局部状态台账核销、离线 CI 并行化）。本轮先执行 **R0 代码拆分**，随后开展 **R1 分模块架构走查与组件整理**，原第五轮的 R1～R4 顺延一个标号为本轮的 **R2～R5**。
@@ -28,13 +28,106 @@
 
 维持 R0 的 6 文件主模式格局（`djot-mode-blocks.el` 保持单文件不拆，内联图片预览暂留 `djot-mode.el`）；核心三模块（78 项 FV8 变异锚点）默认只读，仅核查跨层契约面；文档行号总整理、包元数据与 `djot-parse` 边界统一、传统 GC 与 Lean 终检分属 `R2`～`R4`。
 
-- [ ] **R1.0 静态基线（只读）**：全 15 份主模式与测试文件逐文件隔离严格编译、非预载符号直接 `require` 自足性扫描（拦截依赖侧载/传递加载的 `345b2d1` 同类隐患），并导出跨模块私有状态读写矩阵。
-- [ ] **R1.1 只读走查 · 波次 1（核心契约 + L0）**：`W-Core-Contracts`（核心三模块跨层契约面，只读红线）与 `W-L0-Base`（`djot-mode-base.el` 1,160 行 + 块/RA.1 测试；排查 L0 真错位符号、`djot--quote-prefix-string` 死分支、17 个 `quote` 辅助、待下沉原语与 156 行长函数），先产出公共原语与拟迁移符号表。
-- [ ] **R1.2 只读走查 · 波次 2（L1 + L2 正交分支）**：并行走查 `W-L1-Outline`（`djot-mode-outline.el` 1,361 行 + 26 项大纲测试）、`W-L2a-Nav`（`djot-mode-nav.el` 1,974 行 + 38 项导航测试）、`W-L2b1-FillList`（`djot-mode-blocks.el` L1–1557 + 折行/列表测试）与 `W-L2b2-TableSrc`（`djot-mode-blocks.el` L1558–2727 + 表格/专编测试）。
-- [ ] **R1.3 只读走查 · 波次 3（L3 + 双核 L4）**：并行走查 `W-L3-Edit`（`djot-mode-edit.el` 2,018 行 + 12 项编辑测试；含缺 `xref` 直接 `require` 与 5 大长函数）、`W-L4a-FontLock`（`djot-mode.el` S1–S6 + 30 项着色测试）与 `W-L4b-ImagesLife`（`djot-mode.el` S7–S9 + 20 项主模式测试）。
-- [ ] **R1.4 汇总裁决**：按 `P0`（缺陷/缺 `require`/泄漏）、`P1`（边界/7 处冗余 `djot--fold-global-state`/死分支/状态收口）、`P2`（65–156 行长函数与巨型用例整理）、`P3`（转交 `R2`～`R4`）统一分级；冻结子模块 `detach-clone`/`cleanup` 统一入口协议与跨层符号迁移总表。
-- [ ] **R1.5 按 DAG 分波实施与测试拆细**：沿 `L0 → L1 → (L2a ∥ L2b) → L3 → L4` 顺序落地修复与纯重构（分离提交验证），包括补全直接 `require`、删 7 处冗余 `djot--fold-global-state` 写入、归位错位符号、迁出 `djot--comment-region`/`djot--uncomment-region` 并消除 `L4` 状态穿透；顺手将 6 份 `test/djot-mode*-tests.el` 中的巨型 RA 用例（208–641 行）按主题拆细并归位（只拆不减，保留 100% 断言并同步 [docs/architecture.md](architecture.md) 与 [test/corpus/README.md](../test/corpus/README.md) 的 `#L` 链接）；每波收口跑逐文件隔离编译与 `python -B test/ci.py --scope mode`。
+- [x] **R1.0 静态基线（只读）**（2027-01-02 完成，基于 `55cb6b9`）：全 15 份主模式与测试文件逐文件隔离严格字节编译全部通过（0 警告、0 残留 `.elc`），产出直接 `require` 缺口（`djot-mode-edit.el` 缺 `xref`、`djot-mode.el` 缺 `imenu` 及 6 份测试文件传递依赖）、跨模块 `defvar-local` 读写矩阵与超长函数/巨型测试基线；`djot.el`（2 公开 + 54 内部）、`djot-html.el`（2 公开 + 0 内部）、`djot-incremental.el`（3 公开 + 20 内部）跨层契约入账。
+- [x] **R1.1 只读走查 · 波次 1（核心契约 + L0）**（2027-01-02 完成）：`W-Core-Contracts` 与 `W-L0-Base` 完成全部 1,160 行 `djot-mode-base.el` 及核心契约审计，确认核心三模块（78 项 FV8 变异锚点）**0 缺陷、0 改动**，定位 `djot--container-attr-steps` 脚注续行缩进 P0、内部核心调用缺 `case-fold-search nil`、9 个 L0 真错位符号及 5 个 L0 迁入/新增原语。
+- [x] **R1.2 只读走查 · 波次 2（L1 + L2 正交分支）**（2027-01-02 完成）：并行完成 `W-L1-Outline`、`W-L2a-Nav`、`W-L2b1-FillList`、`W-L2b2-TableSrc` 全量读审，实证缩窄折叠错位/防只读回滚、Xref `%` 锚点与内联图片失配、CAPF 越界、折行占位符吞空格/反引号截断/硬换行盲切、列表嵌套引用与代码围栏逃逸、代码专编尾随空白围栏加宽截断与并发会话拉动等 P0 缺陷，并产出 L1/L2a/L2b 生命周期与测试拆分映射。
+- [x] **R1.3 只读走查 · 波次 3（L3 + 双核 L4）**（2027-01-02 完成）：并行完成 `W-L3-Edit`、`W-L4a-FontLock`、`W-L4b-ImagesLife` 全量读审，实证 `djot-mode-edit.el` 缺 `(require 'xref)`、文末 `#` 标题崩溃、模板分隔线与注释块围栏/标题缺陷、图片 `:on-def` 恒空致 O(K·N) 复扫、缩窄前置 `{` 与 `clone-buffer` 丢失延迟刷新、标记隐藏同步重绘擦除展开区间及懒惰嵌套引用覆面等 P0 缺陷，并完成 L4 瘦总控生命周期对接与 S1–S9 测试拆分映射。
+- [x] **R1.4 汇总裁决**（2027-01-02 维护者拍板）：① 批准将 `djot--fontify-buffers` 从 `base` 迁至 `djot-mode.el`（提取代码正文前预过滤 `'failed`，不再阻塞 `C-c '`）；② 批准在 `R1.5b` 一并删除 0 生产调用的 `djot--quote-cont-prefix` 并折叠 `djot--quote-prefix-string` 死分支（同步关闭 `R3` 对应项）；③ 批准按 `R1.5a`（P0 修复 + 最小回归）→ `R1.5b`（P1 架构收口 + 符号归位 + P2 长函数拆解）→ `R1.5c`（6 份测试拆细归位 + 文档 `#L` 同步）三批次分提交实施。
+- [x] **R1.5a 批次 A：P0 行为修复与最小回归**（2027-01-02 本地验收，基于 `55cb6b9`）：按 `L0 → L1 → (L2a ∥ L2b) → L3 → L4` 修复台账全部 37 项 P0 缺陷（含 `djot-mode-edit.el` 补 `(require 'xref)`）并在 6 份 `test/djot-mode*-tests.el` 补齐 6 组最小 ERT 回归；`djot.el` / `djot-html.el` / `djot-incremental.el` 零改动；全 15 文件逐文件隔离严格编译零警告，本地 `Emacs 32.0.50` 下 `python -B test/ci.py --scope mode` 全通过（`163/163` `.el`/`.elc` 模式测试、`3/3` `.el`/`.elc` 不变量、5,520 步 Font Lock 回放、`checkdoc`/80 列、35 项文档单测、3,376 个链接、打包安装与 275 文件 LF）；`Emacs 30.1`/`30.2`/`31.1` 与远程 CI 留待 `R1.6`。
+- [ ] **R1.5b 批次 B：P1 架构收口与 P2 长函数拆解**：按 `L0 → L1 → (L2a ∥ L2b) → L3 → L4` 落地三元组生命周期（`setup`/`detach-clone`/`cleanup`）、跨层符号迁移、删除 7 处冗余 `djot--fold-global-state` 与死代码、复用核心 `djot--escaped-p`/`djot--lm-body-start`、补齐 6 份测试直接 `require`，并拆解 16 组高收益 P2 长函数；作为纯重构验证并独立提交。
+- [ ] **R1.5c 批次 C：6 份主模式测试拆细归位与文档行号同步**：按“只拆不减、100% 保留断言”原则拆分巨型 RA 汇总测试与跨层混合测试并归位至对应测试文件，保留 `djot-mode-test-font-lock-replay` 名称/签名与核心零扫描契约，同步刷新 [docs/architecture.md](architecture.md) 与 [test/corpus/README.md](../test/corpus/README.md) 指向 `djot-mode*` 及测试文件的 `#L` 锚点并提交。
 - [ ] **R1.6 整体收口验收**：全 15 文件隔离严格编译、`python -B test/ci.py --full`、`python -B test/check_docs.py`、`python -B -m unittest discover -s test -p "test_inventory.py"`、`git diff --check`（若触及核心或公共原语补跑 `compare_rev.py`），并核对远程 GitHub Actions（`Emacs 30.1` / `30.2` / `31.1`）全绿。
+
+### R1.5 执行台账（基于 `55cb6b9`，供压缩后直接实施）
+
+#### 1. 跨波硬约束与兼容陷阱（全阶段禁止违反）
+1. **单参 `defvar` 跨 `.elc` 陷阱**：`djot-mode-blocks.el:18` 与 `djot-mode.el:491` 各自保留 1 参 `(defvar treesit-auto-install-grammar)`（单参 `defvar` 不写入 `.elc` 字节码，迁往 `base` 会在 Emacs 30.1/30.2 上退化为词法绑定导致编译与弹窗抑制失效）。
+2. **`djot--table-parse-line` 缩窄约束**：`djot-mode-blocks.el:1591-1596` 的加宽 CRLF 检查**不得**改用不加宽的 `djot--logical-eol`（`djot--table-goto-cell` 会在缩窄 CRLF 表格中调用它）。
+3. **`djot--block-body-beg` 缩窄契约**：保留 `djot--block-body-beg` 在窄代码块内的既有行为（`test/djot-mode-tests.el:1106-1114`），不强行无条件 `widen`；由先加宽扫 `path` 的调用侧（`A-L1-2`）在 `widen` 内调用。
+4. **Emacs 30.1 未脱离克隆会话保留**：`djot--blocks-detach-clone` 与 `djot--blocks-cleanup` 必须按 `(eq (djot--src-session-source s) (current-buffer))` 保留本缓冲会话与 `kept-ovs`（兼容 `make-indirect-buffer(..., t)` 延迟脱离场景）。
+5. **L4 `djot--mode-cleanup` 析构顺序**：必须严格保持 `owned` 快照 → `(djot--image-apply-state nil)` → `(setq djot--mode-owner nil)` → 共享文本状态交接或清零 → `(djot--markup-apply-state nil)` → `(djot-incremental-mode -1)` 最后（`markup` 清理仍需查询 `djot-source-path-at-point`）。
+6. **`djot--skip-string-quote-prefix` 与 `had-pending` 契约**：新增 L0 `djot--skip-string-quote-prefix` 必须支持**部分跳过**（遇首个缺失 `>` 即停并返回到达位置而非 `nil`，保留 `djot--fill-strip-prefix` 懒惰续行 `>notquote` 语义）；`djot--detach-cloned-locals` 必须在清空外部 marker **前**以 `(and (markerp m) (marker-position m))` 计算 `had-pending`（避开复用空 marker 假阳性）。
+
+#### 2. 批次 A（`R1.5a`）：P0 缺陷逐层清单（按 `L0 → L1 → L2a ∥ L2b → L3 → L4`）
+- **L0 `djot-mode-base.el`（2 项）**：
+  - `A-L0-1` `djot--container-attr-steps`（`djot-mode-base.el:353-355`）：`'footnote-definition` 改用 `(djot--block-body-beg item)` 定位 `[^1]:` 算 `ibeg`，修复缩进/带属性脚注续行最小缩进（解决注释包裹仅缩 3 格破坏语法及 `djot--block-body-beg` 跳过缩进续行属性问题）。
+  - `A-L0-2` 内部调用缺 `(case-fold-search nil)`：`djot--link-close-delim-pos`（`djot-mode-base.el:514`）、`djot--edit-parser`（`djot-mode-base.el:667`）、`djot--navigation-unused-notes`（`djot-mode-base.el:671`）统一绑定，防止默认 `case-fold-search t` 下 `[a-zA-Z]` 误匹配 Unicode 折叠字符 `ſ`/`K`。
+- **L1 `djot-mode-outline.el`（4 项）**：
+  - `A-L1-1` `djot--separate-heading-p`（`djot-mode-outline.el:859-869`）：外包 `(save-match-data (let ((case-fold-search nil)) ...))`。
+  - `A-L1-2` `djot--fold-block-target`（`djot-mode-outline.el:504`）与 `djot--fold-global-blocks`（`djot-mode-outline.el:596-607`）：在 `(save-restriction (widen) ...)` 内调用 `djot--block-body-beg`（保留 `djot--fold-trim-end`、`line-end-position` 与 `djot--fold-make` 在缩窄态），消除缩窄折叠错位与 `djot-narrow-to-subtree` 下反复重建索引。
+  - `A-L1-3` `djot-insert-heading-respect-content`（`djot-mode-outline.el:1231-1258, 1328-1358`）：先执行 `(atomic-change-group (save-excursion ...))` 完成插入，成功后再执行改造后的 `djot--fold-prepare-insert (ins-beg ins-end limit)`（以 `(overlays-in ins-beg (min (point-max) (1+ ins-end)))` 判定伸缩或清除）、重置 `djot--fold-global-state` 并 `(goto-char target)`，防 `text-read-only` 失败破坏折叠/状态/光标。
+  - `A-L1-4` `djot--move-subtree` 与状态边界：`djot-mode-outline.el:986-990` 的 `atomic-change-group` 内包 `save-excursion` 防 `text-read-only` 光标滞留 `a-beg`；`djot--fold-isearch-open`（`djot-mode-outline.el:246-248`）在 `overlay-buffer` 重置 `djot--fold-global-state nil`；`djot--imenu-refresh-if-active`（`djot-mode-outline.el:125`）补 `(> imenu-max-item-length 0)`。
+- **L2a `djot-mode-nav.el`（5 项）**：
+  - `A-L2a-1` `case-fold-search nil`：`djot--autolink-trailing-attrs`（`djot-mode-nav.el:51`，兼补 `save-match-data`）、`djot--link-extract-suffix`（`djot-mode-nav.el:73`，同时保护 L4 `djot--image-extract-target`）、`djot--xref-identifier-from-node`（`djot-mode-nav.el:829`）。
+  - `A-L2a-2` 原始 `%` 编码显式锚点：`djot--xref-lookup-name`（`djot-mode-nav.el:1199`）改 `(if (eq kind 'anchor) ...)`，`djot--xref-references`（`djot-mode-nav.el:657`）改 `(when (and (eq mode 'anchor) (not (eq kind 'anchor))) ...)`，修复 `[a](#a%20b)`（`kind = 'inline`）的 `M-.` 跳不到 `{id="a%20b"}` 与 `M-?` 漏匹配 `[b](#a%2520b)`。
+  - `A-L2a-3` 内联图片 `#fragment` 误判：`djot--xref-identifier-from-node`（`djot-mode-nav.el:827, 853`）与 `djot--xref-inline-name`（`djot-mode-nav.el:639`）为图片目标标 `'image-inline`，在 `djot--xref-ref-mode`（`djot-mode-nav.el:596` 前）映射为 `(cons 'url identifier)`，阻止 `![pic](#Sec)` 误按标题锚点解析。
+  - `A-L2a-4` `djot--completion-at-point` 缩窄越界（`djot-mode-nav.el:1661, 1687-1689`）：在 `(widen)` 前捕获 `pmin = (point-min)`，用 `(<= pmin (car open))` 替代无效的 `(<= (point-min) (car open))`，防止截断代码围栏返回 `start < pmin` 抛 `args-out-of-range`。
+  - `A-L2a-5` `match-data` 保护：`djot--eldoc-trim`（`djot-mode-nav.el:1407`）、`djot--xref-summary`（`djot-mode-nav.el:746`）与 `djot--xref-resolve-file`（`djot-mode-nav.el:771-791` 覆盖 `L779 string-trim`）包 `save-match-data`。
+- **L2b `djot-mode-blocks.el`（13 项，与 L2a 零冲突并行）**：
+  - `A-L2b-1` `djot--fill-protect-spans`（`djot-mode-blocks.el:219`）：调 `djot--push-inlines` 补 `(let ((case-fold-search nil)) ...)`。
+  - `A-L2b-2` `djot--fill-close-paren` / `djot--fill-close-bracket`（`djot-mode-blocks.el:120-146`）：删掉忽略反引号的手写扫描，改用尾字符 `?\)/?\]` O(1) 快筛 + `djot--inline-pairs` 回退（或复用 L0 公共后缀定位）。
+  - `A-L2b-3` `djot--fill-split-hardbreaks`（`djot-mode-blocks.el:97-118, 439-441, 467-478`）：改为先对拼接段落算出受保护行内区间，再按区间外位置切分硬换行，并补全无尾随 LF 的 EOF 硬换行（`"text \\"` / `"text \\\t"`）。
+  - `A-L2b-4` `djot--fill-protect-spans`（`djot-mode-blocks.el:179-181, 196-197, 208-209`）：含 `\\[ \t]*\r?\n` 时保留 `orig` 原样（不把 `foo\\\nbar` 改成字面 `\\`），属性多空格跨行折叠 `[ \t]*\r?\n[ \t]*` 为单空格或原样保留。
+  - `A-L2b-5` `djot--fill-segment`（`djot-mode-blocks.el:297-299`）：占位符 `propertize` 补 `'rear-nonsticky t`，修换行拼接处 `insert-and-inherit` 把分隔空格吞进 `djot--fill-id` 的缺陷。
+  - `A-L2b-6` `djot--fill-replace`（`djot-mode-blocks.el:369-392`）：`atomic-change-group` 后补 `(djot--fold-reveal-range beg (+ beg (length new-text)))`。
+  - `A-L2b-7` `djot--list-path-scan`（`djot-mode-blocks.el:509-519`）：独立记录 `item-qdepth`（仅命中 `list-item` 时快照外层 `qdepth`），禁止把列表项内部的 `blockquote` 计入 `qdepth`。
+  - `A-L2b-8` `djot--innermost-list-context`（`djot-mode-blocks.el:486-536`）：`djot--list-path-scan` 在 `code`/`code-block`/`raw-*` 被屏蔽时返回 `'blocked`；碰到 `'blocked` 立即终止，且仅在尾随空白时执行 `alt` 回退。
+  - `A-L2b-9` `djot-dedent-item`（`djot-mode-blocks.el:802, 821-822`）：删掉过期整数 `orig-bol` 与错跳逻辑，只保留 `pt-mark`。
+  - `A-L2b-10` `djot--shift-list-continuation`（`djot-mode-blocks.el:1158`）与 `djot--renumber-list-from`（`djot-mode-blocks.el:1185-1199`）：下限改 `(- w (1+ item-col))` 保住最小 1 空格续行；缩窄态含 `sync` 时同步校验对应兄弟项完整 `djot--list-item-line-bounds` 在 `lower..upper` 内。
+  - `A-L2b-11` `djot-edit-code-block`（`djot-mode-blocks.el:2526`）与 `djot--src-edit-replace`（`djot-mode-blocks.el:2589-2591`）：`:close-len` 按 `(skip-chars-forward (char-to-string fence-char) close-end)` 仅计围栏字符，不计闭合围栏尾随空白。
+  - `A-L2b-12` `djot--src-edit-replace`（`djot-mode-blocks.el:2592-2594`）：开围栏加宽 `(goto-char open)` 改 `(goto-char (1+ open))`，防拉动前相邻会话 `:body-end`（`insertion-type t`）。
+  - `A-L2b-13` `djot--src-edit-setup-buffer`（`djot-mode-blocks.el:2441-2442`）与 `djot--src-edit-detach-clone`（`djot-mode-blocks.el:2244-2251`）：补齐 `clone-buffer-hook` 注册与卸载。
+- **L3 `djot-mode-edit.el`（7 项）**：
+  - `A-L3-1` 直接 `require`：`djot-mode-edit.el:14-18` 补齐 `(require 'xref)`（`L1072` 直接调用 `xref-push-marker-stack`）。
+  - `A-L3-2` `djot--collect-numeric-footnotes`（`djot-mode-edit.el:1172-1231`）：① `on-def` 补 `(not (eq table 'heading))` 与 `(< (1+ pos) (length src))` / `(eq (aref src pos) ?\[)` 防文末空标题 `#` 越界崩溃；② 全函数外层包 `(save-excursion (save-restriction (widen) (let ((case-fold-search nil)) ...)))` 修复缩窄态 Pass 2 与未用脚注 IR 误改 `[^20]:`。
+  - `A-L3-3` `djot--container-prefix-end`（`djot-mode-edit.el:285-320`）与 `djot--template-container-info`（`djot-mode-edit.el:1358-1380`）：传入完整物理行 `bol..eol` + `limit`，在完整行上按 `djot--thematic-break-p` 拦截 `- - - ` / `- - -` / `- >foo`，并在 `[^1]: >` / `- >` 末尾裸 `>` 设 `need-space = t` 与前缀补 `" "`。
+  - `A-L3-4` `djot--insert-quote-template`（`djot-mode-edit.el:1676-1681`）：无 `trail-nl` 且后接 `next-nonblank` 时 `L1680` 改 `(concat nl blank)`（去掉多余 `nl` 防劈裂外层引用块）。
+  - `A-L3-5` `djot--insert-comment-template` 与 `djot--comment-chunk-hits-div-closer-p`（`djot-mode-edit.el:1779-1799, 1854-1916`）：① `container` 过滤 `(< (plist-get entry :beg) beg)`；② 遇 `blockquote`/`footnote-definition` 屏障重置 `min-div`；③ `div` 使用 `(djot--block-body-beg entry)` 兼容前置属性；④ 删去 `inner` 计数直接检测 `djot--div-closer-colons >= min-div`；⑤ 统一空行与尾块冲刷的 `(and in-heading first-chunk)` 判断。
+  - `A-L3-6` `djot--strip-attr-key` 与 `djot--strip-attr-group-key`（`djot-mode-edit.el:700-789`）：改用 `djot--inline-attr-start-p` + `djot--parse-attrs-at` 替代手写 `{...}` 扫描；`.class`/`#id`/裸值停点同时识别 `%` 与空白。
+  - `A-L3-7` `djot--inline-node-at`（`djot-mode-edit.el:79-87`）与 `djot--unwrap-inline-node`（`djot-mode-edit.el:123`）：校验 `(< pos (point-max))` 后在 `(save-restriction (widen) ...)` 内查 `djot-source-path-at-point`，命中节点定界符越出缩窄范围时抛 `user-error`，防缩窄在代码块内解包 `*hello*`。
+- **L4 `djot-mode.el`（6 项）**：
+  - `A-L4-1` `djot--image-block-targets`（`djot-mode.el:1551`）与 `djot--image-doc-target`（`djot-mode.el:1601-1607`）：`:on-def` 改 `(unless (eq table 'heading) ...)`，且在 `doc-cell` 跨块缓存 `'fallback` 的 `djot--image-doc-targets` 结果（消除 O(K·N) 复扫）。
+  - `A-L4-2` `djot--image-prior-brace-p`（`djot-mode.el:1616-1622`）：将 `(search-backward "{" floor t)` 移入 `(save-restriction (widen) ...)` 内。
+  - `A-L4-3` `djot--detach-cloned-locals`（`djot-mode.el:2342-2352`）：在清空外部 pending marker **前**用 `(and (markerp m) (marker-position m))` 判定 `had-pending`。
+  - `A-L4-4` `djot--markup-restore-revealed` / `djot--markup-reveal-update` / `djot--markup-apply-state`（`djot-mode.el:973-1012, 1052-1055, 1132-1150`）：在 `restore-revealed` 触发重绘前先清旧 revealed state，调用方仅在 `same-tick` 分支清理状态，防止非 JIT 同步重绘刚记下的展开区间被擦除。
+  - `A-L4-5` `djot--font-lock-match`（`djot-mode.el:1314-1322`）：局部过期 tick 重绘重叠 `mbeg..mend` 时无论 `pt-in-old` 均先清 state 并调 `djot--font-lock-flush-outside`，防止丢失多行父节点内层展开标记。
+  - `A-L4-6` `djot--font-lock-paint-lines`（`djot-mode.el:319-321`）：改用部分跳过 `(car (djot--skip-quote-prefix bol eol qdepth t))`，修复懒惰嵌套引用（`> > > a\n> b\n`）覆盖外层 `>` 的 `djot-markup` 面。
+
+#### 3. 批次 B（`R1.5b`）：P1 架构收口、符号归位与 P2 长函数拆解
+- **统一生命周期三元组**：
+  - L1 `djot-mode-outline.el`：`djot--outline-{setup,detach-clone,cleanup}`（接管 `imenu`/`outline`/`which-func`/`add-log` 钩子与局部设置、`djot--outline-index`/`djot--fold-target-memo`/`djot--fold-global-state`/`djot-fold` 覆盖层；前置将 `djot--remove-invisibility-spec` 下沉至 L0 `base`）。
+  - L2a `djot-mode-nav.el`：`djot--nav-{setup,detach-clone,cleanup}`（接管 `eldoc`/`capf`/`xref` 钩子与 `djot--defs-cache`/`djot--lint-report`；另可选显式 `(require 'button)`）。
+  - L2b `djot-mode-blocks.el`：`djot--blocks-{setup,detach-clone,cleanup}`（接管 `paragraph-*`/`fill`/`indent` 与 `djot--src-edit-sessions`/overlays/`djot--table-context-memo`；严守跨波约束 #4；`djot--paragraph-{start,separate}-re` 留在 `blocks` 零跨层导出）。
+  - L3 `djot-mode-edit.el`：保持 0 `defvar-local` 无状态，无需 `detach-clone`/`cleanup`。
+  - L4 `djot-mode.el`：消除全部下层私有槽穿透、`imenu`/`outline`/`xref` 传递依赖，并移出 3 个 forward `defvar`（`add-log-current-defun-function` & `which-func-functions` → L1，`eldoc-documentation-functions` → L2a；L4 仅留 `treesit-auto-install-grammar`、`font-lock-{beg,end}` 与 5 个 `comment-*`）；`djot--mode-cleanup` 合并非交接清理至 `djot--markup-set-bounds-on`。
+- **跨层符号迁移总表**：
+  - `base` → `mode`：`djot--mode-owner`、`djot--code-fontify-cache`、`djot--fontify-buffers`（L4 新增 `djot--fontify-mode-failed-p` 在 `djot--font-lock-code-block` 提取正文前过滤 `'failed`）、`djot--current-block` / `djot-mark-block` / `djot-narrow-to-block`。
+  - `base` → `nav`：`djot--anchor-lookup`、`djot--anchor-frag-matches-p`、`djot--buffer-has-footnote-ref-p`。
+  - `base` → `edit`：`djot--active-region-bounds`。
+  - 迁入/新增 `base`：`djot--strip-attr-quote-cont`（`nav:862`）、`djot--line-inside-restriction-p`（`blocks:1485`）、`djot--xref-event-url`（`nav:607`）、`djot--remove-invisibility-spec`（`mode:772`）、新增 `djot--code-block-mode-ready-p`（5L，保留 `djot--ts-mode-ready-p`）与 `djot--skip-string-quote-prefix`（~10L，部分跳过版）；`base` 内将 `djot--code-block-language-names` & `djot--ts-mode-ready-p` 移入 `Code block mode resolution` 节，对齐 `djot--block-attr-cont-p` / `djot--block-body-beg` 使用 `djot--logical-eol`。
+  - `mode` → `edit`：`djot--uncomment-region`、`djot--comment-region`（配 `(declare-function comment-region-default "newcomment" (beg end &optional arg))` 保持 `newcomment` 懒加载）。
+  - `mode` → `outline`：从 `djot-meta-return`（91L）抽出的 `djot--insert-sibling-heading`（~55L）；`outline` 内 `djot--heading-block-beg` 前移至 S1。
+- **删冗余、去死代码、复核心、补测试 `require`**：
+  - 删除 `blocks`（6 处：`L1040,1070,1861,1896,2623,2710`）与 `edit`（1 处：`L1069`）共 7 处冗余 `djot--fold-global-state` 写入；
+  - 删除 `djot--quote-cont-prefix`（及 `test/djot-mode-tests.el:931` 孤立断言）并将 `djot--quote-prefix-string` 折叠为 ~20L `djot--quote-blank-prefix`；
+  - 清理死代码与杂项：`djot--ts-mode-name-p` 永真后缀、`djot--fill-protect-spans` 死 `'autolink`、`djot--font-lock-face` 3 个不可达分支、`djot--image-notify-peers` 未用 `(beg end)`、`djot--insert-list-item-line` 重复 `marker`/`lm` 与 `wrong-number-of-arguments` 绕过、`djot--fill-paragraph` O(N) EOF CRLF 字符串复制改 `search-backward`、`djot--record-shadowed-gap`（`edit:1149`）补 `djot--thematic-break-p`、`djot-insert-footnote`（`edit:1037`）缩窄空行后接缩进行保护、`djot--lint-add-ids`（`nav:1734`）补非空守卫、`djot--attrs-span-raw-id`（`nav:903`）支持后续 `{id=""}` 清空、删 `djot--paragraph-attr-id`（`nav:962`）冗余 `heads` 复查；
+  - 用核心 `djot--escaped-p` 替换 4 处反斜杠计数（`blocks:87, 1738`、`edit:199`、`nav:1513`）；用 `djot--lm-body-start` 替换 2 处 `(aref lm 5)`（`base:270`、`edit:311`）；6 份 `test/djot-mode*-tests.el` 补齐直接 `(require 'cl-lib)` / `(require 'ert)` / `imenu` / `xref` / `subr-x`（删 `djot-mode-tests.el:9` 未用 `(require 'outline)`）。
+- **16 组高收益 P2 长函数拆解（其余单遍内聚函数保持不动）**：
+  - `base`：`djot--wrap-anchor-observers`（156L → 类型常量表 + `cl-defstruct` 队列 + 3 辅助）、`djot--attr-hint-at-p`（74L 零分配公共扫描）、`djot--parse-local-target`（64L 抽 `djot--strip-file-url`）。
+  - `outline`：`djot-insert-heading-respect-content`（67L 抽共享插入尾段）、`djot--subtree-swap-plan`（69L 抽 `djot--subtree-swap-indices`）。
+  - `nav`：`djot--lint-collect`（101L）与 `djot--xref-references`（88L，共享 20L `image-alt`/`autolink-pairs` 过滤辅助）、`djot--xref-identifier-from-node`（68L 合并双份 `:on-inline`/`:on-ref`）、`djot--explicit-anchor-at-point`（67L 抽 `djot--block-explicit-anchor`）、`djot--completion-at-point`（64L 抽 `djot--capf-inline-context`）。
+  - `blocks`：`djot--insert-list-item-line`（100L）与 `djot--move-item`（98L，抽 `djot--item-visible-bounds` 合并 4 处缩窄检查 + `djot--move-item-renumber-spec`）、`djot--fill-paragraph`（89L 抽 `target`/`line-ending`）、`djot--fill-protect-spans`（86L 抽 `merge-spans`/`nbsp-spans`）、`djot-dedent-item`（75L 抽 `djot--list-item-min-indent`）、`djot-edit-code-block`（101L 抽 `cursor-offset`/`start`）、`djot--src-edit-replace`（78L 抽 `djot--src-edit-sync-ticks`）。
+  - `edit`：`djot--insert-comment-template`（130L 抽 `wrap-context`/`wrap-multiline`）、`djot--collect-numeric-footnotes`（97L 抽 `inactive-footnote-refs`）、`djot--insert-quote-template`（88L）/ `djot--insert-fenced-template`（83L）/ `table-template`（共享 `djot--template-lead-context` 与 `djot--strip-template-line-prefix`）、`djot--toggle-inline`（76L 抽 `toggle-inline-region`）、`djot-insert-link`（67L 抽 4L `check-link-text`）。
+  - `mode`：`djot--markup-reveal-update`（67L）与 `djot--markup-apply-state`（62L，共享 `has-revealed-p`/`install-revealed`）、`djot--font-lock-code-block`（69L 抽 `paint-code-block-runs`）、`djot--image-collect-rows`（70L 抽 `collect-incremental`）、`djot--image-refresh-range`（65L 抽 `reuse-overlay`）、`djot-meta-return`（91L 迁出 `djot--insert-sibling-heading`）。
+
+#### 4. 批次 C（`R1.5c`）：6 份测试文件拆分与归位台账（100% 保留断言）
+- `test/djot-mode-tests.el`：拆分 `ra1-prefix`/`ra1-cross`/`ra1-audit`（391L）、`ra8`（641L）与 3 个混合测试（`interactive-usability-guards`、`provisional-damage-and-lazy-images`、`hmeta-indirect-sync-and-fast-filters`），提取局部辅助 `djot-mt--with-image-dir`；跨层用例分别归位至 `nav-tests`（跨文件 `#fn`/编码/`lint-report-clone`）、`edit-tests`（`comment-region-guards`/空模板/行内空行守卫）、`blocks-tests`（表格头分隔守卫/`src-edit-clone-lighter`）、`font-lock-tests`（`auto-reveal-off`）与 `outline-tests`（CRLF 空折行），并补全 `L1857-1873` 钩子移除断言。
+- `test/djot-mode-font-lock-tests.el`：保留 `djot-mode-test-font-lock-replay` 名称及 0 参签名；将 3 份 RA.2 测试（171L + 136L + 386L）拆为 10 个主题测试 + 1 合并；将 `block-comments`（L148-188）3 项非着色用例分别归位到 `blocks-tests`、`nav-tests`、`outline-tests`；`markup-reveal-shared-text` 尾部归入折叠/引用块测试。
+- `test/djot-mode-outline-tests.el`：将 2 份 RA.3 测试（208L + 318L）拆为 7 个主题测试，并将 `djot-edit-code-block` 折叠揭示测试（`L1445-1466`）归位至 `blocks-tests`。
+- `test/djot-mode-nav-tests.el`：将 2 份 RA.4 测试（291L + 339L）拆为 10 个主题测试 + 归位 2 处细小跨层断言（`djot--block-body-beg` → `mode-tests`，`djot--format-link` → `edit-tests`），并把 `navigation-overrides-and-readonly-prompts`（121L）与 `autolink-clone-and-command-edges`（135L）中编辑/块/克隆用例归位到 `edit-tests` / `blocks-tests` / `mode-tests`。
+- `test/djot-mode-blocks-tests.el`：将 `ra6-audit-fixes`（272L）拆为 6 个新测试 + 3 项合并归位，将 `ra7-table-and-src-edit-audit-fixes`（476L）拆为 6 个主题测试；12 个独立表格/专编测试保持原样。
+- `test/djot-mode-edit-tests.el`：将 `ra5` 两份巨型测试（300L + 358L）拆为 5 + 5 个主题测试，并将 `attributed-blocks-and-escaped-footnotes`（69L）与 `link-edit-at-point-hooks-and-memos`（69L）中的导航/折叠/钩子/表格记忆用例分别归位至 `nav-tests`、`outline-tests`、`mode-tests`、`blocks-tests`。
+- **链接同步**：同步刷新 [docs/architecture.md](architecture.md) 与 [test/corpus/README.md](../test/corpus/README.md) 指向上述源码及 6 份测试文件的 `#L` 行号锚点（确保 `python -B test/check_docs.py` 0 错误）。
 
 ## R2 文档、源码引用与公开说明总整理
 
@@ -51,7 +144,7 @@
 - [ ] **核对全包元信息、自动加载、静态规则与打包安装**
 
 - 统一核对全部核心与拆分后模块的版权/SPDX 许可年份、包头字段（`Version`、`Package-Requires`、`Keywords`、`URL`）与 `Commentary` 一致性。
-- 逐项复核公开符号的 `;;;###autoload`、`defcustom` 类型与分组、核心 `checkdoc`（含 `checkdoc-verb-check-experimental-flag t`）零警告、全仓 80 列、严格字节编译零警告，以及 `djot-parser-create` / `djot-parse` 非字符串入参的边界错误信号一致性；评估是否收敛或清理仅被既有测试引用的 `djot--quote-cont-prefix`。
+- 逐项复核公开符号的 `;;;###autoload`、`defcustom` 类型与分组、核心 `checkdoc`（含 `checkdoc-verb-check-experimental-flag t`）零警告、全仓 80 列、严格字节编译零警告，以及 `djot-parser-create` / `djot-parse` 非字符串入参的边界错误信号一致性（原拟评估的 `djot--quote-cont-prefix` 已排入 `R1.5b` 一并清理）。
 - 核对 [test/djot-package.el](../test/djot-package.el) 源码与 tar 包安装及按需加载检查，确认符合 `package.el` / MELPA 常规要求；评估在 `test/`、`bench/` 子目录放置 `.nosearch`（同步更新清单校验）以阻止 `package-vc` 递归编译测试与基准子目录。
 
 ## R4 全量验收、传统 GC 基线与形式化终检

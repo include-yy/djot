@@ -43,15 +43,18 @@ Honor PAIRS (`direct' to parse at END without scanning TEXT, or a
 `djot--inline-pairs' table) when an earlier `{' may suppress
 attributes via a failed-attribute replay range."
   (when (and (< end (length text)) (eq (aref text end) ?{))
-    (let ((entry (if (or (eq pairs 'direct)
-                         (and (null pairs) (eq (string-search "{" text) end)))
-                     (djot--parse-consecutive-attrs
-                      text end (length text))
-                   (gethash end (or pairs
-                                    (djot--inline-pairs
-                                     text 0 (length text)))))))
-      (when (and (consp entry) (car entry))
-        entry))))
+    (save-match-data
+      (let* ((case-fold-search nil)
+             (entry (if (or (eq pairs 'direct)
+                            (and (null pairs)
+                                 (eq (string-search "{" text) end)))
+                        (djot--parse-consecutive-attrs
+                         text end (length text))
+                      (gethash end (or pairs
+                                       (djot--inline-pairs
+                                        text 0 (length text)))))))
+        (when (and (consp entry) (car entry))
+          entry)))))
 
 (defun djot--inline-hit-end (type text beg end)
   "Return logical hit end for TYPE in TEXT[BEG..END).
@@ -65,25 +68,27 @@ Include valid trailing attributes attached to an autolink."
 Return `(inline URL ATTRS)', `(reference TARGET-OR-NIL ATTRS)', or nil.
 Inline targets honor an explicit lowercase `href' or `src' attribute.
 Optional PAIRS supplies precomputed inline pairing data for TEXT."
-  (if (eq (aref text beg) ?<)
-      (let* ((raw (substring text from to))
-             (url (if (string-search ":" raw) raw (concat "mailto:" raw)))
-             (attrs (car (djot--autolink-trailing-attrs text end pairs)))
-             (over (assoc "href" attrs)))
-        (list 'inline (if over (cdr over) url) attrs))
-    (let* ((image (eq type 'image))
-           (pairs (djot--inline-pairs text beg end))
-           (suffix (djot--label-suffix text (1+ to) end pairs image)))
-      (when (and suffix (= (djot--suffix-resume suffix) end))
-        (let* ((kind (djot--suffix-kind suffix))
-               (attrs (djot--suffix-attrs suffix))
-               (raw (djot--suffix-target suffix))
-               (key (if image "src" "href"))
-               (over (assoc key attrs))
-               (target (if (eq kind 'inline)
-                           (if over (cdr over) raw)
-                         raw)))
-          (list kind target attrs))))))
+  (save-match-data
+    (let ((case-fold-search nil))
+      (if (eq (aref text beg) ?<)
+          (let* ((raw (substring text from to))
+                 (url (if (string-search ":" raw) raw (concat "mailto:" raw)))
+                 (attrs (car (djot--autolink-trailing-attrs text end pairs)))
+                 (over (assoc "href" attrs)))
+            (list 'inline (if over (cdr over) url) attrs))
+        (let* ((image (eq type 'image))
+               (pairs (djot--inline-pairs text beg end))
+               (suffix (djot--label-suffix text (1+ to) end pairs image)))
+          (when (and suffix (= (djot--suffix-resume suffix) end))
+            (let* ((kind (djot--suffix-kind suffix))
+                   (attrs (djot--suffix-attrs suffix))
+                   (raw (djot--suffix-target suffix))
+                   (key (if image "src" "href"))
+                   (over (assoc key attrs))
+                   (target (if (eq kind 'inline)
+                               (if over (cdr over) raw)
+                             raw)))
+              (list kind target attrs))))))))
 
 (defun djot--navigation-target (ctx locations type text beg end from to)
   "Resolve TYPE link at TEXT[BEG..END) (label FROM..TO) via CTX and LOCATIONS.
@@ -578,6 +583,7 @@ NODE is a source-path entry of type `link-definition',
   (let ((kind (get-text-property 0 'djot--xref-kind identifier)))
     (cond
      ((eq kind 'reference) (cons 'link identifier))
+     ((eq kind 'image-inline) (cons 'url identifier))
      ((and (eq kind 'anchor)
            (string-prefix-p "#" identifier)
            (> (length identifier) 1))
@@ -641,7 +647,8 @@ Direct URLs and footnotes come from the reference observer."
                                                 (djot--defs-snapshot)))
                                             doc-links)))
                                (not (and table (gethash key table)))))))
-               (cons 'inline (substring-no-properties over))
+               (cons (if (eq type 'image) 'image-inline 'inline)
+                     (substring-no-properties over))
              (cons 'reference key)))))))))
 
 (defun djot--xref-references (identifier)
@@ -654,7 +661,7 @@ normalized label for reference links and images, or a direct URL."
                  (ctx nil) (ref-hits nil) (url-hits nil) (pending nil)
                  (pair-text nil) (pair-brace nil) (pair-map nil)
                  (img-text nil) (img-beg -1) (img-end -1))
-      (when (and (eq mode 'anchor) (null kind))
+      (when (and (eq mode 'anchor) (not (eq kind 'anchor)))
         (let ((raw (substring-no-properties identifier 1)))
           (when (and (not (equal raw want)) (djot--link-at-point raw))
             (setq want raw))))
@@ -704,6 +711,11 @@ normalized label for reference links and images, or a direct URL."
                      (`(reference . ,key)
                       (when (and (eq mode 'link) (equal key want))
                         (push (1+ (djot--slice-map-pos smap beg)) ref-hits)))
+                     (`(image-inline . ,url)
+                      (when (and (not (eq mode 'anchor))
+                                 (equal url identifier))
+                        (push (1+ (djot--slice-map-pos smap beg))
+                              url-hits)))
                      (`(inline . ,url)
                       (if (eq mode 'anchor)
                           (when (djot--anchor-frag-matches-p url want)
@@ -739,14 +751,15 @@ normalized label for reference links and images, or a direct URL."
 
 (defun djot--xref-summary (buffer pos)
   "Return a trimmed single-line summary at POS in BUFFER."
-  (with-current-buffer buffer
-    (save-excursion
-      (save-restriction
-        (widen)
-        (goto-char pos)
-        (string-trim
-         (buffer-substring-no-properties
-          (line-beginning-position) (line-end-position)))))))
+  (save-match-data
+    (with-current-buffer buffer
+      (save-excursion
+        (save-restriction
+          (widen)
+          (goto-char pos)
+          (string-trim
+           (buffer-substring-no-properties
+            (line-beginning-position) (line-end-position))))))))
 
 (defun djot--xref-make-local (buffer pos)
   "Build an xref item pointing at POS in BUFFER."
@@ -755,46 +768,47 @@ normalized label for reference links and images, or a direct URL."
 
 (defun djot--xref-resolve-file (target)
   "Resolve local file TARGET (optionally `PATH#FRAGMENT') to an xref list."
-  (when-let* ((parsed (djot--parse-local-target target)))
-    (pcase-let ((`(,file ,_path ,fragment) parsed))
-      (when (and (not (file-remote-p file))
-                 (file-regular-p file)
-                 (file-readable-p file))
-        (if-let* ((buf (find-buffer-visiting file)))
-            (let ((pos (if fragment
-                           (with-current-buffer buf
-                             (and (derived-mode-p 'djot-mode)
-                                  (djot--link-at-point fragment)))
-                         1)))
-              (when pos (list (djot--xref-make-local buf pos))))
-          (if (not fragment)
-              (list (xref-make (file-name-nondirectory file)
-                               (xref-make-file-location file 1 0)))
-            (when (save-match-data
-                    (let ((case-fold-search t))
-                      (string-match-p "\\.dj\\(?:ot\\)?\\'" file)))
-              (with-temp-buffer
-                (insert-file-contents file)
-                (when-let* ((pos (djot--link-at-point fragment)))
-                  (goto-char pos)
-                  (let* ((line (line-number-at-pos pos t))
-                         (col (- pos (line-beginning-position)))
-                         (summary (string-trim
-                                   (buffer-substring-no-properties
-                                    (line-beginning-position)
-                                    (line-end-position)))))
-                    (list (xref-make
-                           (if (string-empty-p summary)
-                               (file-name-nondirectory file)
-                             summary)
-                           (xref-make-file-location
-                            file line col)))))))))))))
+  (save-match-data
+    (when-let* ((parsed (djot--parse-local-target target)))
+      (pcase-let ((`(,file ,_path ,fragment) parsed))
+        (when (and (not (file-remote-p file))
+                   (file-regular-p file)
+                   (file-readable-p file))
+          (if-let* ((buf (find-buffer-visiting file)))
+              (let ((pos (if fragment
+                             (with-current-buffer buf
+                               (and (derived-mode-p 'djot-mode)
+                                    (djot--link-at-point fragment)))
+                           1)))
+                (when pos (list (djot--xref-make-local buf pos))))
+            (if (not fragment)
+                (list (xref-make (file-name-nondirectory file)
+                                 (xref-make-file-location file 1 0)))
+              (when (let ((case-fold-search t))
+                      (string-match-p "\\.dj\\(?:ot\\)?\\'" file))
+                (with-temp-buffer
+                  (insert-file-contents file)
+                  (when-let* ((pos (djot--link-at-point fragment)))
+                    (goto-char pos)
+                    (let* ((line (line-number-at-pos pos t))
+                           (col (- pos (line-beginning-position)))
+                           (summary (string-trim
+                                     (buffer-substring-no-properties
+                                      (line-beginning-position)
+                                      (line-end-position)))))
+                      (list (xref-make
+                             (if (string-empty-p summary)
+                                 (file-name-nondirectory file)
+                               summary)
+                             (xref-make-file-location
+                              file line col))))))))))))))
 
 (defun djot--xref-identifier-from-node (node block)
   "Read the kind and identifier of NODE from its enclosing BLOCK.
 Use the logical text and raw position map, including in a quoted
 continuation or an escaped table cell."
-  (let* ((base (plist-get block :beg))
+  (let* ((case-fold-search nil)
+         (base (plist-get block :beg))
          (end (plist-get block :end))
          (abs-pos (1- (plist-get node :beg)))
          (pos (- (plist-get node :beg) base))
@@ -825,7 +839,10 @@ continuation or an escaped table cell."
                 (setq name
                       (if (eq (car ev) 'footnote-ref)
                           (cons 'footnote (concat "[^" (cadr ev) "]"))
-                        (cons 'inline (djot--xref-event-url ev)))))))))
+                        (cons (if (eq (cadr ev) 'image)
+                                  'image-inline
+                                'inline)
+                              (djot--xref-event-url ev)))))))))
       (let* ((obs (make-obs pos t))
              (parser (djot--edit-parser base end obs))
              (local-ctx (djot-parser--ctx parser))
@@ -850,7 +867,10 @@ continuation or an escaped table cell."
                  (setq name
                        (if (eq (car ev) 'footnote-ref)
                            (cons 'footnote (concat "[^" (cadr ev) "]"))
-                         (cons 'inline (djot--xref-event-url ev))))))
+                         (cons (if (eq (cadr ev) 'image)
+                                   'image-inline
+                                 'inline)
+                               (djot--xref-event-url ev))))))
              :stop-fn (lambda () name)
              :unused-notes (lambda () (null name)))
           (setq ctx local-ctx)
@@ -1196,7 +1216,7 @@ Skip QDEPTH continuation `>' prefixes and stacked block attribute lines."
                (kind (get-text-property 0 'djot--xref-kind identifier))
                (pos (pcase mode
                       ('anchor
-                       (if kind
+                       (if (eq kind 'anchor)
                            (djot--link-at-point want)
                          (let ((raw (substring-no-properties identifier 1)))
                            (or (djot--link-at-point raw)
@@ -1217,8 +1237,8 @@ Skip QDEPTH continuation `>' prefixes and stacked block attribute lines."
   "Find the Djot definition or anchor corresponding to IDENTIFIER."
   (let ((ctx (get-text-property 0 'djot--xref identifier))
         (kind (get-text-property 0 'djot--xref-kind identifier)))
-    ;; An inline identifier already includes any href or src override.
-    (if (and ctx (not (eq kind 'inline))
+    ;; Inline and inline-image identifiers already include any override.
+    (if (and ctx (not (memq kind '(inline image-inline)))
              (eq (car ctx) (current-buffer))
              (eq (nth 2 ctx) (buffer-chars-modified-tick)))
         (let ((target (save-excursion
@@ -1405,13 +1425,14 @@ When FORCE-ANCHORS is non-nil, record footnote anchors on demand."
 
 (defun djot--eldoc-trim (text)
   "Collapse whitespace in TEXT and truncate it for a single-line Eldoc hint."
-  (let ((clean (string-trim
-                (replace-regexp-in-string
-                 "[\x00-\x20\x7f]+" " "
-                 (substring-no-properties text)))))
-    (if (> (length clean) 120)
-        (concat (substring clean 0 117) "...")
-      clean)))
+  (save-match-data
+    (let ((clean (string-trim
+                  (replace-regexp-in-string
+                   "[\x00-\x20\x7f]+" " "
+                   (substring-no-properties text)))))
+      (if (> (length clean) 120)
+          (concat (substring clean 0 117) "...")
+        clean))))
 
 (defun djot--eldoc-summary (pos &optional footnote)
   "Return a single-line Eldoc summary for target POS.
@@ -1654,6 +1675,7 @@ the unescaped `[' matching RBRACKET-POS."
   "Complete Djot references, footnotes, document anchors and code languages."
   (let* ((case-fold-search nil)
          (pos (point))
+         (pmin (point-min))
          (lbeg (line-beginning-position)))
     (when (> pos lbeg)
       (save-match-data
@@ -1683,7 +1705,7 @@ the unescaped `[' matching RBRACKET-POS."
              (cb
               (let ((open (plist-get cb :open)))
                 (when (and open (<= lbeg (cdr open)) (<= (car open) pos)
-                           (<= (point-min) (car open)))
+                           (<= pmin (car open)))
                   (djot--capf-code-language (car open) pos))))
              (blocked nil)
              (t

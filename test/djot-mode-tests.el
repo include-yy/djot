@@ -1942,5 +1942,119 @@
       (when (buffer-live-p edit) (kill-buffer edit))
       (when (buffer-live-p src) (kill-buffer src)))))
 
+(ert-deftest djot-mode-test-r1-base-and-image-p0-fixes ()
+  "Verify R1.5a P0 fixes for `djot-mode-base' and `djot-mode' images."
+  ;; A-L0-1: attributed footnote indent steps and comment wrapping.
+  (with-temp-buffer
+    (insert "See[^1].\n\n{.a}\n   [^1]: body\n\n    p1\n    p2\n")
+    (djot-mode)
+    (search-backward "p1")
+    (let ((p1 (point)))
+      (should (equal (djot--container-attr-steps (djot-source-path-at-point))
+                     '(4)))
+      (let ((transient-mark-mode t))
+        (goto-char p1)
+        (push-mark (point-max) t t)
+        (djot-insert-structure-template "comment")
+        (let ((html (djot-render-html (buffer-string))))
+          (should (string-search "<p>body<a " html))
+          (should-not (string-search "{%" html))))))
+  ;; A-L0-2: case-fold-search t safety on link close & unused-note parser.
+  (with-temp-buffer
+    (insert "x\n\n[^n]: See ſ [a](x) ſ\n")
+    (djot-mode)
+    (let ((case-fold-search t)
+          (hits nil))
+      (should (= (djot--link-close-delim-pos 18 22) 21))
+      (let* ((p (djot--edit-parser (point-min) (point-max)))
+             (obs (djot--make-observer
+                   nil nil nil
+                   (lambda (_ _ _ _ c) (push c hits)))))
+        (djot--navigation-unused-notes p obs)
+        (should hits))))
+  ;; A-L4-1: unshadowed footnote images do 0 full scans; genuine fallbacks 1.
+  (with-temp-buffer
+    (insert "x[^1]\n\n[^1]: ![a](a.png)\n")
+    (djot-mode)
+    (djot--defs-snapshot)
+    (let ((cnt 0)
+          (links-cell (cons nil nil))
+          (doc-cell (cons nil nil))
+          (orig (symbol-function 'djot--scan-document)))
+      (cl-letf (((symbol-function 'djot--scan-document)
+                 (lambda (&rest args)
+                   (setq cnt (1+ cnt))
+                   (apply orig args))))
+        (dolist (row (djot--image-collect-rows (point-min) (point-max)))
+          (should (equal (djot--image-extract-target
+                          (nth 0 row) (nth 1 row) (nth 2 row)
+                          links-cell doc-cell (nth 3 row))
+                         "a.png")))
+        (should (= cnt 0)))))
+  (with-temp-buffer
+    (insert "x[^1] y[^2]\n\n[^1]: ![a](a.png)\n\n[^2]: ![b](b.png)\n")
+    (djot-mode)
+    (djot--defs-snapshot)
+    (let ((cnt 0)
+          (links-cell (cons nil nil))
+          (doc-cell (cons nil nil))
+          (orig (symbol-function 'djot--scan-document))
+          got)
+      (cl-letf (((symbol-function 'djot--image-block-targets)
+                 (lambda (&rest _) 'fallback))
+                ((symbol-function 'djot--scan-document)
+                 (lambda (&rest args)
+                   (setq cnt (1+ cnt))
+                   (apply orig args))))
+        (dolist (row (djot--image-collect-rows (point-min) (point-max)))
+          (push (djot--image-extract-target
+                 (nth 0 row) (nth 1 row) (nth 2 row)
+                 links-cell doc-cell (nth 3 row))
+                got))
+        (should (equal (nreverse got) '("a.png" "b.png")))
+        (should (= cnt 1)))))
+  ;; A-L4-2: narrowed image prior-brace replay suppression.
+  (with-temp-buffer
+    (insert "{foo=\" ![a](a.png){src=\"b.png\"}\n")
+    (djot-mode)
+    (save-restriction
+      (narrow-to-region 8 (point-max))
+      (let* ((rows (djot--image-collect-rows (point-min) (point-max)))
+             (row (car rows)))
+        (should (= (length rows) 1))
+        (should (equal (djot--image-extract-target
+                        (nth 0 row) (nth 1 row) (nth 2 row)
+                        (cons nil nil) (cons nil nil) (nth 3 row))
+                       "a.png")))))
+  ;; A-L4-3: clone-buffer pending markers detection vs empty reusable marker.
+  (let ((b1 (generate-new-buffer "Djot r1 clean clone"))
+        (b2 (generate-new-buffer "Djot r1 active clone"))
+        c1 c2)
+    (unwind-protect
+        (cl-letf (((symbol-function 'djot--image-graphic-p) (lambda () t))
+                  ((symbol-function 'run-with-idle-timer)
+                   (lambda (&rest _) 'fake-timer)))
+          (with-current-buffer b1
+            (djot-mode)
+            (setq djot--inline-images-active t
+                  djot--image-pending-beg (let ((m (make-marker)))
+                                            (set-marker m nil) m))
+            (setq c1 (clone-buffer "Djot r1 clean clone-2"))
+            (with-current-buffer c1
+              (should-not djot--image-pending-full)
+              (should-not djot--image-refresh-timer)))
+          (with-current-buffer b2
+            (insert "![a](a.png)\n")
+            (djot-mode)
+            (setq djot--inline-images-active t
+                  djot--image-pending-beg (copy-marker 1)
+                  djot--image-pending-end (copy-marker 5))
+            (setq c2 (clone-buffer "Djot r1 active clone-2"))
+            (with-current-buffer c2
+              (should djot--image-pending-full)
+              (should (eq djot--image-refresh-timer 'fake-timer)))))
+      (dolist (b (list c2 c1 b2 b1))
+        (when (buffer-live-p b) (kill-buffer b))))))
+
 (provide 'djot-mode-tests)
 ;;; djot-mode-tests.el ends here

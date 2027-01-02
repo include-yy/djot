@@ -1465,5 +1465,72 @@
       (with-current-buffer src
         (should-not (invisible-p (point)))))))
 
+(ert-deftest djot-mode-test-r1-outline-p0-fixes ()
+  "Verify R1.5a P0 fixes for `djot-mode-outline'."
+  ;; A-L1-1: `djot--separate-heading-p' preserves match-data & case-fold.
+  (let ((case-fold-search t))
+    (string-match "abc" "abc")
+    (let ((md (match-data)))
+      (should (djot--separate-heading-p "para\n\n" "" "# H\n"))
+      (should (equal (match-data) md))))
+  ;; A-L1-2: narrowed attributed block folds cleanly inside restriction.
+  (with-temp-buffer
+    (insert "# H\n\n{.note}\n```elisp\n(+ 1 2)\n```\n")
+    (djot-mode)
+    (save-restriction
+      (narrow-to-region 6 (point-max))
+      (goto-char 14)
+      (djot-cycle)
+      (should (djot--fold-at-eol 22 'block))
+      (djot-cycle)
+      (djot-global-cycle)
+      (should (eq djot--fold-global-state 'overview))
+      (should (djot--fold-at-eol 22 'block))))
+  ;; A-L1-3: failed read-only insert preserves fold, state, and point;
+  ;; valid insert keeps subtree fold closed while exposing new heading.
+  (with-temp-buffer
+    (insert "# H\n\nbody\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-cycle)
+    (setq djot--fold-global-state 'overview)
+    (put-text-property 6 11 'read-only t)
+    (goto-char 2)
+    (should-error (djot-insert-heading-respect-content) :type 'text-read-only)
+    (should (= (point) 2))
+    (should (eq djot--fold-global-state 'overview))
+    (should (djot--fold-at-eol 4 'heading)))
+  (with-temp-buffer
+    (insert "# H\n\nbody\n\nmore\n")
+    (djot-mode)
+    (goto-char 1)
+    (djot-cycle)
+    (goto-char 2)
+    (djot-insert-heading-respect-content)
+    (insert "Next")
+    (should-not (invisible-p (point)))
+    (should (invisible-p 6)))
+  ;; A-L1-4: read-only move-subtree point, isearch open state, imenu len 0/-1.
+  (with-temp-buffer
+    (insert "# A\n\na\n\n# B\n\nb\n")
+    (djot-mode)
+    (put-text-property 1 16 'read-only t)
+    (goto-char 11)
+    (should-error (djot-move-subtree-up) :type 'text-read-only)
+    (should (= (point) 11)))
+  (with-temp-buffer
+    (insert "# H\n\nbody\n")
+    (djot-mode)
+    (djot-global-cycle)
+    (let ((ov (djot--fold-at-eol 4 'heading)))
+      (should ov)
+      (djot--fold-isearch-open ov)
+      (should-not djot--fold-global-state))
+    (imenu--make-index-alist)
+    (dolist (lim '(0 -1))
+      (let ((imenu-max-item-length lim))
+        (djot--imenu-refresh-if-active)
+        (should imenu--index-alist)))))
+
 (provide 'djot-mode-outline-tests)
 ;;; djot-mode-outline-tests.el ends here

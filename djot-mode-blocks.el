@@ -94,56 +94,90 @@ When HAS-QUOTE is non-nil, keep genuine blockquote `>' markers intact."
       (setq slashes (1+ slashes) i (1- i)))
     (= (logand slashes 1) 1)))
 
-(defun djot--fill-split-hardbreaks (lines &optional trailing-nl)
-  "Split logical LINES into hardbreak-delimited segments of (LINES . TAIL).
-When TRAILING-NL is non-nil, also preserve trailing spaced hardbreaks on
-the final line."
-  (let (segments cur)
-    (while lines
-      (let ((line (pop lines)))
-        (if (and (or lines trailing-nl) (djot--fill-hardbreak-p line))
-            ;; Keep spaced trailing backslash attached after refilling so
-            ;; filling never strands a lone `\' on its own line.
-            (let ((tail nil))
-              (when (string-match "\\([ \t]+\\\\\\(?:\\\\\\\\\\)*[ \t]*\\)\\'"
-                                  line)
-                (setq tail (match-string 1 line)
-                      line (substring line 0 (match-beginning 1))))
-              (push line cur)
-              (push (cons (nreverse cur) tail) segments)
-              (setq cur nil))
-          (push line cur))))
-    (when cur
-      (push (cons (nreverse cur) nil) segments))
+(defun djot--fill-span-protected-p (spans pos)
+  "Return non-nil if character offset POS lies inside a span in SPANS."
+  (cl-some (lambda (sp) (and (<= (car sp) pos) (< pos (cadr sp)))) spans))
+
+(defun djot--fill-split-hardbreaks (text spans &optional trailing-nl)
+  "Split TEXT into hardbreak-delimited `(SEG-TEXT SEG-SPANS TAIL)' items.
+SPANS gives protected intervals inside TEXT.  When TRAILING-NL is non-nil,
+preserve spaced trailing hardbreaks on the final line; at EOF without a
+trailing newline, split unspaced or tab-followed hardbreaks."
+  (let ((len (length text))
+        (seg-start 0)
+        (line-beg 0)
+        segments)
+    (while (or (< line-beg len) (and (= line-beg len) (null segments)))
+      (let* ((line-end (or (string-search "\n" text line-beg) len))
+             (j (djot--trim-end-hspace text line-beg line-end))
+             (bs (1- j)))
+        (when (and (> j line-beg)
+                   (djot--escaped-p text line-beg j)
+                   (or (< line-end len) trailing-nl
+                       (= j line-end) (eq (aref text j) ?\t))
+                   (not (djot--fill-span-protected-p spans bs))
+                   (or (= line-end len)
+                       (not (djot--fill-span-protected-p spans line-end))))
+          (let ((run-beg bs))
+            (while (and (> run-beg line-beg)
+                        (eq (aref text (1- run-beg)) ?\\))
+              (setq run-beg (1- run-beg)))
+            (let ((ws-beg run-beg)
+                  (min-ws (let ((floor line-beg))
+                            (dolist (sp spans)
+                              (when (and (< (car sp) run-beg)
+                                         (<= run-beg (cadr sp)))
+                                (setq floor (max floor (cadr sp)))))
+                            floor)))
+              (while (and (> ws-beg min-ws)
+                          (djot--hspace-p (aref text (1- ws-beg))))
+                (setq ws-beg (1- ws-beg)))
+              (let* ((has-tail (< ws-beg run-beg))
+                     (seg-end (if has-tail ws-beg line-end))
+                     (tail (and has-tail (substring text ws-beg line-end)))
+                     seg-spans)
+                (dolist (sp spans)
+                  (when (and (>= (car sp) seg-start) (<= (cadr sp) seg-end))
+                    (push (list (- (car sp) seg-start)
+                                (- (cadr sp) seg-start)
+                                (nth 2 sp))
+                          seg-spans)))
+                (push (list (substring text seg-start seg-end)
+                            (nreverse seg-spans)
+                            tail)
+                      segments)
+                (setq seg-start (min len (1+ line-end)))))))
+        (setq line-beg (if (< line-end len) (1+ line-end) (1+ len)))))
+    (when (or (< seg-start len) (null segments))
+      (let (seg-spans)
+        (dolist (sp spans)
+          (when (>= (car sp) seg-start)
+            (push (list (- (car sp) seg-start)
+                        (- (cadr sp) seg-start)
+                        (nth 2 sp))
+                  seg-spans)))
+        (push (list (substring text seg-start len) (nreverse seg-spans) nil)
+              segments)))
     (nreverse segments)))
 
-(defun djot--fill-close-paren (text start end)
-  "Find exclusive end past matching `)' from `(' at START up to END in TEXT."
-  (let ((i (1+ start))
-        (depth 1)
-        (len (min end (length text))))
-    (while (and (< i len) (> depth 0))
-      (let ((ch (aref text i)))
-        (cond
-         ((eq ch ?\\) (setq i (+ i 2)))
-         ((eq ch ?\() (setq depth (1+ depth) i (1+ i)))
-         ((eq ch ?\)) (setq depth (1- depth) i (1+ i)))
-         (t (setq i (1+ i))))))
-    (and (zerop depth) i)))
-
-(defun djot--fill-close-bracket (text start end)
-  "Find exclusive end past matching `]' from `[' at START up to END in TEXT."
-  (let ((i (1+ start))
-        (depth 1)
-        (len (min end (length text))))
-    (while (and (< i len) (> depth 0))
-      (let ((ch (aref text i)))
-        (cond
-         ((eq ch ?\\) (setq i (+ i 2)))
-         ((eq ch ?\[) (setq depth (1+ depth) i (1+ i)))
-         ((eq ch ?\]) (setq depth (1- depth) i (1+ i)))
-         (t (setq i (1+ i))))))
-    (and (zerop depth) i)))
+(defun djot--fill-link-suffix-end (text to end)
+  "Return exclusive end index past link/image suffix from TO in TEXT..END."
+  (let ((after (1+ to)))
+    (when (and (< after end)
+               (eq (aref text to) ?\])
+               (memq (aref text after) '(?\( ?\[)))
+      (let ((want (if (eq (aref text after) ?\() ?\) ?\])))
+        (if (and (>= (- end to) 3) (eq (aref text (1- end)) want))
+            end
+          (let* ((sub (concat "[" (substring text to end)))
+                 (pairs (let ((case-fold-search nil))
+                          (djot--inline-pairs sub 0 (length sub))))
+                 (entry (gethash 2 pairs)))
+            (cond
+             ((and (eq (aref text after) ?\() (consp entry))
+              (+ to (1- (cdr entry))))
+             ((and (eq (aref text after) ?\[) (integerp entry))
+              (+ to entry)))))))))
 
 (defun djot--fill-inline-attr-start (kind text inner-end end)
   "Return start index of trailing `{...}' attrs for KIND inside TEXT.
@@ -152,118 +186,119 @@ INNER-END ends the inline body and END bounds the span."
     (let ((p (cond
               ((memq kind '(mark insert delete)) (+ inner-end 2))
               ((memq kind '(link image))
-               (let ((after (1+ inner-end)))
-                 (cond
-                  ((>= after end) end)
-                  ((eq (aref text after) ?\()
-                   (or (djot--fill-close-paren text after end) end))
-                  ((eq (aref text after) ?\[)
-                   (or (djot--fill-close-bracket text after end) end))
-                  (t after))))
+               (or (djot--fill-link-suffix-end text inner-end end)
+                   (1+ inner-end)))
               ((and (< (1+ inner-end) end)
                     (eq (aref text (1+ inner-end)) ?\}))
                (+ inner-end 2))
               (t (1+ inner-end)))))
       (and p (< p end) (eq (aref text p) ?\{) p))))
 
+(defun djot--fill-attr-repl (orig)
+  "Normalize non-escaped line breaks inside attribute string ORIG."
+  (if (string-match-p "\\\\[ \t]*\r?\n" orig)
+      orig
+    (replace-regexp-in-string "[ \t]*\r?\n[ \t]*" " " orig t t)))
+
 (defun djot--fill-protect-spans (text trailing-nl)
   "Return sorted disjoint `(BEG END REPL)' spans to protect while filling TEXT.
 TRAILING-NL marks whether TEXT ends at a physical line break."
   (save-match-data
-    (when (string-match-p "[`$({\\\\]" text)
-      (let* ((len (length text))
-             (raw nil)
-             (obs (djot--make-observer
-                   nil
-                   (lambda (kind _s _base beg end &optional _ibeg iend)
-                     (let ((orig (substring text beg end)))
-                       (cond
-                        ((memq kind '(attributes comment))
-                         (when (string-match-p "[ \t\r\n]" orig)
-                           (push (list beg end
-                                       (replace-regexp-in-string
-                                        "\r?\n" " " orig t t))
-                                 raw)))
-                        ((memq kind '(code inline-math display-math
-                                      raw-inline autolink))
-                         (when (string-match-p "[ \t\r\n]" orig)
-                           (push (list beg end orig) raw)))
-                        (t
-                         (when (and (memq kind '(link image))
-                                    iend (< (1+ iend) end)
-                                    (eq (aref text (1+ iend)) ?\())
-                           (when-let* ((dbeg (1+ iend))
-                                       (dend (djot--fill-close-paren
-                                              text dbeg end)))
-                             (let* ((dorig (substring text dbeg dend))
-                                    (drepl (replace-regexp-in-string
-                                            "\r?\n" "" dorig t t)))
-                               (when (or (not (equal drepl dorig))
-                                         (string-match-p "[ \t]" dorig))
-                                 (push (list dbeg dend drepl) raw)))))
-                         (when-let* ((abeg (djot--fill-inline-attr-start
-                                            kind text iend end)))
-                           (let ((aorig (substring text abeg end)))
-                             (when (string-match-p "[ \t\r\n]" aorig)
-                               (push (list abeg end
-                                           (replace-regexp-in-string
-                                            "\r?\n" " " aorig t t))
-                                     raw))))))))
-                   nil nil))
-             (ctx (djot--make-ctx
-                   :links (make-hash-table :test #'equal)
-                   :footnotes (make-hash-table :test #'equal)
-                   :used-ids (make-hash-table :test #'equal)
-                   :src text :no-final-lf (not trailing-nl)
-                   :observer obs)))
-        (djot--push-inlines text ctx nil trailing-nl 0 len nil 0)
-        (setq raw (sort raw (lambda (a b)
-                              (if (/= (car a) (car b))
-                                  (< (car a) (car b))
-                                (> (cadr a) (cadr b))))))
-        (let (kept (prev-end 0))
-          (dolist (sp raw)
-            (when (>= (car sp) prev-end)
-              (push sp kept)
-              (setq prev-end (cadr sp))))
-          (setq kept (nreverse kept))
-          (let ((tail kept)
-                (i 0)
-                (extra nil))
-            (while (< i len)
-              (while (and tail (<= (cadar tail) i))
-                (setq tail (cdr tail)))
-              (if (and tail (>= i (caar tail)))
-                  (setq i (cadar tail))
-                (if (eq (aref text i) ?\\)
-                    (let ((s 1))
-                      (while (and (< (+ i s) len)
-                                  (eq (aref text (+ i s)) ?\\))
-                        (setq s (1+ s)))
-                      (let ((sp (+ i s)))
-                        (if (and (= (logand s 1) 1)
-                                 (< sp len)
-                                 (eq (aref text sp) ?\s)
-                                 (not (and tail (>= sp (caar tail)))))
-                            (progn
-                              (push (list sp (1+ sp) " ") extra)
-                              (setq i (1+ sp)))
-                          (setq i sp))))
-                  (setq i (1+ i)))))
-            (sort (nconc kept extra)
-                  (lambda (a b) (< (car a) (car b))))))))))
+    (let ((case-fold-search nil))
+      (when (string-match-p "[`$({\\\\]" text)
+        (let* ((len (length text))
+               (raw nil)
+               (obs (djot--make-observer
+                     nil
+                     (lambda (kind _s _base beg end &optional _ibeg iend)
+                       (let ((orig (substring text beg end)))
+                         (cond
+                          ((memq kind '(attributes comment))
+                           (when (string-match-p "[ \t\r\n]" orig)
+                             (push (list beg end (djot--fill-attr-repl orig))
+                                   raw)))
+                          ((memq kind '(code inline-math display-math
+                                        raw-inline autolink))
+                           (when (string-match-p "[ \t\r\n]" orig)
+                             (push (list beg end orig) raw)))
+                          (t
+                           (when (and (memq kind '(link image))
+                                      iend (< (1+ iend) end)
+                                      (eq (aref text (1+ iend)) ?\())
+                             (when-let* ((dbeg (1+ iend))
+                                         (dend (djot--fill-link-suffix-end
+                                                text iend end)))
+                               (let* ((dorig (substring text dbeg dend))
+                                      (drepl
+                                       (if (string-match-p
+                                            "\\\\[ \t]*\r?\n" dorig)
+                                           dorig
+                                         (replace-regexp-in-string
+                                          "\r?\n" "" dorig t t))))
+                                 (when (string-match-p "[ \t\r\n]" dorig)
+                                   (push (list dbeg dend drepl) raw)))))
+                           (when-let* ((abeg (djot--fill-inline-attr-start
+                                              kind text iend end)))
+                             (let ((aorig (substring text abeg end)))
+                               (when (string-match-p "[ \t\r\n]" aorig)
+                                 (push (list abeg end
+                                             (djot--fill-attr-repl aorig))
+                                       raw))))))))
+                     nil nil))
+               (ctx (djot--make-ctx
+                     :links (make-hash-table :test #'equal)
+                     :footnotes (make-hash-table :test #'equal)
+                     :used-ids (make-hash-table :test #'equal)
+                     :src text :no-final-lf (not trailing-nl)
+                     :observer obs)))
+          (djot--push-inlines text ctx nil trailing-nl 0 len nil 0)
+          (setq raw (sort raw (lambda (a b)
+                                (if (/= (car a) (car b))
+                                    (< (car a) (car b))
+                                  (> (cadr a) (cadr b))))))
+          (let (kept (prev-end 0))
+            (dolist (sp raw)
+              (when (>= (car sp) prev-end)
+                (push sp kept)
+                (setq prev-end (cadr sp))))
+            (setq kept (nreverse kept))
+            (let ((tail kept)
+                  (i 0)
+                  (extra nil))
+              (while (< i len)
+                (while (and tail (<= (cadar tail) i))
+                  (setq tail (cdr tail)))
+                (if (and tail (>= i (caar tail)))
+                    (setq i (cadar tail))
+                  (if (eq (aref text i) ?\\)
+                      (let ((s 1))
+                        (while (and (< (+ i s) len)
+                                    (eq (aref text (+ i s)) ?\\))
+                          (setq s (1+ s)))
+                        (let ((sp (+ i s)))
+                          (if (and (= (logand s 1) 1)
+                                   (< sp len)
+                                   (eq (aref text sp) ?\s)
+                                   (not (and tail (>= sp (caar tail)))))
+                              (progn
+                                (push (list sp (1+ sp) " ") extra)
+                                (setq i (1+ sp)))
+                            (setq i sp))))
+                    (setq i (1+ i)))))
+              (sort (nconc kept extra)
+                    (lambda (a b) (< (car a) (car b)))))))))))
 
-(defun djot--fill-segment (lines first-prefix cont-prefix justify opts)
-  "Fill one logical segment LINES with FIRST-PREFIX and CONT-PREFIX.
-JUSTIFY is passed to `fill-region-as-paragraph'.  OPTS carries
-`(FILL-COL SEDS WORD-WRAP KINSOKU NOBREAK TAB-W DIV-P TRAIL-P)'."
+(defun djot--fill-segment
+    (raw-text spans first-prefix cont-prefix justify opts)
+  "Fill one logical segment RAW-TEXT protecting SPANS.
+Prefix lines with FIRST-PREFIX and CONT-PREFIX, passing JUSTIFY to
+`fill-region-as-paragraph'.  OPTS holds
+`(FILL-COL SEDS WORD-WRAP KINSOKU NOBREAK TAB-W DIV-P)'."
   (pcase-let* ((`(,fill-col ,seds ,word-wrap ,kinsoku ,nobreak
-                             ,tab-w ,div-p ,trail-p)
+                             ,tab-w ,div-p)
                 opts)
                (prefix-w (let ((tab-width tab-w)) (string-width cont-prefix)))
-               (body-col (max 1 (- fill-col prefix-w)))
-               (raw-text (mapconcat #'identity lines "\n"))
-               (spans (djot--fill-protect-spans raw-text trail-p)))
+               (body-col (max 1 (- fill-col prefix-w))))
     (with-temp-buffer
       (setq-local indent-tabs-mode nil
                   tab-width tab-w
@@ -300,7 +335,8 @@ JUSTIFY is passed to `fill-region-as-paragraph'.  OPTS carries
                 (delete-region (1+ sb) (1+ se))
                 (insert (propertize (make-string w ?x)
                                     'djot--fill-orig repl
-                                    'djot--fill-id id)))))))
+                                    'djot--fill-id id
+                                    'rear-nonsticky t)))))))
       (fill-region-as-paragraph (point-min) (point-max) justify)
       (when spans
         (goto-char (point-min))
@@ -389,7 +425,8 @@ JUSTIFY is passed to `fill-region-as-paragraph'.  OPTS carries
         (save-excursion
           (goto-char (+ beg pre))
           (delete-region (+ beg pre) (- end suf))
-          (insert (substring new-text pre (- nlen suf))))))))
+          (insert (substring new-text pre (- nlen suf)))))
+      (djot--fold-reveal-range beg (+ beg (length new-text))))))
 
 (defun djot--fill-paragraph (&optional justify)
   "Fill the Djot paragraph at point, preserving prefixes and non-prose blocks.
@@ -444,8 +481,10 @@ Passed to `fill-paragraph-function' with optional JUSTIFY."
                            (or (eq (char-after end) ?\n)
                                (and (eq (char-after end) ?\r)
                                     (eq (char-after (1+ end)) ?\n)))))
+                     (para-text (mapconcat #'identity logical-lines "\n"))
+                     (all-spans (djot--fill-protect-spans para-text trail-nl))
                      (segments (djot--fill-split-hardbreaks
-                                logical-lines trail-nl))
+                                para-text all-spans trail-nl))
                      (nl (if (or (and (< end (point-max))
                                       (eq (char-after end) ?\r)
                                       (eq (char-after (1+ end)) ?\n))
@@ -463,20 +502,20 @@ Passed to `fill-paragraph-function' with optional JUSTIFY."
                                  (bound-and-true-p enable-kinsoku)
                                  fill-nobreak-predicate
                                  tab-width
-                                 has-div
-                                 trail-nl))
+                                 has-div))
                      (first-seg t)
                      (rendered nil))
           (dolist (seg segments)
-            (let ((filled (djot--fill-segment
-                           (car seg)
-                           (if first-seg first-prefix cont-prefix)
-                           cont-prefix justify opts)))
-              (unless (equal nl "\n")
-                (setq filled (replace-regexp-in-string
-                              "\n" nl filled t t)))
-              (push (if (cdr seg) (concat filled (cdr seg)) filled) rendered)
-              (setq first-seg nil)))
+            (pcase-let ((`(,seg-text ,seg-spans ,seg-tail) seg))
+              (let ((filled (djot--fill-segment
+                             seg-text seg-spans
+                             (if first-seg first-prefix cont-prefix)
+                             cont-prefix justify opts)))
+                (unless (equal nl "\n")
+                  (setq filled (replace-regexp-in-string
+                                "\n" nl filled t t)))
+                (push (if seg-tail (concat filled seg-tail) filled) rendered)
+                (setq first-seg nil))))
           (djot--fill-replace
            p-bol end (mapconcat #'identity (nreverse rendered) nl))))
       t)))
@@ -485,10 +524,11 @@ Passed to `fill-paragraph-function' with optional JUSTIFY."
 
 (defun djot--list-path-scan (probe allow-inline-code)
   "Scan `djot-source-path-at-point' at PROBE for list context.
-Return `(LIST ITEM QDEPTH)' or nil when blocked or not in a list item.
+Return `(LIST ITEM QDEPTH)', `blocked' inside code/raw spans, or nil.
 Ignore inline code spans unless ALLOW-INLINE-CODE is non-nil."
   (let* ((blocked nil)
          (qdepth 0)
+         (item-qdepth 0)
          (path (save-excursion
                  (goto-char probe)
                  (djot-source-path-at-point)))
@@ -504,7 +544,8 @@ Ignore inline code spans unless ALLOW-INLINE-CODE is non-nil."
                       (and (not allow-inline-code)
                            (memq type '(code raw-inline))))
               (setq blocked t))))))
-    (unless blocked
+    (if blocked
+        'blocked
       (dolist (entry path)
         (let ((type (plist-get entry :type)))
           (cond
@@ -515,8 +556,11 @@ Ignore inline code spans unless ALLOW-INLINE-CODE is non-nil."
            ((eq type 'list) (setq cur-list entry))
            ((eq type 'list-item)
             (setq item-list cur-list
-                  item entry)))))
-      (and (not blocked) item (list item-list item qdepth)))))
+                  item entry
+                  item-qdepth qdepth)))))
+      (cond
+       (blocked 'blocked)
+       (item (list item-list item item-qdepth))))))
 
 (defun djot--innermost-list-context (&optional allow-inline-code)
   "Return (LIST ITEM QDEPTH) for the innermost list item at point, or nil.
@@ -527,14 +571,16 @@ ALLOW-INLINE-CODE is non-nil)."
          (lprobe (djot--line-probe-pos bol leol))
          (probe (if (<= (point) lprobe) lprobe (djot--point-probe t)))
          (res (djot--list-path-scan probe allow-inline-code)))
-    (unless (or res (<= probe bol))
+    (when (and (null res) (> probe lprobe)
+               (let ((ch (char-after probe)))
+                 (and ch (djot--hspace-p ch))))
       (let ((alt (save-excursion
                    (goto-char probe)
                    (skip-chars-backward " \t" bol)
                    (max bol (1- (point))))))
         (when (< alt probe)
           (setq res (djot--list-path-scan alt allow-inline-code)))))
-    (and res (car res) res)))
+    (and (consp res) (car res) res)))
 
 (defun djot--innermost-list-item (&optional allow-inline-code)
   "Return the innermost `list-item' source-path entry at point, or nil.
@@ -798,8 +844,7 @@ a blank line, insert a blank line when needed to form a nested sublist."
                 (when (< (max 0 (- tcol shift))
                          (djot--list-item-djot-col next qdepth))
                   (setq need-blank t))))))
-        (let ((pt-mark (copy-marker (point)))
-              (orig-bol (line-beginning-position)))
+        (let ((pt-mark (copy-marker (point))))
           (unwind-protect
               (progn
                 (atomic-change-group
@@ -817,9 +862,7 @@ a blank line, insert a blank line when needed to form a nested sublist."
                        (let ((w (- (point) p0)))
                          (when (and (> w 0) (< (point) leol))
                            (delete-region p0 (+ p0 (min shift w)))))))))
-                (goto-char pt-mark)
-                (when (< (point) orig-bol)
-                  (goto-char orig-bol)))
+                (goto-char pt-mark))
             (set-marker pt-mark nil)))))))
 
 ;;;; List markers, checkboxes, renumbering and item motion
@@ -1145,7 +1188,7 @@ OBEG, OEND and OEOL locate the item opener span and its line end."
 
 (defun djot--shift-list-continuation (beg-bol end-eol qdepth item-col delta)
   "Shift continuation lines BEG-BOL..END-EOL by DELTA past QDEPTH quotes.
-Preserve at least ITEM-COL columns of indentation when DELTA is negative."
+Preserve at least `(1+ ITEM-COL)' columns of indentation when DELTA < 0."
   (djot--map-list-item-lines
    beg-bol end-eol qdepth
    (lambda (leol)
@@ -1155,7 +1198,7 @@ Preserve at least ITEM-COL columns of indentation when DELTA is negative."
          (if (> delta 0)
              (insert (make-string delta ?\s))
            (let* ((w (- (point) p0))
-                  (drop (min (- delta) (max 0 (- w item-col)))))
+                  (drop (min (- delta) (max 0 (- w (1+ item-col))))))
              (when (> drop 0)
                (delete-region p0 (+ p0 drop))))))))))
 
@@ -1191,7 +1234,8 @@ the first sibling's marker."
                  (probe (car (plist-get (car siblings) :open)))
                  (wsibs (save-restriction
                           (widen)
-                          (when-let* ((wctx (djot--list-path-scan probe t)))
+                          (when-let* ((wctx (djot--list-path-scan probe t))
+                                      ((consp wctx)))
                             (djot--list-siblings (car wctx))))))
             (unless (and (= (length wsibs) (length siblings))
                          (cl-every
@@ -1219,6 +1263,24 @@ the first sibling's marker."
                    (new (djot--format-ordered-marker kind val delim))
                    (delta (- (length new) (length old))))
               (unless (equal old new)
+                (when (and (buffer-narrowed-p) (not (zerop delta)))
+                  (let ((lower (point-min))
+                        (upper (point-max)))
+                    (save-restriction
+                      (widen)
+                      (when-let* ((wctx (djot--list-path-scan obeg t))
+                                  ((consp wctx))
+                                  (wsib (cadr wctx))
+                                  (woeol (save-excursion
+                                           (goto-char obeg)
+                                           (djot--logical-eol)))
+                                  ((djot--item-same-line-block-sync
+                                    wsib obeg oend woeol))
+                                  (wbounds (djot--list-item-line-bounds wsib)))
+                        (unless (and (<= lower (car wbounds))
+                                     (<= (cdr wbounds) upper))
+                          (user-error
+                           "Ordered list extends outside the restriction"))))))
                 (let ((sync (when (not (zerop delta))
                               (let ((oeol (save-excursion
                                             (goto-char obeg)
@@ -2248,6 +2310,7 @@ With prefix argument BEFORE, insert the new column to the left."
   "Detach copied edit-session state in a cloned edit buffer."
   (remove-hook 'kill-buffer-hook #'djot--src-edit-kill-hook t)
   (remove-hook 'clone-indirect-buffer-hook #'djot--src-edit-detach-clone t)
+  (remove-hook 'clone-buffer-hook #'djot--src-edit-detach-clone t)
   (setq djot--src-edit-session nil)
   (when djot-src-edit-mode
     (djot-src-edit-mode -1))
@@ -2442,6 +2505,7 @@ REL-LINE and REL-CHAR place point relative to the start of the code body."
                   " \\[djot-src-edit-abort] abort")))
     (add-hook 'kill-buffer-hook #'djot--src-edit-kill-hook nil t)
     (add-hook 'clone-indirect-buffer-hook #'djot--src-edit-detach-clone nil t)
+    (add-hook 'clone-buffer-hook #'djot--src-edit-detach-clone nil t)
     (goto-char (point-min))
     (forward-line rel-line)
     (goto-char (min (line-end-position)
@@ -2502,6 +2566,12 @@ and close, \\[djot-src-edit-save] to write back without closing, or
                                            bol leol qdepth indent)))
                                (max 0 (- (min (point) leol) cbeg)))
                            0))
+               (fence-char (or (nth 0 fence) ?\`))
+               (close-len (and close-beg
+                               (save-excursion
+                                 (goto-char close-beg)
+                                 (skip-chars-forward
+                                  (char-to-string fence-char) close-end))))
                (src-buf (current-buffer))
                (final-nl (or close-beg
                              (save-restriction
@@ -2523,9 +2593,9 @@ and close, \\[djot-src-edit-save] to write back without closing, or
                        :body-beg (copy-marker body-beg nil)
                        :body-end (copy-marker body-end t)
                        :close-mark (and close-beg (copy-marker close-beg t))
-                       :fence-char (or (nth 0 fence) ?\`)
+                       :fence-char fence-char
                        :fence-len (or (nth 1 fence) 3)
-                       :close-len (and close-beg (- close-end close-beg))
+                       :close-len close-len
                        :need-open-nl need-open-nl
                        :final-nl final-nl
                        :line-prefix line-pre :ws-prefix ws-pre
@@ -2592,7 +2662,7 @@ and close, \\[djot-src-edit-save] to write back without closing, or
                 (goto-char (+ close closing))
                 (insert (make-string (- new-width closing) char)))
               (when (> new-width width)
-                (goto-char open)
+                (goto-char (1+ open))
                 (insert (make-string (- new-width width) char)))
               (delete-region beg end)
               (goto-char beg)

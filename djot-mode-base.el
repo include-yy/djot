@@ -349,14 +349,22 @@ non-nil, exclude containers opening at or after BEFORE-POS."
          ((and before-pos (>= (plist-get item :beg) before-pos))
           (setq stopping t))
          (t
-          (pcase (plist-get item :type)
-            ('blockquote (push 'blockquote steps))
-            ((or 'list-item 'footnote-definition)
-             (let* ((ibeg (plist-get item :beg))
-                    (need (1+ (- ibeg (cdr (djot--quote-prefix-info ibeg))))))
-               (if (integerp (car steps))
-                   (setcar steps need)
-                 (push need steps)))))))))
+          (let ((type (plist-get item :type)))
+            (pcase type
+              ('blockquote (push 'blockquote steps))
+              ((or 'list-item 'footnote-definition)
+               (let* ((ibeg (if (eq type 'footnote-definition)
+                                (djot--block-body-beg item)
+                              (plist-get item :beg)))
+                      (after-q
+                       (save-restriction
+                         (when (or (< ibeg (point-min)) (> ibeg (point-max)))
+                           (widen))
+                         (cdr (djot--quote-prefix-info ibeg))))
+                      (need (1+ (- ibeg after-q))))
+                 (if (integerp (car steps))
+                     (setcar steps need)
+                   (push need steps))))))))))
     (nreverse steps)))
 
 (defun djot--block-attr-cont-p (sub-beg sub-end path node)
@@ -511,7 +519,8 @@ trailing newline if BODY-END follows one, and return TEXT."
             (let* ((text (concat "["
                                  (buffer-substring-no-properties to end)))
                    (pairs (save-match-data
-                            (djot--inline-pairs text 0 (length text))))
+                            (let ((case-fold-search nil))
+                              (djot--inline-pairs text 0 (length text)))))
                    (entry (gethash 2 pairs)))
               (cond
                ((and (eq ch1 ?\() (consp entry))
@@ -666,12 +675,14 @@ Prefer any `major-mode-remap' target, keeping the base mode as fallback."
 
 (defun djot--edit-parser (beg end &optional observer)
   "Build a parser for BEG..END with optional `djot--observer' OBSERVER."
-  (djot--make-parser (buffer-substring-no-properties beg end) nil observer))
+  (let ((case-fold-search nil))
+    (djot--make-parser (buffer-substring-no-properties beg end) nil observer)))
 
 (defun djot--navigation-unused-notes (parser &optional observer)
   "Read links inside definitions not reached by PARSER using OBSERVER."
   ;; Unpublished notes can contain links but cannot supply HTML anchors.
-  (let* ((ctx (djot-parser--ctx parser))
+  (let* ((case-fold-search nil)
+         (ctx (djot-parser--ctx parser))
          (saved (djot--ctx-observer ctx))
          (fn-state (djot--pstate-footnotes (djot-parser--state parser)))
          (seen (and fn-state (djot--fn-numbers fn-state))))

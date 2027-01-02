@@ -317,8 +317,8 @@ Set to nil for no limit."
                    (lend (min eol b))
                    (bol (line-beginning-position))
                    (cstart (max lstart
-                                (or (djot--skip-quote-prefix bol eol qdepth)
-                                    bol))))
+                                (car (djot--skip-quote-prefix
+                                      bol eol qdepth t)))))
               (djot--font-lock-paint cstart lend face start limit)
               (goto-char lend)
               (when (< (point) b)
@@ -1000,6 +1000,7 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
                       ((and (buffer-live-p flush-buf)
                             (buffer-local-value 'font-lock-mode flush-buf))
                        flush-buf))))
+        (djot--markup-clear-revealed-state)
         (when (and mbeg mend (< mbeg mend) target)
           (with-current-buffer target
             (save-restriction
@@ -1021,13 +1022,17 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
             (djot--markup-reveal-update))
         (if (not djot-hide-markup-auto-reveal)
             (let* ((owner (djot--shared-text-owner))
+                   (same-tick (eq (buffer-chars-modified-tick)
+                                  (buffer-local-value 'djot--revealed-tick
+                                                      owner)))
                    (has-old
                     (or (buffer-local-value 'djot--revealed-spans owner)
                         (with-current-buffer owner
                           (djot--local-marker-pos djot--reveal-beg)))))
               (when has-old
                 (djot--markup-restore-revealed nil)
-                (djot--markup-clear-revealed-state)))
+                (when same-tick
+                  (djot--markup-clear-revealed-state))))
           (if (or (eq (current-buffer) sel-buf)
                   (get-buffer-window (current-buffer) t))
               (when (and (markerp djot--reveal-point)
@@ -1053,7 +1058,8 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
             (if (not at-conceal)
                 (when has-old
                   (djot--markup-restore-revealed nil)
-                  (djot--markup-clear-revealed-state))
+                  (when same-tick
+                    (djot--markup-clear-revealed-state)))
               (let* ((target (djot--markup-target-at-point))
                      (outer-beg (nth 0 target))
                      (outer-end (nth 1 target))
@@ -1062,7 +1068,8 @@ flush the stale range via FLUSH-BUF if it is live and has Font Lock on."
                   (when has-old
                     (djot--markup-restore-revealed new-spans))
                   (if (not new-spans)
-                      (djot--markup-clear-revealed-state)
+                      (when same-tick
+                        (djot--markup-clear-revealed-state))
                     (save-restriction
                       (widen)
                       (with-silent-modifications
@@ -1137,24 +1144,25 @@ Markup hiding stays dormant while `font-lock-mode' is disabled."
               (when has-old
                 (djot--markup-restore-revealed
                  (and same-tick keep-spans) peer)
-                (if (and same-tick keep-spans)
-                    (progn
-                      (save-restriction
-                        (widen)
-                        (with-silent-modifications
-                          (let ((pmin (point-min))
-                                (pmax (point-max)))
-                            (dolist (span keep-spans)
-                              (let ((a (max pmin (car span)))
-                                    (b (min pmax (cdr span))))
-                                (when (< a b)
-                                  (djot--markup-clear-invisible a b)))))))
-                      (with-current-buffer owner
-                        (setq djot--revealed-spans keep-spans
-                              djot--revealed-tick tick))
-                      (djot--markup-set-bounds-on
-                       owner (nth 0 keep-target) (nth 1 keep-target)))
-                  (djot--markup-clear-revealed-state))))
+                (cond
+                 ((and same-tick keep-spans)
+                  (save-restriction
+                    (widen)
+                    (with-silent-modifications
+                      (let ((pmin (point-min))
+                            (pmax (point-max)))
+                        (dolist (span keep-spans)
+                          (let ((a (max pmin (car span)))
+                                (b (min pmax (cdr span))))
+                            (when (< a b)
+                              (djot--markup-clear-invisible a b)))))))
+                  (with-current-buffer owner
+                    (setq djot--revealed-spans keep-spans
+                          djot--revealed-tick tick))
+                  (djot--markup-set-bounds-on
+                   owner (nth 0 keep-target) (nth 1 keep-target)))
+                 (same-tick
+                  (djot--markup-clear-revealed-state)))))
           (save-restriction
             (widen)
             (with-silent-modifications
@@ -1311,15 +1319,17 @@ The closing suffix of a link or image splits delimiters from its target."
                (pt-in-req (and pt (<= start pt) (< pt limit)))
                (covers-old (and mbeg mend (<= start mbeg) (<= mend limit)))
                (overlaps-old (and mbeg mend (< start mend) (> limit mbeg))))
-          (when (or pt-in-req covers-old (and overlaps-old (not pt-in-old)))
-            (if (and mbeg mend (not covers-old) (not pt-in-old))
-                (if same-tick
-                    (progn
-                      (djot--markup-restore-revealed nil)
-                      (djot--markup-clear-revealed-state))
-                  (djot--markup-clear-revealed-state)
-                  (djot--font-lock-flush-outside mbeg mend start limit))
-              (djot--markup-clear-revealed-state)))))
+          (cond
+           ((and mbeg mend (not covers-old) (not same-tick)
+                 (or pt-in-req overlaps-old))
+            (djot--markup-clear-revealed-state)
+            (djot--font-lock-flush-outside mbeg mend start limit))
+           ((or pt-in-req covers-old (and overlaps-old (not pt-in-old)))
+            (if (and mbeg mend (not covers-old) (not pt-in-old) same-tick)
+                (progn
+                  (djot--markup-restore-revealed nil)
+                  (djot--markup-clear-revealed-state))
+              (djot--markup-clear-revealed-state))))))
       (djot--markup-clear-range start limit))
     (let ((djot--font-lock-conceal-p hide-active)
           (previous (buffer-local-value 'djot--revealed-spans owner)))
@@ -1548,7 +1558,7 @@ CHECK-NOTES is non-nil, prune shadowed footnote definitions and return
                nil nil
                (and check-notes
                     (lambda (table key source offset)
-                      (when (eq table 'footnote-definition)
+                      (unless (eq table 'heading)
                         (djot--navigation-record
                          local-locs table key source offset))))
                (lambda (text smap beg end events)
@@ -1585,10 +1595,10 @@ CHECK-NOTES is non-nil, prune shadowed footnote definitions and return
   "Look up resolved image target for BEG..END via LINKS-CELL and DOC-CELL.
 When IN-NOTE is non-nil, validate local footnote definitions against
 document-wide footnote precedence."
-  (if (not djot-incremental-mode)
+  (if (or (not djot-incremental-mode) (eq (car doc-cell) 'full))
       (progn
-        (unless (car doc-cell)
-          (setcar doc-cell t)
+        (unless (eq (car doc-cell) 'full)
+          (setcar doc-cell 'full)
           (setcdr doc-cell (djot--image-doc-targets)))
         (when-let* ((table (cdr doc-cell)))
           (gethash (cons beg end) table)))
@@ -1609,10 +1619,14 @@ document-wide footnote precedence."
               (let ((tbl (djot--image-block-targets
                           bbeg bend (djot--image-ensure-links links-cell)
                           in-note)))
-                (when (eq tbl 'fallback)
-                  (setq tbl (djot--image-doc-targets)))
-                (setq entry (cons (and in-note t) tbl))
-                (puthash bbeg entry by-block)))
+                (if (eq tbl 'fallback)
+                    (progn
+                      (setq tbl (djot--image-doc-targets))
+                      (setcar doc-cell 'full)
+                      (setcdr doc-cell tbl)
+                      (setq entry (cons t tbl)))
+                  (setq entry (cons (and in-note t) tbl))
+                  (puthash bbeg entry by-block))))
             (and (cdr entry) (gethash (cons beg end) (cdr entry)))))))))
 
 (defun djot--image-prior-brace-p (beg end)
@@ -1620,14 +1634,14 @@ document-wide footnote precedence."
   (save-excursion
     (goto-char beg)
     (when (search-forward "{" end t)
-      (goto-char beg)
-      (let ((floor (save-restriction
-                     (widen)
-                     (save-excursion
-                       (if (re-search-backward "\n[ \t]*\r?\n" nil t)
-                           (match-end 0)
-                         (point-min))))))
-        (search-backward "{" floor t)))))
+      (save-restriction
+        (widen)
+        (goto-char beg)
+        (let ((floor (if (re-search-backward "\n[ \t]*\r?\n" nil t)
+                         (match-end 0)
+                       (point-min))))
+          (goto-char beg)
+          (search-backward "{" floor t))))))
 
 (defun djot--image-extract-target
     (beg end close-pos links-cell doc-cell &optional in-note)
@@ -2335,16 +2349,21 @@ starting number), or jump from footnote definitions."
   (unless (and (markerp djot--reveal-point)
                (eq (marker-buffer djot--reveal-point) (current-buffer)))
     (setq djot--reveal-point nil))
-  (unless (and (markerp djot--image-pending-beg)
-               (eq (marker-buffer djot--image-pending-beg) (current-buffer)))
-    (setq djot--image-pending-beg nil))
-  (unless (and (markerp djot--image-pending-end)
-               (eq (marker-buffer djot--image-pending-end) (current-buffer)))
-    (setq djot--image-pending-end nil))
-  (let ((had-pending (or djot--image-refresh-timer
-                         djot--image-pending-full
-                         djot--image-pending-beg
-                         djot--image-pending-end)))
+  (let ((had-pending
+         (or djot--image-refresh-timer
+             djot--image-pending-full
+             (and (markerp djot--image-pending-beg)
+                  (marker-position djot--image-pending-beg)
+                  t)
+             (and (markerp djot--image-pending-end)
+                  (marker-position djot--image-pending-end)
+                  t))))
+    (unless (and (markerp djot--image-pending-beg)
+                 (eq (marker-buffer djot--image-pending-beg) (current-buffer)))
+      (setq djot--image-pending-beg nil))
+    (unless (and (markerp djot--image-pending-end)
+                 (eq (marker-buffer djot--image-pending-end) (current-buffer)))
+      (setq djot--image-pending-end nil))
     (setq djot--mode-owner (current-buffer)
           djot--defs-cache nil
           djot--code-fontify-cache nil

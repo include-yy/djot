@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xref)
 (require 'djot-mode-base)
 (require 'djot-mode-outline)
 (require 'djot-mode-nav)
@@ -79,8 +80,12 @@ Each entry has the form (KEY TYPE DESCRIPTION)."
 
 (defun djot--inline-node-at (pos kind)
   "Return the innermost source-path entry of KIND at POS, or nil."
-  (when (< pos (point-max))
-    (let ((path (save-excursion (goto-char pos) (djot-source-path-at-point)))
+  (when (and (<= (point-min) pos) (< pos (point-max)))
+    (let ((path (save-restriction
+                  (widen)
+                  (save-excursion
+                    (goto-char pos)
+                    (djot-source-path-at-point))))
           found)
       (dolist (entry path)
         (when (eq (plist-get entry :type) kind)
@@ -119,8 +124,9 @@ non-nil, keep point at the corresponding content offset."
          (cend (cdr close))
          (type (plist-get node :type))
          (is-code (eq type 'code)))
-    (when (and obeg oend cbeg cend
-               (<= (point-min) obeg oend cbeg cend (point-max)))
+    (when (and obeg oend cbeg cend)
+      (unless (<= (point-min) obeg oend cbeg cend (point-max))
+        (user-error "Inline %s extends outside the restriction" type))
       (let* ((delim-end (djot--inline-close-delim-end node))
              (tail (if (< delim-end cend)
                        (buffer-substring-no-properties delim-end cend)
@@ -283,7 +289,8 @@ When NODE is non-nil, inspect it instead of rescanning at BEG."
 
 (defun djot--container-prefix-end (str &optional limit)
   "Return index past leading container prefixes in STR up to LIMIT."
-  (let ((len (or limit (length str)))
+  (let ((full-len (length str))
+        (len (or limit (length str)))
         (i 0)
         (pref-end 0)
         (done nil))
@@ -295,7 +302,8 @@ When NODE is non-nil, inspect it instead of rescanning at BEG."
         (let ((ch (aref str i)))
           (cond
            ((and (eq ch ?>)
-                 (or (= (1+ i) len) (djot--hspace-p (aref str (1+ i)))))
+                 (or (= (1+ i) full-len)
+                     (djot--hspace-p (aref str (1+ i)))))
             (setq i (1+ i))
             (when (and (< i len) (djot--hspace-p (aref str i)))
               (setq i (1+ i)))
@@ -308,15 +316,20 @@ When NODE is non-nil, inspect it instead of rescanning at BEG."
                                     (djot--hspace-p (aref str (1- stop)))))
                        (setq i stop pref-end stop)
                        t)))))
-           ((when-let* ((lm (djot--list-marker-match str nil i len)))
-              (let ((stop (aref lm 5)))
-                (when (and (> stop i)
-                           (or (< stop len)
-                               (djot--hspace-p (aref str (1- stop)))))
-                  (while (and (< stop len) (djot--hspace-p (aref str stop)))
-                    (setq stop (1+ stop)))
-                  (setq i stop pref-end stop)
-                  t))))
+           ((and (not (and (memq ch '(?- ?*))
+                           (djot--thematic-break-p str i full-len)))
+                 (when-let* ((lm (djot--list-marker-match
+                                  str nil i full-len)))
+                   (let ((stop (aref lm 5)))
+                     (when (and (> stop i)
+                                (<= stop len)
+                                (or (< stop full-len)
+                                    (djot--hspace-p (aref str (1- stop)))))
+                       (while (and (< stop len)
+                                   (djot--hspace-p (aref str stop)))
+                         (setq stop (1+ stop)))
+                       (setq i stop pref-end stop)
+                       t)))))
            (t (setq done t))))))
     pref-end))
 
@@ -715,11 +728,13 @@ point if present, or insert OPEN and CLOSE with point between them."
               (setq i (1+ i)))
             (when (< i limit) (setq i (1+ i))))
            ((memq ch '(?. ?#))
-            (while (and (< i limit) (not (djot--ws-char-p (aref group i))))
+            (while (and (< i limit)
+                        (not (djot--ws-char-p (aref group i)))
+                        (not (eq (aref group i) ?%)))
               (setq i (1+ i))))
            (t
             (while (and (< i limit)
-                        (not (memq (aref group i) '(?= ?\s ?\t ?\r ?\n))))
+                        (not (memq (aref group i) '(?= ?% ?\s ?\t ?\r ?\n))))
               (setq i (1+ i)))
             (let ((kname (substring group start i)))
               (when (and (< i limit) (eq (aref group i) ?=))
@@ -735,7 +750,8 @@ point if present, or insert OPEN and CLOSE with point between them."
                                   (1+ i))))
                       (when (< i limit) (setq i (1+ i))))
                   (while (and (< i limit)
-                              (not (djot--ws-char-p (aref group i))))
+                              (not (djot--ws-char-p (aref group i)))
+                              (not (eq (aref group i) ?%)))
                     (setq i (1+ i))))
                 (setq drop (string= kname key))))))
           (unless drop
@@ -752,34 +768,14 @@ point if present, or insert OPEN and CLOSE with point between them."
           (len (length tail))
           parts)
       (while (< pos len)
-        (if (and (eq (aref tail pos) ?\{)
-                 (when-let* ((_ (djot--parse-consecutive-attrs tail pos len)))
-                   ;; Strip only from one single `{...}' group at a time.
-                   (let ((end (let ((j (1+ pos))
-                                    (in-q nil)
-                                    (in-c nil))
-                                (while (and (< j len)
-                                            (or in-q in-c
-                                                (not (eq (aref tail j) ?\}))))
-                                  (let ((c (aref tail j)))
-                                    (cond
-                                     (in-c (when (eq c ?%) (setq in-c nil))
-                                           (setq j (1+ j)))
-                                     (in-q (if (and (eq c ?\\) (< (1+ j) len))
-                                               (setq j (+ j 2))
-                                             (when (eq c ?\") (setq in-q nil))
-                                             (setq j (1+ j))))
-                                     ((eq c ?%) (setq in-c t j (1+ j)))
-                                     ((eq c ?\") (setq in-q t j (1+ j)))
-                                     (t (setq j (1+ j)))))
-                                  )
-                                (min len (1+ j)))))
-                     (push (djot--strip-attr-group-key
-                            (substring tail pos end) key)
-                           parts)
-                     (setq pos end)
-                     t)))
-            nil
+        (if-let* (((djot--inline-attr-start-p tail pos len))
+                  (parsed (djot--parse-attrs-at tail pos len))
+                  (end (cdr parsed)))
+            (progn
+              (push (djot--strip-attr-group-key
+                     (substring tail pos end) key)
+                    parts)
+              (setq pos end))
           (push (char-to-string (aref tail pos)) parts)
           (setq pos (1+ pos))))
       (apply #'concat (nreverse parts)))))
@@ -1156,99 +1152,105 @@ run even if the brackets span several lines with container prefixes."
   "Collect (POSITION KEY AFTER-COLON) records and indentation-sensitive gaps.
 Live references come first in event order, followed by definitions in
 source order, then unreferenced/shadowed-body references."
-  (let ((gaps (make-hash-table :test #'eql))
-        (all-tables nil)
-        (shadowed-bodies nil)
-        (def-pos (make-hash-table :test #'equal))
-        live-refs unused-refs shadowed-refs defs target-list)
-    (let* ((ref-cb
-            (lambda (text smap beg _end cell)
-              (when-let* ((event (car cell))
-                          (_ (eq (car event) 'footnote-ref))
-                          (key (cadr event))
-                          (digits (djot--footnote-digits key text beg)))
-                (push (list (1+ (djot--slice-map-pos smap digits)) key nil)
-                      target-list))))
-           (obs
-            (djot--make-observer
-             (lambda (kind beg _end _body _close)
-               (when (memq kind '(code-block raw-block list footnote-definition
-                                  link-definition))
-                 (save-excursion
-                   (goto-char (1+ beg))
-                   (skip-chars-backward " \t")
-                   (when (eq (char-before) ?:)
-                     (puthash (point) (1+ beg) gaps)))))
-             nil
-             (lambda (table key src pos)
-               (when (and pos (stringp src) (eq (aref src (1+ pos)) ?^))
-                 (unless (memq table all-tables)
-                   (push table all-tables))
-                 (when-let* ((old (gethash key table)))
-                   (push old shadowed-bodies))
-                 (puthash key pos def-pos)
-                 (when-let* ((digits (djot--footnote-digits key src pos))
-                             (colon (string-search "]:" src digits)))
-                   (push (list (1+ digits) key (+ colon 3)) defs))))
-             ref-cb))
-           (parser (save-restriction
-                     (widen)
-                     (djot--edit-parser (point-min) (point-max) obs)))
-           (ctx (djot-parser--ctx parser)))
-      (while (djot-parser-next parser))
-      (setq live-refs (nreverse target-list)
-            target-list nil)
-      ;; Collect unreferenced footnote bodies in source definition order.
-      (let* ((fn-state (djot--pstate-footnotes (djot-parser--state parser)))
-             (seen (and fn-state (djot--fn-numbers fn-state)))
-             (notes (djot--ctx-footnotes ctx))
-             unused-list)
-        (maphash (lambda (key body)
-                   (unless (and seen (gethash key seen))
-                     (when (> (length body) 0)
-                       (push (cons (or (gethash key def-pos) 0) body)
-                             unused-list))))
-                 notes)
-        (dolist (pair (sort unused-list :key #'car :lessp #'<))
-          (djot--emit-ir-range (cdr pair) 0 (length (cdr pair)) ctx nil nil))
-        (setq unused-refs (nreverse target-list)
+  (save-excursion
+    (save-restriction
+      (widen)
+      (let* ((case-fold-search nil)
+             (gaps (make-hash-table :test #'eql))
+             (all-tables nil)
+             (shadowed-bodies nil)
+             (def-pos (make-hash-table :test #'equal))
+             live-refs unused-refs shadowed-refs defs target-list
+             (ref-cb
+              (lambda (text smap beg _end cell)
+                (when-let* ((event (car cell))
+                            (_ (eq (car event) 'footnote-ref))
+                            (key (cadr event))
+                            (digits (djot--footnote-digits key text beg)))
+                  (push (list (1+ (djot--slice-map-pos smap digits)) key nil)
+                        target-list))))
+             (obs
+              (djot--make-observer
+               (lambda (kind beg _end _body _close)
+                 (when (memq kind '(code-block raw-block list
+                                    footnote-definition link-definition))
+                   (save-excursion
+                     (goto-char (1+ beg))
+                     (skip-chars-backward " \t")
+                     (when (eq (char-before) ?:)
+                       (puthash (point) (1+ beg) gaps)))))
+               nil
+               (lambda (table key src pos)
+                 (when (and (not (eq table 'heading))
+                            pos
+                            (stringp src)
+                            (< (1+ pos) (length src))
+                            (eq (aref src pos) ?\[)
+                            (eq (aref src (1+ pos)) ?^))
+                   (unless (memq table all-tables)
+                     (push table all-tables))
+                   (when-let* ((old (gethash key table)))
+                     (push old shadowed-bodies))
+                   (puthash key pos def-pos)
+                   (when-let* ((digits (djot--footnote-digits key src pos))
+                               (colon (string-search "]:" src digits)))
+                     (push (list (1+ digits) key (+ colon 3)) defs))))
+               ref-cb))
+             (parser (djot--edit-parser (point-min) (point-max) obs))
+             (ctx (djot-parser--ctx parser)))
+        (while (djot-parser-next parser))
+        (setq live-refs (nreverse target-list)
               target-list nil)
-        ;; Collect shadowed nested table entries not winning in NOTES, and emit
-        ;; all shadowed definition IR bodies solely for reference rewriting.
-        (dolist (table all-tables)
-          (unless (eq table notes)
-            (maphash (lambda (key body)
-                       (when (and (vectorp body)
-                                  (> (length body) 0)
-                                  (not (eq body (gethash key notes))))
-                         (push body shadowed-bodies)))
-                     table)))
-        (when shadowed-bodies
-          (let ((saved (djot--ctx-observer ctx))
-                (sh-obs (djot--make-observer nil nil nil ref-cb)))
-            (unwind-protect
-                (progn
-                  (setf (djot--ctx-observer ctx) sh-obs)
-                  (dolist (body (nreverse shadowed-bodies))
-                    (when (> (length body) 0)
-                      (djot--emit-ir-range body 0 (length body) ctx nil nil))))
-              (setf (djot--ctx-observer ctx) saved))
-            (setq shadowed-refs (nreverse target-list)))))
-      ;; Populate same-line gaps for shadowed definitions skipped by Pass 2.
-      (save-restriction
-        (widen)
+        ;; Collect unreferenced footnote bodies in source definition order.
+        (let* ((fn-state (djot--pstate-footnotes (djot-parser--state parser)))
+               (seen (and fn-state (djot--fn-numbers fn-state)))
+               (notes (djot--ctx-footnotes ctx))
+               unused-list)
+          (maphash (lambda (key body)
+                     (unless (and seen (gethash key seen))
+                       (when (> (length body) 0)
+                         (push (cons (or (gethash key def-pos) 0) body)
+                               unused-list))))
+                   notes)
+          (dolist (pair (sort unused-list :key #'car :lessp #'<))
+            (djot--emit-ir-range (cdr pair) 0 (length (cdr pair)) ctx nil nil))
+          (setq unused-refs (nreverse target-list)
+                target-list nil)
+          ;; Collect shadowed nested table entries not winning in NOTES, and
+          ;; emit all shadowed definition IR bodies for reference rewriting.
+          (dolist (table all-tables)
+            (unless (eq table notes)
+              (maphash (lambda (key body)
+                         (when (and (vectorp body)
+                                    (> (length body) 0)
+                                    (not (eq body (gethash key notes))))
+                           (push body shadowed-bodies)))
+                       table)))
+          (when shadowed-bodies
+            (let ((saved (djot--ctx-observer ctx))
+                  (sh-obs (djot--make-observer nil nil nil ref-cb)))
+              (unwind-protect
+                  (progn
+                    (setf (djot--ctx-observer ctx) sh-obs)
+                    (dolist (body (nreverse shadowed-bodies))
+                      (when (> (length body) 0)
+                        (djot--emit-ir-range body 0 (length body)
+                                             ctx nil nil))))
+                (setf (djot--ctx-observer ctx) saved))
+              (setq shadowed-refs (nreverse target-list)))))
+        ;; Populate same-line gaps for shadowed definitions skipped by Pass 2.
         (dolist (d defs)
-          (djot--record-shadowed-gap (nth 2 d) gaps)))
-      (let ((seen-pos (make-hash-table :test #'eql))
-            (ordered nil))
-        (dolist (item (nconc live-refs
-                             (sort defs :key #'car :lessp #'<)
-                             unused-refs
-                             shadowed-refs))
-          (unless (gethash (car item) seen-pos)
-            (puthash (car item) t seen-pos)
-            (push item ordered)))
-        (cons (nreverse ordered) gaps)))))
+          (djot--record-shadowed-gap (nth 2 d) gaps))
+        (let ((seen-pos (make-hash-table :test #'eql))
+              (ordered nil))
+          (dolist (item (nconc live-refs
+                               (sort defs :key #'car :lessp #'<)
+                               unused-refs
+                               shadowed-refs))
+            (unless (gethash (car item) seen-pos)
+              (puthash (car item) t seen-pos)
+              (push item ordered)))
+          (cons (nreverse ordered) gaps))))))
 
 (defun djot--footnote-gap-edit (start end delta)
   "Offset label growth DELTA in the gap START..END after the colon."
@@ -1370,16 +1372,22 @@ opener, or nil when non-prefix prose precedes POS."
           (eol (djot--logical-eol)))
       (if-let* ((info (djot--template-line-prefix bol pos eol)))
           (list (car info) (cadr info) (nth 2 info) t)
-        (let* ((before (buffer-substring-no-properties bol pos))
-               (len (length before))
-               (cont (djot--block-cont-prefix before))
-               (pref-end (djot--container-prefix-end before len))
+        (let* ((line (buffer-substring-no-properties bol eol))
+               (len (- pos bol))
+               (cont (djot--block-cont-prefix line))
+               (pref-end (djot--container-prefix-end line len))
+               (bare-gt (and (= pref-end len)
+                             (> pref-end 0)
+                             (eq (aref cont (1- pref-end)) ?>)))
+               (prefix (if bare-gt
+                           (concat (substring cont 0 pref-end) " ")
+                         (substring cont 0 pref-end)))
                (qdepth 0))
           (dotimes (i pref-end)
             (when (eq (aref cont i) ?>)
               (setq qdepth (1+ qdepth))))
-          (list (substring cont 0 pref-end)
-                nil
+          (list prefix
+                bare-gt
                 qdepth
                 (and (= pref-end len) 'after-opener)))))))
 
@@ -1676,7 +1684,7 @@ MAKE-OPENER receives the fence string and returns the opening header line."
                         ((and trail-nl next-nonblank)
                          (concat trail-nl blank nl))
                         (trail-nl trail-nl)
-                        (next-nonblank (concat nl blank nl))
+                        (next-nonblank (concat nl blank))
                         (t "")))
                  (quoted (concat lead
                                  (djot--quote-region-lines
@@ -1784,20 +1792,16 @@ carries its enclosing container prefix."
   "Return non-nil if continuation LINES closes an enclosing div of MIN-DIV.
 Optional QDEPTH gives the enclosing blockquote depth to skip per line."
   (when (and min-div (cdr lines))
-    (let ((inner 0)
-          (qd (or qdepth 0))
+    (let ((qd (or qdepth 0))
           (hit nil))
       (dolist (ln (cdr lines))
         (unless hit
-          (let* ((q (djot--comment-quote-prefix-end ln qd))
-                 (m (djot--div-fence-match ln q)))
-            (when m
-              (if (string-empty-p (nth 1 m))
-                  (if (> inner 0)
-                      (setq inner (1- inner))
-                    (when (>= (car m) min-div)
-                      (setq hit t)))
-                (setq inner (1+ inner)))))))
+          (let* ((len (length ln))
+                 (q (djot--comment-quote-prefix-end ln qd))
+                 (pos (djot--scan-hspace ln q len))
+                 (colons (djot--div-closer-colons ln pos len)))
+            (when (and colons (>= colons min-div))
+              (setq hit t)))))
       hit)))
 
 (defun djot--insert-comment-template ()
@@ -1841,19 +1845,24 @@ Optional QDEPTH gives the enclosing blockquote depth to skip per line."
                                (in-head nil)
                                (min-div nil))
                           (dolist (entry path)
-                            (pcase (plist-get entry :type)
-                              ('heading (setq in-head t))
-                              ('div
-                               (save-excursion
-                                 (goto-char (plist-get entry :beg))
-                                 (when-let* ((m (djot--div-fence-match
-                                                 (buffer-substring-no-properties
-                                                  (point)
-                                                  (djot--logical-eol)))))
-                                   (setq min-div
-                                         (if min-div
-                                             (min min-div (car m))
-                                           (car m))))))))
+                            (let ((etype (plist-get entry :type)))
+                              (cond
+                               ((eq etype 'heading) (setq in-head t))
+                               ((>= (plist-get entry :beg) beg))
+                               ((memq etype '(blockquote footnote-definition))
+                                (setq min-div nil))
+                               ((eq etype 'div)
+                                (save-excursion
+                                  (goto-char (djot--block-body-beg entry))
+                                  (when-let*
+                                      ((m (djot--div-fence-match
+                                           (buffer-substring-no-properties
+                                            (point)
+                                            (djot--logical-eol)))))
+                                    (setq min-div
+                                          (if min-div
+                                              (min min-div (car m))
+                                            (car m)))))))))
                           (goto-char end)
                           (let ((e-ok
                                  (or trail-nl
@@ -1875,43 +1884,35 @@ Optional QDEPTH gives the enclosing blockquote depth to skip per line."
                    (lines (split-string core "\r?\n"))
                    (first-chunk t)
                    (wrapped-any nil)
-                   out chunk)
+                   (out nil)
+                   (chunk nil)
+                   (emit
+                    (lambda (rev)
+                      (when (djot--comment-chunk-hits-div-closer-p
+                             rev min-div split-qdepth)
+                        (user-error
+                         "Comment cannot span a closing div fence"))
+                      (if (and in-heading first-chunk)
+                          (dolist (line rev)
+                            (push (djot--comment-wrap-chunk
+                                   (list line) nil nl qdepth steps nil)
+                                  out))
+                        (push (djot--comment-wrap-chunk
+                               rev
+                               (or (not first-chunk) (and bol-ok eol-ok))
+                               nl qdepth steps (not first-chunk))
+                              out)))))
               (dolist (ln lines)
                 (let ((q (djot--comment-quote-prefix-end ln split-qdepth)))
                   (if (string-match-p "\\`[ \t]*\\'" (substring ln q))
                       (progn
                         (when chunk
-                          (let ((rev (nreverse chunk)))
-                            (when (djot--comment-chunk-hits-div-closer-p
-                                   rev min-div split-qdepth)
-                              (user-error
-                               "Comment cannot span a closing div fence"))
-                            (push (djot--comment-wrap-chunk
-                                   rev
-                                   (and (not in-heading)
-                                        (or (not first-chunk)
-                                            (and bol-ok eol-ok)))
-                                   nl qdepth steps (not first-chunk))
-                                  out))
+                          (funcall emit (nreverse chunk))
                           (setq chunk nil first-chunk nil wrapped-any t))
                         (push ln out))
                     (push ln chunk))))
               (when chunk
-                (let ((rev (nreverse chunk)))
-                  (when (djot--comment-chunk-hits-div-closer-p
-                         rev min-div split-qdepth)
-                    (user-error "Comment cannot span a closing div fence"))
-                  (if in-heading
-                      (dolist (line rev)
-                        (push (djot--comment-wrap-chunk
-                               (list line) nil nl qdepth steps nil)
-                              out))
-                    (push (djot--comment-wrap-chunk
-                           rev
-                           (and (not in-heading)
-                                (or (not first-chunk) (and bol-ok eol-ok)))
-                           nl qdepth steps (not first-chunk))
-                          out)))
+                (funcall emit (nreverse chunk))
                 (setq wrapped-any t))
               (unless wrapped-any
                 (user-error "Comment cannot wrap blank lines"))

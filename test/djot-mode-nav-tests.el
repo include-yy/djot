@@ -2369,5 +2369,68 @@
         (dolist (b (list src rep1 rep2))
           (when (buffer-live-p b) (kill-buffer b)))))))
 
+(ert-deftest djot-mode-test-r1-nav-p0-fixes ()
+  "Verify R1.5a P0 fixes for `djot-mode-nav'."
+  ;; A-L2a-1 & A-L2a-5: match-data and case-fold-search safety.
+  (let ((case-fold-search t))
+    (string-match "foo" "foo")
+    (let ((md (match-data)))
+      (should (equal (caar (djot--autolink-trailing-attrs
+                            "<https://a.org>{title=\"ſ\"}" 15))
+                     '("title" . "ſ")))
+      (should (equal (car (djot--link-extract-suffix
+                           'link "[a](x)" 0 6 1 2))
+                     'inline))
+      (should (equal (djot--eldoc-trim "a  b") "a b"))
+      (should (equal (match-data) md)))
+    (let ((tmp (make-temp-file "djot-r1-xref-" nil ".dj" "# Anchor\n")))
+      (unwind-protect
+          (with-temp-buffer
+            (insert "[doc](" (file-name-nondirectory tmp) "#Anchor)\n")
+            (setq buffer-file-name
+                  (expand-file-name "main.dj" (file-name-directory tmp)))
+            (djot-mode)
+            (string-match "bar" "bar")
+            (let ((md (match-data)))
+              (should (= (length (djot--xref-resolve-file
+                                  (concat (file-name-nondirectory tmp)
+                                          "#Anchor")))
+                         1))
+              (should (string= (djot--xref-summary (current-buffer) 1)
+                               (string-trim (buffer-string))))
+              (should (equal (match-data) md)))
+            (setq buffer-file-name nil))
+        (delete-file tmp))))
+  ;; A-L2a-2: raw %-encoded explicit anchors in xref defs & refs.
+  (with-temp-buffer
+    (insert "{id=\"a%20b\"}\n# H\n\n[a](#a%20b)\n[b](#a%2520b)\n")
+    (djot-mode)
+    (goto-char 22)
+    (let* ((id (xref-backend-identifier-at-point 'djot))
+           (defs (xref-backend-definitions 'djot id))
+           (refs (xref-backend-references 'djot id)))
+      (should (= (length defs) 1))
+      (should (= (marker-position (xref-location-marker
+                                   (xref-item-location (car defs))))
+                 14))
+      (should (= (length refs) 2))))
+  ;; A-L2a-3: inline image #fragment never resolves as heading anchor.
+  (with-temp-buffer
+    (insert "# Sec\n\n![pic](#Sec)\n")
+    (djot-mode)
+    (goto-char 10)
+    (let ((id (xref-backend-identifier-at-point 'djot)))
+      (should (eq (get-text-property 0 'djot--xref-kind id) 'image-inline))
+      (should-not (xref-backend-definitions 'djot id))
+      (should (= (length (xref-backend-references 'djot id)) 1))))
+  ;; A-L2a-4: narrowed mid-fence CAPF returns nil without error.
+  (with-temp-buffer
+    (insert "```el\nhello\n```\n")
+    (djot-mode)
+    (save-restriction
+      (narrow-to-region 7 (point-max))
+      (goto-char 9)
+      (should-not (djot--completion-at-point)))))
+
 (provide 'djot-mode-nav-tests)
 ;;; djot-mode-nav-tests.el ends here

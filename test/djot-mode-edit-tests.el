@@ -1353,5 +1353,128 @@
         (goto-char 14)
         (should-error (djot-insert-code-block "elisp") :type 'user-error)))))
 
+(ert-deftest djot-mode-test-r1-edit-p0-fixes ()
+  "Verify R1.5a P0 fixes for `djot-mode-edit'."
+  ;; A-L3-2: EOF empty heading `#` and narrowed footnote renumber.
+  (with-temp-buffer
+    (insert "x[^2]\n\n[^2]: note\n\n#")
+    (djot-mode)
+    (djot-renumber-footnotes)
+    (should (string-prefix-p "x[^1]\n\n[^1]: note\n\n#" (buffer-string))))
+  (with-temp-buffer
+    (insert "x[^1]\n\n[^1]: a\n\ny[^20]\n\n[^20]:\n  ```\n  c\n  ```\n")
+    (djot-mode)
+    (save-restriction
+      (narrow-to-region 1 30)
+      (djot-renumber-footnotes))
+    (should (string-search "[^2]:\n  ```\n" (buffer-string))))
+  ;; A-L3-3: thematic break & trailing bare `>' container prefixes.
+  (dolist (src '("- - - " "- - -" "> - - - "))
+    (with-temp-buffer
+      (insert src)
+      (djot-mode)
+      (goto-char (point-max))
+      (djot-insert-code-block "elisp")
+      (should (string-search "<hr>" (djot-render-html (buffer-string))))))
+  (dolist (src '("- >" "[^1]: >"))
+    (with-temp-buffer
+      (insert src)
+      (djot-mode)
+      (goto-char (point-max))
+      (djot-insert-code-block "elisp")
+      (should (string-search (concat src " ```elisp") (buffer-string)))))
+  (with-temp-buffer
+    (insert "- >foo")
+    (djot-mode)
+    (goto-char 4)
+    (djot-insert-code-block "elisp")
+    (should-not (string-search "```elispfoo" (buffer-string))))
+  ;; A-L3-4: non-LF-terminated quote wrap inside blockquote.
+  (with-temp-buffer
+    (insert "> a\n> b\n> Next\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark 3 t t)
+      (goto-char 8)
+      (djot-insert-structure-template "quote")
+      (should-not (string-search "</blockquote>\n<blockquote>"
+                                 (djot-render-html (buffer-string))))))
+  ;; A-L3-5: comment wrap with attributed/nested/complete divs & headings.
+  (with-temp-buffer
+    (insert "{.callout}\n::: note\na\n:::\nb\n:::\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark 21 t t)
+      (goto-char 29)
+      (should-error (djot-insert-structure-template "comment")
+                    :type 'user-error)))
+  (with-temp-buffer
+    (insert "::: outer\na\n::: inner\nx\n:::\nb\n:::\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark 11 t t)
+      (goto-char 29)
+      (should-error (djot-insert-structure-template "comment")
+                    :type 'user-error)))
+  (with-temp-buffer
+    (insert "::: note\na\n:::\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark (point-min) t t)
+      (goto-char (point-max))
+      (djot-insert-structure-template "comment")
+      (should (equal (djot-render-html (buffer-string)) ""))))
+  (with-temp-buffer
+    (insert "::: outer\n> a\n> :::\n> b\n:::\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark 11 t t)
+      (goto-char 24)
+      (djot-insert-structure-template "comment")
+      (should-not (string-search "{%" (djot-render-html (buffer-string))))))
+  (with-temp-buffer
+    (insert "# a\n## b\n\npara\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark 3 t t)
+      (goto-char (point-max))
+      (djot-insert-structure-template "comment")
+      (should-not (string-search "{%" (djot-render-html (buffer-string))))))
+  (with-temp-buffer
+    (insert "> # a\n>\n> para 1\n> para 2\n")
+    (djot-mode)
+    (let ((transient-mark-mode t))
+      (push-mark 5 t t)
+      (goto-char (point-max))
+      (djot-insert-structure-template "comment")
+      (should (string-search "> {% para 1\n>   para 2 %}\n"
+                             (buffer-string)))
+      (should-not (string-search "{%" (djot-render-html (buffer-string))))))
+  ;; A-L3-6: strip attr key with unclosed `% note}` and `%`-adjacent value.
+  (with-temp-buffer
+    (insert "[a](https://old.org)"
+            "{href=\"https://override.org\" % note}{.keep}\n")
+    (djot-mode)
+    (goto-char 2)
+    (djot-insert-link "https://new.org")
+    (should (string-suffix-p "{% note}{.keep}\n" (buffer-string))))
+  (should (equal (djot--strip-attr-group-key "{href=x%keep me%}" "href")
+                 "{%keep me%}"))
+  ;; A-L3-7: narrowed unwrap rejects spans outside restriction / code blocks.
+  (with-temp-buffer
+    (insert "```\n*hello*\n```\n")
+    (djot-mode)
+    (save-restriction
+      (narrow-to-region 5 12)
+      (goto-char 7)
+      (should-error (djot-toggle-strong) :type 'user-error)))
+  (with-temp-buffer
+    (insert "*hello*\n")
+    (djot-mode)
+    (save-restriction
+      (narrow-to-region 2 7)
+      (goto-char 4)
+      (should-error (djot-toggle-strong) :type 'user-error))))
+
 (provide 'djot-mode-edit-tests)
 ;;; djot-mode-edit-tests.el ends here

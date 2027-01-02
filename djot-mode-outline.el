@@ -124,6 +124,7 @@ When USE-MARKERS is non-nil, wrap heading positions in buffer markers."
                    (let ((imenu-auto-rescan nil))
                      (djot--imenu-index)))))
       (when (and (integerp imenu-max-item-length)
+                 (> imenu-max-item-length 0)
                  (fboundp 'imenu--truncate-items))
         (imenu--truncate-items fresh))
       (djot--imenu-cleanup)
@@ -246,7 +247,11 @@ indentation in the match so motion always lands at line start."
 
 (defun djot--fold-isearch-open (ov)
   "Open folded Djot overlay OV permanently when isearch stops inside it."
-  (delete-overlay ov))
+  (let ((buf (overlay-buffer ov)))
+    (delete-overlay ov)
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        (setq djot--fold-global-state nil)))))
 
 (defun djot--fold-isearch-open-temporary (ov hide-p)
   "Reveal or re-hide folded Djot overlay OV according to HIDE-P in isearch."
@@ -516,7 +521,9 @@ When TRIM-BLANKS is non-nil, stop at the end of the last non-blank line."
              (type (plist-get node :type)))
         (when (memq type '(code-block raw-block div blockquote
                                       list-item footnote-definition))
-          (let ((start (djot--block-body-beg node)))
+          (let ((start (save-restriction
+                         (widen)
+                         (djot--block-body-beg node))))
             (when (and start (<= bol start eol))
               (let ((fend (djot--fold-trim-end
                            eol (min upper (plist-get node :end))
@@ -616,17 +623,17 @@ When TRIM-BLANKS is non-nil, stop at the end of the last non-blank line."
         (when (< pos upper)
           (let* ((probe (djot--line-probe-pos
                          (line-beginning-position) (line-end-position)))
-                 (path (save-restriction
-                         (widen)
-                         (save-excursion
-                           (goto-char probe)
-                           (djot-source-path-at-point))))
                  node body-beg)
-            (while (and path (not node))
-              (let* ((cand (pop path))
-                     (cbeg (djot--block-body-beg cand)))
-                (when (and cbeg (<= lower cbeg) (< cbeg upper))
-                  (setq node cand body-beg cbeg))))
+            (save-restriction
+              (widen)
+              (let ((path (save-excursion
+                            (goto-char probe)
+                            (djot-source-path-at-point))))
+                (while (and path (not node))
+                  (let* ((cand (pop path))
+                         (cbeg (djot--block-body-beg cand)))
+                    (when (and cbeg (<= lower cbeg) (< cbeg upper))
+                      (setq node cand body-beg cbeg))))))
             (let ((type (plist-get node :type))
                   (end (plist-get node :end)))
               (if (not (and node end (< body-beg end)))
@@ -860,13 +867,16 @@ Insert a blank line if two adjacent headings would otherwise merge."
   "Can RIGHT still open its own section after LEFT and SEP?
 Ask Pass 1 about just the two adjacent blocks.  The final IR must be
 a top-level heading owning its original attributes, if any."
-  (let* ((text (concat left sep right))
-         (start (+ (length left) (length sep)))
-         (blocks (car (djot--block-parse text)))
-         (last (and (> (length blocks) 0) (aref blocks (1- (length blocks))))))
-    (and last (eq (djot--ir-kind last) 'heading)
-         (= (djot--ir-attr-beg last)
-            (djot--scan-hspace text start (length text))))))
+  (save-match-data
+    (let* ((case-fold-search nil)
+           (text (concat left sep right))
+           (start (+ (length left) (length sep)))
+           (blocks (car (djot--block-parse text)))
+           (last (and (> (length blocks) 0)
+                      (aref blocks (1- (length blocks))))))
+      (and last (eq (djot--ir-kind last) 'heading)
+           (= (djot--ir-attr-beg last)
+              (djot--scan-hspace text start (length text)))))))
 
 (defun djot--extra-heading-gap (end sep next)
   "Return the extra line break, if any, between END and NEXT after SEP."
@@ -986,9 +996,10 @@ ORIG is original point; LOWER..UPPER is the active buffer restriction."
       (unwind-protect
           (progn
             (atomic-change-group
-              (goto-char a-beg)
-              (delete-region a-beg b-end)
-              (insert replacement))
+              (save-excursion
+                (goto-char a-beg)
+                (delete-region a-beg b-end)
+                (insert replacement)))
             (djot--outline-clear a-beg end-marker)
             (djot--fold-clear a-beg end-marker)
             (setq djot--fold-global-state nil)
@@ -1231,24 +1242,24 @@ Use NL as the line-ending string, defaulting to \"\\n\"."
      ((string-search "\n" trail) eol)
      (t (concat eol eol)))))
 
-(defun djot--fold-prepare-insert (pos limit)
-  "Keep folds within LIMIT closed while exposing insertions at POS."
+(defun djot--fold-prepare-insert (ins-beg ins-end limit)
+  "Keep folds within LIMIT closed while exposing INS-BEG..INS-END."
   (let ((outline-p (bound-and-true-p outline-minor-mode))
         lo hi)
-    (dolist (ov (overlays-at pos))
+    (dolist (ov (overlays-in ins-beg (min (point-max) (1+ ins-end))))
       (cond
        ((overlay-get ov 'djot-fold)
         (let ((s (overlay-start ov))
               (e (overlay-end ov)))
-          (if (and (<= e limit) (< s pos))
-              (move-overlay ov s pos)
+          (if (and (<= e limit) (< s ins-beg))
+              (move-overlay ov s ins-beg)
             (delete-overlay ov))))
        ((and outline-p
              (overlay-buffer ov)
              (eq (overlay-get ov 'invisible) 'outline))
         (let* ((s (overlay-start ov))
                (e (overlay-end ov))
-               (from (if (and (<= e limit) (< s pos)) pos s)))
+               (from (if (and (<= e limit) (< s ins-beg)) ins-beg s)))
           (setq lo (if lo (min lo from) from)
                 hi (if hi (max hi e) e))))))
     (when lo
@@ -1324,15 +1335,19 @@ preceding block, and signal a user error inside an unclosed block."
                    (trail (buffer-substring-no-properties content-end end))
                    (extra (djot--heading-gap-after trail end nl))
                    (prefix (concat nl nl indent (make-string level ?#) " "))
+                   (ins-end nil)
                    (target nil))
-              (djot--fold-prepare-insert content-end end)
-              (setq djot--fold-global-state nil)
               (atomic-change-group
-                (goto-char content-end)
-                (insert prefix)
-                (setq target (point))
-                (unless (string-empty-p extra)
-                  (insert extra)))
+                (save-excursion
+                  (goto-char content-end)
+                  (insert prefix)
+                  (setq target (point))
+                  (unless (string-empty-p extra)
+                    (insert extra))
+                  (setq ins-end (point))))
+              (djot--fold-prepare-insert
+               content-end ins-end (+ end (- ins-end content-end)))
+              (setq djot--fold-global-state nil)
               (goto-char target)))
         (let ((limit (if (> n 0)
                          (djot--heading-block-beg (aref all 0))
@@ -1344,17 +1359,20 @@ preceding block, and signal a user error inside an unclosed block."
                  (empty (= content-end lower))
                  (trail (buffer-substring-no-properties content-end limit))
                  (after (djot--heading-gap-after trail limit nl))
-                 target)
+                 ins-end target)
             (unless empty
               (djot--insert-heading-indent content-end nl 1 ""))
-            (djot--fold-prepare-insert content-end limit)
-            (setq djot--fold-global-state nil)
             (atomic-change-group
-              (goto-char content-end)
-              (insert (if empty "# " (concat nl nl "# ")))
-              (setq target (point))
-              (unless (string-empty-p after)
-                (insert after)))
+              (save-excursion
+                (goto-char content-end)
+                (insert (if empty "# " (concat nl nl "# ")))
+                (setq target (point))
+                (unless (string-empty-p after)
+                  (insert after))
+                (setq ins-end (point))))
+            (djot--fold-prepare-insert
+             content-end ins-end (+ limit (- ins-end content-end)))
+            (setq djot--fold-global-state nil)
             (goto-char target)))))))
 
 (provide 'djot-mode-outline)

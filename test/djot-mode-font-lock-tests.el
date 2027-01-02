@@ -2163,5 +2163,85 @@
       (when (buffer-live-p clone) (kill-buffer clone))
       (kill-buffer base))))
 
+(ert-deftest djot-mode-test-r1-font-lock-p0-fixes ()
+  "Verify R1.5a P0 fixes for markup reveal tracking and blockquote faces."
+  ;; A-L4-4: non-JIT stale-tick restore preserves fresh revealed spans.
+  (let* ((buf (generate-new-buffer "Djot r1 nonjit reveal"))
+         (win (selected-window))
+         (old (window-buffer win)))
+    (unwind-protect
+        (progn
+          (set-window-buffer win buf)
+          (with-current-buffer buf
+            (insert "*bold* plain\n")
+            (djot-mode)
+            (let ((noninteractive nil)
+                  (font-lock-support-mode nil))
+              (font-lock-mode 1)
+              (djot-toggle-markup-hiding 1)
+              (font-lock-fontify-region (point-min) (point-max)))
+            (goto-char 3)
+            (set-window-point win 3)
+            (djot--markup-reveal-update)
+            (should djot--revealed-spans)
+            (let ((after-change-functions
+                   (remq #'font-lock-after-change-function
+                         after-change-functions)))
+              (goto-char 3)
+              (insert "x"))
+            (goto-char 3)
+            (set-window-point win 3)
+            (djot--markup-reveal-update)
+            (should (djot--local-marker-pos djot--reveal-beg))
+            (goto-char 10)
+            (set-window-point win 10)
+            (djot--markup-reveal-update)
+            (should (eq (get-text-property 1 'invisible) 'djot-markup))))
+      (set-window-buffer win old)
+      (when (buffer-live-p buf) (kill-buffer buf))))
+  ;; A-L4-5: partial stale-tick fontify flushes rest of multiline revealed span.
+  (let* ((buf (generate-new-buffer "Djot r1 partial reveal"))
+         (win (selected-window))
+         (old (window-buffer win)))
+    (unwind-protect
+        (progn
+          (set-window-buffer win buf)
+          (with-current-buffer buf
+            (insert "*first\n_second_* end\n")
+            (djot-mode)
+            (let ((noninteractive nil)
+                  (font-lock-support-mode nil))
+              (font-lock-mode 1)
+              (djot-toggle-markup-hiding 1)
+              (font-lock-fontify-region (point-min) (point-max)))
+            (goto-char 10)
+            (set-window-point win 10)
+            (djot--markup-reveal-update)
+            (let ((after-change-functions
+                   (remq #'font-lock-after-change-function
+                         after-change-functions)))
+              (goto-char 4)
+              (insert "x"))
+            (goto-char 11)
+            (set-window-point win 11)
+            (goto-char 1)
+            (djot--font-lock-match 7)
+            (goto-char 19)
+            (set-window-point win 19)
+            (djot--markup-reveal-update)
+            (should (eq (get-text-property 1 'invisible) 'djot-markup))
+            (should (eq (get-text-property 9 'invisible) 'djot-markup))
+            (should (eq (get-text-property 16 'invisible) 'djot-markup))
+            (should (eq (get-text-property 17 'invisible) 'djot-markup))))
+      (set-window-buffer win old)
+      (when (buffer-live-p buf) (kill-buffer buf))))
+  ;; A-L4-6: lazy nested blockquote keeps `djot-markup' outer `>' face.
+  (with-temp-buffer
+    (insert "> > > a\n> b\n")
+    (djot-mode)
+    (font-lock-ensure)
+    (let ((f (get-text-property 9 'face)))
+      (should (eq (car (if (listp f) f (list f))) 'djot-markup)))))
+
 (provide 'djot-mode-font-lock-tests)
 ;;; djot-mode-font-lock-tests.el ends here
