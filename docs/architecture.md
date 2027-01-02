@@ -772,7 +772,7 @@ flowchart BT
     P["djot.el (4735L)"] --> H["djot-html.el (1427L)"]
     P --> INC["djot-incremental.el (2526L)"]
     INC --> BASE["L0: djot-mode-base.el (1160L)"]
-    BASE --> OUT["L1: djot-mode-outline.el (1360L)"]
+    BASE --> OUT["L1: djot-mode-outline.el (1361L)"]
     BASE --> NAV["L2: djot-mode-nav.el (1974L)"]
     OUT --> NAV
     BASE --> BLK["L2: djot-mode-blocks.el (2727L)"]
@@ -957,7 +957,7 @@ flowchart BT
 
 ### Imenu 章节目录
 
-[目录构造](../djot-mode-outline.el#L67)从后向前处理新建的标题记录。遇到级别数值更小的标题时，
+[目录构造](../djot-mode-outline.el#L68)从后向前处理新建的标题记录。遇到级别数值更小的标题时，
 将栈顶所有更深的目录项按源码顺序收为子项。跳级不补空目录。父标题保留 `..` 跳转项，
 空标题显示为 `(untitled)`。按同级显示名消歧，给编号预留 `imenu-max-item-length` 内的空间。
 
@@ -965,17 +965,17 @@ flowchart BT
 标准 Imenu 调用会先放宽限制，直接调用索引函数则服从当前缩窄范围。
 运行时只用专用遍历。[离线对照](../test/corpus/README.md#q4-imenu-对照)另用查询和事件检查。
 
-章节面包屑由 [djot--current-heading-path](../djot-mode-outline.el#L131) 复用 `djot--headings` 计算当前位置之前的
+章节面包屑由 [djot--current-heading-path](../djot-mode-outline.el#L132) 复用 `djot--headings` 计算当前位置之前的
 递增标题祖先栈（用 `" > "` 拼接，空标题记为 `(untitled)`），同时注册到局部
 `add-log-current-defun-function` 与 `which-func-functions`，自动服从当前缩窄范围。
 见[面包屑测试](../test/djot-mode-outline-tests.el#L407)。
 
 Org 风格章节导航与子树命令复用 `djot--fold-visible-headings`、`djot--fold-subtree-end-idx` 与
-`djot--heading-block-beg`：[djot-next-visible-heading](../djot-mode-outline.el#L1075)（`C-c C-n`）/
+`djot--heading-block-beg`：[djot-next-visible-heading](../djot-mode-outline.el#L1076)（`C-c C-n`）/
 `djot-previous-visible-heading`（`C-c C-p`）跳过被折叠隐藏的子标题，`C-c C-f` / `C-c C-b`
-限制在当前父节内同级移动，`C-c C-u` 逐级跳至父标题，[djot-goto](../djot-mode-outline.el#L1192)（`C-c C-j`）
-以面包屑补全跳转并自动展开折叠、压入 `xref` 栈；[djot-narrow-to-subtree](../djot-mode-outline.el#L1205)（`C-x n s`）、
-`djot-mark-subtree`（`C-c @`）与 [djot-insert-heading-respect-content](../djot-mode-outline.el#L1291)（`C-RET`）
+限制在当前父节内同级移动，`C-c C-u` 逐级跳至父标题，[djot-goto](../djot-mode-outline.el#L1193)（`C-c C-j`）
+以面包屑补全跳转并自动展开折叠、压入 `xref` 栈；[djot-narrow-to-subtree](../djot-mode-outline.el#L1206)（`C-x n s`）、
+`djot-mark-subtree`（`C-c @`）与 [djot-insert-heading-respect-content](../djot-mode-outline.el#L1292)（`C-RET`）
 共用包含前置属性且保护下一标题属性的子树边界。
 见[章节跳转测试](../test/djot-mode-outline-tests.el#L718)与[子树操作测试](../test/djot-mode-outline-tests.el#L783)。
 
@@ -985,23 +985,23 @@ Org 风格章节导航与子树命令复用 `djot--fold-visible-headings`、`djo
 `evaporate t` 与 `isearch-open-invisible` 回调的 overlay 及缓冲区局部 `(djot-fold . t)` 不可见规格
 （退出主模式时全部清理），并在链接跳转、标题升降级与子树移动时自动展开受影响折叠：
 
-- [djot-cycle](../djot-mode-outline.el#L711)（条件 `TAB`，`C-u TAB` 转全局循环）：在标题行复用 `(djot--headings t)`
+- [djot-cycle](../djot-mode-outline.el#L712)（条件 `TAB`，`C-u TAB` 转全局循环）：在标题行复用 `(djot--headings t)`
   与 `djot--heading-block-beg` 实现 `FOLDED → CHILDREN → SUBTREE` 三态循环（支持跳级子标题并保护下一标题前的属性行）；
   在围栏代码块、原始块、fenced div、引用块、多行列表项（剥离尾随分隔空行）与多行脚注定义首行复用
   `djot-source-path-at-point` 切换块折叠；普通正文、单行块与空行由行首正则快筛直接回退正常缩进。
-- [djot-global-cycle](../djot-mode-outline.el#L685)（非表格 `<backtab>` / `S-TAB`）：在可访问区域内执行
+- [djot-global-cycle](../djot-mode-outline.el#L686)（非表格 `<backtab>` / `S-TAB`）：在可访问区域内执行
   `OVERVIEW → CONTENTS → SHOW ALL` 全局循环（单级标题跳过重复 `CONTENTS`，无标题文档则折叠全部可折顶层多行块）。
   见[标题折叠测试](../test/djot-mode-outline-tests.el#L552)与[块级与全局折叠测试](../test/djot-mode-outline-tests.el#L648)。
 
 ### Outline 章节折叠
 
 同时保留 `outline-search-function` 与 `outline-level` 供外部生态及可选 `outline-minor-mode` 使用。
-[首次搜索](../djot-mode-outline.el#L163)临时放宽限制，沿用 Imenu 的顶层标题读取器，
+[首次搜索](../djot-mode-outline.el#L164)临时放宽限制，沿用 Imenu 的顶层标题读取器，
 防止从围栏或容器内部开始缩窄时误认标题。只保留按源码排序的整数区间
 `(行首 . 最后一个 # 之后的位置)`。同一正文版本内重复搜索复用向量，着色和折叠不会使它失效。
 关闭增量模式时，构造向量所需的解析索引是临时的，Outline 仍按正文修改计数复用前缀。
 
-[双向搜索](../djot-mode-outline.el#L184)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
+[双向搜索](../djot-mode-outline.el#L185)按起点或终点二分，要求整个前缀位于可访问范围及搜索边界内。
 命中从行首算起，级别只数缩进后的 `#`。光标处匹配只设置匹配数据，不移动光标。
 见[命令和边界测试](../test/djot-mode-outline-tests.el#L132)及[批量对照](../test/corpus/README.md#q4-imenu-对照)。
 
@@ -1012,16 +1012,16 @@ Org 风格章节导航与子树命令复用 `djot--fold-visible-headings`、`djo
 从第一个 `#` 所在行到块尾都可以发起修改，属性行除外。指定前缀参数时按修改前的级别划定子树，
 保留内部的级别差。任何待改标题不完整可见时拒绝整次操作。
 
-[编辑计划](../djot-mode-outline.el#L777)只对确认为标题前缀的行增删一个 `#`。
+[编辑计划](../djot-mode-outline.el#L778)只对确认为标题前缀的行增删一个 `#`。
 在 `# A` 和紧邻的 `## B` 之间没有空行时，提升 B 会让两行变成同一标题。
 因此检查改动范围的两端，仅在相邻标题将同级且没有分隔时，按原行尾补一个空行。
-[按位置倒序应用](../djot-mode-outline.el#L814)使后续修改不影响尚未使用的坐标。
+[按位置倒序应用](../djot-mode-outline.el#L815)使后续修改不影响尚未使用的坐标。
 用 `atomic-change-group` 保证中途失败可回滚。完成后展开原来遮住当前标题正文的折叠，
 避免把新的同级章节继续藏在其中。其他章节的折叠保持原样。见[回归测试](../test/djot-mode-outline-tests.el#L257)。
 
-[章节子树上下移动](../djot-mode-outline.el#L977)复用 `(djot--headings t)` 与 `djot-block-at-point`
+[章节子树上下移动](../djot-mode-outline.el#L978)复用 `(djot--headings t)` 与 `djot-block-at-point`
 连同前置属性一起定位兄弟子树边界，分离尾随空行以保留章节间距。
-[检查交换前端、中间和尾端](../djot-mode-outline.el#L858)时，段落、题注和孤立属性须有空行分隔。
+[检查交换前端、中间和尾端](../djot-mode-outline.el#L859)时，段落、题注和孤立属性须有空行分隔。
 其他情况只用第一遍解析试读相邻两块，核对右侧仍是顶层标题且拥有原属性。
 先尝试原有分隔，仅在相邻同级标题会合并或块会吞并标题等情况下补一个空行。
 未闭合围栏等导致标题仍被吞并时拒绝移动。

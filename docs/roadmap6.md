@@ -14,7 +14,7 @@
   - **设计决策**：经 AST 依赖分析与打包/影响面审计，确认保留 `djot-incremental.el` 与 `djot-incremental-mode` 原名，按“视觉与单一生命周期总控留在 `djot-mode.el`（Leaf-in-Mode）”策略保持 `require` 立即加载，将 `djot-mode.el`（11,649 行）按严格 5 层无环 DAG 拆为根目录平铺的 **6 个文件**，并将 [test/djot-mode-tests.el](../test/djot-mode-tests.el)（11,426 行）按相同边界拆为 **6 个测试文件**；顺带修复 `djot-mode.el` 裸 `autoload` 覆盖 `djot-autoloads.el` 文档字符串的问题。依赖图与分层说明见[架构指南 · 模块分层与依赖图](architecture.md#模块分层与依赖图)。
   - **拆分前解耦与模块布局**：仅将 5 处跨层原语（`djot-code-block-mode-alist`、代码块语言模式解析簇、`djot--logical-eol`、`djot--link-close-delim-pos`）上移至 `djot-mode-base.el`，并将 `djot-structure-template-alist` / `djot-list-indent-width` 随所属域置于 `edit` / `blocks`，保留 `djot--detach-cloned-locals` 与 `djot--mode-cleanup` 于顶层 `djot-mode.el` 原位不动：
     - `djot-mode-base.el`（1,160 行，L0）：块/引用/CRLF 前缀原语、观察器锚点扫描、代码块语言模式解析。
-    - `djot-mode-outline.el`（1,360 行，L1）：Imenu、Outline、原生折叠、标题升降级与子树重排。
+    - `djot-mode-outline.el`（1,361 行，L1）：Imenu、Outline、原生折叠、标题升降级与子树重排。
     - `djot-mode-nav.el`（1,974 行，L2）：链接跳转与定义快照、`xref` 后端、Eldoc、CAPF 与 `djot-lint`。
     - `djot-mode-blocks.el`（2,727 行，L2）：结构感知折行、列表编辑、智能续行缩进、管道表格与 `djot-src-edit-mode`。
     - `djot-mode-edit.el`（2,018 行，L3）：行内标记切换、链接插入/改写、脚注命令与结构块模板。

@@ -15,6 +15,7 @@
 (require 'djot-mode-base)
 (require 'imenu)
 (require 'outline)
+(require 'xref)
 
 ;;;; Section navigation and Outline
 
