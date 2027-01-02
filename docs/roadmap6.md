@@ -1,9 +1,9 @@
 # djot.el 第六轮开发清单（Roadmap 6）
 
-**下一项：[R1 待定](#r1-待定)**（如跳过 R1，则推进至 [R2 文档、源码引用与公开说明总整理](#r2-文档源码引用与公开说明总整理)）。
-本轮从 `66678c2`（2027-01-02）开始，目标是先完成超长主模式及测试代码的模块化拆分，再完成面向 `1.0` 发布的文档核对、静态体检与全量验收。
+**下一项：[R1 分模块架构走查与组件整理](#r1-分模块架构走查与组件整理)**。
+本轮从 `66678c2`（2027-01-02）开始，目标是先完成超长主模式及测试代码的模块化拆分，再完成面向架构整理与 `1.0` 发布的文档核对、静态体检与全量验收。
 
-[第五轮](roadmap5.md)已于 2027-01-02 归档（完成 R0 核心四模块整理、RA.1～RA.8 `djot-mode.el` 全区走查加固及全文件局部状态台账核销、离线 CI 并行化）。本轮先执行 **R0 代码拆分**，预留 **R1 待定**，原第五轮的 R1～R4 顺延一个标号为本轮的 **R2～R5**。
+[第五轮](roadmap5.md)已于 2027-01-02 归档（完成 R0 核心四模块整理、RA.1～RA.8 `djot-mode.el` 全区走查加固及全文件局部状态台账核销、离线 CI 并行化）。本轮先执行 **R0 代码拆分**，随后开展 **R1 分模块架构走查与组件整理**，原第五轮的 R1～R4 顺延一个标号为本轮的 **R2～R5**。
 
 本页维护当前进度。每次推进一项，验收后勾选并记录日期、验证结果和未验证范围，更新“下一项”。
 
@@ -24,9 +24,17 @@
   - **配套离线 CI 分片与范围选跑**：同步改造 [test/ci.py](../test/ci.py) 并补齐 [test/test_ci.py](../test/test_ci.py)（在 [test/README.md](../test/README.md) 登记），将 `ERT .el` / `ERT .elc` 拆为 5 片并行（双轨合计各 616/616）、动态发现并分片 Python 测试与 FV 变异集成（3 片，共 58 项）、拆分 3 项 `bench-edit` 并行运行，并新增本地 `--scope {all,docs,mode}` 与 `--changed [REF]` 粗粒度选跑（默认及远端 CI 保持全量 `all`）；本机 12 核实测 `--full` 43.1s、`--changed`（`all`）34.5s、`--scope mode` 11.1s、`--scope docs` 1.8s。
   - **未验证范围**：`Emacs 30.1`（传统 GC）、Lean 4.22.0 / 78 项 FV8 变异与远程 GitHub Actions CI 留待 `R4`。
 
-## R1 待定
+## R1 分模块架构走查与组件整理
 
-- [ ] **待定**（待 [R0 代码拆分](#r0-代码拆分)完成后，按实际情况确定本项内容，或跳过并推进至 [R2](#r2-文档源码引用与公开说明总整理)）
+维持 R0 的 6 文件主模式格局（`djot-mode-blocks.el` 保持单文件不拆，内联图片预览暂留 `djot-mode.el`）；核心三模块（78 项 FV8 变异锚点）默认只读，仅核查跨层契约面；文档行号总整理、包元数据与 `djot-parse` 边界统一、传统 GC 与 Lean 终检分属 `R2`～`R4`。
+
+- [ ] **R1.0 静态基线（只读）**：全 15 份主模式与测试文件逐文件隔离严格编译、非预载符号直接 `require` 自足性扫描（拦截依赖侧载/传递加载的 `345b2d1` 同类隐患），并导出跨模块私有状态读写矩阵。
+- [ ] **R1.1 只读走查 · 波次 1（核心契约 + L0）**：`W-Core-Contracts`（核心三模块跨层契约面，只读红线）与 `W-L0-Base`（`djot-mode-base.el` 1,160 行 + 块/RA.1 测试；排查 L0 真错位符号、`djot--quote-prefix-string` 死分支、17 个 `quote` 辅助、待下沉原语与 156 行长函数），先产出公共原语与拟迁移符号表。
+- [ ] **R1.2 只读走查 · 波次 2（L1 + L2 正交分支）**：并行走查 `W-L1-Outline`（`djot-mode-outline.el` 1,361 行 + 26 项大纲测试）、`W-L2a-Nav`（`djot-mode-nav.el` 1,974 行 + 38 项导航测试）、`W-L2b1-FillList`（`djot-mode-blocks.el` L1–1557 + 折行/列表测试）与 `W-L2b2-TableSrc`（`djot-mode-blocks.el` L1558–2727 + 表格/专编测试）。
+- [ ] **R1.3 只读走查 · 波次 3（L3 + 双核 L4）**：并行走查 `W-L3-Edit`（`djot-mode-edit.el` 2,018 行 + 12 项编辑测试；含缺 `xref` 直接 `require` 与 5 大长函数）、`W-L4a-FontLock`（`djot-mode.el` S1–S6 + 30 项着色测试）与 `W-L4b-ImagesLife`（`djot-mode.el` S7–S9 + 20 项主模式测试）。
+- [ ] **R1.4 汇总裁决**：按 `P0`（缺陷/缺 `require`/泄漏）、`P1`（边界/7 处冗余 `djot--fold-global-state`/死分支/状态收口）、`P2`（65–156 行长函数与巨型用例整理）、`P3`（转交 `R2`～`R4`）统一分级；冻结子模块 `detach-clone`/`cleanup` 统一入口协议与跨层符号迁移总表。
+- [ ] **R1.5 按 DAG 分波实施与测试拆细**：沿 `L0 → L1 → (L2a ∥ L2b) → L3 → L4` 顺序落地修复与纯重构（分离提交验证），包括补全直接 `require`、删 7 处冗余 `djot--fold-global-state` 写入、归位错位符号、迁出 `djot--comment-region`/`djot--uncomment-region` 并消除 `L4` 状态穿透；顺手将 6 份 `test/djot-mode*-tests.el` 中的巨型 RA 用例（208–641 行）按主题拆细并归位（只拆不减，保留 100% 断言并同步 [docs/architecture.md](architecture.md) 与 [test/corpus/README.md](../test/corpus/README.md) 的 `#L` 链接）；每波收口跑逐文件隔离编译与 `python -B test/ci.py --scope mode`。
+- [ ] **R1.6 整体收口验收**：全 15 文件隔离严格编译、`python -B test/ci.py --full`、`python -B test/check_docs.py`、`python -B -m unittest discover -s test -p "test_inventory.py"`、`git diff --check`（若触及核心或公共原语补跑 `compare_rev.py`），并核对远程 GitHub Actions（`Emacs 30.1` / `30.2` / `31.1`）全绿。
 
 ## R2 文档、源码引用与公开说明总整理
 
